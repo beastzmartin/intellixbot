@@ -1,0 +1,56 @@
+name: Backend CI Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - 'backend/**'
+      - 'contracts/**'
+      - '.github/workflows/backend-ci.yml'
+  pull_request:
+    branches: [main, develop]
+    paths:
+      - 'backend/**'
+      - 'contracts/**'
+      - '.github/workflows/backend-ci.yml'
+
+jobs:
+  validate:
+    name: Backend Lint, Typecheck, Test & Build
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Checkout Code Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js Runtime (v22)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Code Formatting Check
+        run: npm run format:check
+
+      - name: Static Analysis & ESLint
+        run: npm run lint
+
+      - name: TypeScript Type Checking
+        run: npm run typecheck
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+
+      - name: Run Unit Tests
+        run: npm run test:unit -- --passWithNoTests
+
+      - name: Production Build Compilation
+        run: npm run build

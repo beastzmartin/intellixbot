@@ -1,0 +1,1050 @@
+import { EntitlementsService } from '../../saas/core/entitlements.service';
+import { ForbiddenException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { PrismaService } from '../../../core/database/prisma.service';
+import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
+import { AuthorizationService } from '../../rbac/services/authorization.service';
+import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import {
+  isFullAccessRole,
+  parseTeamAccessPolicy,
+  projectTierFor,
+} from '../../rbac/constants/team-access.constant';
+import { PLATFORM_DEFAULT_TASK_POLICY } from '../../task-settings/task-settings.constants';
+
+export type ProjectRoleType = 'OWNER' | 'MANAGER' | 'TEAM_LEAD' | 'MEMBER' | 'VIEWER';
+
+export type ProjectAction =
+  | 'view'
+  | 'edit_project'
+  | 'assign_tasks'
+  | 'create_edit_tasks'
+  | 'manage_members'
+  | 'manage_milestones'
+  | 'manage_groups'
+  | 'manage_files'
+  | 'view_reports'
+  | 'manage_settings'
+  | 'archive_project'
+  | 'delete_project';
+
+export const PROJECT_ROLE_RANK: Record<ProjectRoleType, number> = {
+  OWNER: 5,
+  MANAGER: 4,
+  TEAM_LEAD: 3,
+  MEMBER: 2,
+  VIEWER: 1,
+};
+
+export const PROJECT_PERMISSION_MATRIX: Record<ProjectRoleType, Record<ProjectAction, boolean>> = {
+  OWNER: {
+    view: true,
+    edit_project: true,
+    assign_tasks: true,
+    create_edit_tasks: true,
+    manage_members: true,
+    manage_milestones: true,
+    manage_groups: true,
+    manage_files: true,
+    view_reports: true,
+    manage_settings: true,
+    archive_project: true,
+    delete_project: true,
+  },
+  MANAGER: {
+    view: true,
+    edit_project: true,
+    assign_tasks: true,
+    create_edit_tasks: true,
+    manage_members: true,
+    manage_milestones: true,
+    manage_groups: true,
+    manage_files: true,
+    view_reports: true,
+    manage_settings: true,
+    archive_project: true,
+    delete_project: false,
+  },
+  TEAM_LEAD: {
+    view: true,
+    edit_project: false,
+    assign_tasks: true,
+    create_edit_tasks: true,
+    manage_members: false,
+    manage_milestones: true,
+    manage_groups: true,
+    manage_files: true,
+    view_reports: true,
+    manage_settings: false,
+    archive_project: false,
+    delete_project: false,
+  },
+  MEMBER: {
+    view: true,
+    edit_project: false,
+    assign_tasks: true,
+    create_edit_tasks: true,
+    manage_members: false,
+    manage_milestones: false,
+    manage_groups: true,
+    manage_files: true,
+    view_reports: true,
+    manage_settings: false,
+    archive_project: false,
+    delete_project: false,
+  },
+  VIEWER: {
+    view: true,
+    edit_project: false,
+    assign_tasks: false,
+    create_edit_tasks: false,
+    manage_members: false,
+    manage_milestones: false,
+    manage_groups: false,
+    manage_files: false,
+    view_reports: true,
+    manage_settings: false,
+    archive_project: false,
+    delete_project: false,
+  },
+};
+
+export interface EvaluatedProjectAccess {
+  project: any;
+  projectRole: ProjectRoleType | null;
+  isWorkspaceOwner: boolean;
+  canView: boolean;
+  permissions: Record<ProjectAction, boolean>;
+}
+
+@Injectable()
+export class ProjectAccessService {
+  @Optional() @Inject(EntitlementsService) private readonly entitlements?: EntitlementsService;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly authz: AuthorizationService,
+    @Optional() private readonly devStore?: DevFallbackStore,
+  ) {}
+
+  private isRestrictedMember(member?: { memberType?: string | null } | null): boolean {
+    return ['GUEST', 'PROJECT_COLLABORATOR'].includes(member?.memberType || '');
+  }
+
+  private scopedProjects(member?: { scopedProjectIds?: string | null } | null): string[] {
+    try {
+      const v = JSON.parse(member?.scopedProjectIds || '[]');
+      return Array.isArray(v) ? v : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Workspace sections (activity, workload, people) that also show inside a project. */
+  canSeeSection(userId: string, workspaceId: string, permission: PermissionKey): Promise<boolean> {
+    return this.authz.can(userId, permission, { workspaceId });
+  }
+
+  async assertSection(userId: string, workspaceId: string, permission: PermissionKey): Promise<void> {
+    await this.authz.assertPermission(userId, permission, { workspaceId });
+  }
+
+  /** Teammates are shown by name; contact and HR details need the people directory. */
+  async withoutPrivateDetails<T extends { user?: any }>(
+    userId: string,
+    workspaceId: string,
+    rows: T[],
+  ): Promise<T[]> {
+    if (await this.canSeeSection(userId, workspaceId, PermissionKey.EMPLOYEES_VIEW)) return rows;
+    return rows.map((row) => {
+      const { employee, employeeCode, designation, ...rest } = row as any;
+      if (!rest.user) return rest;
+      const { email, phoneNumber, employees, lastActiveAt, ...user } = rest.user;
+      return { ...rest, user: { ...user, employees: [], departmentMemberships: user.departmentMemberships || [] } };
+    });
+  }
+
+  /** True when this person sees only projects they were given, not every public one. */
+  private seesAssignedOnly(
+    workspace: { workspaceSettings?: { accessPolicy?: string | null } | null } | null,
+    member?: { role?: { key?: string | null } | null } | null,
+  ): boolean {
+    const roleKey = member?.role?.key;
+    if (isFullAccessRole(roleKey)) return false;
+    const policy = parseTeamAccessPolicy(workspace?.workspaceSettings?.accessPolicy);
+    return policy.projects[projectTierFor(roleKey)] === 'ASSIGNED';
+  }
+
+  /** Public projects someone has a real connection to: created, has work in, or manages a linked department. */
+  private connectedProjectWhere(userId: string) {
+    return [
+      { createdBy: userId },
+      {
+        tasks: {
+          some: {
+            deletedAt: null,
+            isArchived: false,
+            OR: [{ assignments: { some: { userId } } }, { ownerId: userId }],
+          },
+        },
+      },
+      { departments: { some: { department: { managerId: userId, deletedAt: null } } } },
+    ];
+  }
+
+  getPermissionMatrix() {
+    return PROJECT_PERMISSION_MATRIX;
+  }
+
+  /**
+   * Normalizes legacy WORKSPACE visibility into PUBLIC.
+   */
+  normalizeVisibility(visibility?: string | null): 'PUBLIC' | 'PRIVATE' | 'RESTRICTED' {
+    if (visibility === 'PRIVATE') return 'PRIVATE';
+    if (visibility === 'RESTRICTED') return 'RESTRICTED';
+    return 'PUBLIC';
+  }
+
+  /**
+   * Resolves user's effective access & project-level permissions for a project.
+   * Enforces workspace isolation + visibility rules (PUBLIC, PRIVATE, RESTRICTED).
+   */
+  async evaluateProjectAccess(userId: string, projectId: string): Promise<EvaluatedProjectAccess> {
+    const devProj = this.devStore?.projects.get(projectId);
+    if (devProj && this.devStore?.isDevModeActive()) {
+      await this.authz.assertPermission(userId, PermissionKey.PROJECT_READ, {
+        workspaceId: devProj.workspaceId,
+      });
+      const devMembers = this.devStore.projectMembers.get(projectId) || [];
+      const member = devMembers.find((m) => m.userId === userId);
+      const isOwner = devProj.ownerId === userId || this.devStore.workspaces.get(devProj.workspaceId)?.ownerId === userId;
+      const role: ProjectRoleType | null = isOwner ? 'OWNER' : ((member?.role as ProjectRoleType) || 'MEMBER');
+      return {
+        project: { ...devProj, members: devMembers, accessRoles: [] },
+        projectRole: role,
+        isWorkspaceOwner: isOwner,
+        canView: role !== null,
+        permissions: role ? { ...PROJECT_PERMISSION_MATRIX[role] } : { ...PROJECT_PERMISSION_MATRIX.VIEWER, view: false, view_reports: false },
+      };
+    }
+
+    let project: any;
+    try {
+      project = await this.prisma.project.findUnique({
+        where: { id: projectId },
+        include: {
+          members: {
+            where: { userId },
+            take: 1,
+          },
+          accessRoles: true,
+        },
+      });
+    } catch (err: any) {
+      if (this.devStore?.isDatabaseConnectionError(err)) {
+        const fallbackProj = this.devStore.projects.get(projectId);
+        if (fallbackProj) {
+          return this.evaluateProjectAccess(userId, projectId);
+        }
+      }
+      throw err;
+    }
+
+    if (project?.workspaceId) {
+      await this.authz.assertSignInPolicy?.(userId, project.workspaceId);
+    }
+
+    if (!project || project.deletedAt) {
+      throw new NotFoundException({ code: 'PROJECT_NOT_FOUND', message: 'Project not found.' });
+    }
+
+    // Enforce workspace membership and baseline project read permission
+    await this.authz.assertPermission(userId, PermissionKey.PROJECT_READ, {
+      workspaceId: project.workspaceId,
+    });
+
+    const workspace = await this.prisma.workspace.findUnique({
+      where: { id: project.workspaceId },
+      include: {
+        workspaceSettings: { select: { accessPolicy: true } },
+        members: {
+          where: { userId, status: 'ACTIVE' },
+          select: {
+            roleId: true,
+            memberType: true,
+            scopedProjectIds: true,
+            role: { select: { key: true } },
+          },
+        },
+      },
+    });
+
+    const isWorkspaceOwner = workspace?.ownerId === userId;
+    const workspaceMember = workspace?.members?.[0];
+    const isProjectOwner = project.ownerId === userId;
+    const explicitMembership = project.members?.[0];
+    const visibility = this.normalizeVisibility(project.visibility);
+
+    // Determine effective project role
+    let projectRole: ProjectRoleType | null = null;
+    if (isProjectOwner || isWorkspaceOwner) {
+      projectRole = 'OWNER';
+    } else if (explicitMembership) {
+      projectRole = (explicitMembership.role as ProjectRoleType) || 'MEMBER';
+    } else if (this.isRestrictedMember(workspaceMember)) {
+      // Guests and collaborators see only what was selected for them, whatever the visibility
+      projectRole = this.scopedProjects(workspaceMember).includes(projectId) ? 'VIEWER' : null;
+    } else if (
+      visibility === 'PUBLIC' &&
+      workspaceMember &&
+      this.seesAssignedOnly(workspace as any, workspaceMember)
+    ) {
+      if (project.createdBy === userId) {
+        projectRole = 'MANAGER';
+      } else if (
+        (await this.prisma.project.count({
+          where: { id: projectId, OR: this.connectedProjectWhere(userId) },
+        })) > 0
+      ) {
+        projectRole = 'VIEWER';
+      }
+    } else if (visibility === 'PUBLIC') {
+      // Public workspace project: map workspace permissions to baseline access without auto-granting edit rights
+      const canUpdateWorkspaceProjects = await this.authz.can(
+        userId,
+        PermissionKey.PROJECT_UPDATE,
+        { workspaceId: project.workspaceId },
+      );
+      const canCreateTasks = await this.authz.can(
+        userId,
+        PermissionKey.TASK_CREATE,
+        { workspaceId: project.workspaceId },
+      );
+      if (workspaceMember?.role?.key === 'ADMIN') {
+        projectRole = 'MANAGER';
+      } else if (canUpdateWorkspaceProjects) {
+        projectRole = 'MANAGER';
+      } else if (canCreateTasks) {
+        // Public visibility does not automatically grant project editing or management permissions
+        projectRole = 'VIEWER';
+      } else {
+        projectRole = 'VIEWER';
+      }
+    } else if (visibility === 'RESTRICTED') {
+      // Restricted: accessible if explicit member (handled above), department member (synced into ProjectMember),
+      // or holds an authorized ProjectAccessRole
+      const hasRoleAccess =
+        workspaceMember?.roleId &&
+        project.accessRoles?.some((ar: any) => ar.roleId === workspaceMember.roleId);
+      if (hasRoleAccess) {
+        projectRole = 'MEMBER';
+      } else if (workspaceMember?.role?.key === 'ADMIN') {
+        // Workspace admins can administer restricted projects if workspace permits
+        projectRole = 'MANAGER';
+      }
+    } else if (visibility === 'PRIVATE') {
+      // Private: strictly project owner, explicit project members/managers, or creator (if still active)
+      // Also check if user is directly assigned a task in this project as fallback? No: prompt strictly states:
+      // "Accessible only to explicitly authorized project members, owners and managers."
+      if (project.createdBy === userId && !explicitMembership) {
+        projectRole = 'MANAGER';
+      }
+    }
+
+    const canView = projectRole !== null;
+    const baseMatrix = projectRole
+      ? { ...PROJECT_PERMISSION_MATRIX[projectRole] }
+      : {
+          view: false,
+          edit_project: false,
+          assign_tasks: false,
+          create_edit_tasks: false,
+          manage_members: false,
+          manage_milestones: false,
+          manage_groups: false,
+          manage_files: false,
+          view_reports: false,
+          manage_settings: false,
+          archive_project: false,
+          delete_project: false,
+        };
+
+    // Apply per-member custom permission overrides when configured
+    if (explicitMembership?.customPermissions && !isProjectOwner && !isWorkspaceOwner) {
+      try {
+        const customMap = JSON.parse(explicitMembership.customPermissions || '{}');
+        for (const [k, v] of Object.entries(customMap)) {
+          if (k in baseMatrix && typeof v === 'boolean') {
+            (baseMatrix as Record<string, boolean>)[k] = v;
+          }
+        }
+      } catch {
+        // Ignore malformed custom permissions JSON
+      }
+    }
+
+    // Intersect project-level permissions with workspace-level RBAC ceiling for non-owners
+    if (canView && !isProjectOwner && !isWorkspaceOwner) {
+      const [canWsUpdate, canWsDelete, canWsArchive, canWsReports] = await Promise.all([
+        this.authz.can(userId, PermissionKey.PROJECT_UPDATE, { workspaceId: project.workspaceId }),
+        this.authz.can(userId, PermissionKey.PROJECT_DELETE, { workspaceId: project.workspaceId }),
+        this.authz.can(userId, PermissionKey.PROJECT_ARCHIVE, { workspaceId: project.workspaceId }),
+        this.authz.can(userId, PermissionKey.REPORTS_VIEW, { workspaceId: project.workspaceId }),
+      ]);
+      if (projectRole !== 'MANAGER') {
+        baseMatrix.edit_project = baseMatrix.edit_project && canWsUpdate;
+      }
+      baseMatrix.delete_project = baseMatrix.delete_project && canWsDelete;
+      baseMatrix.view_reports = baseMatrix.view_reports && canWsReports;
+      baseMatrix.archive_project = baseMatrix.archive_project && canWsArchive;
+    }
+
+    return {
+      project,
+      projectRole,
+      isWorkspaceOwner,
+      canView,
+      permissions: baseMatrix,
+    };
+  }
+
+  /**
+   * Asserts that the user can perform the specified action on the project.
+   */
+  async assertProjectAction(
+    userId: string,
+    projectId: string,
+    action: ProjectAction,
+  ): Promise<EvaluatedProjectAccess> {
+    const evaluated = await this.evaluateProjectAccess(userId, projectId);
+    if (evaluated.canView) {
+      const ws = await this.entitlements?.workspaceOf('project', projectId);
+      const readOnly = ['view', 'view_reports', 'export'].includes(action);
+      if (ws) await this.entitlements?.assertRequest(ws, readOnly ? 'GET' : 'POST', '');
+    }
+    if (!evaluated.canView || !evaluated.permissions[action]) {
+      throw new ForbiddenException({
+        code: 'PROJECT_ACCESS_DENIED',
+        message: `You do not have permission to perform '${action}' on this project.`,
+        requiredAction: action,
+      });
+    }
+    return evaluated;
+  }
+
+  /**
+   * Returns all project IDs in a workspace that the calling user is authorized to view.
+   * Used by Projects list, Dashboard widgets, Workspace Search, and Task queries.
+   */
+  async getAccessibleProjectIds(
+    userId: string,
+    workspaceId: string,
+    options?: { includeArchived?: boolean },
+  ): Promise<string[]> {
+    try {
+      const workspace = await this.prisma.workspace.findUnique({
+        where: { id: workspaceId },
+        include: {
+          workspaceSettings: { select: { accessPolicy: true } },
+          members: {
+            where: { userId, status: 'ACTIVE' },
+            select: {
+              roleId: true,
+              memberType: true,
+              scopedProjectIds: true,
+              role: { select: { key: true } },
+            },
+          },
+        },
+      });
+
+      if (!workspace) {
+        if (this.devStore?.isDevModeActive() && this.devStore.isDevEntityId(workspaceId)) {
+          return this.devStore.getWorkspaceProjects(workspaceId, options?.includeArchived).map((p) => p.id);
+        }
+        return [];
+      }
+
+      const isWorkspaceOwner = workspace.ownerId === userId;
+      const workspaceMember = workspace.members?.[0];
+      const isWorkspaceAdmin = workspaceMember?.role?.key === 'ADMIN';
+
+      const where: any = {
+        workspaceId,
+        deletedAt: null,
+        ...(options?.includeArchived ? {} : { status: { not: 'ARCHIVED' } }),
+      };
+
+      if (!isWorkspaceOwner && this.isRestrictedMember(workspaceMember)) {
+        where.OR = [
+          { id: { in: this.scopedProjects(workspaceMember) } },
+          { members: { some: { userId } } },
+        ];
+      } else if (!isWorkspaceOwner) {
+        where.OR = [
+          ...(workspaceMember && this.seesAssignedOnly(workspace as any, workspaceMember)
+            ? [{ visibility: { in: ['PUBLIC', 'WORKSPACE'] }, OR: this.connectedProjectWhere(userId) }]
+            : [{ visibility: { in: ['PUBLIC', 'WORKSPACE'] } }]),
+          { ownerId: userId },
+          { members: { some: { userId } } },
+          ...(isWorkspaceAdmin
+            ? [{ visibility: 'RESTRICTED' }]
+            : workspaceMember?.roleId
+            ? [
+                {
+                  visibility: 'RESTRICTED',
+                  accessRoles: { some: { roleId: workspaceMember.roleId } },
+                },
+              ]
+            : []),
+        ];
+      }
+
+      const projects = await this.prisma.project.findMany({
+        where,
+        select: { id: true },
+      });
+
+      return projects.map((p) => p.id);
+    } catch (err: any) {
+      if (this.devStore?.isDatabaseConnectionError(err)) {
+        return this.devStore.getWorkspaceProjects(workspaceId, options?.includeArchived).map((p) => p.id);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Recalculates inherited department memberships for a specific project.
+   * Deduplicates users across multiple departments and preserves valid direct memberships.
+   */
+  async recalculateProjectDepartmentMembers(projectId: string, actorId?: string): Promise<void> {
+    const project = await this.prisma.project.findUnique({
+      where: { id: projectId },
+      select: { id: true, workspaceId: true, ownerId: true },
+    });
+    if (!project) return;
+
+    const assignedDepts = await this.prisma.projectDepartment.findMany({
+      where: { projectId },
+      include: {
+        department: {
+          include: {
+            members: {
+              select: { userId: true, departmentRole: true },
+            },
+          },
+        },
+      },
+    });
+
+    // Map userId -> { departmentIds: string[], highestInheritedRole: ProjectRoleType }
+    const inheritedByUser = new Map<
+      string,
+      { departmentIds: string[]; role: ProjectRoleType }
+    >();
+
+    for (const pd of assignedDepts) {
+      if (pd.department.deletedAt) continue;
+      let selectedUserSet: Set<string> | null = null;
+      if (pd.membershipMode === 'SELECTED_ONLY') {
+        try {
+          selectedUserSet = new Set(JSON.parse(pd.selectedUserIds || '[]'));
+        } catch {
+          selectedUserSet = new Set();
+        }
+      }
+
+      for (const dm of pd.department.members) {
+        if (selectedUserSet && !selectedUserSet.has(dm.userId)) {
+          continue;
+        }
+        const mappedRole: ProjectRoleType =
+          dm.departmentRole === 'HEAD'
+            ? 'TEAM_LEAD'
+            : (pd.defaultRole as ProjectRoleType) || 'MEMBER';
+
+        const existing = inheritedByUser.get(dm.userId);
+        if (!existing) {
+          inheritedByUser.set(dm.userId, {
+            departmentIds: [pd.departmentId],
+            role: mappedRole,
+          });
+        } else {
+          if (!existing.departmentIds.includes(pd.departmentId)) {
+            existing.departmentIds.push(pd.departmentId);
+          }
+          if (PROJECT_ROLE_RANK[mappedRole] > PROJECT_ROLE_RANK[existing.role]) {
+            existing.role = mappedRole;
+          }
+        }
+      }
+    }
+
+    const currentMembers = await this.prisma.projectMember.findMany({
+      where: { projectId },
+    });
+    const currentByUser = new Map(currentMembers.map((m) => [m.userId, m]));
+
+    // 1. Update or remove existing ProjectMembers whose inherited departments changed
+    for (const member of currentMembers) {
+      const inherited = inheritedByUser.get(member.userId);
+      const prevDeptIds: string[] = member.inheritedFromDepartmentIds
+        ? JSON.parse(member.inheritedFromDepartmentIds)
+        : [];
+      const nextDeptIds = inherited ? inherited.departmentIds : [];
+
+      if (nextDeptIds.length === 0) {
+        if (!member.isDirect && member.userId !== project.ownerId) {
+          await this.prisma.projectMember.delete({ where: { id: member.id } });
+          await this.prisma.projectMemberHistory.create({
+            data: {
+              workspaceId: project.workspaceId,
+              projectId,
+              userId: member.userId,
+              actorId: actorId || null,
+              action: 'DEPARTMENT_DETACHED',
+              previousRole: member.role,
+              source: 'DEPARTMENT',
+            },
+          });
+        } else if (prevDeptIds.length > 0) {
+          // Preserve direct membership and restore directRole
+          const restoredRole = member.directRole || member.role;
+          await this.prisma.projectMember.update({
+            where: { id: member.id },
+            data: {
+              inheritedFromDepartmentIds: null,
+              role: restoredRole,
+            },
+          });
+        }
+      } else {
+        // Compute effective role: max(directRole, inheritedRole)
+        const directRole = member.isDirect
+          ? ((member.directRole || member.role) as ProjectRoleType)
+          : null;
+        const effectiveRole =
+          directRole && PROJECT_ROLE_RANK[directRole] >= PROJECT_ROLE_RANK[inherited!.role]
+            ? directRole
+            : inherited!.role;
+
+        await this.prisma.projectMember.update({
+          where: { id: member.id },
+          data: {
+            inheritedFromDepartmentIds: JSON.stringify(nextDeptIds),
+            role: effectiveRole,
+          },
+        });
+      }
+    }
+
+    // 2. Add newly inherited users not yet in ProjectMember
+    for (const [uid, info] of inheritedByUser.entries()) {
+      if (uid === project.ownerId) continue;
+      if (!currentByUser.has(uid)) {
+        await this.prisma.projectMember.create({
+          data: {
+            workspaceId: project.workspaceId,
+            projectId,
+            userId: uid,
+            role: uid === project.ownerId ? 'OWNER' : info.role,
+            isDirect: false,
+            directRole: null,
+            inheritedFromDepartmentIds: JSON.stringify(info.departmentIds),
+            addedBy: actorId || null,
+          },
+        });
+        await this.prisma.projectMemberHistory.create({
+          data: {
+            workspaceId: project.workspaceId,
+            projectId,
+            userId: uid,
+            actorId: actorId || null,
+            action: 'DEPARTMENT_INHERITED',
+            newRole: info.role,
+            source: 'DEPARTMENT',
+            departmentId: info.departmentIds[0],
+          },
+        });
+      }
+    }
+  }
+
+  /**
+   * Triggered when an employee joins or leaves a department: recalculates inherited access
+   * across all projects linked to that department.
+   */
+  async syncProjectsForDepartment(departmentId: string, actorId?: string): Promise<void> {
+    if (!this.prisma.projectDepartment || typeof this.prisma.projectDepartment.findMany !== 'function') {
+      return;
+    }
+    const links = await this.prisma.projectDepartment.findMany({
+      where: { departmentId },
+      select: { projectId: true },
+    });
+
+    for (const link of links) {
+      await this.recalculateProjectDepartmentMembers(link.projectId, actorId);
+    }
+  }
+
+  /**
+   * Computes normalized workload badge label based on task count and policy thresholds.
+   */
+  private computeWorkloadBadge(activeCount: number, policy?: any): 'FREE' | 'BALANCED' | 'BUSY' | 'OVERLOADED' {
+    const freeMax = policy?.workloadFreeMax ?? PLATFORM_DEFAULT_TASK_POLICY.workloadFreeMax;
+    const balancedMax = policy?.workloadBalancedMax ?? PLATFORM_DEFAULT_TASK_POLICY.workloadBalancedMax;
+    const busyMax = policy?.workloadBusyMax ?? PLATFORM_DEFAULT_TASK_POLICY.workloadBusyMax;
+    if (activeCount <= freeMax) return 'FREE';
+    if (activeCount <= balancedMax) return 'BALANCED';
+    if (activeCount <= busyMax) return 'BUSY';
+    return 'OVERLOADED';
+  }
+
+  /**
+   * Returns eligible employees & departments for task assignment under the project's assignment rules,
+   * enriched with employee profiles, department info, active workload, and leave status.
+   */
+  async getEligibleAssignees(projectId: string) {
+    const parseIds = (raw?: string | null): Set<string> => {
+      try {
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? new Set(parsed) : new Set();
+      } catch {
+        return new Set();
+      }
+    };
+
+    const devProject = this.devStore?.projects.get(projectId);
+    if (devProject && this.devStore?.isDevModeActive()) {
+      const policy = devProject.taskAssignmentPolicy || 'ANY_WORKSPACE_MEMBER';
+      const wsMembers = this.devStore.getWorkspaceMembers(devProject.workspaceId).filter(
+        (m) => m.status === 'ACTIVE' && m.user && !m.user.deletedAt && m.user.accountType !== 'CLIENT_EXTERNAL',
+      );
+      const wsDepartments = Array.from(this.devStore.departments.values()).filter(
+        (d) => d.workspaceId === devProject.workspaceId && !d.deletedAt,
+      );
+      const projMembers = this.devStore.projectMembers.get(projectId) || [];
+      const projDepts = this.devStore.projectDepartments.get(projectId) || [];
+      const projectMemberIds = new Set([devProject.ownerId, ...projMembers.map((m: any) => m.userId)]);
+      const allowedUserSet = parseIds(devProject.allowedAssigneeUserIds);
+      const allowedDeptSet = parseIds(devProject.allowedAssigneeDeptIds);
+      if (policy === 'SELECTED_DEPARTMENTS_ONLY' && allowedDeptSet.size === 0) {
+        projDepts.forEach((pd: any) => allowedDeptSet.add(pd.departmentId));
+      }
+      const wsPolicy = this.devStore.ensurePolicy(devProject.workspaceId);
+
+      const eligibleMembers = wsMembers
+        .filter((m) => {
+          if (policy === 'PROJECT_MEMBERS_ONLY') {
+            return projectMemberIds.has(m.userId);
+          }
+          if (policy === 'SELECTED_EMPLOYEES_ONLY') {
+            return allowedUserSet.has(m.userId);
+          }
+          if (policy === 'SELECTED_DEPARTMENTS_ONLY') {
+            return m.departmentId && allowedDeptSet.has(m.departmentId);
+          }
+          return true;
+        })
+        .map((m) => ({
+          ...m,
+          projectRole:
+            devProject.ownerId === m.userId
+              ? 'OWNER'
+              : projMembers.find((pm: any) => pm.userId === m.userId)?.role || null,
+          activeTaskCount: m.assignedTaskCount || 0,
+          workloadLevel: this.computeWorkloadBadge(m.assignedTaskCount || 0, wsPolicy),
+          isOnLeave: false,
+        }));
+
+      const emptyReason =
+        eligibleMembers.length === 0
+          ? policy === 'PROJECT_MEMBERS_ONLY'
+            ? 'NO_PROJECT_MEMBERS'
+            : policy === 'SELECTED_DEPARTMENTS_ONLY'
+            ? 'NO_DEPARTMENT_MEMBERS'
+            : policy === 'SELECTED_EMPLOYEES_ONLY'
+            ? 'NO_SELECTED_EMPLOYEES'
+            : 'NO_ACTIVE_WORKSPACE_MEMBERS'
+          : null;
+
+      return {
+        policy,
+        members: eligibleMembers,
+        departments: wsDepartments,
+        project: {
+          id: devProject.id,
+          name: devProject.name,
+          priority: devProject.priority,
+          dueDate: devProject.dueDate,
+          visibility: this.normalizeVisibility(devProject.visibility),
+          taskAssignmentPolicy: policy,
+        },
+        allowedUserIds: Array.from(allowedUserSet),
+        allowedDeptIds: Array.from(allowedDeptSet),
+        emptyReason,
+        workloadPolicy: {
+          overloadAction: wsPolicy.workloadOverloadAction || 'WARN',
+          freeMax: wsPolicy.workloadFreeMax ?? 0,
+          balancedMax: wsPolicy.workloadBalancedMax ?? 5,
+          busyMax: wsPolicy.workloadBusyMax ?? 9,
+          overloadedMin: wsPolicy.workloadOverloadedMin ?? 10,
+        },
+      };
+    }
+
+    const project = await this.prisma.project.findUnique({
+      where: { id: projectId },
+      select: {
+        id: true,
+        name: true,
+        priority: true,
+        dueDate: true,
+        visibility: true,
+        workspaceId: true,
+        ownerId: true,
+        taskAssignmentPolicy: true,
+        allowedAssigneeUserIds: true,
+        allowedAssigneeDeptIds: true,
+        members: { select: { userId: true, role: true } },
+        departments: {
+          select: {
+            departmentId: true,
+            membershipMode: true,
+            selectedUserIds: true,
+            department: {
+              select: {
+                id: true,
+                name: true,
+                code: true,
+                color: true,
+                members: { select: { userId: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!project) {
+      throw new NotFoundException({ code: 'PROJECT_NOT_FOUND', message: 'Project not found.' });
+    }
+
+    const policy = project.taskAssignmentPolicy || 'ANY_WORKSPACE_MEMBER';
+    const now = new Date();
+    const [wsMembers, wsDepartments, wsPolicy, taskCounts, activeLeaves] = await Promise.all([
+      this.prisma.workspaceMembership.findMany({
+        where: { workspaceId: project.workspaceId, status: 'ACTIVE' },
+        include: {
+          user: {
+            select: {
+              id: true,
+              displayName: true,
+              email: true,
+              phoneNumber: true,
+              avatarUrl: true,
+              status: true,
+              deletedAt: true,
+              accountType: true,
+              departmentMemberships: {
+                select: {
+                  departmentId: true,
+                  departmentRole: true,
+                  department: { select: { id: true, name: true, code: true, color: true } },
+                },
+              },
+            },
+          },
+          role: { select: { id: true, name: true, key: true } },
+          ...(typeof (this.prisma as any).employee?.findMany === 'function'
+            ? {
+                employee: {
+                  select: {
+                    id: true,
+                    employeeCode: true,
+                    designation: true,
+                    departmentId: true,
+                    status: true,
+                    department: { select: { id: true, name: true, code: true, color: true } },
+                  },
+                },
+              }
+            : {}),
+        },
+      }),
+      this.prisma.department.findMany({
+        where: { workspaceId: project.workspaceId, deletedAt: null },
+        select: { id: true, name: true, code: true, color: true, managerId: true },
+        orderBy: { name: 'asc' },
+      }),
+      typeof (this.prisma as any).workspaceTaskPolicy?.findUnique === 'function'
+        ? (this.prisma as any).workspaceTaskPolicy
+            .findUnique({ where: { workspaceId: project.workspaceId } })
+            .catch(() => null)
+        : Promise.resolve(null),
+      typeof (this.prisma as any).taskAssignment?.groupBy === 'function'
+        ? (this.prisma as any).taskAssignment
+            .groupBy({
+              by: ['userId'],
+              where: {
+                workspaceId: project.workspaceId,
+                task: {
+                  deletedAt: null,
+                  isArchived: false,
+                  status: { category: { notIn: ['DONE', 'CANCELLED'] } },
+                },
+              },
+              _count: { id: true },
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+      typeof (this.prisma as any).leaveRequest?.findMany === 'function'
+        ? (this.prisma as any).leaveRequest
+            .findMany({
+              where: {
+                workspaceId: project.workspaceId,
+                status: 'APPROVED',
+                startDate: { lte: now },
+                endDate: { gte: now },
+              },
+              select: { userId: true },
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+    ]);
+
+    const activeCountMap = new Map<string, number>(
+      (Array.isArray(taskCounts) ? taskCounts : []).map((c: any) => [c.userId, c._count?.id || 0]),
+    );
+    const onLeaveSet = new Set<string>(
+      (Array.isArray(activeLeaves) ? activeLeaves : []).map((l: any) => l.userId),
+    );
+
+    const activeInternalMembers = wsMembers.filter((m: any) => {
+      if (m.status && m.status !== 'ACTIVE') return false;
+      const u = m.user;
+      if (!u) return false;
+      if (u.deletedAt) return false;
+      if (u.status && u.status !== 'ACTIVE') return false;
+      if (u.accountType === 'CLIENT_EXTERNAL' || u.accountType === 'EXTERNAL_CLIENT') return false;
+      return true;
+    });
+
+    const projectMemberMap = new Map<string, string>(
+      (project.members || []).map((pm: any) => [pm.userId, pm.role]),
+    );
+    const projectMemberIds = new Set<string>([
+      ...(project.ownerId ? [project.ownerId] : []),
+      ...(project.members || []).map((m: any) => m.userId),
+    ]);
+    for (const pd of project.departments || []) {
+      const mode = pd.membershipMode || 'DYNAMIC';
+      if (mode === 'DYNAMIC') {
+        for (const dm of pd.department?.members || []) {
+          if (dm.userId) projectMemberIds.add(dm.userId);
+        }
+      } else if (mode === 'SELECTED_ONLY') {
+        for (const uid of parseIds(pd.selectedUserIds)) {
+          projectMemberIds.add(uid);
+        }
+      }
+    }
+
+    const allowedUserSet = parseIds(project.allowedAssigneeUserIds);
+    const allowedDeptSet = parseIds(project.allowedAssigneeDeptIds);
+    if (policy === 'SELECTED_DEPARTMENTS_ONLY' && allowedDeptSet.size === 0) {
+      (project.departments || []).forEach((d: any) => allowedDeptSet.add(d.departmentId));
+    }
+
+    const eligibleMembers = activeInternalMembers
+      .filter((m: any) => {
+        if (policy === 'PROJECT_MEMBERS_ONLY') {
+          return projectMemberIds.has(m.userId);
+        }
+        if (policy === 'SELECTED_EMPLOYEES_ONLY') {
+          return allowedUserSet.has(m.userId);
+        }
+        if (policy === 'SELECTED_DEPARTMENTS_ONLY') {
+          return (
+            (m.departmentId && allowedDeptSet.has(m.departmentId)) ||
+            (m.user?.departmentMemberships || []).some((dm: any) => allowedDeptSet.has(dm.departmentId))
+          );
+        }
+        return true;
+      })
+      .map((m: any) => {
+        const activeTaskCount = activeCountMap.get(m.userId) || 0;
+        const projRole =
+          project.ownerId === m.userId ? 'OWNER' : projectMemberMap.get(m.userId) || null;
+        return {
+          ...m,
+          projectRole: projRole,
+          activeTaskCount,
+          workloadLevel: this.computeWorkloadBadge(activeTaskCount, wsPolicy),
+          isOnLeave: onLeaveSet.has(m.userId),
+          employeeCode: m.employee?.employeeCode || m.employeeCode || null,
+          designation: m.employee?.designation || m.designation || null,
+        };
+      });
+
+    const eligibleDepartments =
+      policy === 'SELECTED_DEPARTMENTS_ONLY'
+        ? wsDepartments.filter((d) => allowedDeptSet.has(d.id))
+        : policy === 'PROJECT_MEMBERS_ONLY' && (project.departments || []).length > 0
+        ? wsDepartments.filter((d) => project.departments.some((pd: any) => pd.departmentId === d.id))
+        : wsDepartments;
+
+    const emptyReason =
+      eligibleMembers.length === 0
+        ? policy === 'PROJECT_MEMBERS_ONLY'
+          ? 'NO_PROJECT_MEMBERS'
+          : policy === 'SELECTED_DEPARTMENTS_ONLY'
+          ? 'NO_DEPARTMENT_MEMBERS'
+          : policy === 'SELECTED_EMPLOYEES_ONLY'
+          ? 'NO_SELECTED_EMPLOYEES'
+          : 'NO_ACTIVE_WORKSPACE_MEMBERS'
+        : null;
+
+    return {
+      policy,
+      members: eligibleMembers,
+      departments: eligibleDepartments,
+      project: {
+        id: project.id,
+        name: project.name,
+        priority: project.priority,
+        dueDate: project.dueDate,
+        visibility: this.normalizeVisibility(project.visibility),
+        taskAssignmentPolicy: policy,
+      },
+      allowedUserIds: Array.from(allowedUserSet),
+      allowedDeptIds: Array.from(allowedDeptSet),
+      emptyReason,
+      workloadPolicy: {
+        overloadAction: wsPolicy?.workloadOverloadAction || 'WARN',
+        freeMax: wsPolicy?.workloadFreeMax ?? 0,
+        balancedMax: wsPolicy?.workloadBalancedMax ?? 5,
+        busyMax: wsPolicy?.workloadBusyMax ?? 9,
+        overloadedMin: wsPolicy?.workloadOverloadedMin ?? 10,
+      },
+    };
+  }
+
+  /**
+   * Validates that all candidate assignee userIds satisfy the project's task assignment policy.
+   */
+  async validateAssigneesForProject(projectId: string, userIds: string[]): Promise<void> {
+    if (!userIds || userIds.length === 0) return;
+    const { policy, members } = await this.getEligibleAssignees(projectId);
+    if (policy === 'ANY_WORKSPACE_MEMBER') return;
+
+    const eligibleSet = new Set(members.map((m) => m.userId));
+    const disallowed = userIds.filter((uid) => !eligibleSet.has(uid));
+    if (disallowed.length > 0) {
+      throw new ForbiddenException({
+        code: 'INVALID_PROJECT_ASSIGNEE',
+        message: `Task assignment policy (${policy.replace(/_/g, ' ')}) prevents assigning one or more selected users to this project.`,
+      });
+    }
+  }
+}

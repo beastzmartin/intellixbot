@@ -1,0 +1,1013 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
+import * as crypto from 'crypto';
+import * as fs from 'fs';
+import { PrismaService } from '../../core/database/prisma.service';
+import { DevFallbackStore } from '../../core/database/dev-fallback.store';
+import { SecretBoxService } from '../auth/services/secret-box.service';
+import { PlatformActor, PlatformAuditService } from '../saas/core/platform-audit.service';
+import {
+  maskSecret,
+  normalizeR2Endpoint,
+  sanitizeIntegrationError,
+} from './integration-crypto.util';
+import { CloudflareR2Config, CloudflareR2Driver } from './cloudflare-r2.driver';
+import { LocalStorageDriver } from './local-storage.driver';
+
+export const ALLOWED_GOOGLE_MAPS_SERVICES = [
+  'MAPS_JS',
+  'GEOCODING',
+  'PLACES',
+  'ANDROID_SDK',
+  'IOS_SDK',
+  'ROUTES',
+] as const;
+
+export const FUTURE_STORAGE_PROVIDERS = [
+  {
+    key: 'AMAZON_S3',
+    category: 'STORAGE',
+    providerType: 'AMAZON_S3',
+    name: 'Amazon S3',
+    futureReady: true,
+    implemented: false,
+    description: 'Enterprise AWS S3 object storage connector (schema & driver slot ready; not enabled in this release).',
+  },
+  {
+    key: 'S3_COMPATIBLE',
+    category: 'STORAGE',
+    providerType: 'S3_COMPATIBLE',
+    name: 'Other S3-Compatible Providers',
+    futureReady: true,
+    implemented: false,
+    description: 'Generic S3-compatible object storage slot (MinIO, DigitalOcean Spaces, Wasabi — future-ready).',
+  },
+];
+
+export interface IntegrationConfigUpdateInput {
+  name?: string;
+  isEnabled?: boolean;
+  config?: Record<string, any>;
+  credentials?: Record<string, string | null | undefined>;
+  rotateCredentials?: boolean;
+  reason: string;
+}
+
+@Injectable()
+export class PlatformIntegrationsService {
+  private readonly logger = new Logger(PlatformIntegrationsService.name);
+  private readonly aadPrefix = 'platform-integration:';
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly secretBox: SecretBoxService,
+    private readonly platformAudit: PlatformAuditService,
+    @Optional() private readonly devStore?: DevFallbackStore,
+  ) {}
+
+  private isDbOffline(err: any): boolean {
+    if (!this.devStore?.isDevModeActive()) return false;
+    const msg = String(err?.message || '').toLowerCase();
+    return err?.code === 'P1001' || msg.includes('database server') || msg.includes("can't reach database");
+  }
+
+  private parseJson<T>(raw: string | null | undefined, fallback: T): T {
+    if (!raw) return fallback;
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return fallback;
+    }
+  }
+
+  private sealCredentials(key: string, creds: Record<string, string>): string | null {
+    const clean = Object.fromEntries(
+      Object.entries(creds).filter(([, v]) => typeof v === 'string' && v.trim().length > 0),
+    );
+    if (Object.keys(clean).length === 0) return null;
+    return this.secretBox.seal(JSON.stringify(clean), `${this.aadPrefix}${key}`);
+  }
+
+  private openCredentials(key: string, sealed?: string | null): Record<string, string> {
+    if (!sealed) return {};
+    try {
+      const plain = this.secretBox.open(sealed, `${this.aadPrefix}${key}`);
+      return JSON.parse(plain) as Record<string, string>;
+    } catch {
+      return {};
+    }
+  }
+
+  private buildHints(creds: Record<string, string>): Record<string, string> {
+    const hints: Record<string, string> = {};
+    for (const [k, v] of Object.entries(creds)) {
+      if (v && v.trim()) hints[k] = maskSecret(v);
+    }
+    return hints;
+  }
+
+  private redactConfigForAudit(obj: unknown): unknown {
+    if (!obj || typeof obj !== 'object') return obj;
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+      if (/secret|key|token|password|credential/i.test(k)) {
+        out[k] = v ? '[REDACTED]' : null;
+      } else {
+        out[k] = v;
+      }
+    }
+    return out;
+  }
+
+  private computeCompleteness(key: string, config: Record<string, any>, creds: Record<string, string>): {
+    isConfigured: boolean;
+    completenessPercent: number;
+    missingFields: string[];
+  } {
+    if (key === 'LOCAL_STORAGE') {
+      return { isConfigured: true, completenessPercent: 100, missingFields: [] };
+    }
+    if (key === 'CLOUDFLARE_R2') {
+      const checks: Array<[string, boolean]> = [
+        ['accountId', Boolean(String(config.accountId || '').trim())],
+        ['bucketName', Boolean(String(config.bucketName || '').trim())],
+        ['endpoint', Boolean(String(config.endpoint || '').trim())],
+        ['accessKeyId', Boolean(String(creds.accessKeyId || '').trim())],
+        ['secretAccessKey', Boolean(String(creds.secretAccessKey || '').trim())],
+      ];
+      const missingFields = checks.filter(([, ok]) => !ok).map(([name]) => name);
+      const completenessPercent = Math.round(((checks.length - missingFields.length) / checks.length) * 100);
+      return { isConfigured: missingFields.length === 0, completenessPercent, missingFields };
+    }
+    if (key === 'GOOGLE_MAPS') {
+      const services = Array.isArray(config.enabledServices) ? config.enabledServices : [];
+      const checks: Array<[string, boolean]> = [
+        ['serverApiKey', Boolean(String(creds.serverApiKey || '').trim())],
+        ['enabledServices', services.length > 0],
+      ];
+      const missingFields = checks.filter(([, ok]) => !ok).map(([name]) => name);
+      const completenessPercent = Math.round(((checks.length - missingFields.length) / checks.length) * 100);
+      return { isConfigured: missingFields.length === 0, completenessPercent, missingFields };
+    }
+    return { isConfigured: false, completenessPercent: 0, missingFields: ['Unsupported provider'] };
+  }
+
+  private defaultSeeds(): Array<{
+    key: string;
+    category: string;
+    providerType: string;
+    name: string;
+    isEnabled: boolean;
+    isConfigured: boolean;
+    isDefault: boolean;
+    status: string;
+    configJson: string;
+  }> {
+    return [
+      {
+        key: 'LOCAL_STORAGE',
+        category: 'STORAGE',
+        providerType: 'LOCAL',
+        name: 'Local Server Storage',
+        isEnabled: true,
+        isConfigured: true,
+        isDefault: true,
+        status: 'CONNECTED',
+        configJson: JSON.stringify({
+          pathPrefix: 'uploads',
+          maxUploadSizeMb: 25,
+          allowedFileTypes: [],
+          signedUrlExpirationSeconds: 900,
+        }),
+      },
+      {
+        key: 'CLOUDFLARE_R2',
+        category: 'STORAGE',
+        providerType: 'CLOUDFLARE_R2',
+        name: 'Cloudflare R2',
+        isEnabled: false,
+        isConfigured: false,
+        isDefault: false,
+        status: 'DISABLED',
+        configJson: JSON.stringify({
+          accountId: '',
+          bucketName: '',
+          endpoint: '',
+          region: 'auto',
+          publicUrl: '',
+          pathPrefix: 'atmp',
+          maxUploadSizeMb: 25,
+          allowedFileTypes: ['image/png', 'image/jpeg', 'image/webp', 'application/pdf', 'audio/webm', 'video/mp4', 'text/plain', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+          signedUrlExpirationSeconds: 900,
+        }),
+      },
+      {
+        key: 'GOOGLE_MAPS',
+        category: 'MAPS',
+        providerType: 'GOOGLE_MAPS',
+        name: 'Google Maps Platform',
+        isEnabled: false,
+        isConfigured: false,
+        isDefault: false,
+        status: 'DISABLED',
+        configJson: JSON.stringify({
+          integrationName: 'Google Maps Platform',
+          projectId: '',
+          enabledServices: ['GEOCODING', 'MAPS_JS', 'PLACES'],
+        }),
+      },
+    ];
+  }
+
+  private ensureDevSeeded(): void {
+    if (!this.devStore) return;
+    const now = new Date();
+    for (const seed of this.defaultSeeds()) {
+      if (!this.devStore.platformIntegrations.has(seed.key)) {
+        this.devStore.platformIntegrations.set(seed.key, {
+          id: this.devStore.nextId('pint'),
+          ...seed,
+          credentialsEncrypted: null,
+          credentialHintsJson: '{}',
+          credentialVersion: 1,
+          lastTestedAt: null,
+          lastConnectedAt: seed.status === 'CONNECTED' ? now : null,
+          lastTestStatus: null,
+          lastError: null,
+          createdBy: null,
+          updatedBy: null,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+    }
+  }
+
+  private async ensureSeeded(): Promise<'PRISMA' | 'DEV'> {
+    try {
+      const existing = await this.prisma.platformIntegration.findMany({ select: { key: true } });
+      const keys = new Set(existing.map((r) => r.key));
+      for (const seed of this.defaultSeeds()) {
+        if (!keys.has(seed.key)) {
+          await this.prisma.platformIntegration.upsert({
+            where: { key: seed.key },
+            create: seed,
+            update: {},
+          });
+        }
+      }
+      return 'PRISMA';
+    } catch (err) {
+      if (this.isDbOffline(err)) {
+        this.ensureDevSeeded();
+        return 'DEV';
+      }
+      throw err;
+    }
+  }
+
+  async countActiveStorageFiles(providerKey: string): Promise<number> {
+    const aliases = providerKey === 'LOCAL_STORAGE' ? ['LOCAL_STORAGE', 'LOCAL'] : [providerKey];
+    try {
+      const [taskCount, projCount, assetCount] = await Promise.all([
+        this.prisma.taskAttachment.count({
+          where: { deletedAt: null, storageProvider: { in: aliases } },
+        }),
+        this.prisma.projectAttachment.count({
+          where: { deletedAt: null, storageProvider: { in: aliases } },
+        }),
+        this.prisma.storedFileAsset.count({
+          where: { deletedAt: null, providerKey: { in: aliases } },
+        }),
+      ]);
+      return Math.max(assetCount, taskCount + projCount);
+    } catch (err) {
+      if (!this.isDbOffline(err) || !this.devStore) return 0;
+      let count = 0;
+      for (const a of this.devStore.storedFileAssets.values()) {
+        if (!a.deletedAt && aliases.includes(a.providerKey)) count++;
+      }
+      for (const list of this.devStore.taskAttachments.values()) {
+        for (const a of list) {
+          if (!a.deletedAt && aliases.includes(a.storageProvider || 'LOCAL')) count++;
+        }
+      }
+      for (const list of this.devStore.projectAttachments.values()) {
+        for (const a of list) {
+          if (!a.deletedAt && aliases.includes(a.storageProvider || 'LOCAL')) count++;
+        }
+      }
+      return count;
+    }
+  }
+
+  private async toSafeView(row: any) {
+    const config = this.parseJson<Record<string, any>>(row.configJson, {});
+    const creds = this.openCredentials(row.key, row.credentialsEncrypted);
+    const storedHints = this.parseJson<Record<string, string>>(row.credentialHintsJson, {});
+    const hints = Object.keys(storedHints).length > 0 ? storedHints : this.buildHints(creds);
+    const completeness = this.computeCompleteness(row.key, config, creds);
+    const activeFileCount =
+      row.category === 'STORAGE' ? await this.countActiveStorageFiles(row.key) : 0;
+
+    // Never return raw encrypted blobs or plaintext credentials
+    return {
+      id: row.id,
+      key: row.key,
+      category: row.category,
+      providerType: row.providerType,
+      name: row.name,
+      isEnabled: Boolean(row.isEnabled),
+      isConfigured: Boolean(row.isConfigured || completeness.isConfigured),
+      isDefault: Boolean(row.isDefault),
+      status: row.status,
+      config,
+      credentialHints: hints,
+      hasCredentials: Object.keys(hints).reduce<Record<string, boolean>>((acc, k) => {
+        acc[k] = Boolean(hints[k]);
+        return acc;
+      }, {}),
+      credentialVersion: row.credentialVersion || 1,
+      completenessPercent: completeness.completenessPercent,
+      missingFields: completeness.missingFields,
+      activeFileCount,
+      lastTestedAt: row.lastTestedAt || null,
+      lastConnectedAt: row.lastConnectedAt || null,
+      lastTestStatus: row.lastTestStatus || null,
+      lastError: row.lastError || null,
+      updatedBy: row.updatedBy || null,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      futureReady: false,
+      implemented: true,
+    };
+  }
+
+  async listManagedIntegrations() {
+    const mode = await this.ensureSeeded();
+    const rows =
+      mode === 'DEV'
+        ? Array.from(this.devStore!.platformIntegrations.values())
+        : await this.prisma.platformIntegration.findMany({
+            orderBy: [{ category: 'asc' }, { isDefault: 'desc' }, { name: 'asc' }],
+          });
+    const active = await Promise.all(rows.map((r) => this.toSafeView(r)));
+    const defaultStorage = active.find((r) => r.category === 'STORAGE' && r.isDefault) || active[0] || null;
+    return {
+      providers: active,
+      futureStorageProviders: FUTURE_STORAGE_PROVIDERS,
+      summary: {
+        totalConfigured: active.filter((p) => p.isConfigured).length,
+        totalEnabled: active.filter((p) => p.isEnabled).length,
+        totalConnected: active.filter((p) => p.status === 'CONNECTED').length,
+        defaultStorageProviderKey: defaultStorage?.key || 'LOCAL_STORAGE',
+        defaultStorageProviderName: defaultStorage?.name || 'Local Server Storage',
+      },
+    };
+  }
+
+  async getIntegrationDetail(key: string) {
+    const mode = await this.ensureSeeded();
+    const row =
+      mode === 'DEV'
+        ? this.devStore!.platformIntegrations.get(key)
+        : await this.prisma.platformIntegration.findUnique({ where: { key } });
+    if (!row) {
+      throw new NotFoundException({ code: 'INTEGRATION_NOT_FOUND', message: `Integration "${key}" not found.` });
+    }
+    const safe = await this.toSafeView(row);
+    const logs = await this.listAuditLogs({ integrationKey: key, limit: 20 });
+    return { ...safe, recentLogs: logs.items };
+  }
+
+  private async recordAudit(params: {
+    mode: 'PRISMA' | 'DEV';
+    integrationId: string;
+    integrationKey: string;
+    action: string;
+    actor: PlatformActor;
+    status: 'SUCCESS' | 'FAILED';
+    summary: string;
+    changes?: unknown;
+    errorMessage?: string | null;
+    reason?: string | null;
+  }) {
+    const changesJson = params.changes
+      ? JSON.stringify(this.redactConfigForAudit(params.changes))
+      : null;
+
+    if (params.mode === 'DEV') {
+      const entry = {
+        id: this.devStore!.nextId('pilog'),
+        integrationId: params.integrationId,
+        integrationKey: params.integrationKey,
+        action: params.action,
+        actorUserId: params.actor.userId,
+        actorLabel: params.actor.label,
+        status: params.status,
+        summary: params.summary,
+        changesJson,
+        errorMessage: params.errorMessage || null,
+        createdAt: new Date(),
+      };
+      this.devStore!.platformIntegrationLogs.unshift(entry);
+      return;
+    }
+
+    await this.prisma.platformIntegrationAuditLog.create({
+      data: {
+        integrationId: params.integrationId,
+        integrationKey: params.integrationKey,
+        action: params.action,
+        actorUserId: params.actor.userId,
+        actorLabel: params.actor.label,
+        status: params.status,
+        summary: params.summary,
+        changesJson,
+        errorMessage: params.errorMessage || null,
+      },
+    });
+    await this.platformAudit
+      .log(params.actor, {
+        action: `integration.${params.action.toLowerCase()}`,
+        targetType: 'platform_integration',
+        targetId: params.integrationKey,
+        updated: params.changes || { summary: params.summary, status: params.status },
+        reason: params.reason || params.summary,
+      })
+      .catch((err) => this.logger.warn(`PlatformAudit log skipped: ${err?.message}`));
+  }
+
+  async updateIntegration(key: string, actor: PlatformActor, input: IntegrationConfigUpdateInput) {
+    if (!['LOCAL_STORAGE', 'CLOUDFLARE_R2', 'GOOGLE_MAPS'].includes(key)) {
+      throw new BadRequestException({
+        code: 'INTEGRATION_READ_ONLY_OR_UNKNOWN',
+        message: `Integration "${key}" cannot be configured here.`,
+      });
+    }
+
+    const mode = await this.ensureSeeded();
+    const row =
+      mode === 'DEV'
+        ? this.devStore!.platformIntegrations.get(key)
+        : await this.prisma.platformIntegration.findUnique({ where: { key } });
+    if (!row) {
+      throw new NotFoundException({ code: 'INTEGRATION_NOT_FOUND', message: `Integration "${key}" not found.` });
+    }
+
+    const currentConfig = this.parseJson<Record<string, any>>(row.configJson, {});
+    const mergedConfig: Record<string, any> = {
+      ...currentConfig,
+      ...(input.config || {}),
+    };
+
+    if (key === 'CLOUDFLARE_R2') {
+      const acct = String(mergedConfig.accountId || '').trim();
+      const explicitEp = String(mergedConfig.endpoint || '').trim();
+      if (acct || explicitEp) {
+        try {
+          mergedConfig.endpoint = normalizeR2Endpoint(acct, explicitEp);
+        } catch (err: any) {
+          throw new BadRequestException({
+            code: 'INVALID_STORAGE_ENDPOINT',
+            message: err?.message || 'Invalid Cloudflare R2 endpoint.',
+          });
+        }
+      }
+      mergedConfig.region = String(mergedConfig.region || 'auto').trim() || 'auto';
+      mergedConfig.pathPrefix = String(mergedConfig.pathPrefix || '').replace(/^\/+|\/+$/g, '');
+      mergedConfig.maxUploadSizeMb = Math.max(1, Math.min(500, Number(mergedConfig.maxUploadSizeMb || 25)));
+      mergedConfig.signedUrlExpirationSeconds = Math.max(
+        60,
+        Math.min(604800, Number(mergedConfig.signedUrlExpirationSeconds || 900)),
+      );
+      if (mergedConfig.publicUrl) {
+        try {
+          const parsedPub = new URL(String(mergedConfig.publicUrl).trim());
+          if (parsedPub.protocol !== 'https:' && process.env.NODE_ENV === 'production') {
+            throw new Error('Custom domain URL must use HTTPS.');
+          }
+          mergedConfig.publicUrl = parsedPub.toString().replace(/\/+$/, '');
+        } catch (err: any) {
+          throw new BadRequestException({
+            code: 'INVALID_PUBLIC_URL',
+            message: err?.message || 'Invalid custom domain / public URL.',
+          });
+        }
+      }
+      if (Array.isArray(mergedConfig.allowedFileTypes)) {
+        mergedConfig.allowedFileTypes = mergedConfig.allowedFileTypes
+          .map((t: unknown) => String(t).trim().toLowerCase())
+          .filter(Boolean);
+      }
+    }
+
+    if (key === 'GOOGLE_MAPS') {
+      const enabledServices = Array.isArray(mergedConfig.enabledServices)
+        ? mergedConfig.enabledServices.filter((s: unknown) =>
+            (ALLOWED_GOOGLE_MAPS_SERVICES as readonly string[]).includes(String(s)),
+          )
+        : currentConfig.enabledServices || [];
+      mergedConfig.enabledServices = enabledServices;
+    }
+
+    const existingCreds = this.openCredentials(key, row.credentialsEncrypted);
+    const updatedCreds = { ...existingCreds };
+    let credentialsChanged = Boolean(input.rotateCredentials);
+
+    if (input.credentials) {
+      for (const [credKey, credVal] of Object.entries(input.credentials)) {
+        if (credVal === undefined) continue;
+        if (credVal === null || credVal === '') {
+          // Empty string in edit mode preserves existing stored secret unless explicitly cleared via rotate/null
+          if (credVal === null) {
+            delete updatedCreds[credKey];
+            credentialsChanged = true;
+          }
+          continue;
+        }
+        updatedCreds[credKey] = credVal.trim();
+        credentialsChanged = true;
+      }
+    }
+
+    const sealed = this.sealCredentials(key, updatedCreds);
+    const hints = this.buildHints(updatedCreds);
+    const completeness = this.computeCompleteness(key, mergedConfig, updatedCreds);
+    const nextEnabled = input.isEnabled !== undefined ? Boolean(input.isEnabled) : Boolean(row.isEnabled);
+
+    if (row.isDefault && !nextEnabled) {
+      throw new ConflictException({
+        code: 'CANNOT_DISABLE_DEFAULT_STORAGE',
+        message: 'Switch the default storage provider before disabling this provider.',
+      });
+    }
+
+    const nextStatus = !nextEnabled
+      ? 'DISABLED'
+      : completeness.isConfigured
+        ? row.status === 'CONNECTED' && !credentialsChanged
+          ? 'CONNECTED'
+          : 'CONFIGURED'
+        : 'DISABLED';
+
+    const nextVersion = credentialsChanged ? Number(row.credentialVersion || 1) + 1 : Number(row.credentialVersion || 1);
+    const now = new Date();
+    const updatedData = {
+      name: input.name?.trim() || row.name,
+      isEnabled: nextEnabled,
+      isConfigured: completeness.isConfigured,
+      status: nextStatus,
+      configJson: JSON.stringify(mergedConfig),
+      credentialsEncrypted: sealed,
+      credentialHintsJson: JSON.stringify(hints),
+      credentialVersion: nextVersion,
+      lastError: credentialsChanged ? null : row.lastError,
+      updatedBy: actor.userId,
+      updatedAt: now,
+    };
+
+    let saved: any;
+    if (mode === 'DEV') {
+      saved = { ...row, ...updatedData };
+      this.devStore!.platformIntegrations.set(key, saved);
+    } else {
+      saved = await this.prisma.platformIntegration.update({
+        where: { key },
+        data: updatedData,
+      });
+    }
+
+    await this.recordAudit({
+      mode,
+      integrationId: saved.id,
+      integrationKey: key,
+      action: credentialsChanged ? 'CREDENTIALS_ROTATED' : 'CONFIG_UPDATED',
+      actor,
+      status: 'SUCCESS',
+      summary: credentialsChanged
+        ? `Updated ${saved.name} settings and rotated credentials (v${nextVersion}).`
+        : `Updated ${saved.name} configuration.`,
+      changes: {
+        name: saved.name,
+        isEnabled: nextEnabled,
+        config: mergedConfig,
+        credentialKeysUpdated: Object.keys(input.credentials || {}).filter((k) => Boolean(input.credentials?.[k])),
+        credentialVersion: nextVersion,
+      },
+      reason: input.reason,
+    });
+
+    return this.toSafeView(saved);
+  }
+
+  async toggleIntegration(
+    key: string,
+    enabled: boolean,
+    actor: PlatformActor,
+    reason: string,
+    force = false,
+  ) {
+    const mode = await this.ensureSeeded();
+    const row =
+      mode === 'DEV'
+        ? this.devStore!.platformIntegrations.get(key)
+        : await this.prisma.platformIntegration.findUnique({ where: { key } });
+    if (!row) {
+      throw new NotFoundException({ code: 'INTEGRATION_NOT_FOUND', message: `Integration "${key}" not found.` });
+    }
+
+    if (!enabled && row.category === 'STORAGE') {
+      if (row.isDefault) {
+        throw new ConflictException({
+          code: 'CANNOT_DISABLE_DEFAULT_STORAGE',
+          message: 'Switch the default storage provider to another provider before disabling this one.',
+        });
+      }
+      const activeFileCount = await this.countActiveStorageFiles(key);
+      if (activeFileCount > 0 && !force) {
+        throw new ConflictException({
+          code: 'ACTIVE_FILE_DEPENDENCIES',
+          message: `Cannot disable "${row.name}" while ${activeFileCount} active file(s) still reference it. Confirm force-disable safeguard or keep it enabled for existing file downloads.`,
+          activeFileCount,
+        });
+      }
+    }
+
+    const creds = this.openCredentials(key, row.credentialsEncrypted);
+    const config = this.parseJson<Record<string, any>>(row.configJson, {});
+    const completeness = this.computeCompleteness(key, config, creds);
+    const nextStatus = !enabled
+      ? 'DISABLED'
+      : row.lastTestStatus === 'SUCCESS'
+        ? 'CONNECTED'
+        : completeness.isConfigured
+          ? 'CONFIGURED'
+          : 'FAILED';
+
+    const updateData = {
+      isEnabled: enabled,
+      status: nextStatus,
+      updatedBy: actor.userId,
+      updatedAt: new Date(),
+    };
+
+    const saved =
+      mode === 'DEV'
+        ? (() => {
+            const next = { ...row, ...updateData };
+            this.devStore!.platformIntegrations.set(key, next);
+            return next;
+          })()
+        : await this.prisma.platformIntegration.update({ where: { key }, data: updateData });
+
+    await this.recordAudit({
+      mode,
+      integrationId: saved.id,
+      integrationKey: key,
+      action: enabled ? 'ENABLED' : 'DISABLED',
+      actor,
+      status: 'SUCCESS',
+      summary: `${enabled ? 'Enabled' : 'Disabled'} ${saved.name}${force ? ' (force safeguard confirmed)' : ''}.`,
+      changes: { isEnabled: enabled, force },
+      reason,
+    });
+
+    return this.toSafeView(saved);
+  }
+
+  async setDefaultStorageProvider(key: string, actor: PlatformActor, reason: string) {
+    const mode = await this.ensureSeeded();
+    const row =
+      mode === 'DEV'
+        ? this.devStore!.platformIntegrations.get(key)
+        : await this.prisma.platformIntegration.findUnique({ where: { key } });
+    if (!row || row.category !== 'STORAGE') {
+      throw new BadRequestException({
+        code: 'INVALID_STORAGE_PROVIDER',
+        message: `"${key}" is not a valid active storage provider.`,
+      });
+    }
+    const config = this.parseJson<Record<string, any>>(row.configJson, {});
+    const creds = this.openCredentials(key, row.credentialsEncrypted);
+    const completeness = this.computeCompleteness(key, config, creds);
+    if (!row.isEnabled || !completeness.isConfigured) {
+      throw new BadRequestException({
+        code: 'STORAGE_PROVIDER_NOT_READY',
+        message: `"${row.name}" must be enabled and completely configured before setting it as default storage.`,
+      });
+    }
+
+    if (mode === 'DEV') {
+      for (const [k, v] of this.devStore!.platformIntegrations.entries()) {
+        if (v.category === 'STORAGE') {
+          this.devStore!.platformIntegrations.set(k, {
+            ...v,
+            isDefault: k === key,
+            updatedBy: actor.userId,
+            updatedAt: new Date(),
+          });
+        }
+      }
+    } else {
+      await this.prisma.$transaction([
+        this.prisma.platformIntegration.updateMany({
+          where: { category: 'STORAGE' },
+          data: { isDefault: false },
+        }),
+        this.prisma.platformIntegration.update({
+          where: { key },
+          data: { isDefault: true, updatedBy: actor.userId },
+        }),
+      ]);
+    }
+
+    await this.recordAudit({
+      mode,
+      integrationId: row.id,
+      integrationKey: key,
+      action: 'DEFAULT_STORAGE_CHANGED',
+      actor,
+      status: 'SUCCESS',
+      summary: `Set ${row.name} (${key}) as default platform storage provider; existing files remain accessible on their original providers.`,
+      changes: { defaultStorageProvider: key },
+      reason,
+    });
+
+    return this.getIntegrationDetail(key);
+  }
+
+  async testConnection(key: string, actor: PlatformActor) {
+    const mode = await this.ensureSeeded();
+    const row =
+      mode === 'DEV'
+        ? this.devStore!.platformIntegrations.get(key)
+        : await this.prisma.platformIntegration.findUnique({ where: { key } });
+    if (!row) {
+      throw new NotFoundException({ code: 'INTEGRATION_NOT_FOUND', message: `Integration "${key}" not found.` });
+    }
+
+    const config = this.parseJson<Record<string, any>>(row.configJson, {});
+    const creds = this.openCredentials(key, row.credentialsEncrypted);
+    const completeness = this.computeCompleteness(key, config, creds);
+    const secretList = Object.values(creds);
+    const now = new Date();
+    let ok = false;
+    let detail = '';
+    let errorMsg: string | null = null;
+
+    try {
+      if (!completeness.isConfigured) {
+        throw new Error(`Missing required fields: ${completeness.missingFields.join(', ')}.`);
+      }
+
+      if (key === 'LOCAL_STORAGE') {
+        const driver = new LocalStorageDriver();
+        const probeKey = `_healthcheck/atmp-probe-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.txt`;
+        await driver.putObject({
+          key: probeKey,
+          buffer: Buffer.from('atmp-local-storage-ok', 'utf8'),
+          contentType: 'text/plain',
+        });
+        try {
+          const head = await driver.headObject(probeKey);
+          if (!head.exists) throw new Error('Local storage probe verification failed.');
+        } finally {
+          await driver.deleteObject(probeKey).catch(() => null);
+        }
+        ok = true;
+        detail = 'Verified read/write/delete probe on local uploads volume.';
+      } else if (key === 'CLOUDFLARE_R2') {
+        const r2Config = this.buildR2ConfigObject(config, creds);
+        const driver = new CloudflareR2Driver(r2Config);
+        const probeKey = `${r2Config.pathPrefix ? `${r2Config.pathPrefix}/` : ''}_healthcheck/atmp-r2-test-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.txt`;
+        const probePayload = Buffer.from(`atmp-r2-healthcheck-${now.toISOString()}`, 'utf8');
+        await driver.putObject({
+          key: probeKey,
+          buffer: probePayload,
+          contentType: 'text/plain',
+        });
+        try {
+          const head = await driver.headObject(probeKey);
+          if (!head.exists) {
+            throw new Error('Uploaded R2 test object was not found on HEAD verification.');
+          }
+          const downloaded = await driver.getObject(probeKey);
+          if (!downloaded.equals(probePayload)) {
+            throw new Error('Downloaded R2 test object content mismatch.');
+          }
+        } finally {
+          await driver.deleteObject(probeKey).catch(() => null);
+        }
+        ok = true;
+        detail = `Verified R2 put, head, get, and isolated cleanup on bucket "${r2Config.bucket}".`;
+      } else if (key === 'GOOGLE_MAPS') {
+        const serverApiKey = String(creds.serverApiKey || '').trim();
+        const services = Array.isArray(config.enabledServices) ? config.enabledServices : [];
+        const baseUrl = (process.env.GOOGLE_MAPS_API_BASE_URL || 'https://maps.googleapis.com').replace(/\/+$/, '');
+        if (services.includes('ROUTES') && services.length === 1) {
+          const res = await fetch(`${baseUrl}/directions/v2:computeRoutes`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Goog-Api-Key': serverApiKey,
+              'X-Goog-FieldMask': 'routes.duration',
+            },
+            body: JSON.stringify({
+              origin: { location: { latLng: { latitude: 37.422, longitude: -122.084 } } },
+              destination: { location: { latLng: { latitude: 37.423, longitude: -122.086 } } },
+            }),
+            signal: AbortSignal.timeout(10_000),
+          });
+          if (!res.ok) {
+            const txt = await res.text().catch(() => '');
+            throw new Error(`Google Maps Routes API returned HTTP ${res.status}: ${txt}`);
+          }
+          ok = true;
+          detail = 'Google Maps Routes API key verified cleanly.';
+        } else {
+          const endpoint = services.includes('PLACES') && !services.includes('GEOCODING')
+            ? `${baseUrl}/maps/api/place/textsearch/json?query=Googleplex&key=${encodeURIComponent(serverApiKey)}`
+            : `${baseUrl}/maps/api/geocode/json?address=1600+Amphitheatre+Parkway,+Mountain+View,+CA&key=${encodeURIComponent(serverApiKey)}`;
+          const res = await fetch(endpoint, { signal: AbortSignal.timeout(10_000) });
+          const json: any = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(`Google Maps API returned HTTP ${res.status}${json?.error_message ? `: ${json.error_message}` : ''}`);
+          }
+          if (json?.status && !['OK', 'ZERO_RESULTS'].includes(String(json.status))) {
+            throw new Error(`Google Maps API status "${json.status}"${json.error_message ? `: ${json.error_message}` : ''}`);
+          }
+          ok = true;
+          detail = `Google Maps server key verified (${json?.status || 'OK'}).`;
+        }
+      } else {
+        throw new Error(`Connection testing is not implemented for "${key}".`);
+      }
+    } catch (err) {
+      ok = false;
+      errorMsg = sanitizeIntegrationError(err, secretList);
+    }
+
+    const nextStatus = ok ? (row.isEnabled ? 'CONNECTED' : 'CONFIGURED') : 'FAILED';
+    const patch = {
+      status: nextStatus,
+      isConfigured: completeness.isConfigured,
+      lastTestedAt: now,
+      lastConnectedAt: ok ? now : row.lastConnectedAt,
+      lastTestStatus: ok ? 'SUCCESS' : 'FAILED',
+      lastError: ok ? null : errorMsg,
+      updatedBy: actor.userId,
+      updatedAt: now,
+    };
+
+    const updatedRow =
+      mode === 'DEV'
+        ? (() => {
+            const next = { ...row, ...patch };
+            this.devStore!.platformIntegrations.set(key, next);
+            return next;
+          })()
+        : await this.prisma.platformIntegration.update({ where: { key }, data: patch });
+
+    await this.recordAudit({
+      mode,
+      integrationId: updatedRow.id,
+      integrationKey: key,
+      action: 'CONNECTION_TESTED',
+      actor,
+      status: ok ? 'SUCCESS' : 'FAILED',
+      summary: ok ? detail : `Connection test failed: ${errorMsg}`,
+      errorMessage: errorMsg,
+      reason: 'Administrator initiated connection test',
+    });
+
+    return {
+      ok,
+      message: ok ? detail : errorMsg,
+      integration: await this.toSafeView(updatedRow),
+    };
+  }
+
+  async listAuditLogs(query: { integrationKey?: string; action?: string; status?: string; limit?: number; page?: number }) {
+    const mode = await this.ensureSeeded();
+    const limit = Math.max(1, Math.min(100, Number(query.limit || 25)));
+    const page = Math.max(1, Number(query.page || 1));
+
+    if (mode === 'DEV') {
+      const filtered = this.devStore!.platformIntegrationLogs.filter((l) => {
+        if (query.integrationKey && l.integrationKey !== query.integrationKey) return false;
+        if (query.action && l.action !== query.action) return false;
+        if (query.status && l.status !== query.status) return false;
+        return true;
+      });
+      const start = (page - 1) * limit;
+      return {
+        items: filtered.slice(start, start + limit),
+        meta: {
+          total: filtered.length,
+          page,
+          limit,
+          totalPages: Math.max(1, Math.ceil(filtered.length / limit)),
+        },
+      };
+    }
+
+    const where: any = {
+      ...(query.integrationKey ? { integrationKey: query.integrationKey } : {}),
+      ...(query.action ? { action: query.action } : {}),
+      ...(query.status ? { status: query.status } : {}),
+    };
+    const [items, total] = await Promise.all([
+      this.prisma.platformIntegrationAuditLog.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      this.prisma.platformIntegrationAuditLog.count({ where }),
+    ]);
+    return {
+      items,
+      meta: {
+        total,
+        page,
+        limit,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+      },
+    };
+  }
+
+  /** Server-internal only: builds decrypted Cloudflare R2 configuration when present. */
+  buildR2ConfigObject(config: Record<string, any>, creds: Record<string, string>): CloudflareR2Config {
+    return {
+      endpoint: normalizeR2Endpoint(config.accountId, config.endpoint),
+      bucket: String(config.bucketName || '').trim(),
+      region: String(config.region || 'auto').trim() || 'auto',
+      accessKeyId: String(creds.accessKeyId || '').trim(),
+      secretAccessKey: String(creds.secretAccessKey || '').trim(),
+      signedUrlExpirationSeconds: Number(config.signedUrlExpirationSeconds || 900),
+      pathPrefix: String(config.pathPrefix || '').replace(/^\/+|\/+$/g, ''),
+      publicUrl: String(config.publicUrl || '').trim() || undefined,
+    };
+  }
+
+  /** Server-internal only: returns decrypted provider credentials and config for storage/maps services. */
+  async getInternalProvider(key: string): Promise<{
+    key: string;
+    isEnabled: boolean;
+    isConfigured: boolean;
+    isDefault: boolean;
+    config: Record<string, any>;
+    credentials: Record<string, string>;
+  } | null> {
+    const mode = await this.ensureSeeded();
+    const row =
+      mode === 'DEV'
+        ? this.devStore!.platformIntegrations.get(key)
+        : await this.prisma.platformIntegration.findUnique({ where: { key } });
+    if (!row) return null;
+    const config = this.parseJson<Record<string, any>>(row.configJson, {});
+    const credentials = this.openCredentials(key, row.credentialsEncrypted);
+    const completeness = this.computeCompleteness(key, config, credentials);
+    return {
+      key: row.key,
+      isEnabled: Boolean(row.isEnabled),
+      isConfigured: completeness.isConfigured,
+      isDefault: Boolean(row.isDefault),
+      config,
+      credentials,
+    };
+  }
+
+  /** Server-internal only: resolves the active default storage provider. */
+  async getDefaultStorageProvider(): Promise<{
+    key: string;
+    config: Record<string, any>;
+    credentials: Record<string, string>;
+  }> {
+    const mode = await this.ensureSeeded();
+    const rows =
+      mode === 'DEV'
+        ? Array.from(this.devStore!.platformIntegrations.values()).filter((r) => r.category === 'STORAGE')
+        : await this.prisma.platformIntegration.findMany({ where: { category: 'STORAGE' } });
+
+    const preferred = rows.find((r) => r.isDefault && r.isEnabled);
+    const target = preferred || rows.find((r) => r.key === 'LOCAL_STORAGE') || rows[0];
+    if (!target) {
+      return { key: 'LOCAL_STORAGE', config: { maxUploadSizeMb: 25, allowedFileTypes: [], signedUrlExpirationSeconds: 900 }, credentials: {} };
+    }
+    const config = this.parseJson<Record<string, any>>(target.configJson, {});
+    const credentials = this.openCredentials(target.key, target.credentialsEncrypted);
+    const completeness = this.computeCompleteness(target.key, config, credentials);
+    if (!completeness.isConfigured) {
+      return { key: 'LOCAL_STORAGE', config: { maxUploadSizeMb: 25, allowedFileTypes: [], signedUrlExpirationSeconds: 900 }, credentials: {} };
+    }
+    return { key: target.key, config, credentials };
+  }
+}

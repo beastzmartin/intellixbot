@@ -1,0 +1,443 @@
+import { BadRequestException, Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import * as fs from 'fs';
+import { RedisService } from '../../../core/cache/redis.service';
+import { PrismaService } from '../../../core/database/prisma.service';
+import { IntellixService } from '../../auth/providers/intellix/intellix.service';
+import { EmailService } from '../../invitations/services/email.service';
+import { BillingService } from '../billing/billing.service';
+import { BillingCycle, CYCLE_MONTHS, PlanTerms, SUBSCRIPTION_STATUSES, parseJson } from '../core/catalog';
+import { PlatformAuditService } from '../core/platform-audit.service';
+import { PlatformSettingsService, SETTING_DEFAULTS, SettingKey } from '../core/platform-settings.service';
+import { AdminContext, mfaOptional } from './platform-admin.guard';
+import { ListQuery } from './platform.dto';
+import { pageOf, paging, range } from './util';
+
+const contains = (s: string) => ({ contains: s, mode: 'insensitive' as const });
+const DAY = 86_400_000;
+
+/** Every figure is counted from stored records. `definitions` travels with the numbers. */
+export const METRIC_DEFINITIONS: Record<string, string> = {
+  activeUsers: 'Users with a session used in the last 30 days.',
+  newUsers: 'Verified accounts created in the last 30 days.',
+  activeWorkspaces: 'Business workspaces in ACTIVE status.',
+  mrr: 'Sum of the agreed price of every ACTIVE, PAST_DUE, or GRACE_PERIOD subscription with a price, divided by the months in its billing cycle, before tax. Per currency.',
+  arr: 'MRR × 12.',
+  collected: 'Successful payments minus refunds, including tax. Per currency.',
+  outstanding: 'Open invoices. Payments are collected in advance, so this is normally zero.',
+  churn: 'Paid subscriptions cancelled or expired in the last 30 days ÷ paid subscriptions at the start of that period.',
+  retention: '1 − churn.',
+};
+
+@Injectable()
+export class OperationsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly redis: RedisService,
+    private readonly audit: PlatformAuditService,
+    private readonly settings: PlatformSettingsService,
+    private readonly billing: BillingService,
+    private readonly intellix: IntellixService,
+    private readonly email: EmailService,
+  ) {}
+
+  // -------------------------------------------------------------- Analytics
+
+  async overview() {
+    const p = this.prisma;
+    const now = new Date();
+    const d30 = new Date(now.getTime() - 30 * DAY);
+    const soon = new Date(now.getTime() + 14 * DAY);
+    const business: Prisma.WorkspaceWhereInput = { type: { not: 'PERSONAL' }, deletedAt: null, status: { not: 'DELETED' } };
+    const [users, newUsers, active, suspendedUsers, ws, wsActive, personal, wsSuspended, byStatus, subs, payments, failed, openInvoices, tickets, outboxFailed, paymentFailed, autoFailed, whatsapp] = await Promise.all([
+      p.user.count({ where: { deletedAt: null } }),
+      p.user.count({ where: { createdAt: { gte: d30 }, status: { not: 'PENDING_ACTIVATION' }, deletedAt: null } }),
+      p.session.findMany({ where: { lastActivityAt: { gte: d30 } }, distinct: ['userId'], select: { userId: true } }),
+      p.user.count({ where: { status: 'SUSPENDED' } }),
+      p.workspace.count({ where: business }),
+      p.workspace.count({ where: { ...business, status: 'ACTIVE' } }),
+      p.workspace.count({ where: { type: 'PERSONAL', deletedAt: null } }),
+      p.workspace.count({ where: { ...business, status: 'SUSPENDED' } }),
+      p.workspaceSubscription.groupBy({ by: ['status'], _count: true }),
+      p.workspaceSubscription.findMany({ where: { status: { in: ['ACTIVE', 'PAST_DUE', 'GRACE_PERIOD'] } }, select: { terms: true, billingCycle: true, seats: true, currentPeriodEnd: true } }),
+      p.payment.groupBy({ by: ['currency'], where: { status: { in: ['SUCCEEDED', 'PARTIALLY_REFUNDED', 'REFUNDED'] }, amountMinor: { gt: 0 } }, _sum: { amountMinor: true, refundedMinor: true } }),
+      p.payment.count({ where: { status: 'FAILED', createdAt: { gte: d30 } } }),
+      p.workspaceInvoice.groupBy({ by: ['currency'], where: { status: 'OPEN' }, _sum: { amountCents: true }, _count: true }),
+      p.supportTicket.count({ where: { status: { in: ['OPEN', 'IN_PROGRESS', 'WAITING_CUSTOMER'] } } }),
+      p.outboxEvent.count({ where: { status: { in: ['FAILED', 'DEAD_LETTER'] } } }),
+      p.paymentEvent.count({ where: { status: 'FAILED' } }),
+      p.automationExecution.count({ where: { status: 'FAILED', createdAt: { gte: d30 } } }),
+      p.messageDelivery.count({ where: { channel: 'WHATSAPP', createdAt: { gte: d30 } } }),
+    ]);
+
+    const mrr: Record<string, number> = {};
+    let paidSubs = 0;
+    let free = 0;
+    for (const s of subs) {
+      const t = parseJson<PlanTerms | null>(s.terms, null);
+      const cycle = s.billingCycle as BillingCycle;
+      const amount = t ? this.recurring(t, cycle, s.seats) : 0;
+      // A price without a paid period was never bought
+      if (t && amount > 0 && s.currentPeriodEnd) {
+        mrr[t.currency] = (mrr[t.currency] || 0) + Math.round(amount / CYCLE_MONTHS[cycle]);
+        paidSubs++;
+      } else free++;
+    }
+    const lost = await p.subscriptionEvent.findMany({
+      where: { createdAt: { gte: d30 }, type: { in: ['CANCELLED', 'EXPIRED'] }, fromStatus: { in: ['ACTIVE', 'PAST_DUE', 'GRACE_PERIOD'] } },
+      distinct: ['workspaceId'],
+      select: { workspaceId: true, subscription: { select: { customer: { select: { firstPaymentAt: true } } } } },
+    });
+    const lostPaid = lost.filter((l) => l.subscription.customer?.firstPaymentAt).length;
+    const atStart = paidSubs + lostPaid;
+    const storage = await this.storage();
+    const status = (s: string) => byStatus.find((b) => b.status === s)?._count || 0;
+    return {
+      generatedAt: now,
+      definitions: METRIC_DEFINITIONS,
+      users: { total: users, active: active.length, new30d: newUsers, suspended: suspendedUsers },
+      workspaces: { total: ws, active: wsActive, personal, suspended: wsSuspended, trial: status('TRIAL'), paid: paidSubs, free: free + status('COMPLIMENTARY') },
+      subscriptions: {
+        byStatus: Object.fromEntries(SUBSCRIPTION_STATUSES.map((s) => [s, status(s)])),
+        expiringSoon: await p.workspaceSubscription.count({ where: { OR: [{ status: 'TRIAL', trialEndsAt: { gte: now, lte: soon } }, { status: 'ACTIVE', currentPeriodEnd: { gte: now, lte: soon } }] } }),
+        cancelled: status('CANCELLED'),
+      },
+      revenue: {
+        mrr,
+        arr: Object.fromEntries(Object.entries(mrr).map(([c, v]) => [c, v * 12])),
+        collected: Object.fromEntries(payments.map((x) => [x.currency, (x._sum.amountMinor || 0) - (x._sum.refundedMinor || 0)])),
+        outstanding: Object.fromEntries(openInvoices.map((x) => [x.currency, x._sum.amountCents || 0])),
+        outstandingCount: openInvoices.reduce((n, x) => n + x._count, 0),
+        failedPayments30d: failed,
+        churn: atStart ? lostPaid / atStart : null,
+        retention: atStart ? 1 - lostPaid / atStart : null,
+      },
+      usage: { whatsapp30d: whatsapp, storageBytes: storage },
+      support: { open: tickets },
+      jobs: { failed: outboxFailed + paymentFailed, automationFailed30d: autoFailed },
+    };
+  }
+
+  private recurring(t: PlanTerms, cycle: BillingCycle, seats: number): number {
+    const base = t.prices[cycle] || 0;
+    return t.pricingModel === 'PER_SEAT' ? base * (t.includedSeats + seats) : base + (t.seatPrices[cycle] || 0) * seats;
+  }
+
+  private async storage(): Promise<number> {
+    const [a, b] = await Promise.all([
+      this.prisma.taskAttachment.aggregate({ where: { deletedAt: null }, _sum: { sizeBytes: true } }),
+      this.prisma.projectAttachment.aggregate({ where: { deletedAt: null }, _sum: { sizeBytes: true } }),
+    ]);
+    return (a._sum.sizeBytes || 0) + (b._sum.sizeBytes || 0);
+  }
+
+  async trends(months: number) {
+    const n = Math.min(24, Math.max(3, months || 12));
+    const start = new Date();
+    start.setUTCDate(1);
+    start.setUTCHours(0, 0, 0, 0);
+    start.setUTCMonth(start.getUTCMonth() - (n - 1));
+    const p = this.prisma;
+    type Row = { m: string; n: bigint; k?: string };
+    const [users, workspaces, revenue, changes, usage, activity, customers, plans] = await Promise.all([
+      p.$queryRaw<Row[]>`SELECT to_char(created_at,'YYYY-MM') m, count(*) n FROM users WHERE created_at >= ${start} AND deleted_at IS NULL AND status <> 'PENDING_ACTIVATION' GROUP BY 1`,
+      p.$queryRaw<Row[]>`SELECT to_char(created_at,'YYYY-MM') m, count(*) n FROM workspaces WHERE created_at >= ${start} AND type <> 'PERSONAL' AND deleted_at IS NULL GROUP BY 1`,
+      p.$queryRaw<Row[]>`SELECT to_char(succeeded_at,'YYYY-MM') m, currency k, sum(amount_minor - refunded_minor) n FROM payments WHERE succeeded_at >= ${start} AND amount_minor > 0 GROUP BY 1,2`,
+      p.$queryRaw<Row[]>`SELECT to_char(created_at,'YYYY-MM') m, type k, count(*) n FROM subscription_events WHERE created_at >= ${start} AND type IN ('UPGRADED','DOWNGRADED','PLAN_CHANGED','CANCELLED','EXPIRED','TRIAL_STARTED') GROUP BY 1,2`,
+      p.$queryRaw<Row[]>`SELECT period m, metric k, sum(value) n FROM usage_counters WHERE period >= ${start.toISOString().slice(0, 7)} GROUP BY 1,2`,
+      p.$queryRaw<Row[]>`SELECT to_char(created_at,'YYYY-MM') m, count(DISTINCT user_id) n FROM sessions WHERE created_at >= ${start} GROUP BY 1`,
+      p.$queryRaw<Row[]>`SELECT to_char(created_at,'YYYY-MM') m, count(*) n FROM billing_customers WHERE created_at >= ${start} GROUP BY 1`,
+      p.workspaceSubscription.groupBy({ by: ['planName'], _count: true }),
+    ]);
+    const labels = Array.from({ length: n }, (_, i) => {
+      const d = new Date(start);
+      d.setUTCMonth(d.getUTCMonth() + i);
+      return d.toISOString().slice(0, 7);
+    });
+    const series = (rows: Row[], k?: string) => labels.map((m) => Number(rows.find((r) => r.m === m && (k === undefined || r.k === k))?.n || 0));
+    const keys = (rows: Row[]) => [...new Set(rows.map((r) => r.k as string))];
+    const multi = (rows: Row[]) => Object.fromEntries(keys(rows).map((k) => [k, series(rows, k)]));
+    return {
+      labels,
+      users: series(users),
+      workspaces: series(workspaces),
+      customers: series(customers),
+      signIns: series(activity),
+      revenue: multi(revenue),
+      planChanges: multi(changes),
+      usage: multi(usage),
+      plans: plans.map((x) => ({ name: x.planName, count: x._count })).sort((a, b) => b.count - a.count),
+    };
+  }
+
+  // ----------------------------------------------------------------- Health
+
+  async health() {
+    const p = this.prisma;
+    const d1 = new Date(Date.now() - DAY);
+    const [db, redis] = await Promise.all([p.checkHealth(), this.redis.checkHealth().catch((e: Error) => ({ isHealthy: false, error: e.message, latencyMs: undefined }))]);
+    const [outbox, oldest, deliveries, webhooks, reminders, reports, autos, size, lastBackup] = await Promise.all([
+      p.outboxEvent.groupBy({ by: ['status'], _count: true }),
+      p.outboxEvent.findFirst({ where: { status: 'PENDING' }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } }),
+      p.messageDelivery.groupBy({ by: ['channel', 'status'], where: { createdAt: { gte: d1 } }, _count: true }),
+      p.paymentEvent.groupBy({ by: ['status'], where: { createdAt: { gte: d1 } }, _count: true }),
+      p.taskReminder.groupBy({ by: ['status'], _count: true }),
+      p.reportScheduleDelivery.groupBy({ by: ['status'], where: { deliveredAt: { gte: d1 } }, _count: true }),
+      p.automationExecution.groupBy({ by: ['status'], where: { createdAt: { gte: d1 } }, _count: true }),
+      p.$queryRaw<Array<{ n: bigint }>>`SELECT pg_database_size(current_database()) n`,
+      p.systemSetting.findUnique({ where: { key: 'ops.lastBackupAt' } }),
+    ]);
+    const by = (rows: Array<{ status: string; _count: number }>) => Object.fromEntries(rows.map((r) => [r.status, r._count]));
+    const mem = process.memoryUsage();
+    let disk: { freeBytes: number; totalBytes: number } | null = null;
+    try {
+      const s = await fs.promises.statfs(process.cwd());
+      disk = { freeBytes: s.bavail * s.bsize, totalBytes: s.blocks * s.bsize };
+    } catch {
+      disk = null;
+    }
+    return {
+      application: { status: 'up', uptimeSeconds: Math.floor(process.uptime()), node: process.version, environment: process.env.NODE_ENV || 'development', memoryBytes: mem.rss },
+      database: { status: db.isHealthy ? 'up' : 'down', latencyMs: db.latencyMs, sizeBytes: Number(size[0]?.n || 0) },
+      redis: { status: redis.isHealthy ? 'up' : 'down', latencyMs: redis.latencyMs, note: redis.isHealthy ? null : 'Rate limits and caches use process memory.' },
+      outbox: { ...by(outbox), oldestPendingAt: oldest?.createdAt || null },
+      whatsapp: { configured: this.intellix.isOtpDeliveryConfigured(), last24h: by(deliveries.filter((d) => d.channel === 'WHATSAPP')) },
+      email: { configured: this.email.isConfigured(), last24h: by(deliveries.filter((d) => d.channel === 'EMAIL')) },
+      payments: { providers: this.billing.providers(), webhooks24h: by(webhooks) },
+      reminders: by(reminders),
+      reports24h: by(reports),
+      automations24h: by(autos),
+      storage: { attachmentBytes: await this.storage(), disk },
+      backup: { lastRecordedAt: lastBackup?.value || null, note: lastBackup ? null : 'No backup has been reported to the platform. Configure database backups on your hosting.' },
+    };
+  }
+
+  // ------------------------------------------------------------------- Jobs
+
+  async jobs(q: ListQuery) {
+    const kind = q.type || 'OUTBOX';
+    const { skip, take } = paging(q);
+    if (kind === 'PAYMENT_WEBHOOK') {
+      const where: Prisma.PaymentEventWhereInput = { status: q.status || 'FAILED' };
+      const [rows, total] = await Promise.all([this.prisma.paymentEvent.findMany({ where, orderBy: { createdAt: 'desc' }, skip, take }), this.prisma.paymentEvent.count({ where })]);
+      return pageOf(rows.map((r) => ({ id: r.id, kind, name: `${r.provider} ${r.type}`, status: r.status, attempts: r.attempts, error: r.error, workspaceId: null, createdAt: r.createdAt, retryable: r.status === 'FAILED' })), total, q);
+    }
+    if (kind === 'AUTOMATION') {
+      const where: Prisma.AutomationExecutionWhereInput = { status: q.status || 'FAILED' };
+      const [rows, total] = await Promise.all([this.prisma.automationExecution.findMany({ where, orderBy: { createdAt: 'desc' }, skip, take }), this.prisma.automationExecution.count({ where })]);
+      // Actions may already have run partly, so repeating one could duplicate its effects
+      return pageOf(rows.map((r) => ({ id: r.id, kind, name: r.triggerEvent, status: r.status, attempts: 1, error: r.failureCode, workspaceId: r.workspaceId, createdAt: r.createdAt, retryable: false })), total, q);
+    }
+    if (kind === 'REPORT') {
+      const where: Prisma.ReportScheduleDeliveryWhereInput = { status: q.status || 'FAILED' };
+      const [rows, total] = await Promise.all([this.prisma.reportScheduleDelivery.findMany({ where, orderBy: { deliveredAt: 'desc' }, skip, take }), this.prisma.reportScheduleDelivery.count({ where })]);
+      return pageOf(rows.map((r) => ({ id: r.id, kind, name: `Report (${r.channel})`, status: r.status, attempts: 1, error: r.errorMessage, workspaceId: r.workspaceId, createdAt: r.deliveredAt, retryable: false })), total, q);
+    }
+    const where: Prisma.OutboxEventWhereInput = { status: q.status || { in: ['FAILED', 'DEAD_LETTER'] } };
+    const [rows, total] = await Promise.all([
+      this.prisma.outboxEvent.findMany({ where, orderBy: { createdAt: 'desc' }, skip, take, select: { id: true, eventType: true, status: true, attempts: true, lastErrorCode: true, workspaceId: true, createdAt: true } }),
+      this.prisma.outboxEvent.count({ where }),
+    ]);
+    return pageOf(rows.map((r) => ({ id: r.id, kind: 'OUTBOX', name: r.eventType, status: r.status, attempts: r.attempts, error: r.lastErrorCode, workspaceId: r.workspaceId, createdAt: r.createdAt, retryable: r.status === 'DEAD_LETTER' })), total, q);
+  }
+
+  /** Only job kinds whose handlers are idempotent can be retried. */
+  async retryJob(admin: AdminContext, kind: string, id: string, reason: string) {
+    if (kind === 'PAYMENT_WEBHOOK') {
+      const row = await this.prisma.paymentEvent.findUnique({ where: { id } });
+      if (!row || row.status !== 'FAILED') throw new BadRequestException({ code: 'NOT_RETRYABLE', message: 'Only failed webhook events can be retried.' });
+      await this.audit.log(admin, { action: 'job.retried', targetType: 'payment_event', targetId: id, reason });
+      return this.billing.processEvent(id);
+    }
+    if (kind === 'OUTBOX') {
+      const r = await this.prisma.outboxEvent.updateMany({ where: { id, status: 'DEAD_LETTER' }, data: { status: 'PENDING', attempts: 0, availableAt: new Date() } });
+      if (!r.count) throw new BadRequestException({ code: 'NOT_RETRYABLE', message: 'This job is still being retried automatically or has finished.' });
+      await this.audit.log(admin, { action: 'job.retried', targetType: 'outbox_event', targetId: id, reason });
+      return { status: 'PENDING' };
+    }
+    throw new BadRequestException({ code: 'NOT_RETRYABLE', message: 'Repeating this job could duplicate its effects, so it cannot be retried here.' });
+  }
+
+  // -------------------------------------------------------------- Messaging
+
+  async messaging(channel: 'WHATSAPP' | 'EMAIL', q: ListQuery) {
+    const created = range(q) || { gte: new Date(Date.now() - 30 * DAY) };
+    const where: Prisma.MessageDeliveryWhereInput = { channel, createdAt: created, ...(q.status ? { status: q.status } : {}), ...(q.category ? { category: q.category } : {}), ...(q.workspaceId ? { workspaceId: q.workspaceId } : {}) };
+    const { skip, take } = paging(q);
+    const [rows, total, byCategory, byStatus, perWorkspace] = await Promise.all([
+      this.prisma.messageDelivery.findMany({ where, orderBy: { createdAt: 'desc' }, skip, take }),
+      this.prisma.messageDelivery.count({ where }),
+      this.prisma.messageDelivery.groupBy({ by: ['category'], where: { channel, createdAt: created }, _count: true }),
+      this.prisma.messageDelivery.groupBy({ by: ['status'], where: { channel, createdAt: created }, _count: true }),
+      this.prisma.messageDelivery.groupBy({ by: ['workspaceId'], where: { channel, createdAt: created, workspaceId: { not: null } }, _count: true, orderBy: { _count: { workspaceId: 'desc' } }, take: 20 }),
+    ]);
+    const ids = [...perWorkspace.map((w) => w.workspaceId as string), ...rows.map((r) => r.workspaceId || '')];
+    const names = await this.prisma.workspace.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, type: true } });
+    const name = (id: string | null) => {
+      const w = names.find((x) => x.id === id);
+      return w ? (w.type === 'PERSONAL' ? 'Personal workspace' : w.name) : null;
+    };
+    const credits = await this.prisma.wallet.groupBy({ by: ['workspaceId'], where: { workspaceId: { in: perWorkspace.map((w) => w.workspaceId as string) } }, _sum: { balanceMinor: true } });
+    return {
+      configured: channel === 'WHATSAPP' ? this.intellix.isOtpDeliveryConfigured() : this.email.isConfigured(),
+      templates: channel === 'WHATSAPP' ? this.intellix.templateStatus() : [],
+      workspaceOwnProvider: false,
+      byCategory: Object.fromEntries(byCategory.map((c) => [c.category, c._count])),
+      byStatus: Object.fromEntries(byStatus.map((c) => [c.status, c._count])),
+      perWorkspace: perWorkspace.map((w) => ({ workspaceId: w.workspaceId, name: name(w.workspaceId), count: w._count, creditsMinor: credits.find((c) => c.workspaceId === w.workspaceId)?._sum.balanceMinor || 0 })),
+      log: pageOf(rows.map((r) => ({ ...r, workspace: name(r.workspaceId) })), total, q),
+    };
+  }
+
+  integrations() {
+    const env = (k: string) => Boolean(process.env[k]);
+    return [
+      { key: 'INTELLIX', name: 'IntellixAPI WhatsApp', configured: this.intellix.isOtpDeliveryConfigured(), requires: ['INTELLIX_ACCESS_TOKEN'] },
+      { key: 'EMAIL', name: 'Transactional email', configured: this.email.isConfigured(), requires: ['EMAIL_API_URL', 'EMAIL_API_KEY', 'EMAIL_FROM'] },
+      ...this.billing.providers().map((x) => ({
+        key: x.provider,
+        name: x.provider === 'RAZORPAY' ? 'Razorpay' : 'Stripe',
+        configured: x.configured,
+        requires: x.provider === 'RAZORPAY' ? ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET'] : ['STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET'],
+        webhookPath: `/api/v1/payments/webhooks/${x.provider.toLowerCase()}`,
+      })),
+      { key: 'GOOGLE', name: 'Google sign-in', configured: env('GOOGLE_OAUTH_CLIENT_ID') && env('GOOGLE_OAUTH_CLIENT_SECRET'), requires: ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET'] },
+      { key: 'PUSH', name: 'Mobile push', configured: false, requires: ['Mobile application (not built yet)'] },
+    ].map((i) => ({ ...i, missing: i.requires.filter((r) => /^[A-Z_]+$/.test(r) && !env(r)) }));
+  }
+
+  // --------------------------------------------------------- Audit, security
+
+  async auditLogs(q: ListQuery) {
+    const where: Prisma.PlatformAuditLogWhereInput = {
+      ...(q.category ? { action: { startsWith: q.category } } : {}),
+      ...(q.workspaceId ? { workspaceId: q.workspaceId } : {}),
+      ...(range(q) ? { createdAt: range(q) } : {}),
+      ...(q.search ? { OR: [{ action: contains(q.search) }, { adminLabel: contains(q.search) }, { targetId: q.search }, { reason: contains(q.search) }] } : {}),
+    };
+    const { skip, take } = paging(q);
+    const [rows, total] = await Promise.all([this.prisma.platformAuditLog.findMany({ where, orderBy: { sequence: 'desc' }, skip, take }), this.prisma.platformAuditLog.count({ where })]);
+    return pageOf(rows.map((r) => ({ ...r, previous: parseJson(r.previous, null), updated: parseJson(r.updated, null) })), total, q);
+  }
+
+  verifyAudit() {
+    return this.audit.verify();
+  }
+
+  async security() {
+    const d7 = new Date(Date.now() - 7 * DAY);
+    const [events, admins, sessions, grants, mfa] = await Promise.all([
+      this.prisma.securityEvent.groupBy({ by: ['type', 'result'], where: { createdAt: { gte: d7 } }, _count: true }),
+      this.prisma.platformAdmin.findMany({ where: { status: 'ACTIVE' }, include: { user: { select: { displayName: true, mfaCredentials: { select: { confirmedAt: true } } } }, role: { select: { name: true } } } }),
+      this.prisma.session.count({ where: { revokedAt: null, expiresAt: { gt: new Date() } } }),
+      this.prisma.supportAccessGrant.count({ where: { status: 'APPROVED', expiresAt: { gt: new Date() } } }),
+      this.prisma.mfaCredential.count({ where: { confirmedAt: { not: null } } }),
+    ]);
+    const env = (k: string) => Boolean(process.env[k]);
+    const prod = process.env.NODE_ENV === 'production';
+    return {
+      events7d: events.map((e) => ({ type: e.type, result: e.result, count: e._count })).sort((a, b) => b.count - a.count),
+      admins: admins.map((a) => ({ name: a.user.displayName, role: a.role.name, mfa: a.user.mfaCredentials.some((m) => m.confirmedAt), lastAccessAt: a.lastAccessAt })),
+      activeSessions: sessions,
+      activeSupportGrants: grants,
+      usersWithMfa: mfa,
+      checks: [
+        { name: 'Two-factor is required for administrators', ok: !mfaOptional() },
+        { name: 'Access token secret is set', ok: env('AUTH_ACCESS_TOKEN_SECRET') },
+        { name: 'Encryption key for two-factor secrets is set', ok: env('AUTH_ENCRYPTION_KEY') },
+        { name: 'Administrator network restriction', ok: env('PLATFORM_ADMIN_ALLOWED_IPS'), optional: true },
+        { name: 'Running in production mode', ok: prod, optional: true },
+        { name: 'API documentation is not public', ok: process.env.SWAGGER_ENABLED === 'false', optional: !prod },
+      ],
+    };
+  }
+
+  // --------------------------------------------------------------- Settings
+
+  private static readonly MAINTENANCE = /^(maintenance\.|saas\.registrationEnabled|saas\.phoneOnlyRegistration|saas\.workspaceCreationEnabled)/;
+
+  async getSettings() {
+    const all = await this.settings.all();
+    const { 'saas.migratedAt': _m, ...rest } = all;
+    return rest;
+  }
+
+  async setSettings(admin: AdminContext, values: Record<string, unknown>, reason: string, scope: 'SETTINGS' | 'MAINTENANCE') {
+    const before = (await this.settings.all()) as Record<string, unknown>;
+    const clean: Partial<Record<SettingKey, unknown>> = {};
+    for (const [key, value] of Object.entries(values)) {
+      const isMaintenance = OperationsService.MAINTENANCE.test(key);
+      if (!(key in SETTING_DEFAULTS) || key === 'saas.migratedAt' || isMaintenance !== (scope === 'MAINTENANCE')) {
+        throw new BadRequestException({ code: 'UNKNOWN_SETTING', message: `This setting cannot be changed here: ${key}` });
+      }
+      clean[key as SettingKey] = await this.checked(key as SettingKey, value);
+    }
+    if (!Object.keys(clean).length) throw new BadRequestException({ code: 'NOTHING_TO_SAVE', message: 'There is nothing to save.' });
+    await this.prisma.$transaction(async (tx) => {
+      await this.settings.set(clean, tx);
+      await this.audit.log(
+        admin,
+        {
+          action: scope === 'MAINTENANCE' ? 'maintenance.changed' : 'settings.changed',
+          targetType: 'settings',
+          previous: Object.fromEntries(Object.keys(clean).map((k) => [k, before[k]])),
+          updated: clean,
+          reason,
+        },
+        tx,
+      );
+    });
+    this.settings.invalidate();
+    return this.getSettings();
+  }
+
+  private async checked(key: SettingKey, v: unknown): Promise<unknown> {
+    const bad = (m: string): never => {
+      throw new BadRequestException({ code: 'INVALID_SETTING', message: `${key}: ${m}` });
+    };
+    const choices: Partial<Record<SettingKey, unknown[]>> = {
+      'maintenance.mode': ['OFF', 'READ_ONLY', 'FULL'],
+      'billing.taxMode': ['NONE', 'GST', 'FLAT'],
+      'billing.provider': [null, 'RAZORPAY', 'STRIPE'],
+    };
+    if (choices[key]) return choices[key]!.includes(v) ? v : bad('choose one of the listed values.');
+    if (key === 'saas.defaultPlanCode') {
+      const plan = await this.prisma.subscriptionPlan.findFirst({ where: { code: String(v), status: 'PUBLISHED', isSystem: false } });
+      return plan ? v : bad('choose a published plan.');
+    }
+    if (key === 'saas.usageAlertPercents') {
+      return Array.isArray(v) && v.every((x) => Number.isInteger(x) && x > 0 && x <= 100) ? v : bad('enter whole percentages.');
+    }
+    if (key === 'branding.socialLinks') {
+      return v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((x) => typeof x === 'string' && (x === '' || x.startsWith('https://'))) ? v : bad('links must start with https://');
+    }
+    const def = SETTING_DEFAULTS[key];
+    const numeric = typeof def === 'number' || ['saas.maxWorkspacesPerOwner', 'retention.auditLogDays'].includes(key);
+    if (numeric) {
+      if (v === null && typeof def !== 'number') return v;
+      if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 1_000_000_000) bad('enter a whole number.');
+      if (key === 'billing.taxRateBps' && (v as number) > 10_000) bad('the rate cannot be above 100%.');
+      if (key === 'affiliate.defaultCommissionBps' && (v as number) > 9_000) bad('the rate cannot be above 90%.');
+      if (key === 'security.adminSessionHours' && ((v as number) < 1 || (v as number) > 24)) bad('choose between 1 and 24 hours.');
+      return v;
+    }
+    if (typeof def === 'boolean') return typeof v === 'boolean' ? v : bad('must be on or off.');
+    if (key === 'maintenance.scheduledStart' || key === 'maintenance.scheduledEnd') {
+      return v === null || (typeof v === 'string' && !Number.isNaN(Date.parse(v))) ? v : bad('enter a valid date.');
+    }
+    if (typeof v !== 'string' || v.length > 2000) bad('enter text.');
+    const s = v as string;
+    if (key === 'branding.primaryColor' && s && !/^#[0-9a-fA-F]{6}$/.test(s)) bad('enter a colour such as #4f46e5.');
+    if (/Url$/.test(key) && s && !/^(https:\/\/|\/)/.test(s)) bad('must start with https:// or /');
+    if (key === 'branding.defaultCurrency' && !/^[A-Z]{3}$/.test(s)) bad('enter a 3-letter currency code.');
+    if (key === 'billing.invoicePrefix' && !/^[A-Z0-9-]{1,12}$/.test(s)) bad('use capital letters and digits.');
+    return s;
+  }
+
+  async usageRetention(): Promise<number> {
+    const days = await this.settings.get('retention.messageLogDays');
+    if (!days) return 0;
+    const r = await this.prisma.messageDelivery.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - days * DAY) } } });
+    return r.count;
+  }
+}

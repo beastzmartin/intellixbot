@@ -1,0 +1,741 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
+import { PrismaService } from '../../../core/database/prisma.service';
+import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
+import { AuthorizationService } from '../../rbac/services/authorization.service';
+import { AuditService } from '../../audit/audit.service';
+import { TaskConfigurationService } from '../../task-settings/services/task-configuration.service';
+import { TaskSettingsService } from '../../task-settings/services/task-settings.service';
+import { NotificationsService } from '../../notifications/services/notifications.service';
+import {
+  StartTimerDto,
+  StopTimerDto,
+  CreateManualTimeEntryDto,
+  UpdateTimeEntryDto,
+  DecideTimeEntryApprovalDto,
+} from '../dto/time-tracking.dto';
+import { PermissionKey } from '../../rbac/constants/permissions.constant';
+
+@Injectable()
+export class TimeTrackingService {
+  private readonly logger = new Logger(TimeTrackingService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly authz: AuthorizationService,
+    private readonly audit: AuditService,
+    @Optional() private readonly configService?: TaskConfigurationService,
+    @Optional() private readonly settingsService?: TaskSettingsService,
+    @Optional() private readonly notificationsService?: NotificationsService,
+    @Optional() private readonly devStore?: DevFallbackStore,
+  ) {}
+
+  private async getTimePolicy(workspaceId: string) {
+    if (!this.configService) {
+      return {
+        timeTrackingEnabled: true,
+        autoStartTimerOnInProgress: true,
+        allowSimultaneousTimers: false,
+        autoPauseRunningTimers: true,
+        requireEstimateForAutoTrack: false,
+        requireApprovalForManualEdits: false,
+        timeAlertPercent1: 75,
+        timeAlertPercent2: 100,
+        timeAlertOnExceeded: true,
+      };
+    }
+    const { effective } = await this.configService.resolveEffectiveConfiguration({ workspaceId });
+    return effective;
+  }
+
+  /**
+   * Checks estimate consumption thresholds and fires deduplicated notifications at e.g. 75%, 100%, Exceeded.
+   */
+  private async checkAndNotifyEstimateThresholds(taskId: string) {
+    try {
+      const task = await this.prisma.task.findUnique({
+        where: { id: taskId },
+        select: {
+          id: true,
+          workspaceId: true,
+          taskKey: true,
+          title: true,
+          estimatedMinutes: true,
+          ownerId: true,
+          assignments: { select: { userId: true } },
+        },
+      });
+      if (!task || !task.estimatedMinutes || task.estimatedMinutes <= 0 || !this.notificationsService) {
+        return;
+      }
+
+      const policy = await this.getTimePolicy(task.workspaceId);
+      const entries = await this.prisma.timeEntry.findMany({
+        where: { taskId, deletedAt: null, endedAt: { not: null } },
+        select: { durationSeconds: true },
+      });
+      const totalSeconds = entries.reduce((sum, e) => sum + (e.durationSeconds || 0), 0);
+      const totalMinutes = totalSeconds / 60;
+      const pct = Math.round((totalMinutes / task.estimatedMinutes) * 100);
+
+      const thresholds = [
+        { pct: policy.timeAlertPercent1, label: `${policy.timeAlertPercent1}%` },
+        { pct: policy.timeAlertPercent2, label: `${policy.timeAlertPercent2}%` },
+        ...(policy.timeAlertOnExceeded ? [{ pct: 101, label: 'Exceeded (100%+)' }] : []),
+      ];
+
+      const recipients = Array.from(
+        new Set([task.ownerId, ...task.assignments.map((a) => a.userId)].filter(Boolean)),
+      );
+
+      for (const th of thresholds) {
+        if (pct < th.pct) continue;
+        const already = await this.prisma.taskActivity.count({
+          where: { taskId, activityType: `time_threshold.${th.pct}` },
+        });
+        if (already > 0) continue;
+
+        await this.prisma.taskActivity.create({
+          data: {
+            workspaceId: task.workspaceId,
+            taskId,
+            actorId: task.ownerId,
+            activityType: `time_threshold.${th.pct}`,
+            newValue: `${pct}% of estimated time used (${Math.round(totalMinutes)}/${task.estimatedMinutes}m)`,
+          },
+        });
+
+        for (const rId of recipients) {
+          await this.notificationsService
+            .createNotification({
+              workspaceId: task.workspaceId,
+              recipientUserId: rId,
+              type: 'TIME_ESTIMATE_ALERT',
+              category: 'TASK_UPDATES',
+              resourceType: 'TASK',
+              resourceId: task.id,
+              title: `Time budget ${th.label} reached: ${task.taskKey}`,
+              body: `"${task.title}" has logged ${Math.round(totalMinutes)}m against ${task.estimatedMinutes}m estimate (${pct}%).`,
+              metadata: { deepLinkUrl: `/tasks/${task.id}`, thresholdPercent: th.pct },
+            })
+            .catch(() => null);
+        }
+      }
+    } catch (err: any) {
+      this.logger.warn(`Failed checking estimate threshold for ${taskId}: ${err?.message}`);
+    }
+  }
+
+  /**
+   * Starts a live timer. Prevents duplicate active timers on same (user, task),
+   * and enforces allowSimultaneousTimers policy across different tasks.
+   */
+  async startTimer(userId: string, dto: StartTimerDto) {
+    const task = await this.prisma.task.findUnique({
+      where: { id: dto.taskId },
+      select: { id: true, workspaceId: true, taskKey: true, title: true, deletedAt: true },
+    });
+
+    if (!task || task.deletedAt) {
+      throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
+    }
+
+    await this.authz.assertPermission(userId, PermissionKey.TIME_TRACKING_CREATE, {
+      workspaceId: task.workspaceId,
+    });
+
+    const policy = await this.getTimePolicy(task.workspaceId);
+
+    // Single query checks active timers for user while deduplicating same-task starts
+    const existingActiveTimer = await this.prisma.timeEntry.findFirst({
+      where: {
+        userId,
+        endedAt: null,
+        entryType: { in: ['TIMER', 'AUTO'] },
+        deletedAt: null,
+      },
+      include: {
+        task: { select: { id: true, taskKey: true, title: true } },
+      },
+    });
+
+    if (existingActiveTimer) {
+      if (existingActiveTimer.taskId === dto.taskId) {
+        return existingActiveTimer;
+      }
+
+      if (!policy.allowSimultaneousTimers) {
+        if (existingActiveTimer.entryType === 'AUTO' && policy.autoPauseRunningTimers) {
+          const now = new Date();
+          const durationSeconds = Math.max(
+            1,
+            Math.round((now.getTime() - existingActiveTimer.startedAt.getTime()) / 1000),
+          );
+          await this.prisma.timeEntry.update({
+            where: { id: existingActiveTimer.id },
+            data: { endedAt: now, durationSeconds },
+          });
+        } else {
+          throw new BadRequestException({
+            code: 'ACTIVE_TIMER_EXISTS',
+            message: `You already have an active timer running on task ${existingActiveTimer.task?.taskKey || existingActiveTimer.taskId} ("${existingActiveTimer.task?.title || 'Task'}"). Stop it before starting a new timer.`,
+            activeTimerId: existingActiveTimer.id,
+          });
+        }
+      }
+    }
+
+    const timer = await this.prisma.timeEntry.create({
+      data: {
+        workspaceId: task.workspaceId,
+        taskId: dto.taskId,
+        userId,
+        startedAt: new Date(),
+        entryType: 'TIMER',
+        description: dto.description,
+        isBillable: dto.isBillable || false,
+        approvalStatus: 'APPROVED',
+      },
+      include: {
+        task: { select: { id: true, taskKey: true, title: true } },
+      },
+    });
+
+    await this.audit.logEvent({
+      userId,
+      workspaceId: task.workspaceId,
+      action: 'time_tracking.timer.started',
+      resourceType: 'time_entry',
+      resourceId: timer.id,
+      metadata: { taskId: dto.taskId },
+    });
+
+    return timer;
+  }
+
+  /**
+   * Automatic Rule-Based Lifecycle Hook invoked whenever a task status category transitions.
+   * Starts AUTO timers when entering ACTIVE (In Progress) and stops them cleanly upon exiting.
+   */
+  async handleTaskStatusTransition(
+    taskId: string,
+    actorUserId: string,
+    previousCategory: string | null | undefined,
+    nextCategory: string | null | undefined,
+  ) {
+    if (previousCategory === nextCategory) return;
+
+    const devTask = this.devStore?.tasks.get(taskId);
+    if (devTask && !devTask.deletedAt && this.devStore?.isDevModeActive()) {
+      const policy = await this.getTimePolicy(devTask.workspaceId).catch(() => null);
+      if (!policy || !policy.timeTrackingEnabled || !policy.autoStartTimerOnInProgress) return;
+
+      const entries = this.devStore.timeEntries.get(taskId) || [];
+      const now = new Date();
+      if (
+        (previousCategory === 'ACTIVE' && nextCategory !== 'ACTIVE') ||
+        nextCategory === 'DONE' ||
+        nextCategory === 'CANCELLED'
+      ) {
+        for (const entry of entries) {
+          if (
+            !entry.endedAt &&
+            !entry.deletedAt &&
+            (entry.entryType === 'AUTO' || nextCategory === 'DONE' || nextCategory === 'CANCELLED')
+          ) {
+            entry.endedAt = now;
+            entry.durationSeconds = Math.max(
+              1,
+              Math.round((now.getTime() - new Date(entry.startedAt).getTime()) / 1000),
+            );
+          }
+        }
+        this.devStore.timeEntries.set(taskId, entries);
+        return;
+      }
+
+      if (nextCategory === 'ACTIVE') {
+        if (policy.requireEstimateForAutoTrack && (!devTask.estimatedMinutes || devTask.estimatedMinutes <= 0)) {
+          return;
+        }
+        const trackerIds =
+          (devTask.assignments || []).length > 0
+            ? Array.from(new Set((devTask.assignments as any[]).map((a) => a.userId)))
+            : [actorUserId];
+        for (const uid of trackerIds) {
+          const alreadyOpen = entries.some((e) => e.userId === uid && !e.endedAt && !e.deletedAt);
+          if (alreadyOpen) continue;
+          entries.push({
+            id: this.devStore.nextId('te'),
+            workspaceId: devTask.workspaceId,
+            taskId,
+            userId: uid,
+            startedAt: now,
+            endedAt: null,
+            durationSeconds: 0,
+            entryType: 'AUTO',
+            description: 'Auto-started on In Progress transition',
+            isBillable: false,
+            approvalStatus: 'APPROVED',
+            deletedAt: null,
+            createdAt: now,
+          });
+        }
+        this.devStore.timeEntries.set(taskId, entries);
+      }
+      return;
+    }
+
+    const task = await this.prisma.task.findUnique({
+      where: { id: taskId },
+      include: {
+        assignments: { select: { userId: true } },
+        departments: { select: { departmentId: true } },
+      },
+    });
+    if (!task || task.deletedAt) return;
+
+    const policy = await this.getTimePolicy(task.workspaceId);
+    if (!policy.timeTrackingEnabled || !policy.autoStartTimerOnInProgress) {
+      return;
+    }
+
+    // Leaving IN_PROGRESS (ACTIVE) or entering DONE/CANCELLED -> Stop all AUTO running sessions on this task
+    if (
+      (previousCategory === 'ACTIVE' && nextCategory !== 'ACTIVE') ||
+      nextCategory === 'DONE' ||
+      nextCategory === 'CANCELLED'
+    ) {
+      const runningAuto = await this.prisma.timeEntry.findMany({
+        where: {
+          taskId,
+          endedAt: null,
+          deletedAt: null,
+          ...(nextCategory === 'DONE' || nextCategory === 'CANCELLED' ? {} : { entryType: 'AUTO' }),
+        },
+      });
+      const now = new Date();
+      for (const entry of runningAuto) {
+        const durationSeconds = Math.max(
+          1,
+          Math.round((now.getTime() - entry.startedAt.getTime()) / 1000),
+        );
+        await this.prisma.timeEntry.update({
+          where: { id: entry.id },
+          data: { endedAt: now, durationSeconds },
+        });
+      }
+      if (runningAuto.length > 0) {
+        await this.checkAndNotifyEstimateThresholds(taskId);
+      }
+      return;
+    }
+
+    // Entering IN_PROGRESS (ACTIVE) -> Evaluate matching TimeTrackingRule and start AUTO session(s)
+    if (nextCategory === 'ACTIVE') {
+      if (policy.requireEstimateForAutoTrack && (!task.estimatedMinutes || task.estimatedMinutes <= 0)) {
+        return;
+      }
+
+      const matchedRule = this.settingsService
+        ? await this.settingsService.matchTimeTrackingRuleForTask(task.workspaceId, task, actorUserId)
+        : null;
+
+      if (!matchedRule) {
+        return;
+      }
+
+      // Track active assignees (or actor if unassigned)
+      const trackerUserIds =
+        task.assignments.length > 0
+          ? Array.from(new Set(task.assignments.map((a) => a.userId)))
+          : [actorUserId];
+
+      const now = new Date();
+      for (const targetUserId of trackerUserIds) {
+        // Never duplicate running timer on the SAME task for same user
+        const alreadyOnTask = await this.prisma.timeEntry.findFirst({
+          where: {
+            taskId,
+            userId: targetUserId,
+            endedAt: null,
+            deletedAt: null,
+          },
+        });
+        if (alreadyOnTask) continue;
+
+        if (!policy.allowSimultaneousTimers && policy.autoPauseRunningTimers) {
+          const otherActive = await this.prisma.timeEntry.findMany({
+            where: {
+              userId: targetUserId,
+              endedAt: null,
+              deletedAt: null,
+            },
+          });
+          for (const prev of otherActive) {
+            const elapsed = Math.max(1, Math.round((now.getTime() - prev.startedAt.getTime()) / 1000));
+            await this.prisma.timeEntry.update({
+              where: { id: prev.id },
+              data: { endedAt: now, durationSeconds: elapsed },
+            });
+          }
+        }
+
+        await this.prisma.timeEntry.create({
+          data: {
+            workspaceId: task.workspaceId,
+            taskId,
+            userId: targetUserId,
+            ruleId: matchedRule.id,
+            startedAt: now,
+            entryType: 'AUTO',
+            description: `Auto-tracked (${matchedRule.name})`,
+            isBillable: Boolean(matchedRule.isBillableDefault),
+            approvalStatus: 'APPROVED',
+          },
+        });
+      }
+    }
+  }
+
+  /**
+   * Stops an active timer (TIMER or AUTO) with server-authoritative duration calculation.
+   */
+  async stopTimer(userId: string, dto?: StopTimerDto) {
+    const timer = await this.prisma.timeEntry.findFirst({
+      where: {
+        ...(dto?.timeEntryId ? { id: dto.timeEntryId } : {}),
+        ...(dto?.taskId ? { taskId: dto.taskId } : {}),
+        userId,
+        endedAt: null,
+        entryType: { in: ['TIMER', 'AUTO'] },
+        deletedAt: null,
+      },
+      include: {
+        task: { select: { id: true, taskKey: true, title: true } },
+      },
+      orderBy: { startedAt: 'desc' },
+    });
+
+    if (!timer) {
+      throw new NotFoundException({
+        code: 'NO_ACTIVE_TIMER',
+        message: 'No active timer found to stop.',
+      });
+    }
+
+    await this.authz.assertPermission(userId, PermissionKey.TIME_TRACKING_CREATE, {
+      workspaceId: timer.workspaceId,
+    });
+
+    const now = new Date();
+    const durationSeconds = Math.max(1, Math.round((now.getTime() - timer.startedAt.getTime()) / 1000));
+
+    const stopped = await this.prisma.timeEntry.update({
+      where: { id: timer.id },
+      data: {
+        endedAt: now,
+        durationSeconds,
+        description: dto?.description !== undefined ? dto.description : timer.description,
+      },
+      include: {
+        task: { select: { id: true, taskKey: true, title: true } },
+      },
+    });
+
+    await this.audit.logEvent({
+      userId,
+      workspaceId: timer.workspaceId,
+      action: 'time_tracking.timer.stopped',
+      resourceType: 'time_entry',
+      resourceId: timer.id,
+      metadata: { durationSeconds, taskId: timer.taskId },
+    });
+
+    await this.checkAndNotifyEstimateThresholds(timer.taskId);
+
+    return stopped;
+  }
+
+  /**
+   * Returns current active timers for user if running (primary + full list when simultaneous timers enabled).
+   */
+  async getActiveTimer(userId: string) {
+    try {
+      return await this.prisma.timeEntry.findFirst({
+        where: {
+          userId,
+          endedAt: null,
+          entryType: { in: ['TIMER', 'AUTO'] },
+          deletedAt: null,
+        },
+        include: {
+          task: { select: { id: true, taskKey: true, title: true, workspaceId: true } },
+        },
+        orderBy: { startedAt: 'desc' },
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  async getAllActiveTimers(userId: string) {
+    try {
+      return await this.prisma.timeEntry.findMany({
+        where: {
+          userId,
+          endedAt: null,
+          entryType: { in: ['TIMER', 'AUTO'] },
+          deletedAt: null,
+        },
+        include: {
+          task: { select: { id: true, taskKey: true, title: true, workspaceId: true } },
+        },
+        orderBy: { startedAt: 'desc' },
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Creates a manual time entry (supports optional approval gate when workspace requires approval for manual adjustments).
+   */
+  async createManualEntry(userId: string, taskId: string, dto: CreateManualTimeEntryDto) {
+    const task = await this.prisma.task.findUnique({
+      where: { id: taskId },
+      select: { id: true, workspaceId: true, deletedAt: true },
+    });
+
+    if (!task || task.deletedAt) {
+      throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
+    }
+
+    await this.authz.assertPermission(userId, PermissionKey.TIME_TRACKING_CREATE, {
+      workspaceId: task.workspaceId,
+    });
+
+    const policy = await this.getTimePolicy(task.workspaceId);
+    const requiresApproval = policy.requireApprovalForManualEdits;
+
+    const startedAt = new Date(dto.startedAt);
+    const endedAt = dto.endedAt
+      ? new Date(dto.endedAt)
+      : new Date(startedAt.getTime() + dto.durationSeconds * 1000);
+
+    const entry = await this.prisma.timeEntry.create({
+      data: {
+        workspaceId: task.workspaceId,
+        taskId,
+        userId,
+        startedAt,
+        endedAt,
+        durationSeconds: dto.durationSeconds,
+        entryType: 'MANUAL',
+        description: dto.description,
+        isBillable: dto.isBillable || false,
+        approvalStatus: requiresApproval ? 'PENDING_APPROVAL' : 'APPROVED',
+      },
+    });
+
+    await this.checkAndNotifyEstimateThresholds(taskId);
+
+    return entry;
+  }
+
+  /**
+   * Edits a time entry while preserving full revision history & optional manager approval gate.
+   */
+  async updateTimeEntry(userId: string, entryId: string, dto: UpdateTimeEntryDto) {
+    const entry = await this.prisma.timeEntry.findUnique({ where: { id: entryId } });
+    if (!entry || entry.deletedAt) {
+      throw new NotFoundException({ code: 'TIME_ENTRY_NOT_FOUND', message: 'Time entry not found.' });
+    }
+
+    if (entry.userId !== userId) {
+      await this.authz.assertPermission(userId, PermissionKey.TIME_TRACKING_MANAGE, {
+        workspaceId: entry.workspaceId,
+      });
+    } else {
+      await this.authz.assertPermission(userId, PermissionKey.TIME_TRACKING_CREATE, {
+        workspaceId: entry.workspaceId,
+      });
+    }
+
+    const policy = await this.getTimePolicy(entry.workspaceId);
+    const canApproveDirectly = await this.authz
+      .can(userId, PermissionKey.TIME_TRACKING_APPROVE, { workspaceId: entry.workspaceId })
+      .catch(() => false);
+
+    let history: any[] = [];
+    if ((entry as any).revisionHistory) {
+      try {
+        history = JSON.parse((entry as any).revisionHistory);
+      } catch {
+        history = [];
+      }
+    }
+
+    history.push({
+      editedAt: new Date().toISOString(),
+      editedById: userId,
+      previousDurationSeconds: entry.durationSeconds,
+      newDurationSeconds: dto.durationSeconds ?? entry.durationSeconds,
+      reason: dto.editReason || null,
+    });
+
+    const needsApproval = policy.requireApprovalForManualEdits && !canApproveDirectly;
+
+    const updated = await this.prisma.timeEntry.update({
+      where: { id: entryId },
+      data: {
+        ...(dto.durationSeconds !== undefined ? { durationSeconds: dto.durationSeconds } : {}),
+        ...(dto.startedAt !== undefined ? { startedAt: new Date(dto.startedAt) } : {}),
+        ...(dto.endedAt !== undefined ? { endedAt: new Date(dto.endedAt) } : {}),
+        ...(dto.description !== undefined ? { description: dto.description } : {}),
+        ...(dto.isBillable !== undefined ? { isBillable: dto.isBillable } : {}),
+        revisionHistory: JSON.stringify(history),
+        approvalStatus: needsApproval ? 'PENDING_APPROVAL' : 'APPROVED',
+      },
+      include: {
+        user: { select: { id: true, displayName: true, avatarUrl: true } },
+      },
+    });
+
+    await this.checkAndNotifyEstimateThresholds(entry.taskId);
+
+    return updated;
+  }
+
+  /**
+   * Approves or rejects a pending manual time adjustment.
+   */
+  async decideTimeEntryApproval(
+    userId: string,
+    entryId: string,
+    dto: DecideTimeEntryApprovalDto,
+  ) {
+    const entry = await this.prisma.timeEntry.findUnique({ where: { id: entryId } });
+    if (!entry || entry.deletedAt) {
+      throw new NotFoundException({ code: 'TIME_ENTRY_NOT_FOUND', message: 'Time entry not found.' });
+    }
+
+    const [canApprove, canManage] = await Promise.all([
+      this.authz.can(userId, PermissionKey.TIME_TRACKING_APPROVE, { workspaceId: entry.workspaceId }).catch(() => false),
+      this.authz.can(userId, PermissionKey.TIME_TRACKING_MANAGE, { workspaceId: entry.workspaceId }).catch(() => false),
+    ]);
+    if (!canApprove && !canManage) {
+      throw new ForbiddenException({
+        code: 'TIME_ENTRY_APPROVAL_DENIED',
+        message: 'Insufficient permission to approve or reject time logs.',
+      });
+    }
+
+    const updated = await this.prisma.timeEntry.update({
+      where: { id: entryId },
+      data: {
+        approvalStatus: dto.decision === 'APPROVE' ? 'APPROVED' : 'REJECTED',
+        approvedById: userId,
+        approvedAt: new Date(),
+        rejectionReason: dto.decision === 'REJECT' ? dto.rejectionReason || null : null,
+      },
+    });
+
+    return updated;
+  }
+
+  /**
+   * Lists time entries for a task.
+   */
+  async listTaskTimeEntries(userId: string, taskId: string) {
+    const devTask = this.devStore?.tasks.get(taskId);
+    if (devTask && this.devStore?.isDevModeActive()) {
+      return (this.devStore.timeEntries.get(taskId) || []).filter((e) => !e.deletedAt);
+    }
+
+    try {
+      const task = await this.prisma.task.findUnique({
+        where: { id: taskId },
+        select: { id: true, workspaceId: true, deletedAt: true },
+      });
+
+      if (!task || task.deletedAt) {
+        throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
+      }
+
+      await this.authz.assertPermission(userId, PermissionKey.TIME_TRACKING_READ, {
+        workspaceId: task.workspaceId,
+      });
+
+      return await this.prisma.timeEntry.findMany({
+        where: { taskId, deletedAt: null },
+        include: {
+          user: { select: { id: true, displayName: true, avatarUrl: true } },
+        },
+        orderBy: { startedAt: 'desc' },
+      });
+    } catch (err: any) {
+      if (err instanceof NotFoundException) throw err;
+      if (this.devStore?.isDevModeActive()) return [];
+      throw err;
+    }
+  }
+
+  /**
+   * Lists workspace-wide task time entries (kept cleanly separated from HR Attendance logs).
+   */
+  async listWorkspaceTimeEntries(
+    userId: string,
+    workspaceId: string,
+    query?: { approvalStatus?: string; userId?: string; entryType?: string },
+  ) {
+    await this.authz.assertPermission(userId, PermissionKey.TIME_TRACKING_READ, { workspaceId });
+    return this.prisma.timeEntry.findMany({
+      where: {
+        workspaceId,
+        deletedAt: null,
+        ...(query?.approvalStatus ? { approvalStatus: query.approvalStatus } : {}),
+        ...(query?.userId ? { userId: query.userId } : {}),
+        ...(query?.entryType ? { entryType: query.entryType } : {}),
+      },
+      include: {
+        user: { select: { id: true, displayName: true, avatarUrl: true } },
+        task: { select: { id: true, taskKey: true, title: true, estimatedMinutes: true } },
+      },
+      orderBy: { startedAt: 'desc' },
+      take: 200,
+    });
+  }
+
+  /**
+   * Deletes a time entry.
+   */
+  async deleteTimeEntry(userId: string, entryId: string) {
+    const entry = await this.prisma.timeEntry.findUnique({
+      where: { id: entryId },
+    });
+
+    if (!entry || entry.deletedAt) {
+      throw new NotFoundException({ code: 'TIME_ENTRY_NOT_FOUND', message: 'Time entry not found.' });
+    }
+
+    if (entry.userId !== userId) {
+      await this.authz.assertPermission(userId, PermissionKey.TIME_TRACKING_MANAGE, {
+        workspaceId: entry.workspaceId,
+      });
+    }
+
+    await this.prisma.timeEntry.update({
+      where: { id: entryId },
+      data: { deletedAt: new Date() },
+    });
+
+    return { success: true, message: 'Time entry deleted.' };
+  }
+}

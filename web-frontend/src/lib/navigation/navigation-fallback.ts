@@ -1,0 +1,124 @@
+import type { NavigationGroupOutput, NavigationRegistryItem } from '../api/workspaces.api';
+
+export const FALLBACK_NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
+  { id: 'client-portal', label: 'Client Portal', href: '/client-portal', icon: 'Globe', group: 'client', moduleGroup: 'client', clientOnly: true, order: 1 },
+  { id: 'dashboard', label: 'Dashboard', href: '/dashboard', icon: 'LayoutDashboard', group: 'overview', moduleGroup: 'tasks', order: 10 },
+  { id: 'inbox', label: 'Inbox', href: '/inbox', icon: 'Inbox', group: 'overview', moduleGroup: 'tasks', requiredModule: 'tasks', excludeForGuest: true, order: 20, badgeSource: 'inbox' },
+  { id: 'notifications', label: 'Notifications', href: '/notifications', icon: 'Bell', group: 'overview', moduleGroup: 'tasks', order: 30, badgeSource: 'notifications' },
+  { id: 'activity', label: 'Activity', href: '/activity', icon: 'Activity', group: 'overview', moduleGroup: 'tasks', requiredModule: 'activity', excludeForGuest: true, requiredPermissions: ['activity.view'], order: 40 },
+  { id: 'tasks', label: 'Tasks', href: '/tasks', icon: 'CheckSquare', group: 'work', moduleGroup: 'tasks', requiredModule: 'tasks', requiredAnyPermissions: ['task.read', 'workspace.read'], order: 48 },
+  { id: 'my-tasks', label: 'My Tasks', href: '/my-tasks', icon: 'CheckSquare', group: 'work', moduleGroup: 'tasks', requiredModule: 'tasks', order: 50, badgeSource: 'myTasks' },
+  { id: 'today', label: 'Today', href: '/today', icon: 'Sun', group: 'work', moduleGroup: 'tasks', requiredModule: 'tasks', excludeForGuest: true, order: 55, badgeSource: 'today' },
+  { id: 'upcoming', label: 'Upcoming', href: '/upcoming', icon: 'CalendarRange', group: 'work', moduleGroup: 'tasks', requiredModule: 'tasks', excludeForGuest: true, order: 60, badgeSource: 'upcoming' },
+  { id: 'projects', label: 'Projects', href: '/projects', icon: 'FolderKanban', group: 'work', moduleGroup: 'tasks', requiredModule: 'projects', requiredAnyPermissions: ['project.read', 'projects.view'], order: 70, badgeSource: 'projects' },
+  { id: 'calendar', label: 'Calendar', href: '/calendar', icon: 'CalendarDays', group: 'work', moduleGroup: 'tasks', requiredModule: 'calendar', excludeForGuest: true, order: 80 },
+  { id: 'ideas', label: 'Ideas', href: '/ideas', icon: 'Lightbulb', group: 'work', moduleGroup: 'tasks', requiredModule: 'ideas', excludeForGuest: true, order: 90 },
+  { id: 'checklists', label: 'Checklists', href: '/checklists', icon: 'CheckCircle2', group: 'work', moduleGroup: 'tasks', requiredModule: 'checklists', excludeForGuest: true, order: 100 },
+  { id: 'approvals', label: 'Approvals', href: '/approvals', icon: 'FileCheck2', group: 'work', moduleGroup: 'tasks', requiredModule: 'approvals', excludeInPersonal: true, excludeForGuest: true, order: 110, badgeSource: 'approvals' },
+  { id: 'templates', label: 'Templates', href: '/templates', icon: 'LayoutTemplate', group: 'work', moduleGroup: 'tasks', requiredModule: 'tasks', excludeForGuest: true, requiredPermissions: ['task.create'], order: 115 },
+  { id: 'people', label: 'Members & Roles', href: '/people', icon: 'Users', group: 'team', moduleGroup: 'tasks', requiredModule: 'employees', excludeInPersonal: true, excludeForGuest: true, requiredPermissions: ['workspace.members.read', 'employees.view'], order: 120 },
+  { id: 'departments', label: 'Departments', href: '/departments', icon: 'Building2', group: 'team', moduleGroup: 'tasks', requiredModule: 'departments', excludeInPersonal: true, excludeForGuest: true, requiredPermissions: ['departments.view'], order: 130 },
+  { id: 'clients', label: 'Clients', href: '/clients', icon: 'Briefcase', group: 'team', moduleGroup: 'tasks', requiredPermissions: ['clients.read'], requiredModule: 'clients', excludeInPersonal: true, excludeForGuest: true, order: 140 },
+  { id: 'workload', label: 'Workload', href: '/workload', icon: 'BarChart2', group: 'team', moduleGroup: 'tasks', excludeInPersonal: true, excludeForGuest: true, requiredPermissions: ['workload.view'], order: 145 },
+  { id: 'reports', label: 'Reports', href: '/reports', icon: 'BarChart3', group: 'operations', moduleGroup: 'tasks', requiredModule: 'reports', excludeForGuest: true, requiredPermissions: ['reports.view'], order: 150 },
+  { id: 'automations', label: 'Automations', href: '/automations', icon: 'Zap', group: 'operations', moduleGroup: 'tasks', requiredModule: 'automation', excludeInPersonal: true, excludeForGuest: true, requiredPermissions: ['automation.read'], order: 160 },
+  { id: 'archive', label: 'Archive', href: '/archive', icon: 'Archive', group: 'operations', moduleGroup: 'tasks', requiredModule: 'tasks', excludeForGuest: true, requiredPermissions: ['archive.view'], order: 170 },
+  { id: 'trash', label: 'Trash', href: '/trash', icon: 'Trash2', group: 'operations', moduleGroup: 'tasks', requiredModule: 'tasks', excludeForGuest: true, requiredPermissions: ['trash.view'], order: 180 },
+  { id: 'workspaces', label: 'Workspaces', href: '/workspaces', icon: 'Layers', group: 'admin', moduleGroup: 'tasks', excludeForGuest: true, requiredPermissions: ['workspaces.view'], order: 190 },
+  { id: 'settings', label: 'Workspace Settings', href: '/settings', icon: 'Settings', group: 'admin', moduleGroup: 'tasks', excludeForGuest: true, requiredAnyPermissions: ['settings.update', 'workspace.update'], order: 200 },
+  { id: 'task-settings', label: 'Tasks Settings', href: '/settings/tasks', icon: 'SlidersHorizontal', group: 'admin', moduleGroup: 'tasks', requiredModule: 'tasks', excludeForGuest: true, requiredAnyPermissions: ['settings.update', 'workspace.update'], order: 210 },
+  { id: 'attendance-home', label: 'Attendance Dashboard', href: '/attendance', icon: 'Clock', group: 'attendance', moduleGroup: 'attendance', requiredPermissions: ['attendance.view'], requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, order: 220 },
+  { id: 'attendance-leave', label: 'Leave Management', href: '/attendance/leave', icon: 'CalendarOff', group: 'attendance', moduleGroup: 'attendance', requiredPermissions: ['leave.view'], requiredModule: 'leave', excludeInPersonal: true, excludeForGuest: true, order: 230 },
+  { id: 'attendance-corrections', label: 'Corrections', href: '/attendance/corrections', icon: 'FileEdit', group: 'attendance', moduleGroup: 'attendance', requiredPermissions: ['attendance.view'], requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, order: 240 },
+  { id: 'attendance-employees', label: 'Employees', href: '/attendance/employees', icon: 'Users', group: 'attendance', moduleGroup: 'attendance', requiredModule: 'employees', excludeInPersonal: true, excludeForGuest: true, requiredPermissions: ['workspace.members.read', 'employees.view'], order: 250 },
+  { id: 'attendance-reports', label: 'HR Reports', href: '/attendance/reports', icon: 'BarChart3', group: 'attendance', moduleGroup: 'attendance', requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, requiredPermissions: ['reports.view', 'attendance.view'], order: 260 },
+  { id: 'attendance-devices', label: 'Fingerprint / Devices', href: '/attendance/devices', icon: 'Fingerprint', group: 'attendance', moduleGroup: 'attendance', requiredPermissions: ['attendance.manage'], requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, order: 270 },
+  { id: 'attendance-settings', label: 'Attendance Settings', href: '/attendance/settings', icon: 'SlidersHorizontal', group: 'attendance', moduleGroup: 'attendance', requiredPermissions: ['attendance.manage'], requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, order: 280 },
+];
+
+const GROUP_LABELS: Record<string, string> = {
+  client: 'Client Portal',
+  personal: 'Personal Space',
+  guest: 'Shared Access',
+  overview: 'Overview',
+  work: 'Work Management',
+  team: 'Team Management',
+  operations: 'Business Operations',
+  admin: 'Administration',
+  attendance: 'Attendance & HR',
+};
+
+export interface NavigationFallbackParams {
+  workspaceType?: string;
+  isOwner: boolean;
+  isExternalClientOnly: boolean;
+  memberType?: string;
+  enabledModules?: string[] | null;
+  memberModuleAccess?: Record<string, boolean> | null;
+  hasPermission: (key: string) => boolean;
+}
+
+export type ModuleVisibilityPredicate = (params: {
+  moduleKey: string;
+  workspaceType?: string | null;
+  enabledModules?: string[] | null;
+  memberModuleAccess?: Record<string, boolean> | null;
+  isOwner?: boolean;
+}) => boolean;
+
+/**
+ * Pure navigation registry filter with injected module visibility predicate so both
+ * Next.js UI components and Node native unit tests can run the exact same logic.
+ */
+export function filterFallbackNavigationGroups(
+  params: NavigationFallbackParams,
+  isModuleVisible: ModuleVisibilityPredicate,
+): NavigationGroupOutput[] {
+  const isPersonal = (params.workspaceType || '').toUpperCase() === 'PERSONAL';
+  const isGuest = (params.memberType || '').toUpperCase() === 'GUEST';
+
+  const items = FALLBACK_NAVIGATION_REGISTRY.filter((item) => {
+    if (params.isExternalClientOnly) return Boolean(item.clientOnly);
+    if (item.clientOnly) return false;
+    if (isPersonal && item.excludeInPersonal) return false;
+    if (isGuest && item.excludeForGuest) return false;
+    if (item.requiredModule) {
+      const ok = isModuleVisible({
+        moduleKey: item.requiredModule,
+        workspaceType: params.workspaceType,
+        enabledModules: params.enabledModules || null,
+        memberModuleAccess: params.memberModuleAccess || null,
+        isOwner: params.isOwner,
+      });
+      if (!ok) return false;
+    }
+    if (item.requiredPermissions && !params.isOwner) {
+      if (!item.requiredPermissions.every((p) => params.hasPermission(p))) return false;
+    }
+    if (item.requiredAnyPermissions && !params.isOwner) {
+      if (!item.requiredAnyPermissions.some((p) => params.hasPermission(p))) return false;
+    }
+    return true;
+  }).sort((a, b) => a.order - b.order);
+
+  const buckets = new Map<string, NavigationRegistryItem[]>();
+  for (const item of items) {
+    const gk =
+      isPersonal && (item.group === 'overview' || item.group === 'work')
+        ? 'personal'
+        : isGuest && item.group === 'overview'
+          ? 'guest'
+          : item.group;
+    const arr = buckets.get(gk) || [];
+    arr.push(item);
+    buckets.set(gk, arr);
+  }
+
+  return ['client', 'personal', 'guest', 'overview', 'work', 'team', 'operations', 'admin', 'attendance']
+    .filter((k) => (buckets.get(k) || []).length > 0)
+    .map((k) => ({
+      key: k,
+      label: GROUP_LABELS[k] || k,
+      items: buckets.get(k)!,
+    }));
+}

@@ -1,0 +1,397 @@
+import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { FeatureFlag } from '@prisma/client';
+import * as crypto from 'crypto';
+import { PrismaService } from '../../../core/database/prisma.service';
+import { isDatabaseConnectionError, isLocalDevEnvironment } from '../../auth/auth.constants';
+import { getModuleForPermissionKey } from '../../rbac/constants/permissions.constant';
+import {
+  ALWAYS_ALLOWED_MODULES,
+  CATALOG_BY_KEY,
+  PlanTerms,
+  SubscriptionStatus,
+  currentPeriod,
+  parseJson,
+} from './catalog';
+import { PERSONAL_PLAN, SubscriptionsService } from './subscriptions.service';
+
+export interface FlagRules {
+  workspaceIds?: string[];
+  excludeWorkspaceIds?: string[];
+  planCodes?: string[];
+  rolloutPercent?: number;
+}
+export interface PlanOverrides {
+  grant?: string[];
+  revoke?: string[];
+  limits?: Record<string, number | null>;
+}
+
+export interface WorkspaceEntitlements {
+  workspaceId: string;
+  isPersonal: boolean;
+  status: SubscriptionStatus | 'PERSONAL';
+  /** FULL, READ_ONLY (expired/cancelled/unpaid), or BLOCKED (suspended by the platform). */
+  access: 'FULL' | 'READ_ONLY' | 'BLOCKED';
+  planCode: string;
+  planName: string;
+  modules: Set<string>;
+  limits: Record<string, number | null>;
+  /** Why a catalog key is not usable, for clear messages and the admin matrix. */
+  denied: Record<string, 'NOT_IN_PLAN' | 'PLATFORM_OFF' | 'MAINTENANCE' | 'NOT_AVAILABLE'>;
+}
+
+const READ_SUFFIX = new Set(['read', 'view', 'export', 'view_reports']);
+/** Still allowed while read-only: paying, leaving, reducing usage, and revoking access. */
+const READ_ONLY_EXCEPTIONS = new Set([
+  'billing.manage',
+  'workspace.archive',
+  'workspace.delete',
+  'workspace.transfer_ownership',
+  'workspace.members.remove',
+  'workspace.members.deactivate',
+  'workspace.members.suspend',
+  'invitation.revoke',
+  'settings.security',
+]);
+const BLOCKED_ALLOWED = new Set(['billing.view', 'billing.manage', 'workspace.read', 'settings.security']);
+
+/** Permissions that belong to a sellable feature rather than to a whole module. */
+function featureFor(permission: string): string | null {
+  if (permission === 'custom_field.manage' || permission === 'task_settings.fields.manage') {
+    return 'custom_fields';
+  }
+  return null;
+}
+
+const ACTIVE_STATUSES = new Set(['TRIAL', 'ACTIVE', 'PAST_DUE', 'GRACE_PERIOD', 'COMPLIMENTARY']);
+
+/**
+ * Effective access = platform availability + subscription entitlement + workspace configuration +
+ * user permissions. This service owns the first two; AuthorizationService combines all four.
+ */
+@Injectable()
+export class EntitlementsService {
+  private readonly logger = new Logger(EntitlementsService.name);
+  private readonly cache = new Map<string, { at: number; value: WorkspaceEntitlements | null }>();
+  private flags: { at: number; rows: FeatureFlag[] } | null = null;
+  private readonly owners = new Map<string, string>();
+  private static readonly TTL = 15_000;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly subscriptions: SubscriptionsService,
+  ) {
+    this.subscriptions.onChange((id) => this.invalidate(id));
+  }
+
+  private readonly invalidated: Array<(workspaceId?: string) => void> = [];
+
+  onInvalidate(fn: (workspaceId?: string) => void): void {
+    this.invalidated.push(fn);
+  }
+
+  invalidate(workspaceId?: string): void {
+    this.invalidated.forEach((fn) => fn(workspaceId));
+    if (workspaceId) this.cache.delete(workspaceId);
+    else {
+      this.cache.clear();
+      this.flags = null;
+    }
+  }
+
+  /** Null only when there is nothing to evaluate (unknown workspace, or offline local development). */
+  async forWorkspace(workspaceId: string): Promise<WorkspaceEntitlements | null> {
+    const hit = this.cache.get(workspaceId);
+    if (hit && Date.now() - hit.at < EntitlementsService.TTL) return hit.value;
+    let value: WorkspaceEntitlements | null;
+    try {
+      value = await this.load(workspaceId);
+    } catch (err) {
+      if (isLocalDevEnvironment() && isDatabaseConnectionError(err)) return null;
+      throw err;
+    }
+    if (this.cache.size > 5000) this.cache.clear();
+    // An unknown id may be a workspace that is being created right now
+    if (value) this.cache.set(workspaceId, { at: Date.now(), value });
+    return value;
+  }
+
+  private async load(workspaceId: string): Promise<WorkspaceEntitlements | null> {
+    const ws = await this.prisma.workspace.findUnique({
+      where: { id: workspaceId },
+      select: { id: true, type: true, status: true },
+    });
+    if (!ws) return null;
+    const isPersonal = ws.type === 'PERSONAL';
+    let terms: PlanTerms;
+    let status: WorkspaceEntitlements['status'] = 'PERSONAL';
+    let overrides: PlanOverrides = {};
+    let extraSeats = 0;
+
+    if (isPersonal) {
+      const plan = await this.prisma.subscriptionPlan.findUnique({
+        where: { code: PERSONAL_PLAN },
+        include: { entitlements: true },
+      });
+      terms = plan ? this.subscriptions.terms(plan) : this.subscriptions.legacyTerms(1);
+    } else {
+      const sub = await this.subscriptions.ensure(workspaceId);
+      if (!sub) return null;
+      terms = parseJson<PlanTerms | null>(sub.terms, null) || this.subscriptions.legacyTerms(sub.memberLimit);
+      status = this.subscriptions.effectiveStatus(sub);
+      overrides = parseJson<PlanOverrides>(sub.overrides, {});
+      extraSeats = sub.seats;
+    }
+
+    const granted = new Set(terms.modules);
+    (overrides.grant || []).forEach((k) => granted.add(k));
+    (overrides.revoke || []).forEach((k) => granted.delete(k));
+    const limits = { ...terms.limits };
+    if (limits.seats !== null && limits.seats !== undefined) limits.seats += extraSeats;
+    Object.assign(limits, overrides.limits || {});
+
+    const denied: WorkspaceEntitlements['denied'] = {};
+    const modules = new Set<string>();
+    const flags = await this.loadFlags();
+    for (const key of CATALOG_BY_KEY.keys()) {
+      const def = CATALOG_BY_KEY.get(key)!;
+      if (def.kind === 'LIMIT') continue;
+      if (!def.available) denied[key] = 'NOT_AVAILABLE';
+      else {
+        const flag = this.evaluate(flags.find((x) => x.key === key), workspaceId, terms.planCode);
+        if (flag === 'OFF') denied[key] = 'PLATFORM_OFF';
+        else if (flag === 'MAINTENANCE') denied[key] = 'MAINTENANCE';
+        else if (!granted.has(key)) denied[key] = 'NOT_IN_PLAN';
+        else modules.add(key);
+      }
+    }
+
+    const access =
+      ws.status === 'SUSPENDED' || status === 'SUSPENDED'
+        ? 'BLOCKED'
+        : isPersonal || ACTIVE_STATUSES.has(status)
+          ? 'FULL'
+          : 'READ_ONLY';
+    return {
+      workspaceId,
+      isPersonal,
+      status,
+      access,
+      planCode: terms.planCode,
+      planName: terms.planName,
+      modules,
+      limits,
+      denied,
+    };
+  }
+
+  private async loadFlags(): Promise<FeatureFlag[]> {
+    if (!this.flags || Date.now() - this.flags.at > EntitlementsService.TTL) {
+      this.flags = { at: Date.now(), rows: await this.prisma.featureFlag.findMany() };
+    }
+    return this.flags.rows;
+  }
+
+  evaluate(
+    flag: Pick<FeatureFlag, 'key' | 'mode' | 'rules'> | undefined,
+    workspaceId: string,
+    planCode: string,
+  ): 'ON' | 'OFF' | 'MAINTENANCE' {
+    if (!flag || flag.mode === 'ON') return 'ON';
+    if (flag.mode === 'OFF') return 'OFF';
+    if (flag.mode === 'MAINTENANCE') return 'MAINTENANCE';
+    const r = parseJson<FlagRules>(flag.rules, {});
+    if (r.excludeWorkspaceIds?.includes(workspaceId)) return 'OFF';
+    if (r.workspaceIds?.includes(workspaceId)) return 'ON';
+    if (r.planCodes?.length && !r.planCodes.includes(planCode)) return 'OFF';
+    if (typeof r.rolloutPercent === 'number') {
+      const bucket =
+        crypto.createHash('sha256').update(`${flag.key}:${workspaceId}`).digest().readUInt32BE(0) % 100;
+      return bucket < r.rolloutPercent ? 'ON' : 'OFF';
+    }
+    // A targeted rule with neither plans nor rollout means "only the listed workspaces"
+    return r.planCodes?.length ? 'ON' : 'OFF';
+  }
+
+  // ------------------------------------------------------------ Permissions
+
+  allowsPermission(e: WorkspaceEntitlements, permission: string): boolean {
+    return this.permissionDenial(e, permission) === null;
+  }
+
+  private permissionDenial(e: WorkspaceEntitlements, permission: string): string | null {
+    if (e.access === 'BLOCKED' && !BLOCKED_ALLOWED.has(permission)) return 'WORKSPACE_SUSPENDED';
+    const module = getModuleForPermissionKey(permission);
+    const feature = featureFor(permission);
+    if (module && !ALWAYS_ALLOWED_MODULES.includes(module) && !e.modules.has(module)) {
+      return 'FEATURE_NOT_AVAILABLE';
+    }
+    if (feature && !e.modules.has(feature)) return 'FEATURE_NOT_AVAILABLE';
+    if (e.access === 'READ_ONLY' && !READ_ONLY_EXCEPTIONS.has(permission)) {
+      const last = permission.slice(permission.lastIndexOf('.') + 1);
+      if (!READ_SUFFIX.has(last)) return 'WORKSPACE_READ_ONLY';
+    }
+    return null;
+  }
+
+  /** Turns a plan-based denial into an error the customer can act on. */
+  async explain(workspaceId: string, permission: string): Promise<void> {
+    const e = await this.forWorkspace(workspaceId);
+    const reason = e && this.permissionDenial(e, permission);
+    if (!e || !reason) return;
+    const key = featureFor(permission) || getModuleForPermissionKey(permission);
+    throw this.error(e, reason, key);
+  }
+
+  private error(e: WorkspaceEntitlements, code: string, key: string | null): ForbiddenException {
+    const name = (key && CATALOG_BY_KEY.get(key)?.name) || 'This feature';
+    const why = key ? e.denied[key] : undefined;
+    const message =
+      code === 'WORKSPACE_SUSPENDED'
+        ? 'This workspace is suspended. Contact support to restore access. Your data is kept.'
+        : code === 'WORKSPACE_READ_ONLY'
+          ? 'This workspace is read-only because its subscription is not active. Your data is kept. Renew or choose a plan to continue.'
+          : why === 'MAINTENANCE'
+            ? `${name} is under maintenance right now. Please try again later.`
+            : why === 'NOT_IN_PLAN'
+              ? `${name} is not included in the ${e.planName} plan.`
+              : `${name} is not available right now.`;
+    return new ForbiddenException({
+      code,
+      message,
+      workspaceId: e.workspaceId,
+      feature: key,
+      planCode: e.planCode,
+      upgradeRequired: why === 'NOT_IN_PLAN' || code === 'WORKSPACE_READ_ONLY',
+    });
+  }
+
+  async assertFeature(workspaceId: string, key: string): Promise<void> {
+    const e = await this.forWorkspace(workspaceId);
+    if (e && !e.modules.has(key)) throw this.error(e, 'FEATURE_NOT_AVAILABLE', key);
+  }
+
+  async hasFeature(workspaceId: string, key: string): Promise<boolean> {
+    const e = await this.forWorkspace(workspaceId);
+    return !e || e.modules.has(key);
+  }
+
+  /** Coarse request gate: blocks suspended workspaces, and writes to read-only ones. */
+  async assertRequest(workspaceId: string, method: string, path: string): Promise<void> {
+    const e = await this.forWorkspace(workspaceId);
+    if (!e || e.access === 'FULL') return;
+    const billing = /\/(subscription|billing|payments|support|auth-policy\/status|leave|preference)(\/|$)/.test(path);
+    if (billing) return;
+    if (e.access === 'BLOCKED') throw this.error(e, 'WORKSPACE_SUSPENDED', null);
+    if (['GET', 'HEAD', 'OPTIONS'].includes(method)) return;
+    // Removing people, revoking invitations, archiving and deleting stay possible
+    if (method === 'DELETE' || /\/(archive|revoke|suspend|deactivate|remove|transfer-ownership)(\/|$)/.test(path)) {
+      return;
+    }
+    // Reading can be a POST too
+    if (/\/(search|query|export|read|read-all|mark-read|run)(\/|$)/.test(path)) return;
+    throw this.error(e, 'WORKSPACE_READ_ONLY', null);
+  }
+
+  /** The workspace that owns a task or project, for routes that do not carry a workspace id. */
+  async workspaceOf(kind: 'task' | 'project', id: string): Promise<string | null> {
+    const key = `${kind}:${id}`;
+    const known = this.owners.get(key);
+    if (known) return known;
+    try {
+      const row =
+        kind === 'task'
+          ? await this.prisma.task.findUnique({ where: { id }, select: { workspaceId: true } })
+          : await this.prisma.project.findUnique({ where: { id }, select: { workspaceId: true } });
+      if (!row) return null;
+      if (this.owners.size > 20_000) this.owners.clear();
+      this.owners.set(key, row.workspaceId);
+      return row.workspaceId;
+    } catch (err) {
+      if (isLocalDevEnvironment()) return null;
+      throw err;
+    }
+  }
+
+  // ----------------------------------------------------------------- Limits
+
+  async currentUsage(workspaceId: string, key: string): Promise<number> {
+    const p = this.prisma;
+    switch (key) {
+      case 'seats':
+        return p.workspaceMembership.count({
+          where: { workspaceId, status: { in: ['ACTIVE', 'INVITED'] } },
+        });
+      case 'clients_max':
+        return p.client.count({ where: { workspaceId, deletedAt: null } });
+      case 'projects_max':
+        return p.project.count({ where: { workspaceId, deletedAt: null } });
+      case 'automations_max':
+        return p.automationRule.count({ where: { workspaceId, status: { not: 'ARCHIVED' } } });
+      case 'custom_fields_max':
+        return p.customField.count({ where: { workspaceId, isArchived: false } });
+      case 'storage_mb':
+        return Math.ceil((await this.storageBytes(workspaceId)) / 1_048_576);
+      case 'api_requests':
+      case 'attendance_devices':
+        return 0;
+      default:
+        return (
+          (
+            await p.usageCounter.findUnique({
+              where: {
+                workspaceId_metric_period: { workspaceId, metric: key, period: currentPeriod() },
+              },
+            })
+          )?.value || 0
+        );
+    }
+  }
+
+  async storageBytes(workspaceId: string): Promise<number> {
+    const [t, pr] = await Promise.all([
+      this.prisma.taskAttachment.aggregate({
+        where: { workspaceId, deletedAt: null },
+        _sum: { sizeBytes: true },
+      }),
+      this.prisma.projectAttachment.aggregate({
+        where: { workspaceId, deletedAt: null },
+        _sum: { sizeBytes: true },
+      }),
+    ]);
+    return (t._sum.sizeBytes || 0) + (pr._sum.sizeBytes || 0);
+  }
+
+  async remaining(workspaceId: string, key: string): Promise<{ limit: number | null; used: number }> {
+    const e = await this.forWorkspace(workspaceId);
+    const limit = e ? (e.limits[key] ?? null) : null;
+    return { limit, used: limit === null ? 0 : await this.currentUsage(workspaceId, key) };
+  }
+
+  /** Refuses new usage above the plan. Existing records are never touched. */
+  async assertCapacity(workspaceId: string, key: string, adding = 1): Promise<void> {
+    let r: { limit: number | null; used: number };
+    try {
+      r = await this.remaining(workspaceId, key);
+    } catch (err) {
+      if (isLocalDevEnvironment() && isDatabaseConnectionError(err)) return;
+      throw err;
+    }
+    if (r.limit === null || r.used + adding <= r.limit) return;
+    const e = await this.forWorkspace(workspaceId);
+    const def = CATALOG_BY_KEY.get(key);
+    throw new ForbiddenException({
+      code: 'PLAN_LIMIT_REACHED',
+      message: `${def?.name || 'Plan'} limit reached: ${r.used} of ${r.limit} ${def?.unit || ''} used on the ${e?.planName} plan. Nothing was removed. Upgrade or free up space to add more.`,
+      workspaceId,
+      feature: key,
+      limit: r.limit,
+      used: r.used,
+      upgradeRequired: true,
+    });
+  }
+
+  async assertStorage(workspaceId: string, bytes: number): Promise<void> {
+    await this.assertCapacity(workspaceId, 'storage_mb', Math.max(0, bytes) / 1_048_576);
+  }
+}

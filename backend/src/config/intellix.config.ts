@@ -1,0 +1,29 @@
+import { registerAs } from '@nestjs/config';
+
+export const intellixConfig = registerAs('intellix', () => ({
+  apiUrl: process.env.INTELLIX_API_URL || 'https://crmapi.intellixapi.com/api/meta',
+  apiVersion: process.env.INTELLIX_API_VERSION || 'v19.0',
+  phoneNumberId: process.env.INTELLIX_PHONE_NUMBER_ID || '1394502523753822',
+  wabaId: process.env.INTELLIX_WABA_ID || '1041581705631825',
+  businessId: process.env.INTELLIX_BUSINESS_ID || '1490786844110668',
+  accessToken: process.env.INTELLIX_ACCESS_TOKEN || '',
+  authTemplate: process.env.INTELLIX_AUTH_TEMPLATE || 'authentication_template',
+  invitationTemplate: process.env.INTELLIX_INVITATION_TEMPLATE || '',
+  clientInvitationTemplate:
+    process.env.INTELLIX_CLIENT_INVITATION_TEMPLATE ||
+    process.env.INTELLIX_INVITATION_TEMPLATE ||
+    '',
+  projectUpdateTemplate: process.env.INTELLIX_PROJECT_UPDATE_TEMPLATE || '',
+  taskReminderTemplate: process.env.INTELLIX_TASK_REMINDER_TEMPLATE || '',
+  securityAlertTemplate: process.env.INTELLIX_SECURITY_ALERT_TEMPLATE || '',
+  accountNoticeTemplate: process.env.INTELLIX_ACCOUNT_NOTICE_TEMPLATE || '',
+  announcementTemplate: process.env.INTELLIX_ANNOUNCEMENT_TEMPLATE || '',
+  reportTemplate: process.env.INTELLIX_REPORT_TEMPLATE || '',
+  templateLanguage: process.env.INTELLIX_TEMPLATE_LANGUAGE || 'en',
+  invitationTemplateLanguage: process.env.INTELLIX_INVITATION_TEMPLATE_LANGUAGE || 'en',
+  requestTimeoutMs: parseInt(process.env.INTELLIX_REQUEST_TIMEOUT_MS || '10000', 10),
+  appWebUrl: process.env.APP_WEB_URL || 'http://localhost:3000',
+  emailApiUrl: process.env.EMAIL_API_URL || '',
+  emailApiKey: process.env.EMAIL_API_KEY || '',
+  emailFrom: process.env.EMAIL_FROM || 'noreply@taskflow.local',
+}));

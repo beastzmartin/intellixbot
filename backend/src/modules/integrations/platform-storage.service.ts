@@ -1,0 +1,366 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
+import * as crypto from 'crypto';
+import * as path from 'path';
+import { PrismaService } from '../../core/database/prisma.service';
+import { DevFallbackStore } from '../../core/database/dev-fallback.store';
+import { CloudflareR2Driver } from './cloudflare-r2.driver';
+import { LocalStorageDriver } from './local-storage.driver';
+import { PlatformIntegrationsService } from './platform-integrations.service';
+import { StorageDriver } from './storage-driver.interface';
+
+export type StoredEntityType =
+  | 'TASK_ATTACHMENT'
+  | 'PROJECT_ATTACHMENT'
+  | 'TASK_PROOF'
+  | 'COMMENT_ATTACHMENT'
+  | 'EMPLOYEE_DOCUMENT'
+  | 'USER_AVATAR'
+  | 'WORKSPACE_LOGO'
+  | 'GENERAL';
+
+export interface UploadStoredFileInput {
+  workspaceId?: string | null;
+  ownerUserId: string;
+  entityType: StoredEntityType;
+  entityId?: string | null;
+  originalFileName: string;
+  mimeType: string;
+  buffer?: Buffer | null;
+  contentBase64?: string | null;
+  visibility?: string;
+  isPrivate?: boolean;
+  customKey?: string;
+}
+
+export interface UploadedStoredFileResult {
+  assetId: string;
+  providerKey: string;
+  bucketName: string | null;
+  storageKey: string;
+  originalFileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  checksumSha256: string;
+}
+
+const BLOCKED_EXTENSIONS = new Set(['.exe', '.bat', '.cmd', '.msi', '.com', '.scr', '.ps1', '.sh', '.vbs']);
+
+@Injectable()
+export class PlatformStorageService {
+  private readonly localDriver = new LocalStorageDriver();
+
+  constructor(
+    private readonly integrations: PlatformIntegrationsService,
+    private readonly prisma: PrismaService,
+    @Optional() private readonly devStore?: DevFallbackStore,
+  ) {}
+
+  private isDbOffline(err: any): boolean {
+    if (!this.devStore?.isDevModeActive()) return false;
+    const msg = String(err?.message || '').toLowerCase();
+    return err?.code === 'P1001' || msg.includes('database server') || msg.includes("can't reach database");
+  }
+
+  private normalizeProviderKey(raw?: string | null): string {
+    const key = String(raw || 'LOCAL_STORAGE').trim().toUpperCase();
+    if (key === 'LOCAL' || key === 'LOCAL_STORAGE') return 'LOCAL_STORAGE';
+    if (key === 'CLOUDFLARE_R2' || key === 'R2') return 'CLOUDFLARE_R2';
+    return key;
+  }
+
+  private async getDriverByProviderKey(rawKey?: string | null): Promise<{
+    driver: StorageDriver;
+    config: Record<string, any>;
+  }> {
+    const key = this.normalizeProviderKey(rawKey);
+    if (key === 'LOCAL_STORAGE') {
+      return { driver: this.localDriver, config: {} };
+    }
+    if (key === 'CLOUDFLARE_R2') {
+      const provider = await this.integrations.getInternalProvider('CLOUDFLARE_R2');
+      if (!provider || !provider.isConfigured) {
+        throw new BadRequestException({
+          code: 'STORAGE_PROVIDER_UNAVAILABLE',
+          message: 'Cloudflare R2 credentials are not configured.',
+        });
+      }
+      const r2Config = this.integrations.buildR2ConfigObject(provider.config, provider.credentials);
+      return { driver: new CloudflareR2Driver(r2Config), config: provider.config };
+    }
+    throw new BadRequestException({
+      code: 'UNSUPPORTED_STORAGE_PROVIDER',
+      message: `Storage provider "${key}" is not supported.`,
+    });
+  }
+
+  decodeBuffer(buffer?: Buffer | null, contentBase64?: string | null): Buffer | null {
+    if (buffer && buffer.byteLength > 0) return buffer;
+    if (contentBase64) {
+      const stripped = contentBase64.replace(/^data:[^;]+;base64,/, '');
+      const decoded = Buffer.from(stripped, 'base64');
+      return decoded.byteLength > 0 ? decoded : null;
+    }
+    return null;
+  }
+
+  validateFilePolicy(
+    originalFileName: string,
+    mimeType: string,
+    sizeBytes: number,
+    config: Record<string, any>,
+  ): string {
+    const cleanName = path.basename(originalFileName || 'file.bin').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const ext = path.extname(cleanName).toLowerCase();
+    if (BLOCKED_EXTENSIONS.has(ext)) {
+      throw new BadRequestException({
+        code: 'DISALLOWED_FILE_TYPE',
+        message: `File extension "${ext}" is blocked for security reasons.`,
+      });
+    }
+
+    const maxMb = Number(config.maxUploadSizeMb || 25);
+    const maxBytes = maxMb * 1024 * 1024;
+    if (sizeBytes > maxBytes) {
+      throw new BadRequestException({
+        code: 'ATTACHMENT_TOO_LARGE',
+        message: `File exceeds the configured ${maxMb} MB maximum upload size limit.`,
+      });
+    }
+
+    const allowed = Array.isArray(config.allowedFileTypes)
+      ? config.allowedFileTypes.map((x: unknown) => String(x).trim().toLowerCase()).filter(Boolean)
+      : [];
+    if (allowed.length > 0) {
+      const normMime = (mimeType || '').toLowerCase().trim();
+      const matched = allowed.some((rule: string) => {
+        if (rule.startsWith('.')) return ext === rule;
+        if (rule.endsWith('/*')) return normMime.startsWith(rule.slice(0, -1));
+        return normMime === rule || ext === `.${rule}`;
+      });
+      if (!matched) {
+        throw new BadRequestException({
+          code: 'UNSUPPORTED_FILE_TYPE',
+          message: `File type "${normMime || ext}" is not allowed by storage policy.`,
+        });
+      }
+    }
+
+    return cleanName;
+  }
+
+  buildScopedStorageKey(params: {
+    prefix?: string;
+    workspaceId?: string | null;
+    ownerUserId: string;
+    entityType: StoredEntityType;
+    entityId?: string | null;
+    cleanFileName: string;
+  }): string {
+    const unique = `${Date.now()}-${crypto.randomBytes(5).toString('hex')}-${params.cleanFileName}`;
+    const entitySlug = params.entityType.toLowerCase().replace(/_/g, '-');
+    const entityPart = (params.entityId || 'common').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const parts: string[] = [];
+    if (params.prefix) parts.push(params.prefix.replace(/^\/+|\/+$/g, ''));
+    if (params.workspaceId) {
+      parts.push('ws', params.workspaceId.replace(/[^a-zA-Z0-9._-]/g, '_'), entitySlug, entityPart, unique);
+    } else {
+      parts.push('users', params.ownerUserId.replace(/[^a-zA-Z0-9._-]/g, '_'), entitySlug, unique);
+    }
+    return parts.join('/');
+  }
+
+  async uploadFile(input: UploadStoredFileInput): Promise<UploadedStoredFileResult> {
+    const active = await this.integrations.getDefaultStorageProvider();
+    const rawBuffer = this.decodeBuffer(input.buffer, input.contentBase64);
+    if (!rawBuffer || rawBuffer.byteLength === 0) {
+      throw new BadRequestException({ code: 'EMPTY_UPLOAD_FILE', message: 'Uploaded file is empty.' });
+    }
+
+    const cleanName = this.validateFilePolicy(
+      input.originalFileName,
+      input.mimeType,
+      rawBuffer.byteLength,
+      active.config,
+    );
+
+    const storageKey =
+      input.customKey ||
+      this.buildScopedStorageKey({
+        prefix: active.key === 'CLOUDFLARE_R2' ? active.config.pathPrefix : '',
+        workspaceId: input.workspaceId,
+        ownerUserId: input.ownerUserId,
+        entityType: input.entityType,
+        entityId: input.entityId,
+        cleanFileName: cleanName,
+      });
+
+    const { driver } = await this.getDriverByProviderKey(active.key);
+    const uploaded = await driver.putObject({
+      key: storageKey,
+      buffer: rawBuffer,
+      contentType: input.mimeType || 'application/octet-stream',
+    });
+
+    const assetRecord = await this.recordAssetMetadata({
+      workspaceId: input.workspaceId || null,
+      ownerUserId: input.ownerUserId,
+      entityType: input.entityType,
+      entityId: input.entityId || null,
+      providerKey: uploaded.providerKey,
+      bucketName: uploaded.bucketName,
+      storageKey: uploaded.storageKey,
+      originalFileName: cleanName,
+      mimeType: input.mimeType || 'application/octet-stream',
+      sizeBytes: uploaded.sizeBytes,
+      checksum: uploaded.checksumSha256,
+      isPrivate: input.isPrivate ?? true,
+      visibility: input.visibility || 'INTERNAL_ONLY',
+    });
+
+    return {
+      assetId: assetRecord.id,
+      providerKey: uploaded.providerKey,
+      bucketName: uploaded.bucketName,
+      storageKey: uploaded.storageKey,
+      originalFileName: cleanName,
+      mimeType: input.mimeType || 'application/octet-stream',
+      sizeBytes: uploaded.sizeBytes,
+      checksumSha256: uploaded.checksumSha256,
+    };
+  }
+
+  async recordAssetMetadata(data: {
+    workspaceId?: string | null;
+    ownerUserId: string;
+    entityType: StoredEntityType;
+    entityId?: string | null;
+    providerKey: string;
+    bucketName?: string | null;
+    storageKey: string;
+    originalFileName: string;
+    mimeType: string;
+    sizeBytes: number;
+    checksum?: string | null;
+    isPrivate?: boolean;
+    visibility?: string;
+  }) {
+    const providerKey = this.normalizeProviderKey(data.providerKey);
+    try {
+      return await this.prisma.storedFileAsset.create({
+        data: {
+          workspaceId: data.workspaceId || null,
+          ownerUserId: data.ownerUserId,
+          entityType: data.entityType,
+          entityId: data.entityId || null,
+          providerKey,
+          bucketName: data.bucketName || null,
+          storageKey: data.storageKey,
+          originalFileName: data.originalFileName,
+          mimeType: data.mimeType,
+          sizeBytes: data.sizeBytes,
+          checksum: data.checksum || null,
+          isPrivate: data.isPrivate ?? true,
+          visibility: data.visibility || 'INTERNAL_ONLY',
+        },
+      });
+    } catch (err) {
+      if (this.isDbOffline(err) && this.devStore) {
+        const asset = {
+          id: this.devStore.nextId('asset'),
+          workspaceId: data.workspaceId || null,
+          ownerUserId: data.ownerUserId,
+          entityType: data.entityType,
+          entityId: data.entityId || null,
+          providerKey,
+          bucketName: data.bucketName || null,
+          storageKey: data.storageKey,
+          originalFileName: data.originalFileName,
+          mimeType: data.mimeType,
+          sizeBytes: data.sizeBytes,
+          checksum: data.checksum || null,
+          isPrivate: data.isPrivate ?? true,
+          visibility: data.visibility || 'INTERNAL_ONLY',
+          createdAt: new Date(),
+          deletedAt: null,
+        };
+        this.devStore.storedFileAssets.set(asset.id, asset);
+        return asset;
+      }
+      throw err;
+    }
+  }
+
+  async downloadObject(params: {
+    providerKey?: string | null;
+    storageKey: string;
+    bucketName?: string | null;
+  }): Promise<Buffer> {
+    const { driver } = await this.getDriverByProviderKey(params.providerKey);
+    return driver.getObject(params.storageKey, params.bucketName);
+  }
+
+  async getSignedUrl(params: {
+    providerKey?: string | null;
+    storageKey: string;
+    bucketName?: string | null;
+    expiresSeconds?: number;
+  }): Promise<string | null> {
+    const { driver } = await this.getDriverByProviderKey(params.providerKey);
+    return driver.getPresignedUrl(params.storageKey, {
+      expiresSeconds: params.expiresSeconds,
+      bucketName: params.bucketName,
+    });
+  }
+
+  async deleteObject(params: {
+    providerKey?: string | null;
+    storageKey: string;
+    bucketName?: string | null;
+    assetId?: string | null;
+  }): Promise<void> {
+    const { driver } = await this.getDriverByProviderKey(params.providerKey);
+    await driver.deleteObject(params.storageKey, params.bucketName).catch(() => null);
+    if (params.assetId) {
+      try {
+        await this.prisma.storedFileAsset.update({
+          where: { id: params.assetId },
+          data: { deletedAt: new Date() },
+        });
+      } catch (err) {
+        if (this.isDbOffline(err) && this.devStore) {
+          const item = this.devStore.storedFileAssets.get(params.assetId);
+          if (item) item.deletedAt = new Date();
+        }
+      }
+    }
+  }
+
+  async getAssetById(assetId: string) {
+    if (this.devStore?.isDevModeActive()) {
+      const hit = this.devStore.storedFileAssets.get(assetId);
+      if (hit && !hit.deletedAt) return hit;
+    }
+    const row = await this.prisma.storedFileAsset
+      .findUnique({ where: { id: assetId } })
+      .catch(() => null);
+    if (!row || row.deletedAt) {
+      throw new NotFoundException({ code: 'FILE_NOT_FOUND', message: 'Stored file asset not found.' });
+    }
+    return row;
+  }
+
+  assertWorkspaceIsolation(assetWorkspaceId: string | null | undefined, expectedWorkspaceId: string | null | undefined) {
+    if (assetWorkspaceId && expectedWorkspaceId && assetWorkspaceId !== expectedWorkspaceId) {
+      throw new ForbiddenException({
+        code: 'WORKSPACE_FILE_ISOLATION_VIOLATION',
+        message: 'Cross-workspace file access is prohibited.',
+      });
+    }
+  }
+}

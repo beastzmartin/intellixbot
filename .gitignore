@@ -64,3 +64,8 @@ ios/Pods/
 .cache/
 tmp/
 temp/
+
+# User uploads and database dumps (private data)
+uploads/
+*.dump
+.next-*/

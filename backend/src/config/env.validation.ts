@@ -1,0 +1,379 @@
+import 'reflect-metadata';
+import { plainToInstance } from 'class-transformer';
+import {
+  IsBoolean,
+  IsEnum,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Max,
+  Min,
+  validateSync,
+} from 'class-validator';
+
+export enum Environment {
+  Development = 'development',
+  Production = 'production',
+  Test = 'test',
+  Staging = 'staging',
+}
+
+export class EnvironmentVariables {
+  @IsEnum(Environment)
+  @IsOptional()
+  NODE_ENV: Environment = Environment.Development;
+
+  @IsString()
+  @IsNotEmpty()
+  APP_NAME: string = 'task-management-backend';
+
+  @IsString()
+  @IsNotEmpty()
+  APP_HOST: string = '0.0.0.0';
+
+  @IsInt()
+  @Min(1024)
+  @Max(65535)
+  @IsOptional()
+  APP_PORT: number = 4000;
+
+  @IsString()
+  @IsNotEmpty()
+  API_PREFIX: string = 'api';
+
+  @IsString()
+  @IsNotEmpty()
+  API_VERSION: string = 'v1';
+
+  @IsString()
+  @IsNotEmpty()
+  CORS_ALLOWED_ORIGINS: string = 'http://localhost:3000';
+
+  @IsBoolean()
+  @IsOptional()
+  CORS_CREDENTIALS: boolean = true;
+
+  @IsInt()
+  @Min(1)
+  @IsOptional()
+  THROTTLE_TTL: number = 60;
+
+  @IsInt()
+  @Min(1)
+  @IsOptional()
+  THROTTLE_LIMIT: number = 120;
+
+  @IsString()
+  @IsNotEmpty()
+  DATABASE_URL!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  REDIS_HOST: string = 'localhost';
+
+  @IsInt()
+  @Min(1)
+  @Max(65535)
+  @IsOptional()
+  REDIS_PORT: number = 6379;
+
+  @IsString()
+  @IsOptional()
+  REDIS_PASSWORD?: string;
+
+  @IsInt()
+  @Min(0)
+  @IsOptional()
+  REDIS_DB: number = 0;
+
+  @IsString()
+  @IsOptional()
+  REDIS_KEY_PREFIX: string = 'atmp:';
+
+  @IsString()
+  @IsOptional()
+  LOG_LEVEL: string = 'info';
+
+  @IsBoolean()
+  @IsOptional()
+  SWAGGER_ENABLED: boolean = true;
+
+  @IsString()
+  @IsOptional()
+  SWAGGER_PATH: string = '/api/docs';
+
+  // --- Phase 2: IntellixAPI WhatsApp Configuration ---
+  @IsString()
+  @IsOptional()
+  INTELLIX_API_URL: string = 'https://crmapi.intellixapi.com/api/meta';
+
+  @IsString()
+  @IsOptional()
+  INTELLIX_API_VERSION: string = 'v19.0';
+
+  @IsString()
+  @IsOptional()
+  INTELLIX_PHONE_NUMBER_ID: string = '1394502523753822';
+
+  @IsString()
+  @IsOptional()
+  INTELLIX_WABA_ID: string = '1041581705631825';
+
+  @IsString()
+  @IsOptional()
+  INTELLIX_BUSINESS_ID: string = '1490786844110668';
+
+  @IsString()
+  @IsOptional()
+  INTELLIX_ACCESS_TOKEN?: string;
+
+  @IsString()
+  @IsOptional()
+  INTELLIX_AUTH_TEMPLATE: string = 'authentication_template';
+
+  @IsString()
+  @IsOptional()
+  INTELLIX_INVITATION_TEMPLATE?: string;
+
+  @IsString()
+  @IsOptional()
+  INTELLIX_CLIENT_INVITATION_TEMPLATE?: string;
+
+  @IsString()
+  @IsOptional()
+  INTELLIX_PROJECT_UPDATE_TEMPLATE?: string;
+
+  @IsString()
+  @IsOptional()
+  INTELLIX_TASK_REMINDER_TEMPLATE?: string;
+
+  @IsString()
+  @IsOptional()
+  INTELLIX_REPORT_TEMPLATE?: string;
+
+  @IsString()
+  @IsOptional()
+  INTELLIX_TEMPLATE_LANGUAGE: string = 'en';
+
+  @IsString()
+  @IsOptional()
+  INTELLIX_INVITATION_TEMPLATE_LANGUAGE: string = 'en';
+
+  @IsString()
+  @IsOptional()
+  APP_WEB_URL: string = 'http://localhost:3000';
+
+  @IsString()
+  @IsOptional()
+  EMAIL_API_URL?: string;
+
+  @IsString()
+  @IsOptional()
+  EMAIL_API_KEY?: string;
+
+  @IsString()
+  @IsOptional()
+  EMAIL_FROM?: string;
+
+  @IsInt()
+  @Min(1000)
+  @IsOptional()
+  INTELLIX_REQUEST_TIMEOUT_MS: number = 10000;
+
+  // --- Phase 2: OTP Security Configuration ---
+  @IsInt()
+  @Min(4)
+  @Max(10)
+  @IsOptional()
+  OTP_LENGTH: number = 6;
+
+  @IsInt()
+  @Min(60)
+  @Max(900)
+  @IsOptional()
+  OTP_EXPIRY_SECONDS: number = 300; // 5 minutes
+
+  @IsInt()
+  @Min(10)
+  @Max(300)
+  @IsOptional()
+  OTP_RESEND_SECONDS: number = 60; // 60s cooldown
+
+  @IsInt()
+  @Min(1)
+  @Max(10)
+  @IsOptional()
+  OTP_MAX_ATTEMPTS: number = 5;
+
+  @IsString()
+  @IsOptional()
+  OTP_HASH_SECRET: string = 'default_insecure_otp_secret_for_dev_min32chars';
+
+  // --- Phase 2: Authentication & Sessions ---
+  @IsString()
+  @IsOptional()
+  AUTH_ACCESS_TOKEN_SECRET: string = 'default_insecure_jwt_secret_for_dev_min32chars';
+
+  @IsInt()
+  @Min(60)
+  @IsOptional()
+  AUTH_ACCESS_TOKEN_TTL_SECONDS: number = 900; // 15 minutes
+
+  @IsInt()
+  @Min(3600)
+  @IsOptional()
+  AUTH_REFRESH_TOKEN_TTL_SECONDS: number = 2592000; // 30 days
+
+  // --- Phase 2: Abuse Prevention Defaults ---
+  @IsInt()
+  @Min(1)
+  @IsOptional()
+  OTP_PHONE_MAX_REQUESTS_PER_HOUR: number = 5;
+
+  @IsInt()
+  @Min(1)
+  @IsOptional()
+  OTP_PHONE_MAX_REQUESTS_PER_DAY: number = 15;
+
+  @IsInt()
+  @Min(1)
+  @IsOptional()
+  OTP_IP_MAX_REQUESTS_PER_HOUR: number = 30;
+
+  // --- Localhost & Development Test Defaults ---
+  @IsString()
+  @IsOptional()
+  DEFAULT_TEST_OTP?: string;
+
+  @IsString()
+  @IsOptional()
+  ADMIN_PHONE_NUMBER?: string;
+
+  @IsString()
+  @IsOptional()
+  ADMIN_DISPLAY_NAME?: string = 'System Administrator';
+
+  // --- Multi-login authentication ---
+  /** Encrypts authenticator (TOTP) secrets at rest. */
+  @IsString()
+  @IsOptional()
+  AUTH_ENCRYPTION_KEY?: string;
+
+  @IsInt()
+  @Min(900)
+  @IsOptional()
+  AUTH_SHORT_SESSION_TTL_SECONDS: number = 43200;
+
+  @IsInt()
+  @Min(3600)
+  @IsOptional()
+  AUTH_SESSION_ABSOLUTE_TTL_SECONDS: number = 7776000;
+
+  @IsString()
+  @IsOptional()
+  AUTH_MFA_ISSUER: string = 'TaskFlow';
+
+  @IsString()
+  @IsOptional()
+  AUTH_PASSWORD_BREACH_CHECK?: string;
+
+  @IsString()
+  @IsOptional()
+  GOOGLE_OAUTH_CLIENT_ID?: string;
+
+  @IsString()
+  @IsOptional()
+  GOOGLE_OAUTH_CLIENT_SECRET?: string;
+
+  @IsString()
+  @IsOptional()
+  GOOGLE_OAUTH_REDIRECT_URI?: string;
+
+  @IsString()
+  @IsOptional()
+  INTELLIX_SECURITY_ALERT_TEMPLATE?: string;
+
+  @IsString()
+  @IsOptional()
+  INTELLIX_ACCOUNT_NOTICE_TEMPLATE?: string;
+
+  /** Express "trust proxy" value (e.g. "1"). Required behind a proxy for correct per-IP limits. */
+  @IsString()
+  @IsOptional()
+  TRUST_PROXY?: string;
+}
+
+export function validateEnvironment(config: Record<string, unknown>) {
+  const validatedConfig = plainToInstance(EnvironmentVariables, config, {
+    enableImplicitConversion: true,
+  });
+
+  const errors = validateSync(validatedConfig, {
+    skipMissingProperties: false,
+  });
+
+  if (errors.length > 0) {
+    const errorDetails = errors
+      .map((err) => {
+        const constraints = Object.values(err.constraints || {}).join(', ');
+        return `  - Property "${err.property}": ${constraints}`;
+      })
+      .join('\n');
+
+    throw new Error(
+      `\n=======================================================\n` +
+        `CONFIG VALIDATION ERROR: Invalid environment variables!\n` +
+        `=======================================================\n` +
+        `${errorDetails}\n` +
+        `Please verify your .env file or environment definitions.\n`,
+    );
+  }
+
+  // Security check for production: Enforce strong secrets
+  if (validatedConfig.NODE_ENV === Environment.Production) {
+    if (
+      !validatedConfig.OTP_HASH_SECRET ||
+      validatedConfig.OTP_HASH_SECRET.includes('default_insecure') ||
+      validatedConfig.OTP_HASH_SECRET.length < 32
+    ) {
+      throw new Error(
+        'SECURITY INVARIANT VIOLATION: Production requires a dedicated, cryptographically strong OTP_HASH_SECRET (min 32 characters).',
+      );
+    }
+    if (
+      !validatedConfig.AUTH_ACCESS_TOKEN_SECRET ||
+      validatedConfig.AUTH_ACCESS_TOKEN_SECRET.includes('default_insecure') ||
+      validatedConfig.AUTH_ACCESS_TOKEN_SECRET.length < 32
+    ) {
+      throw new Error(
+        'SECURITY INVARIANT VIOLATION: Production requires a dedicated, cryptographically strong AUTH_ACCESS_TOKEN_SECRET (min 32 characters).',
+      );
+    }
+  }
+
+  if ([Environment.Production, Environment.Staging].includes(validatedConfig.NODE_ENV)) {
+    if (!validatedConfig.AUTH_ENCRYPTION_KEY || validatedConfig.AUTH_ENCRYPTION_KEY.length < 32) {
+      throw new Error(
+        'SECURITY INVARIANT VIOLATION: Production and staging require a dedicated AUTH_ENCRYPTION_KEY (min 32 characters).',
+      );
+    }
+    if (String(config.PLATFORM_ADMIN_MFA_OPTIONAL) === 'true') {
+      throw new Error(
+        'SECURITY INVARIANT VIOLATION: PLATFORM_ADMIN_MFA_OPTIONAL must not be set outside local development.',
+      );
+    }
+    if (validatedConfig.DEFAULT_TEST_OTP) {
+      throw new Error(
+        'SECURITY INVARIANT VIOLATION: DEFAULT_TEST_OTP must not be set outside local development.',
+      );
+    }
+    if (validatedConfig.CORS_ALLOWED_ORIGINS.split(',').some((o) => o.trim() === '*')) {
+      throw new Error(
+        'SECURITY INVARIANT VIOLATION: CORS_ALLOWED_ORIGINS must list explicit origins because requests carry credentials.',
+      );
+    }
+  }
+
+  return validatedConfig;
+}

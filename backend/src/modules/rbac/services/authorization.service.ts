@@ -1,0 +1,1564 @@
+import {
+  SECTION_PERMISSIONS,
+  isFullAccessRole,
+  parseTeamAccessPolicy,
+  teamAccessDecision,
+} from '../constants/team-access.constant';
+import { Injectable, ForbiddenException, NotFoundException, Logger, Optional } from '@nestjs/common';
+import { PrismaService } from '../../../core/database/prisma.service';
+import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
+import { OutboxService } from '../../events/services/outbox.service';
+import { EntitlementsService, WorkspaceEntitlements } from '../../saas/core/entitlements.service';
+import {
+  PolicyRequirement,
+  WorkspaceAuthPolicyService,
+} from '../../auth/services/workspace-auth-policy.service';
+import { ALWAYS_ALLOWED_MODULES } from '../../saas/core/catalog';
+import {
+  PermissionKey,
+  PermissionScope,
+  PERMISSION_SCOPE_RANK,
+  OWNER_ONLY_PERMISSIONS,
+  SystemRoleKey,
+  getDefaultRolePermissionScope,
+  getModuleForPermissionKey,
+  resolveDefaultWorkspaceModules,
+  ALL_WORKSPACE_MODULES,
+} from '../constants/permissions.constant';
+
+export interface AuthorizationContext {
+  organizationId?: string;
+  workspaceId?: string;
+}
+
+export interface EffectivePermissionEntry {
+  granted: boolean;
+  scope: PermissionScope;
+  source: 'OWNER' | 'ROLE' | 'ORG_INHERITED' | 'OVERRIDE_ALLOW' | 'OVERRIDE_DENY' | 'MODULE_DISABLED';
+}
+
+export interface EffectivePermissionMatrix {
+  isOwner: boolean;
+  workspaceStatus: string;
+  workspaceType?: string;
+  enabledModules?: string[];
+  memberType?: string;
+  allowedLoginMethods?: string | null;
+  memberModuleAccess?: Record<string, boolean>;
+  scopedProjectIds?: string[];
+  scopedTaskIds?: string[];
+  guestExpiresAt?: string | null;
+  permissionRevision?: number;
+  role: { id: string; key: string; name: string; isSystemRole: boolean } | null;
+  permissions: Record<string, EffectivePermissionEntry>;
+}
+
+export interface UserWorkspaceSecurityContext {
+  userId: string;
+  workspaceId: string;
+  workspaceName: string;
+  workspaceType: string;
+  workspaceStatus: string;
+  workspaceLogoUrl: string | null;
+  timezone: string;
+  membershipId: string | null;
+  membershipStatus: string;
+  isOwner: boolean;
+  memberType: string;
+  role: { id: string; key: string; name: string; isSystemRole: boolean } | null;
+  workspaceRoles: Array<{ id: string; key: string; name: string; isSystemRole: boolean }>;
+  employeeId: string | null;
+  designation: string | null;
+  departmentIds: string[];
+  managedDepartmentIds: string[];
+  managedTeamScope: string[];
+  projectAccess: Array<{ projectId: string; projectName?: string; role: string }>;
+  clientAccess: Array<{ projectId: string; clientId: string; projectRole: string }>;
+  guestAccess: {
+    isGuest: boolean;
+    scopedProjectIds: string[];
+    scopedTaskIds: string[];
+    expiresAt: string | null;
+  };
+  enabledModules: string[];
+  memberModuleAccess: Record<string, boolean>;
+  effectivePermissions: string[];
+  permissionScopes: Record<string, string>;
+  permissionRevision: number;
+  permissionMatrix: EffectivePermissionMatrix;
+}
+
+@Injectable()
+export class AuthorizationService {
+  private readonly logger = new Logger(AuthorizationService.name);
+  private readonly matrixCache = new Map<
+    string,
+    { expiresAt: number; data: EffectivePermissionMatrix }
+  >();
+  private readonly secCtxCache = new Map<
+    string,
+    { expiresAt: number; data: UserWorkspaceSecurityContext }
+  >();
+  private readonly SEC_CTX_TTL_MS = 15_000;
+  private readonly revisionCounterMap = new Map<string, number>();
+
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly devStore?: DevFallbackStore,
+    @Optional() private readonly outboxService?: OutboxService,
+    @Optional() private readonly signInPolicy?: WorkspaceAuthPolicyService,
+    @Optional() private readonly entitlements?: EntitlementsService,
+  ) {
+    this.entitlements?.onInvalidate?.((workspaceId) => {
+      for (const key of this.secCtxCache.keys()) {
+        if (!workspaceId || key.startsWith(`${workspaceId}:`)) this.secCtxCache.delete(key);
+      }
+    });
+  }
+
+  /** Platform availability and subscription entitlement for one permission. */
+  private async planAllows(workspaceId: string, permission: string): Promise<boolean> {
+    const e = await this.entitlements?.forWorkspace(workspaceId);
+    return !e || this.entitlements!.allowsPermission(e, permission);
+  }
+
+  /** Never cached with the matrix, so plan, flag, and suspension changes apply immediately. */
+  private withinPlan(matrix: EffectivePermissionMatrix, e: WorkspaceEntitlements): EffectivePermissionMatrix {
+    const permissions = { ...matrix.permissions };
+    for (const [key, entry] of Object.entries(permissions)) {
+      if (entry.granted && !this.entitlements!.allowsPermission(e, key)) {
+        permissions[key] = { granted: false, scope: PermissionScope.NO_ACCESS, source: 'MODULE_DISABLED' };
+      }
+    }
+    return {
+      ...matrix,
+      permissions,
+      enabledModules: matrix.enabledModules?.filter(
+        (m) => ALWAYS_ALLOWED_MODULES.includes(m) || e.modules.has(m),
+      ),
+    };
+  }
+
+  /** Workspace sign-in requirements the actor's current session does not meet yet. */
+  async getUnmetSignInRequirements(
+    actorId: string,
+    workspaceId: string,
+    isOwner: boolean,
+    roleKey?: string | null,
+    allowedLoginMethods?: string | null,
+  ): Promise<PolicyRequirement[]> {
+    return (
+      (await this.signInPolicy?.unmetForActor(
+        actorId,
+        workspaceId,
+        WorkspaceAuthPolicyService.isPrivilegedRole(isOwner, roleKey),
+        allowedLoginMethods,
+      )) || []
+    );
+  }
+
+  /** Throws an actionable 403 when the workspace's sign-in policy is not met by this session. */
+  async assertSignInPolicy(actorId: string, workspaceId: string): Promise<void> {
+    await this.signInPolicy?.assertSatisfied(actorId, workspaceId);
+  }
+
+  private parseJsonArray(raw?: string | null): string[] | null {
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private parseJsonRecord(raw?: string | null): Record<string, boolean> {
+    if (!raw) return {};
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  public resolveWorkspaceEnabledModules(workspace: any): string[] {
+    const raw = workspace?.enabledModules || workspace?.workspaceSettings?.enabledModules || null;
+    const explicit = this.parseJsonArray(raw);
+    if (explicit) return explicit;
+    if ((workspace?.type || '').toUpperCase() === 'PERSONAL') {
+      return resolveDefaultWorkspaceModules('PERSONAL');
+    }
+    return [...ALL_WORKSPACE_MODULES];
+  }
+
+  private isModuleAllowedForActor(
+    permission: string,
+    workspace: any,
+    membership: any,
+    isOwner: boolean,
+  ): boolean {
+    const moduleKey = getModuleForPermissionKey(permission);
+    if (!moduleKey) return true;
+
+    const explicitEnabled = this.parseJsonArray(
+      workspace?.enabledModules || workspace?.workspaceSettings?.enabledModules || null,
+    );
+    const isPersonal = (workspace?.type || '').toUpperCase() === 'PERSONAL';
+    const effectiveEnabled = explicitEnabled || (isPersonal ? resolveDefaultWorkspaceModules('PERSONAL') : null);
+
+    if (effectiveEnabled && !effectiveEnabled.includes(moduleKey)) {
+      return false;
+    }
+
+    if (!isOwner && membership?.moduleAccess) {
+      const memberAccess = this.parseJsonRecord(membership.moduleAccess);
+      if (memberAccess[moduleKey] === false) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  private isMembershipExpired(membership: any): boolean {
+    if (!membership?.expiresAt) return false;
+    const exp = new Date(membership.expiresAt);
+    return !Number.isNaN(exp.getTime()) && exp <= new Date();
+  }
+
+  /**
+   * Invalidates cached permission matrices for a workspace (or specific user in workspace).
+   * Ensures role and override updates take effect immediately without logout/re-login.
+   */
+  invalidatePermissionCache(workspaceId: string, userId?: string, emitRealtime = true): void {
+    if (userId) {
+      this.matrixCache.delete(`${workspaceId}:${userId}`);
+      this.secCtxCache.delete(`${workspaceId}:${userId}`);
+      const k = `${workspaceId}:${userId}`;
+      this.revisionCounterMap.set(k, (this.revisionCounterMap.get(k) || 1) + 1);
+    } else {
+      this.revisionCounterMap.set(workspaceId, (this.revisionCounterMap.get(workspaceId) || 1) + 1);
+      const prefix = `${workspaceId}:`;
+      for (const key of this.matrixCache.keys()) {
+        if (key.startsWith(prefix)) {
+          this.matrixCache.delete(key);
+          this.secCtxCache.delete(key);
+          this.revisionCounterMap.set(key, (this.revisionCounterMap.get(key) || 1) + 1);
+        }
+      }
+      for (const key of this.secCtxCache.keys()) {
+        if (key.startsWith(prefix)) {
+          this.secCtxCache.delete(key);
+        }
+      }
+    }
+
+    if (emitRealtime && this.outboxService) {
+      void this.invalidateAndNotify(workspaceId, userId, undefined, 'PERMISSIONS_UPDATED', false);
+    }
+  }
+
+  /**
+   * Invalidates cached permissions, increments DB revision, and broadcasts a realtime
+   * permission invalidation event to affected users so active sessions refresh seamlessly.
+   */
+  async invalidateAndNotify(
+    workspaceId: string,
+    userId?: string,
+    actorId?: string,
+    reason = 'PERMISSIONS_UPDATED',
+    clearCache = true,
+  ): Promise<number> {
+    if (clearCache) {
+      this.invalidatePermissionCache(workspaceId, userId, false);
+    }
+
+    const revKey = userId ? `${workspaceId}:${userId}` : workspaceId;
+    const nextRev = this.revisionCounterMap.get(revKey) || 2;
+
+    try {
+      if (userId && typeof (this.prisma.workspaceMembership as any)?.updateMany === 'function') {
+        await this.prisma.workspaceMembership
+          .updateMany({
+            where: { workspaceId, userId },
+            data: { permissionRevision: { increment: 1 } } as any,
+          })
+          .catch(() => null);
+      } else if (typeof (this.prisma.workspace as any)?.update === 'function') {
+        await this.prisma.workspace
+          .update({
+            where: { id: workspaceId },
+            data: { permissionRevision: { increment: 1 } } as any,
+          })
+          .catch(() => null);
+      }
+    } catch {
+      // Safe fallback if offline
+    }
+
+    await this.outboxService
+      ?.recordEvent?.({
+        eventType: 'permissions.changed',
+        workspaceId,
+        actorId: actorId || userId || 'system',
+        resourceType: 'permissions',
+        resourceId: userId || workspaceId,
+        resourceVersion: nextRev,
+        data: {
+          workspaceId,
+          recipientUserId: userId || null,
+          affectedUserId: userId || null,
+          reason,
+          permissionRevision: nextRev,
+        },
+      })
+      ?.catch?.(() => null);
+
+    return nextRev;
+  }
+
+  /**
+   * Evaluates if the actor possesses the specified permission within the tenant context.
+   * Deny-by-default logic with explicit DENY override precedence and organization hierarchy inheritance.
+   */
+  /**
+   * Known dev-fallback IDs — when PostgreSQL is offline and we're in development mode,
+   * these IDs get auto-granted all permissions so the app remains functional.
+   */
+  private isDevFallbackGranted(actorId: string, workspaceId?: string): boolean {
+    if (process.env.NODE_ENV === 'production') return false;
+    const DEV_USER_IDS = new Set(['admin_dev_id_001']);
+    const DEV_WORKSPACE_IDS = new Set(['ws_dev_admin_1', 'personal_ws_dev_1']);
+    if (!DEV_USER_IDS.has(actorId)) return false;
+    if (workspaceId && !DEV_WORKSPACE_IDS.has(workspaceId)) return false;
+    return true;
+  }
+
+  /**
+   * Team members work inside the workspaces they were added to. Creating, duplicating and the private personal
+   * workspace are for owners, administrators, people with the Workspaces section, and people in no company yet.
+   */
+  async canUseWorkspaceSystem(actorId: string): Promise<boolean> {
+    const p = this.prisma as any;
+    if (typeof p.workspaceMembership?.findMany !== 'function' || typeof p.workspace?.count !== 'function') return true;
+    if (this.devStore?.isDevModeActive()) return true;
+    const owned = await p.workspace.count({
+      where: { ownerId: actorId, type: { not: 'PERSONAL' }, deletedAt: null, status: { not: 'DELETED' } },
+    });
+    if (owned > 0) return true;
+    const memberships: Array<{ workspaceId: string }> = await p.workspaceMembership.findMany({
+      where: {
+        userId: actorId,
+        status: 'ACTIVE',
+        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+        workspace: { type: { not: 'PERSONAL' }, deletedAt: null, status: { not: 'DELETED' } },
+      },
+      select: { workspaceId: true },
+    });
+    if (!memberships?.length) return true;
+    for (const m of memberships) {
+      const matrix = await this.computePermissionMatrix(actorId, m.workspaceId);
+      if (matrix.permissions[PermissionKey.WORKSPACES_VIEW]?.granted) return true;
+    }
+    return false;
+  }
+
+  async assertWorkspaceSystem(actorId: string): Promise<void> {
+    if (await this.canUseWorkspaceSystem(actorId)) return;
+    throw new ForbiddenException({
+      code: 'WORKSPACE_SYSTEM_RESTRICTED',
+      message: 'Your company manages workspaces for you. Ask an owner or administrator.',
+    });
+  }
+
+  private teamDecision(workspace: any, membership: any, permission: string): boolean | undefined {
+    if (!membership) return undefined;
+    return teamAccessDecision(
+      parseTeamAccessPolicy(workspace.workspaceSettings?.accessPolicy),
+      membership.role,
+      membership.memberType,
+      permission,
+    );
+  }
+
+  async can(
+    actorId: string,
+    permission: PermissionKey | string,
+    context: AuthorizationContext,
+  ): Promise<boolean> {
+    const { organizationId, workspaceId } = context;
+
+    if (!organizationId && !workspaceId) {
+      return false; // Standalone operations without tenant scope are denied by default
+    }
+
+    // 1. Workspace-scoped evaluation
+    if (workspaceId) {
+      let workspace: any;
+      try {
+        workspace = await this.prisma.workspace.findUnique({
+        where: { id: workspaceId },
+        include: {
+          workspaceSettings: { select: { enabledModules: true, accessPolicy: true } },
+          members: {
+            where: { userId: actorId, status: 'ACTIVE' },
+            include: {
+              role: {
+                include: {
+                  permissions: {
+                    include: { permission: true },
+                  },
+                },
+              },
+              permissionOverrides: {
+                include: { permission: true },
+              },
+            },
+          },
+        },
+      });
+      } catch (dbError: any) {
+        // Dev-fallback: if the database is unreachable and actor is a known dev user, grant permission
+        if (this.isDevFallbackGranted(actorId, workspaceId)) {
+          this.logger.warn(
+            `[DEV-FALLBACK] Database unreachable — auto-granting permission '${permission}' to dev actor ${actorId}`,
+          );
+          return true;
+        }
+        const devWs = this.devStore?.workspaces.get(workspaceId);
+        if (devWs && this.devStore?.isDevModeActive()) {
+          // Offline development is still tenant-isolated: owners and active members only
+          if (devWs.ownerId === actorId) return true;
+          if ((devWs.type || devWs.workspaceType) === 'PERSONAL') return false;
+          return this.devStore
+            .getWorkspaceMembers(workspaceId)
+            .some((m: any) => m.userId === actorId && m.status === 'ACTIVE');
+        }
+        throw dbError;
+      }
+
+      if (!workspace || workspace.status === 'DELETED') {
+        const devWs = !workspace ? this.devStore?.workspaces.get(workspaceId) : null;
+        if (devWs && devWs.status !== 'DELETED') {
+          if (devWs.type === 'PERSONAL' && devWs.ownerId !== actorId) return false;
+          if (devWs.ownerId === actorId) return this.isModuleAllowedForActor(permission, devWs, null, true);
+        }
+        // Dev-fallback: workspace not found in DB but actor is a known dev user
+        if (!workspace && this.isDevFallbackGranted(actorId, workspaceId)) {
+          this.logger.warn(
+            `[DEV-FALLBACK] Workspace ${workspaceId} not in DB — auto-granting permission '${permission}' to dev actor ${actorId}`,
+          );
+          return true;
+        }
+        return false;
+      }
+
+      // Personal workspaces are strictly private to their owner — block even org admins
+      if ((workspace.type || '').toUpperCase() === 'PERSONAL' && workspace.ownerId !== actorId) {
+        return false;
+      }
+
+      // Archived workspaces become read-only except for restoration or owner deletion
+      if (workspace.status === 'ARCHIVED') {
+        const allowedWhileArchived = new Set<string>([
+          PermissionKey.WORKSPACE_RESTORE,
+          PermissionKey.WORKSPACE_DELETE,
+        ]);
+        if (!allowedWhileArchived.has(permission)) {
+          return false;
+        }
+      }
+
+      if (!(await this.planAllows(workspaceId, permission))) return false;
+
+      const membership = workspace.members?.[0];
+      if (membership && this.isMembershipExpired(membership)) {
+        (this.prisma.workspaceMembership as any)
+          ?.update?.({ where: { id: membership.id }, data: { status: 'EXPIRED' } })
+          ?.catch?.(() => null);
+        this.invalidatePermissionCache(workspaceId, actorId);
+        return false;
+      }
+
+      // Workspace sign-in policy applies to every role, including the owner
+      const unmet = await this.getUnmetSignInRequirements(
+        actorId,
+        workspaceId,
+        workspace.ownerId === actorId,
+        membership?.role?.key,
+        membership?.allowedLoginMethods,
+      );
+      if (unmet.length > 0) {
+        return false;
+      }
+
+      // Supreme workspace ownership
+      if (workspace.ownerId === actorId) {
+        return this.isModuleAllowedForActor(permission, workspace, membership, true);
+      }
+
+      if (!this.isModuleAllowedForActor(permission, workspace, membership, false)) {
+        return false;
+      }
+
+      // Check explicit member permission overrides first (DENY always wins over grants)
+      const overrides = (membership as any)?.permissionOverrides as
+        | Array<{
+            effect: string;
+            scope: string;
+            permission: { key: string };
+          }>
+        | undefined;
+
+      if (overrides && overrides.length > 0) {
+        const match = overrides.find((o) => o.permission?.key === permission);
+        if (match) {
+          if (match.effect === 'DENY') {
+            return false;
+          }
+          if (
+            match.effect === 'ALLOW' &&
+            match.scope !== PermissionScope.NO_ACCESS &&
+            !OWNER_ONLY_PERMISSIONS.includes(permission as PermissionKey)
+          ) {
+            return true;
+          }
+        }
+      }
+
+      const decision = this.teamDecision(workspace, membership, permission);
+      if (decision === true) return true;
+
+      // Check active workspace membership role permissions
+      if (membership && decision !== false) {
+        const rolePerms = membership.role?.permissions || [];
+        const hasPerm = rolePerms.some(
+          (rp: any) =>
+            rp.permission?.key === permission &&
+            rp.granted !== false &&
+            rp.scope !== PermissionScope.NO_ACCESS,
+        );
+        if (hasPerm) return true;
+      }
+
+      // If workspace belongs to an organization, check if actor is Organization Owner/Admin
+      if (workspace.organizationId) {
+        const org = await this.prisma.organization.findUnique({
+          where: { id: workspace.organizationId },
+          include: {
+            members: {
+              where: { userId: actorId, status: 'ACTIVE' },
+              include: {
+                role: {
+                  include: {
+                    permissions: {
+                      include: { permission: true },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        });
+
+        if (org && org.ownerId === actorId) {
+          return true;
+        }
+
+        const orgMember = org?.members?.[0];
+        if (orgMember && (decision !== false || isFullAccessRole(orgMember.role.key))) {
+          const hasOrgPerm = orgMember.role.permissions.some(
+            (rp: any) => rp.permission.key === permission && rp.granted !== false,
+          );
+          if (hasOrgPerm) return true;
+        }
+      }
+
+      return false;
+    }
+
+    // 2. Organization-scoped evaluation
+    if (organizationId) {
+      const organization = await this.prisma.organization.findUnique({
+        where: { id: organizationId },
+        include: {
+          members: {
+            where: { userId: actorId, status: 'ACTIVE' },
+            include: {
+              role: {
+                include: {
+                  permissions: {
+                    include: { permission: true },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+
+      if (
+        !organization ||
+        (organization.status === 'ARCHIVED' && permission !== PermissionKey.ORGANIZATION_RESTORE)
+      ) {
+        return false;
+      }
+
+      // Supreme organization ownership
+      if (organization.ownerId === actorId) {
+        return true;
+      }
+
+      // Check active organization membership
+      const orgMember = organization.members?.[0];
+      if (orgMember) {
+        return orgMember.role.permissions.some(
+          (rp: any) => rp.permission.key === permission && rp.granted !== false,
+        );
+      }
+
+      return false;
+    }
+
+    return false;
+  }
+
+  /**
+   * Asserts permission and throws ForbiddenException if check fails.
+   */
+  async assertPermission(
+    actorId: string,
+    permission: PermissionKey | string,
+    context: AuthorizationContext,
+  ): Promise<void> {
+    const isAllowed = await this.can(actorId, permission, context);
+    if (!isAllowed) {
+      if (context.workspaceId) {
+        // Prefer an actionable error when only the sign-in policy stands in the way
+        await this.signInPolicy?.assertSatisfied(actorId, context.workspaceId);
+        await this.explainPlanDenial(actorId, context.workspaceId, permission);
+      }
+      this.logger.warn(
+        `Access denied for actor ${actorId} requesting ${permission} with context ${JSON.stringify(context)}`,
+      );
+      throw new ForbiddenException({
+        code: 'PERMISSION_DENIED',
+        message: `You do not have the required permission (${permission}) to perform this action.`,
+        requiredPermission: permission,
+        context,
+      });
+    }
+  }
+
+  /**
+   * Resolves the effective data visibility scope for a permission in a workspace.
+   */
+  async getEffectiveScope(
+    actorId: string,
+    permission: PermissionKey | string,
+    context: AuthorizationContext,
+  ): Promise<PermissionScope> {
+    if (!context.workspaceId) {
+      const allowed = await this.can(actorId, permission, context);
+      return allowed ? PermissionScope.ALL : PermissionScope.NO_ACCESS;
+    }
+
+    const matrix = await this.resolveEffectivePermissionMatrix(actorId, context.workspaceId);
+    const entry = matrix.permissions[permission];
+    if (!entry || !entry.granted) {
+      return PermissionScope.NO_ACCESS;
+    }
+    return entry.scope;
+  }
+
+  /**
+   * Resolves full effective permission matrix (granted + scope + source) for a user in a workspace.
+   */
+  async resolveEffectivePermissionMatrix(
+    actorId: string,
+    workspaceId: string,
+  ): Promise<EffectivePermissionMatrix> {
+    const matrix = await this.computePermissionMatrix(actorId, workspaceId);
+    if (await this.isLockedBySignInPolicy(actorId, workspaceId, matrix)) {
+      return { ...matrix, permissions: {} };
+    }
+    const e = await this.entitlements?.forWorkspace(workspaceId);
+    return e ? this.withinPlan(matrix, e) : matrix;
+  }
+
+  /** Tells people who belong to the workspace why a plan-based denial happened. Outsiders learn nothing. */
+  private async explainPlanDenial(actorId: string, workspaceId: string, permission: string): Promise<void> {
+    if (!this.entitlements) return;
+    const matrix = await this.computePermissionMatrix(actorId, workspaceId);
+    if (matrix.isOwner || matrix.permissions[permission]?.granted) {
+      await this.entitlements.explain(workspaceId, permission);
+    }
+  }
+
+  /** Session-specific, so it is evaluated after (never inside) the per-user caches. */
+  private async isLockedBySignInPolicy(
+    actorId: string,
+    workspaceId: string,
+    matrix: EffectivePermissionMatrix,
+  ): Promise<boolean> {
+    const unmet = await this.getUnmetSignInRequirements(
+      actorId,
+      workspaceId,
+      matrix.isOwner,
+      matrix.role?.key,
+      matrix.allowedLoginMethods,
+    );
+    return unmet.length > 0;
+  }
+
+  private async computePermissionMatrix(
+    actorId: string,
+    workspaceId: string,
+  ): Promise<EffectivePermissionMatrix> {
+    const cacheKey = `${workspaceId}:${actorId}`;
+    const cached = this.matrixCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
+
+    let workspace: any = null;
+    try {
+      workspace = await this.prisma.workspace.findUnique({
+        where: { id: workspaceId },
+        include: {
+          workspaceSettings: { select: { enabledModules: true, accessPolicy: true } },
+          members: {
+            where: { userId: actorId, status: 'ACTIVE' },
+            include: {
+              role: {
+                include: {
+                  permissions: {
+                    include: { permission: true },
+                  },
+                },
+              },
+              permissionOverrides: {
+                include: { permission: true },
+              },
+            },
+          },
+        },
+      });
+    } catch (err) {
+      const devWs = this.devStore?.workspaces.get(workspaceId);
+      if (devWs && (devWs.ownerId === actorId || this.devFallbackOrMember(devWs, actorId))) {
+        workspace = { ...devWs, type: devWs.type || devWs.workspaceType || 'ORGANIZATION', members: [] };
+      } else if (this.isDevFallbackGranted(actorId, workspaceId)) {
+        workspace = {
+          id: workspaceId,
+          ownerId: actorId,
+          type: workspaceId.startsWith('personal_') ? 'PERSONAL' : 'ORGANIZATION',
+          status: 'ACTIVE',
+          members: [],
+        };
+      } else if (this.devStore?.isDevModeActive() && this.devStore.isDatabaseConnectionError(err)) {
+        return {
+          isOwner: false,
+          workspaceStatus: devWs ? 'FORBIDDEN' : 'NOT_FOUND',
+          workspaceType: devWs?.type || 'ORGANIZATION',
+          role: null,
+          permissions: {},
+        };
+      } else {
+        throw err;
+      }
+    }
+
+    if (!workspace && this.devStore?.workspaces.get(workspaceId)) {
+      const devWs = this.devStore.workspaces.get(workspaceId);
+      if (devWs && devWs.ownerId === actorId) {
+        workspace = { ...devWs, type: devWs.type || devWs.workspaceType || 'ORGANIZATION', members: [] };
+      }
+    }
+
+    if (!workspace && this.isDevFallbackGranted(actorId, workspaceId)) {
+      workspace = {
+        id: workspaceId,
+        ownerId: actorId,
+        type: workspaceId.startsWith('personal_') ? 'PERSONAL' : 'ORGANIZATION',
+        status: 'ACTIVE',
+        members: [],
+      };
+    }
+
+    if (!workspace || workspace.status === 'DELETED') {
+      return { isOwner: false, workspaceStatus: 'NOT_FOUND', role: null, permissions: {} };
+    }
+
+    // Strict privacy for Personal Workspaces
+    if ((workspace.type || '').toUpperCase() === 'PERSONAL' && workspace.ownerId !== actorId) {
+      return { isOwner: false, workspaceStatus: 'FORBIDDEN', workspaceType: 'PERSONAL', role: null, permissions: {} };
+    }
+
+    const enabledModules = this.resolveWorkspaceEnabledModules(workspace);
+    const permissions: Record<string, EffectivePermissionEntry> = {};
+
+    if (workspace.ownerId === actorId) {
+      for (const key of Object.values(PermissionKey)) {
+        const modAllowed = this.isModuleAllowedForActor(key, workspace, null, true);
+        permissions[key] = {
+          granted: modAllowed,
+          scope: modAllowed ? PermissionScope.ALL : PermissionScope.NO_ACCESS,
+          source: modAllowed ? 'OWNER' : 'MODULE_DISABLED',
+        };
+      }
+      const ownerMatrix: EffectivePermissionMatrix = {
+        isOwner: true,
+        workspaceStatus: workspace.status,
+        workspaceType: workspace.type || 'TEAM',
+        enabledModules,
+        memberType: 'OWNER',
+        memberModuleAccess: {},
+        role: workspace.members?.[0]?.role
+          ? {
+              id: workspace.members[0].role.id,
+              key: workspace.members[0].role.key,
+              name: workspace.members[0].role.name,
+              isSystemRole: workspace.members[0].role.isSystemRole,
+            }
+          : { id: 'system_owner', key: SystemRoleKey.OWNER, name: 'Workspace Owner', isSystemRole: true },
+        permissions,
+      };
+      this.matrixCache.set(cacheKey, { expiresAt: Date.now() + 15_000, data: ownerMatrix });
+      return ownerMatrix;
+    }
+
+    const membership = workspace.members?.[0];
+    if (membership && this.isMembershipExpired(membership)) {
+      return {
+        isOwner: false,
+        workspaceStatus: workspace.status,
+        workspaceType: workspace.type || 'TEAM',
+        enabledModules,
+        memberType: (membership as any).memberType || 'GUEST',
+        guestExpiresAt: (membership as any).expiresAt?.toISOString?.() || null,
+        role: null,
+        permissions: {},
+      };
+    }
+    if (membership?.role) {
+      for (const rp of membership.role.permissions as any[]) {
+        const key = rp.permission?.key;
+        if (!key) continue;
+        const granted = rp.granted !== false && rp.scope !== PermissionScope.NO_ACCESS;
+        const scope =
+          (rp.scope as PermissionScope) ||
+          getDefaultRolePermissionScope(membership.role.key, key);
+        if (granted) {
+          permissions[key] = {
+            granted: true,
+            scope,
+            source: 'ROLE',
+          };
+        }
+      }
+    }
+
+    // Team access policy: sections an administrator opened or closed for this role
+    for (const key of SECTION_PERMISSIONS) {
+      const decision = this.teamDecision(workspace, membership, key);
+      if (decision === false) delete permissions[key];
+      else if (decision === true && !permissions[key]) {
+        permissions[key] = {
+          granted: true,
+          scope: getDefaultRolePermissionScope(membership!.role.key, key),
+          source: 'ROLE',
+        };
+      }
+    }
+
+    // Organization inheritance for org-linked workspaces
+    if (workspace.organizationId) {
+      const org = await this.prisma.organization
+        .findUnique({
+          where: { id: workspace.organizationId },
+          include: {
+            members: {
+              where: { userId: actorId, status: 'ACTIVE' },
+              include: {
+                role: {
+                  include: {
+                    permissions: { include: { permission: true } },
+                  },
+                },
+              },
+            },
+          },
+        })
+        .catch(() => null);
+
+      if (org?.ownerId === actorId) {
+        for (const key of Object.values(PermissionKey)) {
+          if (!permissions[key]) {
+            permissions[key] = {
+              granted: true,
+              scope: PermissionScope.ALL,
+              source: 'ORG_INHERITED',
+            };
+          }
+        }
+      } else if (org?.members?.[0]?.role) {
+        const fullOrgRole = isFullAccessRole(org.members[0].role.key);
+        for (const rp of org.members[0].role.permissions as any[]) {
+          const key = rp.permission?.key;
+          if (!fullOrgRole && this.teamDecision(workspace, membership, key) === false) continue;
+          if (key && rp.granted !== false && !permissions[key]) {
+            permissions[key] = {
+              granted: true,
+              scope: PermissionScope.ALL,
+              source: 'ORG_INHERITED',
+            };
+          }
+        }
+      }
+    }
+
+    // Apply explicit member permission overrides (DENY takes precedence)
+    const overrides = (membership as any)?.permissionOverrides as
+      | Array<{ effect: string; scope: string; permission: { key: string } }>
+      | undefined;
+
+    if (overrides) {
+      for (const ov of overrides) {
+        const key = ov.permission?.key;
+        if (!key) continue;
+        if (ov.effect === 'DENY') {
+          permissions[key] = {
+            granted: false,
+            scope: PermissionScope.NO_ACCESS,
+            source: 'OVERRIDE_DENY',
+          };
+        } else if (
+          ov.effect === 'ALLOW' &&
+          !OWNER_ONLY_PERMISSIONS.includes(key as PermissionKey)
+        ) {
+          const scope = (ov.scope as PermissionScope) || PermissionScope.ALL;
+          permissions[key] = {
+            granted: scope !== PermissionScope.NO_ACCESS,
+            scope,
+            source: 'OVERRIDE_ALLOW',
+          };
+        }
+      }
+    }
+
+    // Enforce workspace enabled modules & per-member moduleAccess across computed permission matrix
+    for (const key of Object.keys(permissions)) {
+      if (permissions[key].granted && !this.isModuleAllowedForActor(key, workspace, membership, false)) {
+        permissions[key] = {
+          granted: false,
+          scope: PermissionScope.NO_ACCESS,
+          source: 'MODULE_DISABLED',
+        };
+      }
+    }
+
+    const result: EffectivePermissionMatrix = {
+      isOwner: false,
+      workspaceStatus: workspace.status,
+      workspaceType: workspace.type || 'TEAM',
+      enabledModules,
+      memberType: (membership as any)?.memberType || 'EMPLOYEE',
+      allowedLoginMethods: (membership as any)?.allowedLoginMethods || null,
+      memberModuleAccess: this.parseJsonRecord((membership as any)?.moduleAccess),
+      scopedProjectIds: this.parseJsonArray((membership as any)?.scopedProjectIds) || [],
+      scopedTaskIds: this.parseJsonArray((membership as any)?.scopedTaskIds) || [],
+      guestExpiresAt: (membership as any)?.expiresAt?.toISOString?.() || null,
+      role: membership?.role
+        ? {
+            id: membership.role.id,
+            key: membership.role.key,
+            name: membership.role.name,
+            isSystemRole: membership.role.isSystemRole,
+          }
+        : null,
+      permissions,
+    };
+
+    this.matrixCache.set(cacheKey, { expiresAt: Date.now() + 15_000, data: result });
+    return result;
+  }
+
+  private devFallbackOrMember(devWs: any, actorId: string): boolean {
+    if (!devWs || devWs.type === 'PERSONAL' && devWs.ownerId !== actorId) return false;
+    return this.isDevFallbackGranted(actorId, devWs.id);
+  }
+
+  /**
+   * Retrieves all effective permissions for an actor in a given context.
+   */
+  async getUserEffectivePermissions(
+    actorId: string,
+    context: AuthorizationContext,
+  ): Promise<string[]> {
+    const { organizationId, workspaceId } = context;
+
+    if (workspaceId) {
+      const matrix = await this.resolveEffectivePermissionMatrix(actorId, workspaceId);
+      return Object.entries(matrix.permissions)
+        .filter(([, entry]) => entry.granted)
+        .map(([key]) => key);
+    }
+
+    const permissions = new Set<string>();
+    if (organizationId) {
+      const org = await this.prisma.organization.findUnique({
+        where: { id: organizationId },
+        include: {
+          members: {
+            where: { userId: actorId, status: 'ACTIVE' },
+            include: {
+              role: {
+                include: {
+                  permissions: { include: { permission: true } },
+                },
+              },
+            },
+          },
+        },
+      });
+
+      if (org) {
+        if (org.ownerId === actorId) {
+          return Object.values(PermissionKey);
+        }
+        org.members[0]?.role.permissions.forEach((rp: any) => {
+          if (rp.granted !== false) {
+            permissions.add(rp.permission.key);
+          }
+        });
+      }
+    }
+
+    return Array.from(permissions);
+  }
+
+  /**
+   * Validates delegation ceiling: ensures an administrator cannot assign or create a role
+   * granting permissions or scopes that the administrator themselves does not possess.
+   */
+  async validateDelegationCeiling(
+    actorId: string,
+    targetRoleId: string,
+    context: AuthorizationContext,
+  ): Promise<void> {
+    let targetRole: any = null;
+    try {
+      targetRole = await this.prisma.role.findUnique({
+        where: { id: targetRoleId },
+        include: {
+          permissions: {
+            include: { permission: true },
+          },
+        },
+      });
+    } catch (err) {
+      if (!this.devStore?.isDatabaseConnectionError(err) || !this.devStore?.isDevModeActive()) {
+        throw err;
+      }
+    }
+
+    if (!targetRole && targetRoleId.startsWith('dev_role_') && this.devStore?.isDevModeActive()) {
+      targetRole = {
+        id: targetRoleId,
+        key: targetRoleId.replace(/^dev_role_/, '').toUpperCase(),
+        scope: context.workspaceId ? 'WORKSPACE' : 'ORGANIZATION',
+        permissions: [],
+      };
+    }
+
+    if (!targetRole) {
+      throw new NotFoundException({
+        code: 'ROLE_NOT_FOUND',
+        message: 'The requested role does not exist.',
+      });
+    }
+
+    if (context.workspaceId && targetRole.scope !== 'WORKSPACE') {
+      throw new ForbiddenException({
+        code: 'ROLE_SCOPE_MISMATCH',
+        message: 'Cannot assign an organization-scoped role to a workspace member.',
+      });
+    }
+
+    if (context.organizationId && targetRole.scope !== 'ORGANIZATION') {
+      throw new ForbiddenException({
+        code: 'ROLE_SCOPE_MISMATCH',
+        message: 'Cannot assign a workspace-scoped role to an organization member.',
+      });
+    }
+
+    if (targetRole.key === SystemRoleKey.OWNER) {
+      throw new ForbiddenException({
+        code: 'OWNER_ROLE_PROTECTED',
+        message: 'The Owner role cannot be directly assigned. Use ownership transfer instead.',
+      });
+    }
+
+    if (context.workspaceId) {
+      let ws: any = null;
+      try {
+        ws = await this.prisma.workspace.findUnique({ where: { id: context.workspaceId } });
+      } catch (err) {
+        if (!this.devStore?.isDatabaseConnectionError(err) || !this.devStore?.isDevModeActive()) {
+          throw err;
+        }
+      }
+      if (!ws && this.devStore?.isDevModeActive()) {
+        ws = this.devStore.workspaces.get(context.workspaceId) || null;
+      }
+      if (ws?.ownerId === actorId) return;
+
+      // Also verify permission matrix when permissions exist on targetRole
+      const actorPermissions = await this.getUserEffectivePermissions(actorId, context);
+      const actorPermSet = new Set(actorPermissions);
+
+      for (const rp of targetRole.permissions as any[]) {
+        if (rp.granted === false) continue;
+        const key = rp.permission.key;
+        if (OWNER_ONLY_PERMISSIONS.includes(key as PermissionKey)) {
+          throw new ForbiddenException({
+            code: 'OWNER_ONLY_PERMISSION_PROTECTED',
+            message: `Cannot delegate owner-only permission '${key}'.`,
+          });
+        }
+        if (!actorPermSet.has(key)) {
+          throw new ForbiddenException({
+            code: 'PERMISSION_DELEGATION_DENIED',
+            message: `Privilege escalation blocked: You cannot assign or create a role with permission '${key}' because you do not hold it yourself.`,
+          });
+        }
+        if (rp.scope) {
+          const actorScope = await this.getEffectiveScope(actorId, key, context);
+          const targetRank = PERMISSION_SCOPE_RANK[rp.scope as PermissionScope] ?? 6;
+          const actorRank = PERMISSION_SCOPE_RANK[actorScope] ?? 0;
+          if (actorRank > 0 && targetRank > actorRank) {
+            throw new ForbiddenException({
+              code: 'SCOPE_DELEGATION_DENIED',
+              message: `Privilege escalation blocked: You cannot grant scope '${rp.scope}' for '${key}' beyond your own scope '${actorScope}'.`,
+            });
+          }
+        }
+      }
+      return;
+    }
+
+    if (context.organizationId) {
+      const org = await this.prisma.organization.findUnique({
+        where: { id: context.organizationId },
+      });
+      if (org?.ownerId === actorId) return;
+    }
+
+    const actorPermissions = await this.getUserEffectivePermissions(actorId, context);
+    const actorPermSet = new Set(actorPermissions);
+
+    for (const rp of targetRole.permissions) {
+      if (!actorPermSet.has(rp.permission.key)) {
+        throw new ForbiddenException({
+          code: 'PERMISSION_DELEGATION_DENIED',
+          message: `Privilege escalation blocked: You cannot assign or create a role with permission '${rp.permission.key}' because you do not hold it yourself.`,
+        });
+      }
+    }
+  }
+
+  /**
+   * Validates delegation ceiling for arbitrary permission + scope grants (custom roles / overrides).
+   */
+  async assertCanDelegatePermissions(
+    actorId: string,
+    workspaceId: string,
+    items: Array<{ key: string; scope?: PermissionScope; granted?: boolean }>,
+  ): Promise<void> {
+    let ws: any = null;
+    try {
+      ws = await this.prisma.workspace.findUnique({ where: { id: workspaceId } });
+    } catch (err) {
+      if (!this.devStore?.isDatabaseConnectionError(err) || !this.devStore?.isDevModeActive()) {
+        throw err;
+      }
+    }
+    if (!ws && this.devStore?.isDevModeActive()) {
+      ws = this.devStore.workspaces.get(workspaceId) || null;
+    }
+    if (ws?.ownerId === actorId) return;
+
+    const matrix = await this.resolveEffectivePermissionMatrix(actorId, workspaceId);
+
+    for (const item of items) {
+      if (item.granted === false) continue;
+      if (OWNER_ONLY_PERMISSIONS.includes(item.key as PermissionKey)) {
+        throw new ForbiddenException({
+          code: 'OWNER_ONLY_PERMISSION_PROTECTED',
+          message: `Only the workspace owner can hold or grant '${item.key}'.`,
+        });
+      }
+      const actorEntry = matrix.permissions[item.key];
+      if (!actorEntry || !actorEntry.granted) {
+        throw new ForbiddenException({
+          code: 'PERMISSION_DELEGATION_DENIED',
+          message: `You cannot grant permission '${item.key}' because you do not hold it yourself.`,
+        });
+      }
+      if (item.scope) {
+        const targetRank = PERMISSION_SCOPE_RANK[item.scope] ?? 6;
+        const actorRank = PERMISSION_SCOPE_RANK[actorEntry.scope] ?? 0;
+        if (targetRank > actorRank) {
+          throw new ForbiddenException({
+            code: 'SCOPE_DELEGATION_DENIED',
+            message: `You cannot grant scope '${item.scope}' for '${item.key}' beyond your own scope '${actorEntry.scope}'.`,
+          });
+        }
+      }
+    }
+  }
+
+  /**
+   * Resolves system role ID by key and scope.
+   */
+  async getSystemRoleId(
+    key: SystemRoleKey | string,
+    scope: 'ORGANIZATION' | 'WORKSPACE',
+  ): Promise<string> {
+    let role: any = null;
+    try {
+      role = await this.prisma.role.findFirst({
+        where: {
+          key,
+          scope,
+          isSystemRole: true,
+          organizationId: null,
+          workspaceId: null,
+        },
+      });
+    } catch (err) {
+      if (this.devStore?.isDatabaseConnectionError(err) && this.devStore?.isDevModeActive()) {
+        return `dev_role_${String(key).toLowerCase()}`;
+      }
+      throw err;
+    }
+
+    if (!role) {
+      if (this.devStore?.isDevModeActive() && !this.prisma) {
+        return `dev_role_${String(key).toLowerCase()}`;
+      }
+      throw new NotFoundException({
+        code: 'SYSTEM_ROLE_NOT_FOUND',
+        message: `System role ${key} for scope ${scope} not found. Please verify seeding.`,
+      });
+    }
+
+    return role.id;
+  }
+
+  /**
+   * Resolves the authoritative security, responsibility, module, and scope context
+   * for an authenticated actor inside a specific workspace.
+   */
+  async resolveUserSecurityContext(
+    actorId: string,
+    workspaceId: string,
+  ): Promise<UserWorkspaceSecurityContext> {
+    const ctx = await this.computeUserSecurityContext(actorId, workspaceId);
+    if (!(await this.isLockedBySignInPolicy(actorId, workspaceId, ctx.permissionMatrix))) return ctx;
+    return {
+      ...ctx,
+      effectivePermissions: [],
+      permissionScopes: {},
+      permissionMatrix: { ...ctx.permissionMatrix, permissions: {} },
+    };
+  }
+
+  private async computeUserSecurityContext(
+    actorId: string,
+    workspaceId: string,
+  ): Promise<UserWorkspaceSecurityContext> {
+    const revKey = `${workspaceId}:${actorId}`;
+    const cachedCtx = this.secCtxCache.get(revKey);
+    if (cachedCtx && cachedCtx.expiresAt > Date.now()) {
+      return cachedCtx.data;
+    }
+
+    const raw = await this.computePermissionMatrix(actorId, workspaceId);
+    const plan = await this.entitlements?.forWorkspace(workspaceId);
+    // Dashboards, search, and navigation are built from this context
+    const matrix = plan ? this.withinPlan(raw, plan) : raw;
+    const memRev = this.revisionCounterMap.get(revKey) || this.revisionCounterMap.get(workspaceId) || 1;
+
+    if (matrix.workspaceStatus === 'NOT_FOUND' || matrix.workspaceStatus === 'FORBIDDEN') {
+      return {
+        userId: actorId,
+        workspaceId,
+        workspaceName: '',
+        workspaceType: matrix.workspaceType || 'UNKNOWN',
+        workspaceStatus: matrix.workspaceStatus,
+        workspaceLogoUrl: null,
+        timezone: 'UTC',
+        membershipId: null,
+        membershipStatus: matrix.workspaceStatus === 'FORBIDDEN' ? 'FORBIDDEN' : 'NONE',
+        isOwner: false,
+        memberType: 'NONE',
+        role: null,
+        workspaceRoles: [],
+        employeeId: null,
+        designation: null,
+        departmentIds: [],
+        managedDepartmentIds: [],
+        managedTeamScope: [],
+        projectAccess: [],
+        clientAccess: [],
+        guestAccess: {
+          isGuest: false,
+          scopedProjectIds: [],
+          scopedTaskIds: [],
+          expiresAt: null,
+        },
+        enabledModules: [],
+        memberModuleAccess: {},
+        effectivePermissions: [],
+        permissionScopes: {},
+        permissionRevision: memRev,
+        permissionMatrix: matrix,
+      };
+    }
+
+    let workspaceRow: any = null;
+    let membershipRow: any = null;
+    let employeeRow: any = null;
+    let deptMemberships: any[] = [];
+    let managedDepts: any[] = [];
+    let directReports: any[] = [];
+    let projectMemberships: any[] = [];
+    let clientAccessRows: any[] = [];
+
+    try {
+      const p = this.prisma as any;
+      [
+        workspaceRow,
+        membershipRow,
+        employeeRow,
+        deptMemberships,
+        managedDepts,
+        directReports,
+        projectMemberships,
+        clientAccessRows,
+      ] = await Promise.all([
+        typeof p.workspace?.findUnique === 'function'
+          ? p.workspace
+              .findUnique({
+                where: { id: workspaceId },
+                select: {
+                  id: true,
+                  name: true,
+                  type: true,
+                  status: true,
+                  logoUrl: true,
+                  timezone: true,
+                  permissionRevision: true,
+                },
+              })
+              .catch(() => null)
+          : null,
+        typeof p.workspaceMembership?.findFirst === 'function'
+          ? p.workspaceMembership
+              .findFirst({
+                where: { workspaceId, userId: actorId },
+                select: {
+                  id: true,
+                  status: true,
+                  memberType: true,
+                  departmentId: true,
+                  designation: true,
+                  permissionRevision: true,
+                  expiresAt: true,
+                  scopedProjectIds: true,
+                  scopedTaskIds: true,
+                  role: { select: { id: true, key: true, name: true, isSystemRole: true } },
+                },
+              })
+              .catch(() => null)
+          : null,
+        typeof p.employee?.findFirst === 'function'
+          ? p.employee
+              .findFirst({
+                where: { workspaceId, userId: actorId, deletedAt: null },
+                select: { id: true, designation: true, departmentId: true },
+              })
+              .catch(() => null)
+          : null,
+        typeof p.departmentMember?.findMany === 'function'
+          ? p.departmentMember
+              .findMany({
+                where: { userId: actorId, department: { workspaceId, deletedAt: null } },
+                select: { departmentId: true, departmentRole: true },
+              })
+              .catch(() => [])
+          : [],
+        typeof p.department?.findMany === 'function'
+          ? p.department
+              .findMany({
+                where: { workspaceId, managerId: actorId, deletedAt: null },
+                select: { id: true },
+              })
+              .catch(() => [])
+          : [],
+        typeof p.employee?.findMany === 'function'
+          ? p.employee
+              .findMany({
+                where: { workspaceId, reportingManagerId: actorId, deletedAt: null },
+                select: { userId: true },
+              })
+              .catch(() => [])
+          : [],
+        typeof p.projectMember?.findMany === 'function'
+          ? p.projectMember
+              .findMany({
+                where: { workspaceId, userId: actorId, project: { deletedAt: null } },
+                select: { projectId: true, role: true, project: { select: { name: true } } },
+              })
+              .catch(() => [])
+          : [],
+        typeof p.projectClient?.findMany === 'function'
+          ? p.projectClient
+              .findMany({
+                where: { workspaceId, userId: actorId, status: 'ACTIVE' },
+                select: { projectId: true, clientId: true, projectRole: true },
+              })
+              .catch(() => [])
+          : [],
+      ]);
+    } catch {
+      // Fall back below
+    }
+
+    if (!workspaceRow && this.devStore?.isDevModeActive()) {
+      const devWs = this.devStore.workspaces.get(workspaceId);
+      if (devWs) {
+        workspaceRow = devWs;
+      }
+      const devMem = this.devStore
+        .getWorkspaceMembers(workspaceId)
+        .find((m: any) => m.userId === actorId);
+      if (devMem && !membershipRow) {
+        membershipRow = devMem;
+      }
+      for (const [deptId, list] of this.devStore.departmentMembers.entries()) {
+        const dept = this.devStore.departments.get(deptId);
+        if (dept && dept.workspaceId === workspaceId && !dept.deletedAt) {
+          const hit = (list || []).find((m: any) => m.userId === actorId);
+          if (hit) deptMemberships.push({ departmentId: deptId, departmentRole: hit.departmentRole || hit.role });
+          if (dept.managerId === actorId) managedDepts.push({ id: deptId });
+        }
+      }
+      for (const [projId, list] of this.devStore.projectMembers.entries()) {
+        const proj = this.devStore.projects.get(projId);
+        if (proj && proj.workspaceId === workspaceId && !proj.deletedAt) {
+          const hit = (list || []).find((m: any) => m.userId === actorId);
+          if (hit) {
+            projectMemberships.push({
+              projectId: projId,
+              role: hit.role || 'MEMBER',
+              project: { name: proj.name },
+            });
+          }
+        }
+      }
+    }
+
+    const departmentSet = new Set<string>();
+    if (employeeRow?.departmentId) departmentSet.add(employeeRow.departmentId);
+    if (membershipRow?.departmentId) departmentSet.add(membershipRow.departmentId);
+    for (const dm of deptMemberships || []) {
+      if (dm?.departmentId) departmentSet.add(dm.departmentId);
+    }
+
+    const managedDeptSet = new Set<string>();
+    for (const d of managedDepts || []) {
+      if (d?.id) managedDeptSet.add(d.id);
+    }
+    for (const dm of deptMemberships || []) {
+      const dr = String(dm?.departmentRole || '').toUpperCase();
+      if (dm?.departmentId && ['HEAD', 'MANAGER', 'LEAD'].includes(dr)) {
+        managedDeptSet.add(dm.departmentId);
+      }
+    }
+
+    const effectivePermissions: string[] = [];
+    const permissionScopes: Record<string, string> = {};
+    for (const [key, entry] of Object.entries(matrix.permissions || {})) {
+      if (entry?.granted) {
+        effectivePermissions.push(key);
+        permissionScopes[key] = entry.scope;
+      }
+    }
+
+    const roleSummary = matrix.role || membershipRow?.role || null;
+    const dbRev = Number(membershipRow?.permissionRevision || workspaceRow?.permissionRevision || 1);
+    const permissionRevision = Math.max(memRev, dbRev);
+
+    const memberType = matrix.memberType || membershipRow?.memberType || (matrix.isOwner ? 'OWNER' : 'EMPLOYEE');
+    const isGuest =
+      memberType.toUpperCase() === 'GUEST' || (roleSummary?.key || '').toUpperCase() === 'GUEST';
+
+    const resolved: UserWorkspaceSecurityContext = {
+      userId: actorId,
+      workspaceId,
+      workspaceName: workspaceRow?.name || '',
+      workspaceType: matrix.workspaceType || workspaceRow?.type || workspaceRow?.workspaceType || 'TEAM',
+      workspaceStatus: matrix.workspaceStatus || workspaceRow?.status || 'ACTIVE',
+      workspaceLogoUrl: workspaceRow?.logoUrl || null,
+      timezone: workspaceRow?.timezone || 'UTC',
+      membershipId: membershipRow?.id || null,
+      membershipStatus: membershipRow?.status || (matrix.isOwner ? 'ACTIVE' : 'NONE'),
+      isOwner: Boolean(matrix.isOwner),
+      memberType,
+      role: roleSummary,
+      workspaceRoles: roleSummary ? [roleSummary] : [],
+      employeeId: employeeRow?.id || null,
+      designation: employeeRow?.designation || membershipRow?.designation || null,
+      departmentIds: Array.from(departmentSet),
+      managedDepartmentIds: Array.from(managedDeptSet),
+      managedTeamScope: Array.from(
+        new Set((directReports || []).map((r: any) => r?.userId).filter(Boolean)),
+      ),
+      projectAccess: (projectMemberships || []).map((pm: any) => ({
+        projectId: pm.projectId,
+        projectName: pm.project?.name,
+        role: pm.role || 'MEMBER',
+      })),
+      clientAccess: (clientAccessRows || []).map((ca: any) => ({
+        projectId: ca.projectId,
+        clientId: ca.clientId,
+        projectRole: ca.projectRole || 'EXTERNAL_CLIENT',
+      })),
+      guestAccess: {
+        isGuest,
+        scopedProjectIds: matrix.scopedProjectIds || [],
+        scopedTaskIds: matrix.scopedTaskIds || [],
+        expiresAt: matrix.guestExpiresAt || null,
+      },
+      enabledModules: matrix.enabledModules || [],
+      memberModuleAccess: matrix.memberModuleAccess || {},
+      effectivePermissions,
+      permissionScopes,
+      permissionRevision,
+      permissionMatrix: {
+        ...matrix,
+        permissionRevision,
+      },
+    };
+    this.secCtxCache.set(revKey, { expiresAt: Date.now() + this.SEC_CTX_TTL_MS, data: resolved });
+    if (this.secCtxCache.size > 1000) {
+      const oldest = this.secCtxCache.keys().next().value;
+      if (oldest) this.secCtxCache.delete(oldest);
+    }
+    return resolved;
+  }
+}

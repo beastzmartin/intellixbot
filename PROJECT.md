@@ -73,4 +73,4 @@ The platform aims to bridge the gap between simple personal to-do tools (e.g., T
 1. **Phase Discipline**: Under Phase 0, NO production application code, UI widgets, or database migrations shall be committed.
 2. **Authentication Blocker**: Mobile Number + OTP is the designated primary auth mechanism. All provider implementations are strictly **BLOCKED** pending receipt of official provider specifications.
 3. **Mobile Implementation Blocker**: Mobile implementation is deferred until the dedicated Phase 8 Mobile Master Prompt is provided.
-4. **Traceability**: All functional and non-functional requirements must bear a permanent ID (`REQ-XXX`), tracked in [REQUIREMENTS.md](file:///Users/muzammil/Documents/Task%20Management%20System/REQUIREMENTS.md).
+4. **Traceability**: All functional and non-functional requirements must bear a permanent ID (`REQ-XXX`), tracked in [REQUIREMENTS.md](file:///Users/muzammil/Documents/Task%20Management%20System%20/REQUIREMENTS.md).

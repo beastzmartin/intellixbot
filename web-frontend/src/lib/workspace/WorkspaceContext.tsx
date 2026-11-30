@@ -1,0 +1,540 @@
+'use client';
+
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { usePathname, useRouter } from 'next/navigation';
+import { useAuth } from '@/lib/auth/AuthContext';
+import {
+  workspacesApi,
+  Workspace,
+  WorkspaceRoleSummary,
+  UserWorkspaceSecurityContext,
+  ResolvedDashboardContext,
+  DashboardPerspectiveKey,
+  NavigationGroupOutput,
+  NavigationRegistryItem,
+} from '@/lib/api/workspaces.api';
+import {
+  abortStaleWorkspaceRequests,
+  setClientWorkspaceEpoch,
+} from '@/lib/api/client';
+import {
+  getRequiredModuleForRoute,
+  isWorkspaceModuleVisible,
+  WorkspaceModuleKey,
+} from './module-visibility';
+import { canOpenRoute } from './route-access';
+
+interface WorkspaceContextType {
+  workspaces: Workspace[];
+  organizations: any[];
+  accountType: string;
+  isExternalClientOnly: boolean;
+  /** May create, duplicate and manage workspaces, and has a private personal one */
+  canUseWorkspaces: boolean;
+  clientPortalAccess: any[];
+  activeWorkspace: Workspace | null;
+  activeWorkspaceId: string | null;
+  personalWorkspace: Workspace | null;
+  activePermissions: string[];
+  activePermissionMatrix: {
+    isOwner: boolean;
+    workspaceStatus: string;
+    workspaceType?: string;
+    enabledModules?: string[];
+    memberType?: string;
+    memberModuleAccess?: Record<string, boolean>;
+    scopedProjectIds?: string[];
+    scopedTaskIds?: string[];
+    guestExpiresAt?: string | null;
+    permissionRevision?: number;
+    role: WorkspaceRoleSummary | null;
+    permissions: Record<string, { granted: boolean; scope: string; source: string }>;
+  } | null;
+  securityContext: UserWorkspaceSecurityContext | null;
+  dashboardContext: ResolvedDashboardContext | null;
+  navigationGroups: NavigationGroupOutput[];
+  navigationItems: NavigationRegistryItem[];
+  permissionRevision: number;
+  pendingInvitations: any[];
+  workspaceEpoch: number;
+  isLoading: boolean;
+  isSwitching: boolean;
+  switchError: string | null;
+  switchWorkspace: (workspaceId: string, options?: { force?: boolean; redirectTo?: string }) => Promise<boolean>;
+  selectDashboardPerspective: (perspectiveKey: DashboardPerspectiveKey) => Promise<void>;
+  refreshContext: () => Promise<void>;
+  hasPermission: (permissionKey: string) => boolean;
+  getPermissionScope: (permissionKey: string) => string;
+  isModuleEnabled: (moduleKey: WorkspaceModuleKey) => boolean;
+  toggleFavoriteWorkspace: (workspaceId: string) => Promise<void>;
+  togglePinWorkspace: (workspaceId: string) => Promise<void>;
+  reorderWorkspaces: (orderedIds: string[]) => Promise<void>;
+  registerUnsavedGuard: (key: string, dirty: boolean) => void;
+  hasUnsavedChanges: () => boolean;
+}
+
+const WorkspaceContext = createContext<WorkspaceContextType | undefined>(undefined);
+
+// Per-tab storage prevents switching workspaces in Tab A from hijacking Tab B
+const TAB_WORKSPACE_STORAGE_KEY = 'atmp_tab_active_workspace_id';
+const LAST_DEFAULT_WORKSPACE_STORAGE_KEY = 'active_workspace_id';
+
+export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
+  const { isAuthenticated, user } = useAuth();
+  const router = useRouter();
+  const pathname = usePathname();
+
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [organizations, setOrganizations] = useState<any[]>([]);
+  const [accountType, setAccountType] = useState<string>('INTERNAL');
+  const [canUseWorkspaces, setCanUseWorkspaces] = useState(false);
+  const [isExternalClientOnly, setIsExternalClientOnly] = useState<boolean>(false);
+  const [clientPortalAccess, setClientPortalAccess] = useState<any[]>([]);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null);
+  const [activePermissions, setActivePermissions] = useState<string[]>([]);
+  const [activePermissionMatrix, setActivePermissionMatrix] =
+    useState<WorkspaceContextType['activePermissionMatrix']>(null);
+  const [securityContext, setSecurityContext] = useState<UserWorkspaceSecurityContext | null>(null);
+  const [dashboardContext, setDashboardContext] = useState<ResolvedDashboardContext | null>(null);
+  const [navigationGroups, setNavigationGroups] = useState<NavigationGroupOutput[]>([]);
+  const [navigationItems, setNavigationItems] = useState<NavigationRegistryItem[]>([]);
+  const [permissionRevision, setPermissionRevision] = useState<number>(1);
+  const [pendingInvitations, setPendingInvitations] = useState<any[]>([]);
+  const [workspaceEpoch, setWorkspaceEpoch] = useState(0);
+  const [isLoading, setIsLoading] = useState(false);
+  const [isSwitching, setIsSwitching] = useState(false);
+  const [switchError, setSwitchError] = useState<string | null>(null);
+
+  const switchSeqRef = useRef(0);
+  const unsavedGuardsRef = useRef<Map<string, boolean>>(new Map());
+
+  const registerUnsavedGuard = useCallback((key: string, dirty: boolean) => {
+    if (dirty) {
+      unsavedGuardsRef.current.set(key, true);
+    } else {
+      unsavedGuardsRef.current.delete(key);
+    }
+  }, []);
+
+  const hasUnsavedChanges = useCallback(() => {
+    return Array.from(unsavedGuardsRef.current.values()).some(Boolean);
+  }, []);
+
+  const persistTabWorkspaceId = (wsId: string) => {
+    if (typeof window === 'undefined') return;
+    try {
+      sessionStorage.setItem(TAB_WORKSPACE_STORAGE_KEY, wsId);
+      localStorage.setItem(LAST_DEFAULT_WORKSPACE_STORAGE_KEY, wsId);
+    } catch { }
+  };
+
+  const loadContext = useCallback(async () => {
+    if (!isAuthenticated) {
+      setWorkspaces([]);
+      setOrganizations([]);
+      setAccountType('INTERNAL');
+      setIsExternalClientOnly(false);
+      setClientPortalAccess([]);
+      setActiveWorkspaceId(null);
+      setActivePermissions([]);
+      setActivePermissionMatrix(null);
+      setSecurityContext(null);
+      setDashboardContext(null);
+      setNavigationGroups([]);
+      setNavigationItems([]);
+      setPermissionRevision(1);
+      setPendingInvitations([]);
+      return;
+    }
+
+    const seq = ++switchSeqRef.current;
+    try {
+      setIsLoading(true);
+      const snapshot = await workspacesApi.getContext();
+      if (seq !== switchSeqRef.current) return;
+
+      const wsList = snapshot.workspaces || [];
+      setWorkspaces(wsList);
+      setOrganizations(snapshot.organizations || []);
+      setAccountType(snapshot.accountType || snapshot.user?.accountType || 'INTERNAL');
+      setCanUseWorkspaces(snapshot.workspaceSystem !== false);
+      setIsExternalClientOnly(Boolean(snapshot.isExternalClientOnly));
+      setClientPortalAccess(snapshot.clientPortalAccess || []);
+      setPendingInvitations(snapshot.pendingInvitations || []);
+
+      const urlWsId =
+        typeof window !== 'undefined'
+          ? new URLSearchParams(window.location.search).get('workspaceId')
+          : null;
+      const tabStoredId =
+        typeof window !== 'undefined' ? sessionStorage.getItem(TAB_WORKSPACE_STORAGE_KEY) : null;
+      const localStoredId =
+        typeof window !== 'undefined' ? localStorage.getItem(LAST_DEFAULT_WORKSPACE_STORAGE_KEY) : null;
+
+      const candidateId = urlWsId || tabStoredId || localStoredId;
+      const validCandidate = candidateId
+        ? wsList.find((w) => w.id === candidateId && w.status !== 'DELETED')
+        : null;
+
+      const resolvedId =
+        validCandidate?.id ||
+        snapshot.activeContext?.activeWorkspaceId ||
+        snapshot.activeContext?.defaultWorkspaceId ||
+        wsList.find((w) => w.status === 'ACTIVE')?.id ||
+        wsList[0]?.id ||
+        null;
+
+      setActiveWorkspaceId(resolvedId);
+      if (resolvedId) {
+        persistTabWorkspaceId(resolvedId);
+      }
+
+      if (resolvedId && resolvedId !== snapshot.activeContext?.activeWorkspaceId) {
+        try {
+          const switched = await workspacesApi.switchWorkspace(resolvedId);
+          if (seq !== switchSeqRef.current) return;
+          setActivePermissions(switched.effectivePermissions || []);
+          setActivePermissionMatrix(switched.permissionMatrix || null);
+          setSecurityContext(switched.securityContext || null);
+          setDashboardContext(switched.dashboardContext || null);
+          setNavigationGroups(switched.navigation?.groups || []);
+          setNavigationItems(switched.navigation?.items || []);
+          setPermissionRevision(
+            switched.securityContext?.permissionRevision ||
+              switched.permissionMatrix?.permissionRevision ||
+              1,
+          );
+        } catch {
+          setActivePermissions(snapshot.activePermissions || []);
+          setActivePermissionMatrix(snapshot.activePermissionMatrix || null);
+          setSecurityContext(snapshot.securityContext || null);
+          setDashboardContext(snapshot.dashboardContext || null);
+          setNavigationGroups(snapshot.navigation?.groups || []);
+          setNavigationItems(snapshot.navigation?.items || []);
+          setPermissionRevision(snapshot.securityContext?.permissionRevision || 1);
+        }
+      } else {
+        setActivePermissions(snapshot.activePermissions || []);
+        setActivePermissionMatrix(snapshot.activePermissionMatrix || null);
+        setSecurityContext(snapshot.securityContext || null);
+        setDashboardContext(snapshot.dashboardContext || null);
+        setNavigationGroups(snapshot.navigation?.groups || []);
+        setNavigationItems(snapshot.navigation?.items || []);
+        setPermissionRevision(snapshot.securityContext?.permissionRevision || 1);
+      }
+    } catch {
+      // Soft fail on initial context load
+    } finally {
+      if (seq === switchSeqRef.current) {
+        setIsLoading(false);
+      }
+    }
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    loadContext();
+  }, [loadContext, user?.id]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePermissionsChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent)?.detail || {};
+      if (detail?.workspaceId && activeWorkspaceId && detail.workspaceId !== activeWorkspaceId) {
+        return;
+      }
+      abortStaleWorkspaceRequests();
+      setWorkspaceEpoch((prev) => {
+        const next = prev + 1;
+        setClientWorkspaceEpoch(next);
+        return next;
+      });
+      void loadContext();
+    };
+    window.addEventListener('atmp:permissions-changed', handlePermissionsChanged);
+    return () => window.removeEventListener('atmp:permissions-changed', handlePermissionsChanged);
+  }, [activeWorkspaceId, loadContext]);
+
+  const activeWorkspace = useMemo(
+    () => workspaces.find((w) => w.id === activeWorkspaceId) || null,
+    [workspaces, activeWorkspaceId]
+  );
+
+  const personalWorkspace = useMemo(
+    () => workspaces.find((w) => w.type === 'PERSONAL') || null,
+    [workspaces]
+  );
+
+  const switchWorkspace = useCallback(
+    async (workspaceId: string, options?: { force?: boolean; redirectTo?: string }): Promise<boolean> => {
+      if (!workspaceId) return false;
+      if (workspaceId === activeWorkspaceId && !options?.redirectTo) return true;
+
+      if (!options?.force && hasUnsavedChanges() && typeof window !== 'undefined') {
+        const proceed = window.confirm(
+          'You have unsaved changes in the current workspace. Switch workspaces and discard unsaved edits?'
+        );
+        if (!proceed) return false;
+        unsavedGuardsRef.current.clear();
+      }
+
+      const seq = ++switchSeqRef.current;
+      try {
+        setIsSwitching(true);
+        setSwitchError(null);
+        // Cancel slow in-flight requests from the previous workspace immediately
+        abortStaleWorkspaceRequests();
+
+        const nextEpoch = workspaceEpoch + 1;
+        setClientWorkspaceEpoch(nextEpoch);
+
+        const res = await workspacesApi.switchWorkspace(workspaceId);
+        // Drop outdated response if user clicked another workspace mid-flight
+        if (seq !== switchSeqRef.current) return false;
+
+        setActiveWorkspaceId(res.activeWorkspaceId);
+        setActivePermissions(res.effectivePermissions || []);
+        setActivePermissionMatrix(res.permissionMatrix || null);
+        setSecurityContext(res.securityContext || null);
+        setDashboardContext(res.dashboardContext || null);
+        setNavigationGroups(res.navigation?.groups || []);
+        setNavigationItems(res.navigation?.items || []);
+        setPermissionRevision(
+          res.securityContext?.permissionRevision ||
+            res.permissionMatrix?.permissionRevision ||
+            1,
+        );
+        persistTabWorkspaceId(res.activeWorkspaceId);
+
+        setWorkspaces((prev) =>
+          prev.map((w) =>
+            w.id === res.activeWorkspaceId
+              ? {
+                ...w,
+                ...res.workspace,
+                lastVisitedAt: new Date().toISOString(),
+              }
+              : w
+          )
+        );
+        setWorkspaceEpoch(nextEpoch);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('atmp:workspace-switched', { detail: { workspaceId: res.activeWorkspaceId } })
+          );
+        }
+
+        // Redirect cleanly if current page belongs to a module disabled/unavailable in the new workspace
+        const nextWs = res.workspace;
+        const requiredMod = getRequiredModuleForRoute(pathname);
+        if (options?.redirectTo) {
+          router.push(options.redirectTo);
+        } else if (requiredMod) {
+          const allowed = isWorkspaceModuleVisible({
+            moduleKey: requiredMod,
+            workspaceType: nextWs?.type,
+            enabledModules:
+              nextWs?.enabledModules || res.permissionMatrix?.enabledModules || null,
+            memberModuleAccess: res.permissionMatrix?.memberModuleAccess || null,
+            isOwner: Boolean(res.permissionMatrix?.isOwner || nextWs?.isOwner),
+          });
+          const nextPermSet = new Set(res.effectivePermissions || []);
+          const blockedByRole =
+            nextWs?.type === 'PERSONAL' &&
+            (pathname?.startsWith('/attendance') ||
+              pathname?.startsWith('/departments') ||
+              pathname?.startsWith('/clients') ||
+              pathname?.startsWith('/people') ||
+              pathname?.startsWith('/members') ||
+              pathname?.startsWith('/approvals') ||
+              pathname?.startsWith('/automations') ||
+              pathname?.startsWith('/workload'));
+          if (
+            !allowed ||
+            blockedByRole ||
+            !canOpenRoute(pathname, (key) => nextPermSet.has(key))
+          ) {
+            router.push('/dashboard');
+          }
+        } else if (
+          nextWs?.type === 'PERSONAL' &&
+          (pathname?.startsWith('/people') ||
+            pathname?.startsWith('/members') ||
+            pathname?.startsWith('/workload'))
+        ) {
+          router.push('/dashboard');
+        }
+
+        return true;
+      } catch (err: any) {
+        if (seq === switchSeqRef.current) {
+          setSwitchError(err?.message || 'Unable to switch workspace.');
+        }
+        return false;
+      } finally {
+        if (seq === switchSeqRef.current) {
+          setIsSwitching(false);
+        }
+      }
+    },
+    [activeWorkspaceId, workspaceEpoch, pathname, router, hasUnsavedChanges]
+  );
+
+  const hasPermission = useCallback(
+    (permissionKey: string) => {
+      if (!activeWorkspace) return false;
+      if (activePermissionMatrix?.permissions?.[permissionKey]) {
+        return activePermissionMatrix.permissions[permissionKey].granted;
+      }
+      if (activeWorkspace.isOwner || activePermissionMatrix?.isOwner) return true;
+      return activePermissions.includes(permissionKey);
+    },
+    [activeWorkspace, activePermissionMatrix, activePermissions]
+  );
+
+  const getPermissionScope = useCallback(
+    (permissionKey: string) => {
+      if (!activeWorkspace) return 'NO_ACCESS';
+      if (activeWorkspace.isOwner || activePermissionMatrix?.isOwner) return 'ALL';
+      return activePermissionMatrix?.permissions?.[permissionKey]?.scope || 'NO_ACCESS';
+    },
+    [activeWorkspace, activePermissionMatrix]
+  );
+
+  const isModuleEnabled = useCallback(
+    (moduleKey: WorkspaceModuleKey) => {
+      if (isExternalClientOnly) return false;
+      if (!activeWorkspace) return true;
+      return isWorkspaceModuleVisible({
+        moduleKey,
+        workspaceType: activeWorkspace.type,
+        enabledModules:
+          activeWorkspace.enabledModules || activePermissionMatrix?.enabledModules || null,
+        memberModuleAccess:
+          activeWorkspace.memberModuleAccess || activePermissionMatrix?.memberModuleAccess || null,
+        isOwner: Boolean(activeWorkspace.isOwner || activePermissionMatrix?.isOwner),
+      });
+    },
+    [isExternalClientOnly, activeWorkspace, activePermissionMatrix]
+  );
+
+  const toggleFavoriteWorkspace = useCallback(
+    async (workspaceId: string) => {
+      const target = workspaces.find((w) => w.id === workspaceId);
+      const nextVal = !target?.isFavorite;
+      setWorkspaces((prev) =>
+        prev.map((w) => (w.id === workspaceId ? { ...w, isFavorite: nextVal } : w))
+      );
+      await workspacesApi.updateWorkspacePreference(workspaceId, { isFavorite: nextVal }).catch(() => { });
+    },
+    [workspaces]
+  );
+
+  const togglePinWorkspace = useCallback(
+    async (workspaceId: string) => {
+      const target = workspaces.find((w) => w.id === workspaceId);
+      const nextVal = !target?.isPinned;
+      setWorkspaces((prev) => {
+        const updated = prev.map((w) => (w.id === workspaceId ? { ...w, isPinned: nextVal } : w));
+        return [...updated].sort((a, b) => Number(Boolean(b.isPinned)) - Number(Boolean(a.isPinned)));
+      });
+      await workspacesApi.updateWorkspacePreference(workspaceId, { isPinned: nextVal }).catch(() => { });
+    },
+    [workspaces]
+  );
+
+  const reorderWorkspaces = useCallback(async (orderedIds: string[]) => {
+    setWorkspaces((prev) => {
+      const rank = new Map(orderedIds.map((id, i) => [id, i]));
+      return [...prev].sort((a, b) => (rank.get(a.id) ?? 9999) - (rank.get(b.id) ?? 9999));
+    });
+    await workspacesApi.reorderWorkspaces(orderedIds).catch(() => { });
+  }, []);
+
+  const selectDashboardPerspective = useCallback(
+    async (perspectiveKey: DashboardPerspectiveKey) => {
+      if (!activeWorkspaceId) return;
+      const target = dashboardContext?.eligibleDashboards?.find((d) => d.key === perspectiveKey);
+      if (!target) return;
+
+      setDashboardContext((prev) =>
+        prev
+          ? {
+              ...prev,
+              activeDashboard: perspectiveKey,
+              preferredDashboard: perspectiveKey,
+              redirectPath: target.route,
+            }
+          : prev,
+      );
+
+      await workspacesApi
+        .updateWorkspacePreference(activeWorkspaceId, { preferredDashboard: perspectiveKey })
+        .catch(() => null);
+
+      if (target.route && typeof window !== 'undefined') {
+        const nextUrl = target.route;
+        if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+          router.push(nextUrl);
+        }
+      }
+    },
+    [activeWorkspaceId, dashboardContext, router],
+  );
+
+  return (
+    <WorkspaceContext.Provider
+      value={{
+        workspaces,
+        organizations,
+        accountType,
+        isExternalClientOnly,
+        canUseWorkspaces,
+        clientPortalAccess,
+        activeWorkspace,
+        activeWorkspaceId,
+        personalWorkspace,
+        activePermissions,
+        activePermissionMatrix,
+        securityContext,
+        dashboardContext,
+        navigationGroups,
+        navigationItems,
+        permissionRevision,
+        pendingInvitations,
+        workspaceEpoch,
+        isLoading,
+        isSwitching,
+        switchError,
+        switchWorkspace,
+        selectDashboardPerspective,
+        refreshContext: loadContext,
+        hasPermission,
+        getPermissionScope,
+        isModuleEnabled,
+        toggleFavoriteWorkspace,
+        togglePinWorkspace,
+        reorderWorkspaces,
+        registerUnsavedGuard,
+        hasUnsavedChanges,
+      }}
+    >
+      {children}
+    </WorkspaceContext.Provider>
+  );
+}
+
+export function useWorkspace() {
+  const ctx = useContext(WorkspaceContext);
+  if (!ctx) {
+    throw new Error('useWorkspace must be used within WorkspaceProvider');
+  }
+  return ctx;
+}

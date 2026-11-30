@@ -1,0 +1,665 @@
+'use client';
+
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Archive,
+  ArchiveRestore,
+  Bell,
+  Calendar,
+  CheckCircle2,
+  Clock,
+  Copy,
+  Edit3,
+  ExternalLink,
+  Eye,
+  FileCheck2,
+  FolderInput,
+  GitBranch,
+  ListChecks,
+  MoreVertical,
+  Play,
+  Repeat,
+  RotateCcw,
+  Share2,
+  ShieldCheck,
+  Star,
+  Tag,
+  Trash2,
+  Users,
+} from 'lucide-react';
+import { TaskItem, TaskStatus, tasksApi } from '@/lib/api/tasks.api';
+import { useTaskCompletionAction } from '@/hooks/useTaskCompletionAction';
+
+export interface TaskMoreActionsMenuProps {
+  task: TaskItem;
+  workspaceId: string;
+  statuses?: TaskStatus[];
+  triggerClassName?: string;
+  align?: 'left' | 'right';
+  isFavorite?: boolean;
+  onToggleFavorite?: (taskId: string) => void;
+  onOpenDetails?: (task: TaskItem) => void;
+  onOpenEditModal?: (task: TaskItem) => void;
+  onFocusRename?: (task: TaskItem) => void;
+  onOpenAssignees?: (task: TaskItem) => void;
+  onOpenAddSubtask?: (task: TaskItem) => void;
+  onOpenChecklists?: (task: TaskItem) => void;
+  onOpenApproval?: (task: TaskItem) => void;
+  onOpenProofModal?: (task: TaskItem) => void;
+  onOpenDuplicateModal?: (task: TaskItem) => void;
+  onOpenMoveModal?: (task: TaskItem) => void;
+  onOpenLogTimeModal?: (task: TaskItem) => void;
+  onOpenLabels?: (task: TaskItem) => void;
+  onTaskChanged?: (updated?: TaskItem | null) => void;
+  onTaskRemoved?: (taskId: string) => void;
+  onNotify?: (msg: string) => void;
+}
+
+export function TaskMoreActionsMenu({
+  task,
+  statuses = [],
+  triggerClassName,
+  align = 'right',
+  isFavorite = false,
+  onToggleFavorite,
+  onOpenDetails,
+  onOpenEditModal,
+  onFocusRename,
+  onOpenAssignees,
+  onOpenAddSubtask,
+  onOpenChecklists,
+  onOpenApproval,
+  onOpenProofModal,
+  onOpenDuplicateModal,
+  onOpenMoveModal,
+  onOpenLogTimeModal,
+  onOpenLabels,
+  onTaskChanged,
+  onTaskRemoved,
+  onNotify,
+}: TaskMoreActionsMenuProps) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [subMenu, setSubMenu] = useState<'none' | 'status' | 'priority' | 'dueDate'>('none');
+  const [quickDue, setQuickDue] = useState(task.dueDate ? String(task.dueDate).slice(0, 10) : '');
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setOpen(false);
+        setSubMenu('none');
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [open]);
+
+  const notify = (msg: string) => {
+    onNotify?.(msg);
+  };
+
+  const emitUpdated = (updated?: TaskItem) => {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('task:updated', { detail: updated || { id: task.id } }));
+    }
+    onTaskChanged?.(updated);
+  };
+
+  const completionGate = useTaskCompletionAction({
+    onCompleted: (updated) => emitUpdated(updated),
+    onTaskUpdated: () => emitUpdated(),
+    onOpenTaskDetail: (t) => onOpenDetails?.(t),
+    onOpenEditTask: (t) => onOpenEditModal?.(t),
+    onError: (msg) => notify(msg),
+  });
+
+  const runAction = async (fn: () => Promise<any>) => {
+    try {
+      setBusy(true);
+      await fn();
+      setOpen(false);
+      setSubMenu('none');
+    } catch (err: any) {
+      const handled = await completionGate.handleStructuredBlockerError(task, err);
+      if (handled) {
+        setOpen(false);
+        setSubMenu('none');
+      } else {
+        notify(err?.detail || err?.message || 'Task action failed.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const isDone = task.status?.category === 'DONE';
+  const isArchived = Boolean(task.isArchived);
+  const isRecurring = Boolean(task.recurrenceRule || task.isRecurrenceOccurrence || task.recurrenceSeriesId);
+
+  return (
+    <div ref={rootRef} className="relative inline-block">
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((v) => !v);
+          setSubMenu('none');
+        }}
+        className={
+          triggerClassName ||
+          'h-7 w-7 rounded-lg border border-border bg-card flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors'
+        }
+        aria-label="More task actions"
+        title="More actions"
+      >
+        <MoreVertical className="h-3.5 w-3.5" />
+      </button>
+
+      {open && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} mt-1.5 w-60 max-h-[75vh] overflow-y-auto rounded-xl border border-border bg-card p-1.5 shadow-2xl z-50 text-xs`}
+        >
+          {/* 1. Open Details */}
+          {onOpenDetails && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onOpenDetails(task);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground hover:bg-muted font-medium"
+            >
+              <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" /> Open Details
+            </button>
+          )}
+
+          {/* 2. Edit Task (Full Modal) */}
+          {onOpenEditModal && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onOpenEditModal(task);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground hover:bg-muted font-medium"
+            >
+              <Edit3 className="h-3.5 w-3.5 text-primary" /> Edit Task Properties
+            </button>
+          )}
+
+          {/* 3. Rename Task */}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              if (onFocusRename) {
+                setOpen(false);
+                onFocusRename(task);
+                return;
+              }
+              const nextTitle = window.prompt('Rename task:', task.title);
+              if (!nextTitle || !nextTitle.trim() || nextTitle.trim() === task.title) return;
+              runAction(async () => {
+                const updated = await tasksApi.updateTask(task.id, {
+                  title: nextTitle.trim(),
+                  expectedVersion: task.version,
+                });
+                emitUpdated(updated);
+              });
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground hover:bg-muted"
+          >
+            <Edit3 className="h-3.5 w-3.5 text-muted-foreground" /> Quick Rename
+          </button>
+
+          <div className="my-1 border-t border-border" />
+
+          {/* 4. Change Status */}
+          <button
+            type="button"
+            onClick={() => setSubMenu((m) => (m === 'status' ? 'none' : 'status'))}
+            className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-foreground hover:bg-muted"
+          >
+            <span className="flex items-center gap-2">
+              <CheckCircle2 className="h-3.5 w-3.5 text-muted-foreground" /> Change Status
+            </span>
+            <span className="text-[10px] text-muted-foreground">{task.status?.name}</span>
+          </button>
+          {subMenu === 'status' && statuses.length > 0 && (
+            <div className="ml-4 my-1 pl-2 border-l border-border space-y-0.5">
+              {statuses.map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    runAction(async () => {
+                      const updated = await tasksApi.updateTask(task.id, {
+                        statusId: st.id,
+                        expectedVersion: task.version,
+                      });
+                      emitUpdated(updated);
+                    })
+                  }
+                  className={`flex w-full items-center gap-2 rounded px-2 py-1 text-[11px] hover:bg-muted ${
+                    task.status?.id === st.id ? 'font-bold text-primary' : 'text-foreground'
+                  }`}
+                >
+                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: st.color || '#64748b' }} />
+                  {st.name}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* 5. Change Priority */}
+          <button
+            type="button"
+            onClick={() => setSubMenu((m) => (m === 'priority' ? 'none' : 'priority'))}
+            className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-foreground hover:bg-muted"
+          >
+            <span className="flex items-center gap-2">
+              <Bell className="h-3.5 w-3.5 text-muted-foreground" /> Change Priority
+            </span>
+            <span className="text-[10px] text-muted-foreground">{task.priority}</span>
+          </button>
+          {subMenu === 'priority' && (
+            <div className="ml-4 my-1 pl-2 border-l border-border space-y-0.5">
+              {(['URGENT', 'HIGH', 'MEDIUM', 'LOW', 'NONE'] as const).map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    runAction(async () => {
+                      const updated = await tasksApi.updateTask(task.id, {
+                        priority: p,
+                        expectedVersion: task.version,
+                      });
+                      emitUpdated(updated);
+                    })
+                  }
+                  className={`flex w-full items-center justify-between rounded px-2 py-1 text-[11px] hover:bg-muted ${
+                    task.priority === p ? 'font-bold text-primary' : 'text-foreground'
+                  }`}
+                >
+                  <span>{p}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* 6. Change Due Date */}
+          <button
+            type="button"
+            onClick={() => setSubMenu((m) => (m === 'dueDate' ? 'none' : 'dueDate'))}
+            className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-foreground hover:bg-muted"
+          >
+            <span className="flex items-center gap-2">
+              <Calendar className="h-3.5 w-3.5 text-muted-foreground" /> Set Due Date
+            </span>
+            <span className="text-[10px] text-muted-foreground">
+              {task.dueDate ? new Date(task.dueDate).toLocaleDateString() : 'None'}
+            </span>
+          </button>
+          {subMenu === 'dueDate' && (
+            <div className="p-2 mx-1 my-1 rounded-lg border border-border bg-muted/40 space-y-1.5">
+              <input
+                type="date"
+                value={quickDue}
+                onChange={(e) => setQuickDue(e.target.value)}
+                className="w-full h-7 px-2 rounded border border-border bg-background text-[11px]"
+              />
+              <div className="flex gap-1">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    runAction(async () => {
+                      const updated = await tasksApi.updateTask(task.id, {
+                        dueDate: quickDue || null,
+                        expectedVersion: task.version,
+                      });
+                      emitUpdated(updated);
+                    })
+                  }
+                  className="flex-1 h-6 rounded bg-primary text-primary-foreground text-[11px] font-semibold"
+                >
+                  Save
+                </button>
+                {task.dueDate && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      runAction(async () => {
+                        const updated = await tasksApi.updateTask(task.id, {
+                          dueDate: null,
+                          expectedVersion: task.version,
+                        });
+                        emitUpdated(updated);
+                      })
+                    }
+                    className="h-6 px-2 rounded border border-border bg-background text-[11px]"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* 7. Assign / Reassign */}
+          {onOpenAssignees && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onOpenAssignees(task);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground hover:bg-muted"
+            >
+              <Users className="h-3.5 w-3.5 text-muted-foreground" /> Assign / Reassign Members
+            </button>
+          )}
+
+          {/* 8. Add Subtask */}
+          {onOpenAddSubtask && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onOpenAddSubtask(task);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground hover:bg-muted"
+            >
+              <GitBranch className="h-3.5 w-3.5 text-muted-foreground" /> Add Subtask
+            </button>
+          )}
+
+          {/* 9. Manage Checklists */}
+          {onOpenChecklists && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onOpenChecklists(task);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground hover:bg-muted"
+            >
+              <ListChecks className="h-3.5 w-3.5 text-muted-foreground" /> Manage Checklists
+            </button>
+          )}
+
+          <div className="my-1 border-t border-border" />
+
+          {/* 10. Mark Complete / Reopen */}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setOpen(false);
+              setSubMenu('none');
+              if (isDone) {
+                void completionGate.attemptReopen(task);
+              } else {
+                void completionGate.attemptComplete(task);
+              }
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground hover:bg-muted font-medium"
+          >
+            {isDone ? (
+              <>
+                <RotateCcw className="h-3.5 w-3.5 text-amber-500" /> Reopen Task
+              </>
+            ) : (
+              <>
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" /> Mark Complete
+              </>
+            )}
+          </button>
+
+          {/* 11. Request / Review Approval */}
+          {onOpenApproval && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onOpenApproval(task);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground hover:bg-muted"
+            >
+              <ShieldCheck className="h-3.5 w-3.5 text-muted-foreground" /> Approval &amp; Sign-off
+            </button>
+          )}
+
+          {/* 12. Submit Completion Proof */}
+          {onOpenProofModal && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onOpenProofModal(task);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground hover:bg-muted"
+            >
+              <FileCheck2 className="h-3.5 w-3.5 text-muted-foreground" /> Submit Completion Proof
+            </button>
+          )}
+
+          {/* 13. Duplicate */}
+          <button
+            type="button"
+            onClick={() => {
+              if (onOpenDuplicateModal) {
+                setOpen(false);
+                onOpenDuplicateModal(task);
+              } else {
+                runAction(async () => {
+                  const copy = await tasksApi.duplicateTask(task.id, {});
+                  emitUpdated(copy);
+                  notify(`Duplicated task as ${copy.taskKey || 'copy'}.`);
+                });
+              }
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground hover:bg-muted"
+          >
+            <Copy className="h-3.5 w-3.5 text-muted-foreground" /> Duplicate Task
+          </button>
+
+          {/* 14. Move */}
+          {onOpenMoveModal && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onOpenMoveModal(task);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground hover:bg-muted"
+            >
+              <FolderInput className="h-3.5 w-3.5 text-muted-foreground" /> Move to Project / List
+            </button>
+          )}
+
+          {/* 15. Toggle Until Done */}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              runAction(async () => {
+                const updated = await tasksApi.updateTask(task.id, {
+                  untilDone: !task.untilDone,
+                  expectedVersion: task.version,
+                });
+                emitUpdated(updated);
+              })
+            }
+            className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-foreground hover:bg-muted"
+          >
+            <span className="flex items-center gap-2">
+              <Repeat className="h-3.5 w-3.5 text-muted-foreground" /> Until Done
+            </span>
+            <span className="text-[10px] text-primary">{task.untilDone ? 'On' : 'Off'}</span>
+          </button>
+
+          {/* 16. Favorite / Pin */}
+          {onToggleFavorite && (
+            <button
+              type="button"
+              onClick={() => {
+                onToggleFavorite(task.id);
+                setOpen(false);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground hover:bg-muted"
+            >
+              <Star className={`h-3.5 w-3.5 ${isFavorite ? 'text-amber-500 fill-amber-500' : 'text-muted-foreground'}`} />
+              {isFavorite ? 'Remove Favorite' : 'Favorite / Pin'}
+            </button>
+          )}
+
+          {/* 17. Watch / Follow Task */}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              runAction(async () => {
+                await tasksApi.addWatcher(task.id);
+                emitUpdated();
+                notify('Updated task watcher state.');
+              })
+            }
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground hover:bg-muted"
+          >
+            <Eye className="h-3.5 w-3.5 text-muted-foreground" /> Watch Task
+          </button>
+
+          {/* 18. Next Recurring Occurrence */}
+          {isRecurring && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                runAction(async () => {
+                  const next = await tasksApi.generateNextRecurrenceOccurrence(task.id);
+                  emitUpdated(next);
+                  notify(`Generated next occurrence ${next.taskKey || ''}`);
+                })
+              }
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground hover:bg-muted"
+            >
+              <Repeat className="h-3.5 w-3.5 text-primary" /> Generate Next Occurrence
+            </button>
+          )}
+
+          {/* 19. Start Timer / Log Time */}
+          <button
+            type="button"
+            onClick={() => {
+              if (onOpenLogTimeModal) {
+                setOpen(false);
+                onOpenLogTimeModal(task);
+              } else {
+                runAction(async () => {
+                  await tasksApi.startTimer(task.id);
+                  notify('Timer started on task.');
+                });
+              }
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground hover:bg-muted"
+          >
+            {onOpenLogTimeModal ? (
+              <Clock className="h-3.5 w-3.5 text-muted-foreground" />
+            ) : (
+              <Play className="h-3.5 w-3.5 text-muted-foreground" />
+            )}
+            {onOpenLogTimeModal ? 'Log Time Entry' : 'Start Timer'}
+          </button>
+
+          {/* 20. Manage Labels */}
+          {onOpenLabels && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onOpenLabels(task);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground hover:bg-muted"
+            >
+              <Tag className="h-3.5 w-3.5 text-muted-foreground" /> Manage Labels
+            </button>
+          )}
+
+          {/* 21. Copy Link */}
+          <button
+            type="button"
+            onClick={() => {
+              if (typeof window !== 'undefined' && navigator.clipboard) {
+                navigator.clipboard.writeText(`${window.location.origin}/tasks/${task.id}`).catch(() => null);
+                notify('Task link copied to clipboard.');
+              }
+              setOpen(false);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground hover:bg-muted"
+          >
+            <Share2 className="h-3.5 w-3.5 text-muted-foreground" /> Copy Task Link
+          </button>
+
+          <div className="my-1 border-t border-border" />
+
+          {/* 22. Archive / Restore */}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              runAction(async () => {
+                if (isArchived) {
+                  await tasksApi.restoreTask(task.id);
+                  emitUpdated();
+                  notify('Task restored from archive.');
+                } else {
+                  await tasksApi.archiveTask(task.id);
+                  emitUpdated();
+                  onTaskRemoved?.(task.id);
+                  notify('Task archived.');
+                }
+              })
+            }
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-foreground hover:bg-muted"
+          >
+            {isArchived ? (
+              <>
+                <ArchiveRestore className="h-3.5 w-3.5 text-muted-foreground" /> Restore from Archive
+              </>
+            ) : (
+              <>
+                <Archive className="h-3.5 w-3.5 text-muted-foreground" /> Archive Task
+              </>
+            )}
+          </button>
+
+          {/* 23. Move to Trash */}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              if (!window.confirm('Move this task to trash?')) return;
+              runAction(async () => {
+                await tasksApi.moveToTrash(task.id);
+                emitUpdated();
+                onTaskRemoved?.(task.id);
+                notify('Task moved to trash.');
+              });
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-destructive hover:bg-destructive/10 font-medium"
+          >
+            <Trash2 className="h-3.5 w-3.5" /> Move to Trash
+          </button>
+        </div>
+      )}
+      {completionGate.renderGateModals()}
+    </div>
+  );
+}

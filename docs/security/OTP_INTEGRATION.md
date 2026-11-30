@@ -1,61 +1,88 @@
-# Vendor-Agnostic OTP Provider Integration Specification
+# IntellixAPI WhatsApp OTP Integration Specification
 
-## 1. Integration Status & Non-Negotiable Directives
+## 1. Integration Status & Provider Architecture
 
-> **CURRENT STATUS**: `STATUS: BLOCKED`
-> **DEPENDENCY**: `OTP Provider Documentation`
-> **IMPLEMENTATION**: `NOT STARTED`
+> **CURRENT STATUS**: `STATUS: IMPLEMENTED & VERIFIED`  
+> **GATEWAY PROVIDER**: `IntellixAPI (Meta WhatsApp Cloud API v19.0)`  
+> **DISPATCH CHANNEL**: `Official WhatsApp Business Account`  
+> **LIVE CREDENTIAL STATUS**: `Token configurable via INTELLIX_ACCESS_TOKEN`  
 
-### Non-Negotiable Rules Pending Documentation:
-- Do NOT select an OTP vendor (e.g., Twilio, MSG91, Firebase Auth, AWS SNS).
-- Do NOT integrate vendor SDKs, invent API endpoints, or commit mock production flows.
-- Do NOT hardcode OTP codes, lengths, or expiration times.
-- Do NOT log OTP codes in plaintext in application logs or commit vendor secrets to git.
+### Provider Topology & Endpoint
+- **Base Endpoint**: `POST https://crmapi.intellixapi.com/api/meta/v19.0/1394502523753822/messages`
+- **Authentication**: `Authorization: Bearer <INTELLIX_ACCESS_TOKEN>`
+- **Content Type**: `application/json`
+- **Timeout**: 8,000ms with fail-fast exception handling.
 
 ---
 
-## 2. Pluggable Provider Interface Contract
+## 2. Meta WhatsApp Template Specification
 
-To ensure the platform can connect to whichever SMS/OTP provider the project owner specifies without refactoring application logic, the backend defines a strict **Agnostic Provider Interface**:
+Delivery uses an approved Meta WhatsApp authentication template named `authentication_template`.
 
-```typescript
-export interface OtpChallengeRequest {
-  phoneNumber: string;       // Normalized E.164 string (e.g., "+14155552671")
-  ipAddress: string;         // Client IP for abuse prevention
-  locale?: string;           // Optional locale for localized SMS body
-}
-
-export interface OtpChallengeResult {
-  providerChallengeId: string; // Vendor reference token
-  expiresInSeconds: number;     // Expiration window
-}
-
-export interface OtpVerificationRequest {
-  phoneNumber: string;
-  providerChallengeId: string;
-  code: string;                // User-supplied OTP
-}
-
-export interface OtpVerificationResult {
-  isValid: boolean;
-  errorCode?: 'EXPIRED' | 'INVALID_CODE' | 'TOO_MANY_ATTEMPTS';
-}
-
-/**
- * Agnostic Port for OTP Operations.
- * The concrete adapter will be implemented once provider documentation is provided.
- */
-export interface IOtpProvider {
-  dispatchOtp(req: OtpChallengeRequest): Promise<OtpChallengeResult>;
-  verifyOtp(req: OtpVerificationRequest): Promise<OtpVerificationResult>;
+### Exact Payload Contract
+```json
+{
+  "messaging_product": "whatsapp",
+  "recipient_type": "individual",
+  "to": "919876543210",
+  "type": "template",
+  "template": {
+    "name": "authentication_template",
+    "language": {
+      "code": "en_US"
+    },
+    "components": [
+      {
+        "type": "body",
+        "parameters": [
+          {
+            "type": "text",
+            "text": "482910"
+          }
+        ]
+      },
+      {
+        "type": "button",
+        "sub_type": "url",
+        "index": "0",
+        "parameters": [
+          {
+            "type": "text",
+            "text": "482910"
+          }
+        ]
+      }
+    ]
+  }
 }
 ```
 
+### Critical Implementation Rules
+1. **Identical Parameters**: Both the `body` parameter and the `button` URL parameter MUST contain the exact same 6-digit OTP string. The button parameter populates the native "Copy Code" one-tap action on the user's WhatsApp message.
+2. **Recipient Number Formatting**:
+   - The database stores phone numbers in canonical E.164 (`+919876543210`).
+   - The IntellixAPI payload requires digits-only formatting WITHOUT leading `+` (e.g., `919876543210`). The `PhoneService` strictly enforces this distinction.
+3. **Environment Security**:
+   - `INTELLIX_ACCESS_TOKEN` is injected via environment variables and never logged or serialized.
+   - If unconfigured in local development, the service gracefully detects the missing token, simulates dispatch in development, or logs an explicit configuration warning without exposing secrets.
+
 ---
 
-## 3. Rate Limiting, Cooldown & Abuse Defenses
+## 3. Abuse Prevention & Multi-Tier Rate Limiting
 
-1. **Per-Phone Cooldown**: 60-second mandatory wait period before a new OTP can be requested for the same phone number.
-2. **Per-Phone Request Ceiling**: Maximum 3 OTP requests per 10-minute window. Further requests return HTTP 429.
-3. **Per-IP Rate Limit**: Maximum 10 OTP requests per hour per IP address to thwart automated SMS toll fraud.
-4. **Brute Force Invalidation**: Maximum 5 incorrect verification attempts per challenge. Upon the 5th failure, the challenge is destroyed, forcing the user to wait for a new challenge.
+Rate limiting is enforced at two layers: in-memory sliding window and Redis cache (when active).
+
+| Constraint | Limit | Window | Scope | HTTP Response |
+| :--- | :--- | :--- | :--- | :--- |
+| **Resend Cooldown** | 1 request | 60 seconds | Per Phone Number | `429 Too Many Requests` |
+| **Phone Hourly Limit** | 5 requests | 1 hour | Per Phone Number | `429 Too Many Requests` |
+| **Phone Daily Limit** | 15 requests | 24 hours | Per Phone Number | `429 Too Many Requests` |
+| **IP Hourly Limit** | 30 requests | 1 hour | Per IP Address | `429 Too Many Requests` |
+| **Max Verification Attempts**| 5 attempts | Per Challenge | Per Challenge ID | `400 Bad Request` |
+
+---
+
+## 4. Verification & Testing Strategy
+
+- **Zero Unsolicited WhatsApp Messages in CI**: Test suites (`npm test`, `npm run test:e2e`) utilize controlled test doubles and mocks (`IntellixService` stub), verifying contract adherence without sending live messages or consuming vendor quota.
+- **Constant-Time Verification**: Verification uses `crypto.timingSafeEqual` with pre-computed buffers, completely mitigating timing side-channel attacks.

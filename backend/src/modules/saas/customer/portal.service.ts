@@ -1,0 +1,260 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { PrismaService } from '../../../core/database/prisma.service';
+import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import { AuthorizationService } from '../../rbac/services/authorization.service';
+import { generateStructuredPdf } from '../../reports/services/report-export.helper';
+import { BillingService, QuoteLine } from '../billing/billing.service';
+import { BillingCycle, ENTITLEMENT_CATALOG, PlanTerms, parseJson } from '../core/catalog';
+import { EntitlementsService } from '../core/entitlements.service';
+import { PlatformSettingsService } from '../core/platform-settings.service';
+import { SubscriptionsService } from '../core/subscriptions.service';
+import { CustomerDto } from '../platform/platform.dto';
+
+interface Choice {
+  planId: string;
+  cycle: BillingCycle;
+  seats?: number;
+  coupon?: string;
+}
+
+/** Workspace billing for people with billing permissions, plus the public pricing data. */
+@Injectable()
+export class PortalService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly authz: AuthorizationService,
+    private readonly billing: BillingService,
+    private readonly entitlements: EntitlementsService,
+    private readonly subscriptions: SubscriptionsService,
+    private readonly settings: PlatformSettingsService,
+  ) {}
+
+  private view = (u: string, w: string) => this.authz.assertPermission(u, PermissionKey.BILLING_VIEW, { workspaceId: w });
+  private manage = (u: string, w: string) => this.authz.assertPermission(u, PermissionKey.BILLING_MANAGE, { workspaceId: w });
+
+  async overview(userId: string, workspaceId: string) {
+    await this.view(userId, workspaceId);
+    const sub = await this.subscriptions.ensure(workspaceId);
+    const e = await this.entitlements.forWorkspace(workspaceId);
+    const usage = [];
+    for (const d of ENTITLEMENT_CATALOG) {
+      if (d.kind !== 'LIMIT' || !d.available) continue;
+      usage.push({ key: d.key, name: d.name, unit: d.unit, monthly: Boolean(d.monthly), used: await this.entitlements.currentUsage(workspaceId, d.key), limit: e?.limits[d.key] ?? null });
+    }
+    const [wallets, payments, invoices, customer, gateway] = await Promise.all([
+      this.prisma.wallet.findMany({ where: { workspaceId }, select: { kind: true, currency: true, balanceMinor: true, alertMinor: true } }),
+      this.prisma.payment.findMany({ where: { workspaceId }, orderBy: { createdAt: 'desc' }, take: 50, select: { id: true, purpose: true, provider: true, status: true, amountMinor: true, refundedMinor: true, currency: true, checkoutUrl: true, failureMessage: true, createdAt: true } }),
+      this.prisma.workspaceInvoice.findMany({ where: { workspaceId }, orderBy: { issuedAt: 'desc' }, take: 50, select: { id: true, invoiceNumber: true, amountCents: true, currency: true, status: true, issuedAt: true, periodStart: true, periodEnd: true } }),
+      sub?.customerId ? this.prisma.billingCustomer.findUnique({ where: { id: sub.customerId } }) : null,
+      this.billing.activeGateway(),
+    ]);
+    const now = Date.now();
+    return {
+      canManage: await this.authz.can(userId, PermissionKey.BILLING_MANAGE, { workspaceId }),
+      paymentsAvailable: Boolean(gateway),
+      personal: e?.isPersonal || false,
+      subscription: sub && {
+        planId: sub.planId,
+        planCode: sub.planCode,
+        planName: sub.planName,
+        status: this.subscriptions.effectiveStatus(sub),
+        access: e?.access,
+        billingCycle: sub.billingCycle,
+        seats: sub.seats,
+        terms: parseJson<PlanTerms | null>(sub.terms, null),
+        currentPeriodStart: sub.currentPeriodStart,
+        currentPeriodEnd: sub.currentPeriodEnd,
+        trialEndsAt: sub.trialEndsAt,
+        trialDaysLeft: sub.trialEndsAt ? Math.max(0, Math.ceil((sub.trialEndsAt.getTime() - now) / 86_400_000)) : null,
+        trialUsed: Boolean(sub.trialUsedAt),
+        graceEndsAt: sub.graceEndsAt,
+        cancelAtPeriodEnd: sub.cancelAtPeriodEnd,
+        pendingChange: parseJson(sub.pendingChange, null),
+      },
+      modules: e ? ENTITLEMENT_CATALOG.filter((d) => d.kind !== 'LIMIT' && d.available).map((d) => ({ key: d.key, name: d.name, group: d.group, included: e.modules.has(d.key), reason: e.denied[d.key] || null })) : [],
+      usage,
+      wallets,
+      payments,
+      invoices,
+      details: customer && { name: customer.name, companyName: customer.companyName, billingEmail: customer.billingEmail, billingPhone: customer.billingPhone, taxId: customer.taxId, address: parseJson(customer.address, null) },
+      plans: (await this.publicPlans()).plans,
+    };
+  }
+
+  async quote(userId: string, workspaceId: string, d: Choice) {
+    await this.manage(userId, workspaceId);
+    return this.billing.quote(workspaceId, d);
+  }
+  async checkout(userId: string, workspaceId: string, d: Choice, key?: string) {
+    await this.manage(userId, workspaceId);
+    return this.billing.checkout(userId, workspaceId, await this.billing.quote(workspaceId, d), key);
+  }
+  async seatQuote(userId: string, workspaceId: string, seats: number) {
+    await this.manage(userId, workspaceId);
+    return this.billing.quoteSeats(workspaceId, seats);
+  }
+  async seatCheckout(userId: string, workspaceId: string, seats: number, key?: string) {
+    await this.manage(userId, workspaceId);
+    return this.billing.checkout(userId, workspaceId, await this.billing.quoteSeats(workspaceId, seats), key);
+  }
+  async reduceSeats(userId: string, workspaceId: string, seats: number) {
+    await this.manage(userId, workspaceId);
+    await this.billing.removeSeats(userId, workspaceId, seats);
+    return this.overview(userId, workspaceId);
+  }
+  async recharge(userId: string, workspaceId: string, amountMinor: number, key?: string) {
+    await this.manage(userId, workspaceId);
+    return this.billing.checkout(userId, workspaceId, await this.billing.quoteWallet(workspaceId, amountMinor), key);
+  }
+  async change(userId: string, workspaceId: string, d: Choice) {
+    await this.manage(userId, workspaceId);
+    await this.billing.scheduleChange(userId, workspaceId, d.planId, d.cycle, d.seats || 0);
+    return this.overview(userId, workspaceId);
+  }
+  async trial(userId: string, workspaceId: string, planId: string, coupon?: string) {
+    await this.manage(userId, workspaceId);
+    await this.billing.startTrial(userId, workspaceId, planId, coupon);
+    return this.overview(userId, workspaceId);
+  }
+  async cancel(userId: string, workspaceId: string, reason?: string, undo = false) {
+    await this.manage(userId, workspaceId);
+    await this.billing.cancel(userId, workspaceId, reason, undo);
+    return this.overview(userId, workspaceId);
+  }
+  async payment(userId: string, workspaceId: string, paymentId: string) {
+    await this.view(userId, workspaceId);
+    return this.billing.refreshOwn(workspaceId, paymentId);
+  }
+
+  async updateDetails(userId: string, workspaceId: string, d: CustomerDto) {
+    await this.manage(userId, workspaceId);
+    const sub = await this.subscriptions.ensure(workspaceId);
+    if (!sub?.customerId) throw new NotFoundException('Billing details are not available for this workspace.');
+    const { address, ...rest } = d;
+    await this.prisma.billingCustomer.update({ where: { id: sub.customerId }, data: { ...rest, ...(address ? { address: JSON.stringify(address) } : {}) } });
+    return this.overview(userId, workspaceId);
+  }
+
+  async ledger(userId: string, workspaceId: string, page: number) {
+    await this.view(userId, workspaceId);
+    const rows = await this.prisma.walletTransaction.findMany({ where: { workspaceId }, orderBy: { createdAt: 'desc' }, skip: (Math.max(1, page) - 1) * 50, take: 50, include: { wallet: { select: { kind: true, currency: true } } } });
+    return rows.map(({ actorId: _a, reference: _r, ...t }) => ({ ...t, reference: t.id }));
+  }
+
+  async invoicePdf(userId: string, workspaceId: string, id: string) {
+    await this.view(userId, workspaceId);
+    const i = await this.prisma.workspaceInvoice.findFirst({ where: { id, workspaceId } });
+    if (!i) throw new NotFoundException('Invoice not found.');
+    const money = (n: number) => `${i.currency} ${(n / 100).toFixed(2)}`;
+    const seller = parseJson<Record<string, string>>(i.seller, {});
+    const buyer = parseJson<Record<string, string>>(i.buyer, {});
+    const row = (description: string, amount: number, quantity = '', unit = '') => ({ description, quantity, unit, amount: money(amount) });
+    const rows = [
+      ...parseJson<QuoteLine[]>(i.lines, []).map((l) => row(l.description, l.amountMinor, String(l.quantity), money(l.unitMinor))),
+      row('Subtotal', i.subtotalMinor),
+      ...(i.discountMinor ? [row('Discount', -i.discountMinor)] : []),
+      ...parseJson<Array<{ name: string; rateBps: number; amountMinor: number }>>(i.taxDetails, []).map((t) => row(`${t.name} ${t.rateBps / 100}%`, t.amountMinor)),
+      row('Total', i.amountCents),
+    ];
+    const buffer = generateStructuredPdf(
+      [
+        { key: 'description', label: 'Description' },
+        { key: 'quantity', label: 'Quantity' },
+        { key: 'unit', label: 'Unit price' },
+        { key: 'amount', label: 'Amount' },
+      ] as never,
+      rows,
+      {
+        reportName: `Invoice ${i.invoiceNumber} (${i.status})`,
+        reportType: 'INVOICE',
+        workspaceName: seller.name || 'Invoice',
+        dateRangeLabel: `${i.periodStart.toISOString().slice(0, 10)} to ${i.periodEnd.toISOString().slice(0, 10)}`,
+        appliedFiltersSummary: [
+          `Billed to: ${buyer.name || ''}${buyer.taxId ? ` (Tax ID ${buyer.taxId})` : ''}`,
+          seller.taxId ? `Seller tax ID ${seller.taxId}` : '',
+        ].filter(Boolean).join(' | '),
+        generatedAt: i.issuedAt.toISOString(),
+        generatedBy: seller.name || '',
+        totalRows: rows.length,
+      } as never,
+    );
+    return { name: `${i.invoiceNumber}.pdf`, buffer };
+  }
+
+  // ----------------------------------------------------------------- Public
+
+  async publicPlans() {
+    const rows = await this.prisma.subscriptionPlan.findMany({
+      where: { status: 'PUBLISHED', visibility: 'PUBLIC', isSystem: false },
+      orderBy: { sortOrder: 'asc' },
+      include: { entitlements: true },
+    });
+    return {
+      features: ENTITLEMENT_CATALOG.filter((d) => d.available).map((d) => ({ key: d.key, name: d.name, group: d.group, kind: d.kind, unit: d.unit })),
+      plans: rows.map((p) => {
+        const t = this.subscriptions.terms(p);
+        return {
+          id: p.id,
+          code: p.code,
+          name: p.name,
+          description: p.description,
+          currency: p.currency,
+          isCustom: p.isCustom,
+          pricingModel: t.pricingModel,
+          // Negotiated prices are never published
+          prices: p.isCustom ? { MONTHLY: null, QUARTERLY: null, YEARLY: null } : t.prices,
+          seatPrices: p.isCustom ? { MONTHLY: null, QUARTERLY: null, YEARLY: null } : t.seatPrices,
+          includedSeats: t.includedSeats,
+          minSeats: p.minSeats,
+          maxSeats: t.maxSeats,
+          trialDays: p.trialDays,
+          supportLevel: t.supportLevel,
+          modules: t.modules,
+          limits: t.limits,
+        };
+      }),
+    };
+  }
+
+  async site() {
+    const s = await this.settings.all();
+    return {
+      appName: s['branding.appName'],
+      logoUrl: s['branding.logoUrl'],
+      faviconUrl: s['branding.faviconUrl'],
+      primaryColor: s['branding.primaryColor'],
+      loginHeadline: s['branding.loginHeadline'],
+      tagline: s['branding.tagline'],
+      aboutText: s['branding.aboutText'],
+      supportEmail: s['branding.supportEmail'],
+      contactPhone: s['branding.contactPhone'],
+      contactAddress: s['branding.contactAddress'],
+      socialLinks: s['branding.socialLinks'],
+      privacyUrl: s['legal.privacyUrl'],
+      termsUrl: s['legal.termsUrl'],
+      registrationEnabled: s['saas.registrationEnabled'],
+      phoneOnlyRegistration: s['saas.phoneOnlyRegistration'],
+      affiliateEnabled: s['affiliate.enabled'],
+      maintenance: {
+        mode: s['maintenance.mode'],
+        message: s['maintenance.message'],
+        scheduledStart: s['maintenance.scheduledStart'],
+        scheduledEnd: s['maintenance.scheduledEnd'],
+      },
+    };
+  }
+
+  consents(userId: string) {
+    return this.prisma.notificationPreference.findMany({
+      where: { userId, workspaceId: null, category: { in: ['PROMOTION', 'ANNOUNCEMENT'] } },
+      select: { channel: true, category: true, enabled: true },
+    });
+  }
+
+  async setConsent(userId: string, category: string, channel: string, enabled: boolean) {
+    const found = await this.prisma.notificationPreference.findFirst({ where: { userId, workspaceId: null, category, channel } });
+    if (found) await this.prisma.notificationPreference.update({ where: { id: found.id }, data: { enabled } });
+    else await this.prisma.notificationPreference.create({ data: { userId, category, channel, enabled } });
+    return this.consents(userId);
+  }
+}

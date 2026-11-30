@@ -1,0 +1,83 @@
+export interface AdminNavItem {
+  path: string;
+  name: string;
+  icon: string;
+  permission: string;
+}
+export interface AdminNavGroup {
+  name: string;
+  items: AdminNavItem[];
+}
+
+const i = (path: string, name: string, icon: string, permission: string): AdminNavItem => ({ path, name, icon, permission });
+
+/** Each entry is a working page. Entries the administrator's role cannot read are not shown. */
+export const ADMIN_NAV: AdminNavGroup[] = [
+  {
+    name: 'Overview',
+    items: [
+      i('', 'Dashboard', 'LayoutDashboard', 'analytics.read'),
+      i('analytics', 'Analytics', 'BarChart3', 'analytics.read'),
+      i('health', 'System Health', 'Activity', 'health.read'),
+    ],
+  },
+  {
+    name: 'Customers',
+    items: [
+      i('users', 'All Users', 'Users', 'users.read'),
+      i('workspaces', 'Workspaces', 'Building2', 'workspaces.read'),
+      i('personal-workspaces', 'Personal Workspaces', 'Lock', 'workspaces.read'),
+      i('customers', 'Customer Directory', 'Contact', 'customers.read'),
+      i('invitations', 'Invitations', 'MailPlus', 'users.read'),
+      i('suspended', 'Suspended Accounts', 'Ban', 'users.read'),
+    ],
+  },
+  {
+    name: 'Monetization',
+    items: [
+      i('plans', 'Subscription Plans', 'Layers', 'plans.read'),
+      i('subscriptions', 'Subscriptions', 'Repeat', 'subscriptions.read'),
+      i('payments', 'Payments', 'CreditCard', 'payments.read'),
+      i('invoices', 'Invoices', 'FileText', 'payments.read'),
+      i('coupons', 'Coupons & Discounts', 'Ticket', 'coupons.read'),
+      i('wallets', 'Wallets & Credits', 'Wallet', 'wallets.read'),
+      i('usage', 'Usage & Limits', 'Gauge', 'usage.read'),
+      i('affiliates', 'Affiliates', 'Share2', 'affiliates.read'),
+    ],
+  },
+  {
+    name: 'Platform Management',
+    items: [
+      i('modules', 'Modules', 'Blocks', 'flags.read'),
+      i('flags', 'Feature Flags', 'Flag', 'flags.read'),
+      i('integrations', 'Integrations & API', 'Plug', 'integrations.read'),
+      i('whatsapp', 'WhatsApp Management', 'MessageCircle', 'integrations.read'),
+      i('email', 'Email Management', 'Mail', 'integrations.read'),
+      i('announcements', 'Announcements', 'Megaphone', 'announcements.read'),
+      i('notifications', 'Notifications', 'Bell', 'announcements.read'),
+      i('tickets', 'Support Tickets', 'LifeBuoy', 'support.read'),
+    ],
+  },
+  {
+    name: 'Administration',
+    items: [
+      i('team', 'Admin Team', 'ShieldCheck', 'admins.read'),
+      i('roles', 'Roles & Permissions', 'KeyRound', 'admins.read'),
+      i('audit', 'Audit Logs', 'ScrollText', 'audit.read'),
+      i('jobs', 'Background Jobs', 'Cog', 'jobs.read'),
+      i('configuration', 'System Configuration', 'SlidersHorizontal', 'settings.read'),
+      i('security', 'Security', 'Shield', 'security.read'),
+      i('maintenance', 'Maintenance', 'Wrench', 'settings.read'),
+      i('settings', 'Platform Settings', 'Settings', 'settings.read'),
+    ],
+  },
+];
+
+export function visibleNav(permissions: string[]): AdminNavGroup[] {
+  return ADMIN_NAV.map((g) => ({ ...g, items: g.items.filter((x) => permissions.includes(x.permission)) })).filter((g) => g.items.length);
+}
+
+export const findNav = (path: string): AdminNavItem | undefined => {
+  const normalized = path === 'settings/integrations' ? 'integrations' : path;
+  return ADMIN_NAV.flatMap((g) => g.items).find((x) => x.path === normalized);
+};

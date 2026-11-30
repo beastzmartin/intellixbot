@@ -1,0 +1,34 @@
+import { Module } from '@nestjs/common';
+import { WorkspacesModule } from '../workspaces/workspaces.module';
+import { AffiliatesService } from './billing/affiliates.service';
+import { BillingService } from './billing/billing.service';
+import { CouponsService } from './billing/coupons.service';
+import { RazorpayGateway, StripeGateway } from './billing/gateways';
+import {
+  AffiliateController, AnnouncementsController, BillingController, PaymentWebhookController, PublicController,
+  SupportAccessController, SupportController,
+} from './customer/customer.controllers';
+import { PortalService } from './customer/portal.service';
+import { AnnouncementsService } from './platform/announcements.service';
+import { CommerceService } from './platform/commerce.service';
+import { PlatformDirectoryService } from './platform/directory.service';
+import { OperationsService } from './platform/operations.service';
+import { PlatformAdminController } from './platform/platform.controller';
+import { PlatformAdminGuard } from './platform/platform-admin.guard';
+import { SaasSchedulerService } from './platform/saas-scheduler.service';
+import { SupportService } from './platform/support.service';
+import { PlatformTeamService } from './platform/team.service';
+
+@Module({
+  imports: [WorkspacesModule],
+  controllers: [
+    PlatformAdminController, BillingController, SupportController, SupportAccessController, AffiliateController,
+    AnnouncementsController, PublicController, PaymentWebhookController,
+  ],
+  providers: [
+    AffiliatesService, AnnouncementsService, BillingService, CommerceService, CouponsService, OperationsService,
+    PlatformAdminGuard, PlatformDirectoryService, PlatformTeamService, PortalService, RazorpayGateway,
+    SaasSchedulerService, StripeGateway, SupportService,
+  ],
+})
+export class SaasModule {}

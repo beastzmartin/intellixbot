@@ -1,0 +1,70 @@
+# Local Development Multi-Container Orchestration
+# ==============================================================================
+# Usage: docker compose -f compose.yaml up -d
+# ==============================================================================
+
+services:
+  # Primary Relational Store (PostgreSQL 16)
+  postgres:
+    image: postgres:16-alpine
+    container_name: atmp-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: task_user
+      POSTGRES_PASSWORD: task_secret_pass
+      POSTGRES_DB: task_management_dev
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U task_user -d task_management_dev"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # In-Memory Cache & Message Broker (Redis 7.2)
+  redis:
+    image: redis:7.2-alpine
+    container_name: atmp-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --requirepass ""
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Centralized Backend Application
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: atmp-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "4000:4000"
+    environment:
+      NODE_ENV: development
+      APP_PORT: 4000
+      APP_HOST: 0.0.0.0
+      DATABASE_URL: postgresql://task_user:task_secret_pass@postgres:5432/task_management_dev?schema=public
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      LOG_LEVEL: debug
+      SWAGGER_ENABLED: "true"
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local

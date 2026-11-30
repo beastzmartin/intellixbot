@@ -1,0 +1,102 @@
+import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { PrismaService } from '../../../core/database/prisma.service';
+import { SYSTEM_PLATFORM_ROLES } from '../platform/platform-permissions';
+import { ENTITLEMENT_CATALOG, GRANTABLE_KEYS } from './catalog';
+import { PlatformSettingsService } from './platform-settings.service';
+import { LEGACY_PLAN, PERSONAL_PLAN } from './subscriptions.service';
+
+/**
+ * Starting configuration, created once and never overwritten. Paid plans start as unpublished drafts
+ * without prices: the platform owner sets prices and publishes them.
+ */
+@Injectable()
+export class SaasSeedService implements OnApplicationBootstrap {
+  private readonly logger = new Logger(SaasSeedService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly settings: PlatformSettingsService,
+  ) {}
+
+  async onApplicationBootstrap(): Promise<void> {
+    try {
+      await this.seed();
+    } catch (err) {
+      this.logger.warn(`SaaS defaults deferred: ${(err as Error).message}`);
+    }
+  }
+
+  async seed(): Promise<void> {
+    if (!(await this.prisma.systemSetting.findUnique({ where: { key: 'saas.migratedAt' } }))) {
+      await this.settings.set({ 'saas.migratedAt': new Date().toISOString() });
+    }
+    const currency = await this.settings.get('branding.defaultCurrency');
+    const plans: Array<{
+      code: string;
+      name: string;
+      description: string;
+      status: string;
+      visibility?: string;
+      isSystem?: boolean;
+      isCustom?: boolean;
+      free?: boolean;
+      seats: number;
+      limits: Record<string, number | null>;
+    }> = [
+      { code: 'FREE', name: 'Free', description: 'Core work management for small teams.', status: 'PUBLISHED', free: true, seats: 10, limits: { storage_mb: 1024 } },
+      { code: 'STARTER', name: 'Starter', description: 'For growing teams.', status: 'DRAFT', seats: 25, limits: { storage_mb: 5120 } },
+      { code: 'PROFESSIONAL', name: 'Professional', description: 'For established teams.', status: 'DRAFT', seats: 100, limits: { storage_mb: 51200 } },
+      { code: 'BUSINESS', name: 'Business', description: 'For larger organizations.', status: 'DRAFT', seats: 250, limits: { storage_mb: 102400 } },
+      { code: 'ENTERPRISE', name: 'Enterprise', description: 'Negotiated terms.', status: 'DRAFT', isCustom: true, seats: 1000, limits: { storage_mb: 512000 } },
+      { code: PERSONAL_PLAN, name: 'Personal', description: 'Private personal workspaces.', status: 'PUBLISHED', visibility: 'HIDDEN', isSystem: true, free: true, seats: 1, limits: {} },
+      { code: LEGACY_PLAN, name: 'Grandfathered', description: 'Workspaces created before plans existed.', status: 'PUBLISHED', visibility: 'HIDDEN', isSystem: true, free: true, seats: 1_000_000, limits: {} },
+    ];
+    for (const [i, p] of plans.entries()) {
+      if (await this.prisma.subscriptionPlan.findUnique({ where: { code: p.code } })) continue;
+      await this.prisma.subscriptionPlan
+        .create({
+          data: {
+            code: p.code,
+            name: p.name,
+            description: p.description,
+            status: p.status,
+            visibility: p.visibility || 'PUBLIC',
+            isSystem: p.isSystem || false,
+            isCustom: p.isCustom || false,
+            currency,
+            monthlyMinor: p.free ? 0 : null,
+            annualMinor: p.free ? 0 : null,
+            includedSeats: p.seats,
+            sortOrder: i,
+            entitlements: {
+              create: [
+                ...GRANTABLE_KEYS.map((key) => ({ key, enabled: true })),
+                ...Object.entries(p.limits).map(([key, limitValue]) => ({ key, limitValue })),
+              ],
+            },
+          },
+        })
+        .catch(() => undefined); // Another instance created it
+    }
+    for (const r of SYSTEM_PLATFORM_ROLES) {
+      await this.prisma.platformRole.upsert({
+        where: { key: r.key },
+        create: { key: r.key, name: r.name, description: r.description, isSystem: true, permissions: JSON.stringify(r.permissions) },
+        update: { permissions: JSON.stringify(r.permissions), isSystem: true },
+      });
+    }
+    for (const e of ENTITLEMENT_CATALOG) {
+      if (e.kind === 'LIMIT' || !e.available) continue;
+      await this.prisma.featureFlag.upsert({
+        where: { key: e.key },
+        create: { key: e.key, name: e.name, isModule: e.kind === 'MODULE', mode: 'ON' },
+        update: {},
+      });
+    }
+    await this.prisma.usageRate.upsert({
+      where: { metric: 'whatsapp_messages' },
+      create: { metric: 'whatsapp_messages', currency },
+      update: {},
+    });
+  }
+}

@@ -1,0 +1,203 @@
+'use client';
+
+import React, { useCallback, useState } from 'react';
+import { TaskItem, tasksApi } from '@/lib/api/tasks.api';
+import {
+  CompletionGateState,
+  TaskCompletionGateModal,
+} from '@/components/tasks/TaskCompletionGateModal';
+import { TaskProofModal } from '@/components/tasks/TaskProofModal';
+import { LocationVerificationModal } from '@/components/tasks/LocationVerificationModal';
+
+export interface UseTaskCompletionActionOptions {
+  canReviewProof?: boolean;
+  canApproveLocationException?: boolean;
+  onCompleted?: (updatedTask: TaskItem) => void;
+  onTaskUpdated?: (taskId: string) => void;
+  onOpenTaskDetail?: (task: TaskItem, focusTab?: string) => void;
+  onOpenEditTask?: (task: TaskItem) => void;
+  onError?: (message: string) => void;
+}
+
+/**
+ * Shared completion workflow hook that intercepts backend 8-gate completion
+ * blocker errors (`err.errors.blockers`) and opens guided Proof / Location /
+ * Approval remediation modals rather than surfacing raw error alerts.
+ */
+export function useTaskCompletionAction(options: UseTaskCompletionActionOptions = {}) {
+  const {
+    canReviewProof = false,
+    canApproveLocationException = false,
+    onCompleted,
+    onTaskUpdated,
+    onOpenTaskDetail,
+    onOpenEditTask,
+    onError,
+  } = options;
+
+  const [gateState, setGateState] = useState<CompletionGateState | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [proofTask, setProofTask] = useState<TaskItem | null>(null);
+  const [locationTask, setLocationTask] = useState<TaskItem | null>(null);
+
+  const refreshGateReadiness = useCallback(async (task: TaskItem) => {
+    try {
+      const readiness = await tasksApi.getCompletionReadiness(task.id);
+      setGateState({
+        task,
+        actionRequired: readiness.actionRequired,
+        canComplete: readiness.canComplete,
+        canSubmitForApproval: readiness.canSubmitForApproval,
+        requiresApprovalFlow: readiness.requiresApprovalFlow,
+        blockers: readiness.blockers || [],
+      });
+    } catch {
+      // Keep existing state if readiness check cannot run
+    }
+  }, []);
+
+  const handleStructuredBlockerError = useCallback(
+    async (task: TaskItem, err: any): Promise<boolean> => {
+      const rawPayload = err?.errors || err?.response || err;
+      const payload =
+        rawPayload?.error && typeof rawPayload.error === 'object' ? rawPayload.error : rawPayload;
+      const blockers = payload?.blockers;
+      const actionRequired = payload?.actionRequired;
+      const code = payload?.code || err?.code;
+
+      if (
+        (Array.isArray(blockers) && blockers.length > 0) ||
+        actionRequired === 'SUBMIT_FOR_APPROVAL' ||
+        code === 'TASK_COMPLETION_BLOCKED' ||
+        code === 'APPROVAL_SUBMISSION_REQUIRED' ||
+        code === 'APPROVAL_PENDING'
+      ) {
+        setGateState({
+          task,
+          actionRequired: actionRequired || 'BLOCKED',
+          canComplete: false,
+          canSubmitForApproval: Boolean(payload?.canSubmitForApproval),
+          requiresApprovalFlow: Boolean(payload?.requiresApprovalFlow),
+          blockers: Array.isArray(blockers) ? blockers : [],
+          message: err?.message || payload?.message,
+        });
+        void refreshGateReadiness(task);
+        return true;
+      }
+      return false;
+    },
+    [refreshGateReadiness],
+  );
+
+  const attemptComplete = useCallback(
+    async (task: TaskItem): Promise<TaskItem | null> => {
+      setBusy(true);
+      try {
+        const updated = await tasksApi.completeTask(task.id);
+        setGateState(null);
+        onCompleted?.(updated);
+        onTaskUpdated?.(task.id);
+        return updated;
+      } catch (err: any) {
+        const handled = await handleStructuredBlockerError(task, err);
+        if (!handled) {
+          onError?.(err?.message || 'Unable to complete task.');
+        }
+        return null;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [handleStructuredBlockerError, onCompleted, onTaskUpdated, onError],
+  );
+
+  const attemptReopen = useCallback(
+    async (task: TaskItem): Promise<TaskItem | null> => {
+      setBusy(true);
+      try {
+        const updated = await tasksApi.reopenTask(task.id);
+        onCompleted?.(updated);
+        onTaskUpdated?.(task.id);
+        return updated;
+      } catch (err: any) {
+        onError?.(err?.message || 'Unable to reopen task.');
+        return null;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [onCompleted, onTaskUpdated, onError],
+  );
+
+  const handleSubmitForApproval = useCallback(
+    async (task: TaskItem, notes?: string) => {
+      await tasksApi.submitTaskApprovalRequest(task.id, { notes });
+      setGateState(null);
+      onTaskUpdated?.(task.id);
+    },
+    [onTaskUpdated],
+  );
+
+  const renderGateModals = () => (
+    <>
+      <TaskCompletionGateModal
+        open={Boolean(gateState)}
+        onClose={() => setGateState(null)}
+        state={gateState}
+        busy={busy}
+        onRetryComplete={async (task) => {
+          await attemptComplete(task);
+        }}
+        onSubmitForApproval={handleSubmitForApproval}
+        onOpenProofModal={(task) => setProofTask(task)}
+        onOpenLocationModal={(task) => setLocationTask(task)}
+        onOpenTaskDetail={onOpenTaskDetail}
+        onOpenEditTask={onOpenEditTask}
+      />
+
+      <TaskProofModal
+        open={Boolean(proofTask)}
+        onClose={() => setProofTask(null)}
+        task={proofTask}
+        canReviewProof={canReviewProof}
+        onSubmittedOrReviewed={() => {
+          const target = proofTask;
+          if (target) {
+            onTaskUpdated?.(target.id);
+            if (gateState && gateState.task.id === target.id) {
+              void refreshGateReadiness(target);
+            }
+          }
+        }}
+      />
+
+      <LocationVerificationModal
+        open={Boolean(locationTask)}
+        onClose={() => setLocationTask(null)}
+        task={locationTask}
+        canApproveException={canApproveLocationException}
+        onVerifiedOrUpdated={() => {
+          const target = locationTask;
+          if (target) {
+            onTaskUpdated?.(target.id);
+            if (gateState && gateState.task.id === target.id) {
+              void refreshGateReadiness(target);
+            }
+          }
+        }}
+      />
+    </>
+  );
+
+  return {
+    busy,
+    gateState,
+    attemptComplete,
+    attemptReopen,
+    handleStructuredBlockerError,
+    openProofModal: (task: TaskItem) => setProofTask(task),
+    openLocationModal: (task: TaskItem) => setLocationTask(task),
+    openCompletionGate: refreshGateReadiness,
+    renderGateModals,
+  };
+}

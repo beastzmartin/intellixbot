@@ -6,31 +6,695 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
-### Repository Publication (2026-11-30)
+### Task fixes restored (2026-11-30)
+
+- Fixes lost from `tasks.service.ts` to a parallel edit were merged back beside the new storage code.
+- Migration `20261130180000_admin_api_integrations_r2_gmaps` applied to the development database; backend restarted.
+- Web production build fixed (unused import in `integrations.tsx`).
+
+### Assign New Task form redesign (2026-11-30)
+
+- **Status**: `IMPLEMENTED` (web only). Existing `AdvancedAddTaskModal` rearranged; payload, validation and APIs unchanged.
+- **Form**: "Assign New Task": borderless title, full-width assignee and project, two-column due date / priority / tags / reminders / repeat / until done, attachments, description, checklist, rules, "More options" for the rest, sticky footer with "Also save as template". Proof and On-site stay enabled because their backend exists.
+- **Sidebar**: task counts removed from Tasks and My Tasks.
+- **Verification**: web 89/89; browser: create with template, edit, 1280/768/375 px, dark theme. Owner sees all tasks, including other people's private projects and inbox tasks; administrators do not see private projects they are not in.
+
+### Workspace system closed to the team (2026-11-30)
+
+- **Status**: `IMPLEMENTED`, live on port 4000. No migration.
+- People below administrator no longer create, duplicate or switch into personal workspaces, or create organizations (`WORKSPACE_SYSTEM_RESTRICTED`, `AuthorizationService.canUseWorkspaceSystem`). Exempt: owners of a company, the Workspaces section in Team access, people in no company. `GET /me/context` returns `workspaceSystem`. Personal data is kept, only hidden.
+- Web: static workspace name instead of the switcher; no create, manage, personal, cross-workspace work, billing or workspace settings entries; `/workspaces`, `/billing`, `/settings/tasks` and the workspace tabs of `/settings` are blocked by link.
+- Fixed: any member could duplicate the company workspace's setup into one they own; workspace overview and the owner's contact details were readable by every member.
+- **Verification**: backend 253/253; `team-access.e2e-spec.ts` 14/14; full E2E 171/172 after updating one old expectation (employee has no personal workspace); web 89/89; browser check as member.
+
+### Team access and assigned-only projects (2026-11-30)
+
+- **Status**: `IMPLEMENTED`, live on port 4000. `mobile-frontend/` remains `BLOCKED`. No migration (policy lives in `workspace_settings.access_policy.teamAccess`).
+- **Access**: members, viewers, guests and collaborators no longer reach Members & Roles, Departments, Workload, Reports, Activity, Automations, Archive, Trash or Workspaces; managers keep people, departments, workload and reports as their role allows. Enforced in `AuthorizationService`, menu, command palette, dashboard, project tabs and by direct link (`RouteAccessGate`).
+- **Projects**: below administrator, people see only projects they own, created, belong to (directly or by department), have work in, or manage a linked department of. Applies to list, detail, tasks, search, create form, dashboard, realtime.
+- **Control**: People > Team access (`GET/PUT /workspaces/:id/team-access`, `GET .../members/:memberId`): open or close each section for Team and Managers, all-projects switch, per-person preview with reasons and add/remove project. Audited; effective at once. Individual overrides still win.
+- **Fixed**: seven permissions (automation, workload, analytics, reports, dashboards) were never seeded, so administrators and managers could not hold them; project APIs turned access denials into fake data outside production; search leaked task titles from hidden projects; organization analytics had no permission check; workload and insights were not scoped; phone and HR details went to everyone through member pickers; Archive and Trash pages listed nothing or live tasks (new `GET /workspaces/:id/tasks/archived|trash`).
+- **Verification**: backend 253/253; E2E 166/167 (`team-access.e2e-spec.ts` 9/9; the one failure is pre-existing QA-001); web 89/89; browser check as member and owner.
+
+### Task fixes, number-only accounts, direct add, side panels (2026-11-30)
+
+- **Status**: `IMPLEMENTED`, live on port 4000. `mobile-frontend/` remains `BLOCKED`.
+- **Root cause fixed**: every non-production run behaved as "database offline" and mixed in-memory data with PostgreSQL. `DevFallbackStore.isDevModeActive()` is now false once PostgreSQL has connected, in local development only.
+- **Task fixes**: completion query used columns that do not exist (500 on complete); task keys came from memory and collided (500 on create), now atomic; dependencies on create were dropped silently; comment/link proof wrongly required an attachment; report schedules and template copying used unknown fields.
+- **Accounts**: new accounts start from a mobile number (`saas.phoneOnlyRegistration`, default on; people invited by email may still join with it); "Add now" (`DIRECT`) adds members without invitations in People, bulk, pending accounts, and Super Admin. The first one-time-code sign-in verifies the number.
+- **Web**: task create/edit in a right side panel with every option; rebuilt filter panel (search across filters, counts, chips, live result count, local-day dates); `Dialog` renders in a portal with focus trap and single Escape; missing `card`/`popover`/`secondary`/`accent` theme colours added (panels were transparent).
+- **Verification**: backend 253/253; E2E 157/158 (`tasks-postgres.e2e-spec.ts` 9/9 fails on any rejected query; the one failure is pre-existing QA-001); web 87/87; production build; browser check of filters, task panel, complete, Add now.
+
+### Administrator two-factor optional in local development (2026-11-30)
+
+- `PLATFORM_ADMIN_MFA_OPTIONAL` (refused in staging/production); backend bound to 127.0.0.1 locally; shown as off on the Security page.
+
+### SaaS Platform & Super Admin (2026-11-30)
+
+- **Status**: `IMPLEMENTED` for backend, contracts, and web; verified on PostgreSQL 16 (`task_management_test`). `mobile-frontend/` remains `BLOCKED`. Development database migrated and port 4000 restarted on the new build (2026-11-30); copy kept as database `task_management_dev_backup_20261130`.
+- **Backend**: new `saas` module (entitlement engine, plans, subscription lifecycle, billing, Razorpay/Stripe hosted checkout and webhooks, wallets, metering, coupons, affiliates, support, announcements, flags, health, jobs, audit); 85 `/platform` paths plus billing, support, affiliate, public, and webhook routes.
+- **Web**: `/super-admin` (33 pages), `/billing`, `/support`, `/affiliate`, public site (`/`, features, tasks, attendance, pricing, about, contact, help, privacy, terms), platform banners.
+- **Migration**: `20261130180000_saas_platform` (additive; triggers and checks for ledger and audit).
+- **Fixed**: any workspace owner could switch to any paid plan through `PATCH /workspaces/:id/subscription` without paying; hardcoded plan catalog; seat limits skipped for workspaces created at onboarding; public `/system/dev-credentials` endpoint; no platform suspension of workspaces; excluded modules visible in navigation.
+- **Verification**: Backend `tsc` 0, **35/35 suites, 253/253**; E2E **7/8 suites, 147/148** (`saas-platform.e2e-spec.ts` 54/54; the one failure is pre-existing QA-001). Web `tsc` 0, **87/87**, production build passes; all 33 admin pages, flag change, billing, support, affiliate, pricing checked in a browser (light, dark, mobile). **Not verified**: live Razorpay/Stripe, WhatsApp, email credentials.
+
+### Owner-Controlled People & Accounts Management (2026-11-30)
+
+#### Added, Fixed & Upgraded
+- **Status**: `IMPLEMENTED` for backend, contracts, and web, verified on live PostgreSQL 16 (`task_management_test`). `mobile-frontend/` remains `BLOCKED`.
+- **Backend**: new `people` module (`AccountProvisioningService`, `AccountActivationService`, `PeopleDirectoryService`; 13 routes) built on the existing invitation, client, membership, and auth services; `AccountNoticeService`; `RestrictedScopeService`; system roles `DEPARTMENT_HEAD`, `PROJECT_MANAGER`, `HR_MANAGER`.
+- **Web**: `/people` People & Accounts Center (12 tabs + roles), one `AddPersonModal` used by every module (create, invite, existing, bulk/CSV), permission matrix, 10-tab member drawer, confirmations with impact and reassignment, public `/activate`.
+- **Migrations**: `20261126000000_baseline` and `20261130120000_owner_controlled_account_provisioning` (additive).
+- **Fixed**: unverified accounts could be reactivated; admins could manage peers and themselves; stale member type after role change; removal and archive lost records; cross-tenant ids in invitations; failed delivery invalidated links; duplicate clients; report scope failing open; guests and collaborators reaching public projects and project-less tasks; WhatsApp numbers sent with `+`; unenforced guest permissions; wrong client permission keys (`client.*` instead of `clients.*`); one person's permission change reloading every client and cancelling saves in flight.
+- **Verification**: Backend `tsc` 0, **35/35 suites, 253/253**; E2E **6/7 suites, 93/94** (`people-accounts.e2e-spec.ts` 31/31 on real PostgreSQL; the one failure is pre-existing QA-001). Web `tsc` 0, **82/82**, production build passes; browser walkthrough of creation, activation with password setup, bulk, client, guest, permissions, suspend/reactivate, reset request. Live WhatsApp and email delivery `NOT VERIFIED` (captured locally).
+
+### Unified Multi-Login Authentication, Account Security & Role-Based Access (2026-11-29)
+
+#### Added, Fixed & Upgraded
+- **Backend**: `AuthRepository`, `ChallengeService` (one OTP engine for WhatsApp + email), `LoginService`, `RecoveryService`, `PasswordService` (scrypt), `MfaService` (TOTP + recovery codes), `GoogleOAuthService` (PKCE/state/nonce, JWKS), `AccountSecurityService`, `SecurityEventService`, `WorkspaceAuthPolicyService`, `RecentAuthGuard`, CSRF middleware, rotating sessions. 32 new OpenAPI paths, none removed.
+- **Web**: `/login`, `/register`, `/forgot-password`, `/auth/callback`, `/select-workspace`, `/account` (10 tabs), workspace sign-in policy, step-up and policy dialogs, in-memory access token with cookie refresh.
+- **Migration**: `20261130000000_multi_login_authentication_security` (additive; `users.phone_number` and `otp_challenges.phone_number` become nullable).
+- **Fixed**: OTP exposed in logs and API responses; simulated WhatsApp delivery success; implied `123456` universal OTP (including staging); default admin seeded for a hard-coded number; OTP double-consumption and attempt races; cross-purpose OTP replay; refresh-token replay undetected after rotation; web sessions dying after 15 minutes; access token in localStorage; email-invitation recipient check bypass; client-invitation identity bypass; link invitations accepted by id without token; invitations reactivating suspended members; unverified email writes in profile, onboarding, client portal, and client acceptance; revoked/expired sessions accepted by realtime; offline dev context and authorization leaking admin workspaces to every user; open redirect after login; fake profile save, fake session list, and fake statistics in the UI; `/dashboard` shell visible while signed out.
+- **Verification**: Backend `tsc` 0, **35/35 suites, 253/253**; E2E **5/6 suites, 62/63** (new `multi-login-http.e2e-spec.ts` 43/43 over the real AppModule with real HTTP delivery to local capture servers; the one failure is pre-existing QA-001 `"Phase 1"`). Web `tsc` 0, **76/76**, isolated build 52/52 pages, browser-checked (register, verify, onboard, password login, TOTP enrolment, MFA login, step-up, sessions, activity, mobile, light/dark). **Not run**: migration against a live PostgreSQL, real WhatsApp/email/Google credentials.
+
+### Part 08B — Advanced Task Scheduling, Recurrence, WhatsApp Reminders, Location Verification, Completion Proof & Dependencies (2026-11-29)
+
+#### Added, Fixed & Upgraded
+- **Schema Migration & Backend Engines (`backend/prisma/`, `backend/src/`)**:
+  - Verified migration `20261129230000_part08b_scheduling_recurrence_reminders_location_proof_dependencies` paired with `TaskCompletionEngineService` 8-gate readiness/execution, geofence verification + supervisor exception approval, binary upload/download + multi-format proof submission/review, `Until Done` carry-forward preservation, recurrence generation, and WhatsApp/reminder delivery logs.
+  - Fixed `ProofAttachmentItemDto` and `CustomFieldFilterItemDto` nested `@ValidateNested` + `@Type(...)` decorators in `task.dto.ts` for strict `ValidationPipe` (`enableImplicitConversion: true`) fidelity.
+  - Fixed `TaskRelationsService.checkDependencyCycle` unseeded DevStore mode, `TasksService.generateTaskKey` DevStore fallback + dependency type/`lagMinutes` persistence, `TaskCompletionEngineService` exclusion of non-blocking `RELATED_TO`/`RELATES_TO` links from blockers, `TaskRemindersService.cancelTaskReminders` DevStore early return & `resolveReminderConfigSafe` fallback, `ApprovalsService` safe `Promise.resolve(...)` guards, `HttpExceptionFilter` + `api-response.interface.ts` structured error metadata forwarding (`code`, `blockers`, `actionRequired`, `canSubmitForApproval`, `requiresApprovalFlow`, `missingTypes`), and `realtime-notifications.spec.ts` immediate `'PUBLISHED'` vs transactional `'PENDING'` outbox verification.
+- **Web Frontend Part 08B Components, Capture & Unified Completion Flows (`web-frontend/src/`)**:
+  - Added accessible `<dialog>` `NativeModalDialog.tsx` (`globals.css` `dialog:modal`), `LocationPinPickerMap.tsx`, `LocationVerificationModal.tsx`, `VoiceNoteRecorder.tsx` (`MediaRecorder` + `AnalyserNode`), `TaskProofModal.tsx`, `TaskCompletionGateModal.tsx`, `useTaskCompletionAction.tsx`, and `scheduling-helpers.ts`.
+  - Upgraded `task-creation-adapters.ts`, `AdvancedAddTaskModal.tsx`, `TaskDetailDrawer.tsx`, `/checklists`, `client.ts`, added `tasks/layout.tsx`, `analytics/layout.tsx`, and `dashboards/layout.tsx` wrapping with `<ProtectedRoute><AppShell>{children}</AppShell></ProtectedRoute>` (streamlining `tasks/[taskId]/layout.tsx` to `<>{children}</>`) to provide standard sidebar/header/command-palette navigation on `/tasks`, and wired `useTaskCompletionAction` + `Until Done`/`Carried +Nd` indicators across all 14 task-completion surfaces (`TaskTableView`, `TaskKanbanView`, `TaskMoreActionsMenu`, `WorkspaceTasksHub`, `/today`, `/upcoming`, `/overdue`, `/inbox`, `/projects/[projectId]`, `DashboardRoleViews`, `SmartActionCenterWidget`, `CustomizableDashboardCanvas`).
+- **Verification**:
+  - Added `backend/test/unit/part08b-scheduling-recurrence-proof-location-gates.spec.ts`, `backend/test/e2e/part08b-http.e2e-spec.ts`, and `web-frontend/tests/unit/part08b-tasks-ui.test.ts`; regenerated `contracts/api/openapi.json`.
+  - Backend: `npm run typecheck` (`0`), `33/33` unit & integration suites (`224/224` PASS), `4/5` E2E suites (`19/20` PASS — `auth.e2e-spec.ts`, `cross-tenant-security.e2e-spec.ts`, `part08a-http.e2e-spec.ts`, `part08b-http.e2e-spec.ts` PASS; pre-existing `app.e2e-spec.ts` asserts `"Phase 1"`), `nest build` (`0`).
+  - Web Frontend: `npm run typecheck` (`0` after `tsconfig.json` cleanup), `19/19` unit suites (`69/69` PASS), isolated `next build` (`47/47` routes), restarted backend on port `4000` (`/api/v1/health` `200`), and `10/10` live routes `HTTP 200`.
+
+### Part 08A — Upgrade Existing Task Management, Task Views, Filtering & Editing System (2026-11-29)
+
+#### Added, Fixed & Upgraded
+- **Database Schema, Migration & Offline Dev Store (`backend/prisma/`, `dev-fallback.store.ts`)**:
+  - Added additive migration `20261129210000_part08a_task_editing_checklists_views_filters` introducing `Task.instructions`, `Task.links`, `Task.requiresLocationVerification`, `Task.locationVerificationConfig`, `ChecklistItem.instructions`/`dueDate`/`proofTypes`/`isArchived`, and `UserTaskTablePreference` (`npx prisma validate` & `npx prisma generate` verified).
+  - Extended `DevFallbackStore` with 12 task/checklist/preference/view/client-approval Maps (`checklistSubmissions`, `recurrenceRules`, `taskReminders`, `taskDependencies`, `taskRelationships`, `taskWatchers`, `taskComments`, `taskAttachments`, `taskActivities`, `savedViews`, `userTaskTablePreferences`, `clientApprovals`).
+- **Backend Task Editing, Checklist Governance, Query Engine & Views (`backend/src/modules/`)**:
+  - Separated RBAC checklist permissions (`CHECKLIST_CONFIGURE`, `CHECKLIST_COMPLETE`, `CHECKLIST_SUBMIT_PROOF`) and added `/tasks` nav item (`navigation-registry.constant.ts`, `navigation-fallback.ts`).
+  - Upgraded `TasksService`, `TasksController`, and `task.dto.ts`: added `PUT tasks/:taskId`, `UpsertTaskRecurrenceDto` (`GET/PUT/DELETE /tasks/:taskId/recurrence`), `VOICE_NOTE`/`FILE` completion proof types, `expectedVersion` `409` OCC, non-destructive `syncChecklistsForTask` & `syncSubtasksForTask`, `validateActiveInternalAssignees` DevFallbackStore parity, `hydrateMutationResult` helper, unified `POST /tasks/query` (RBAC resource scopes, `ALL`/`MINE`+`mineMode`/`DEPT`, 12 status filter chips + live counts, 19 filters, 8 canonical sorts, server-assisted `groupBy`, `Personal` isolation), and partial-error-reporting `POST /tasks/bulk`.
+  - Upgraded `ChecklistsService` (material-change approval invalidation resetting `reviewedById`/`reviewedAt`, reorder `orderedChecklistIds`/`orderedItemIds`, duplicate, archive/restore), `TaskRemindersService` (`SPECIFIC_TIME` w/o `dueDate` persistence), `ApprovalsService` (checklist/proof/clientApproval completion gate check on final approval), `TaskRelationsService` (safe Prisma task version bump), and `ProductivityViewsService` (`GET /views/:viewId/tasks`, `GET/PUT /workspaces/:workspaceId/task-table-preferences` w/ parsed JSON column configs, `where.OR` overwrite & `REPEATING` predefined filter fixes).
+- **Web Frontend Unified Editors, Tasks Hub & Live Cross-Page Sync (`web-frontend/src/`)**:
+  - Upgraded `client.ts` workspace scoping, `tasks.api.ts`, and `task-creation-adapters.ts` (`buildTaskUpdatePayload`).
+  - Unified `AdvancedAddTaskModal.tsx` into Create & Edit modes (`populateFromTask`, `409` Conflict Reload Latest, snapshot dirty check, non-destructive checklist/subtask/link/location/recurrence editing) and upgraded `TaskDetailDrawer.tsx` inline editors + `SavedViewsModal.tsx` + `BulkActionToolbar.tsx`.
+  - Built `TaskMoreActionsMenu.tsx` (23 actions), `TaskTableView.tsx` (resize/reorder/visibility/grouping), `TaskKanbanView.tsx`, `TaskCalendarView.tsx`, `TaskAdvancedFilterDrawer.tsx` (19 filters + custom fields), and `WorkspaceTasksHub.tsx` backing `/tasks` and `/my-tasks`, and wired live cross-module synchronization across `Sidebar.tsx`, `/today`, `/upcoming`, `/overdue`, `/inbox`, `/checklists`, `/calendar`, and `/projects/[projectId]`.
+- **Verification**:
+  - Added `backend/test/unit/part08a-tasks-checklists-views.spec.ts`, `backend/test/e2e/part08a-http.e2e-spec.ts`, and `web-frontend/tests/unit/part08a-tasks-ui.test.ts`; regenerated `contracts/api/openapi.json`.
+  - Backend: `npx tsc --noEmit` (0), `25/25` unit suites (`187/187` PASS), `7/7` integration suites (`31/31` PASS), `3/3` auth/security/Part 08A HTTP E2E suites (`15/15` PASS w/ strict `forbidNonWhitelisted`; full `npm run test:e2e` `17/18` w/ pre-existing `app.e2e-spec.ts` `"Phase 1"` string check), `nest build` (0).
+  - Web Frontend: `npm run typecheck` (0), `18/18` unit suites (`66/66` PASS), isolated `next build` (`47/47` routes), restarted backend on port `4000` (`/api/v1/health` `200`), and `10/10` live routes `HTTP 200`.
+
+### Part 3 of 3 — Advanced Customizable Dashboards, Intelligent Action Center, Global Filters, Real-Time Synchronization, Enterprise Scalability & Comprehensive QA (2026-11-29)
+
+#### Added & Upgraded
+- **Database Schema & Performance Migration (`backend/prisma/`)**:
+  - Added `UserDashboardLayout` and `UserActionCenterState` models along with 5 composite indexes (`tasks`, `notifications`, `approval_requests`, `client_approvals`) and rollback SQL in `backend/prisma/migrations/20261129180000_part3_widget_engine_layouts_filters_action_center/migration.sql`.
+- **Widget Authorization, Layout Persistence & Custom Roles (`backend/src/modules/dashboards/`)**:
+  - Added `PART3_WIDGET_REGISTRY` (`37` widgets across `PERSONAL`, `TEAM`, `PROJECT`, `BUSINESS`, `HR`, `CLIENT`, `GENERAL`), `resolveAuthorizedWidgetsForContext`, Custom Role adaptive layout builder (`buildDynamicDefaultLayoutForContext`), and saved-layout reconciliation (`reconcileSavedLayout`).
+  - Added `DashboardLayoutService` (`GET/PUT/POST` `widgets/catalog`, `layout`, `layout/reset`) enforcing per-`(userId, workspaceId, perspective)` isolation, `403 WIDGET_FORBIDDEN`, `400 UNKNOWN_WIDGET_ID`, and optimistic concurrency (`409 LAYOUT_REVISION_CONFLICT`).
+- **Global Timezone Filter Engine & Smart Action Center (`backend/src/modules/dashboards/`)**:
+  - Extended `dashboard-metrics.helper.ts` (`12` IANA date presets + `CUSTOM` range validation `INVALID_DATE_RANGE`/`DATE_RANGE_TOO_LARGE`, `applyGlobalFiltersToTasks`) and enforced strict `403 FILTER_SCOPE_FORBIDDEN` validation (`GET /workspaces/:workspaceId/dashboards/filters/options`).
+  - Built `SmartActionCenterService` (`action-center`, `snooze`, `dismiss`, `restore`) ranking urgent overdue, approvals, blocked/returned tasks, checklists, attendance, leave, and client items with deduplication and non-dismissible `CRITICAL` protection (`400 ACTION_DISMISS_FORBIDDEN`).
+- **Security, Performance & Real-Time Hardening**:
+  - Added `secCtxCache` + fail-closed cross-tenant offline guard (`403`) in `AuthorizationService`, `preferredPrefCache` + `DashboardTelemetryService` (`GET /dashboards/telemetry`) + `@Throttle` rate limiting in `DashboardsModule`, `AnalyticsService` `onTimeRate: null` empty-dataset fix, `SubscriptionService` fail-closed DevFallback enforcement, `RealtimeGateway` minimized broadcasts & subscription revocation (`MEMBERSHIP_SUSPENDED`/`MEMBERSHIP_REVOKED`/`PERMISSIONS_UPDATED`), `NotificationsService` workspace-preference isolation, and `WorkspacesService` revocation wiring.
+- **Customizable Web Dashboard Canvas, Modals & Client Realtime Hardening (`web-frontend/src/`)**:
+  - Built `CustomizableDashboardCanvas.tsx` (native HTML5 drag-and-drop, keyboard arrow reordering, colSpan resizing, zero new npm dependencies), `DashboardCustomizationModals.tsx`, `DashboardFilterBar.tsx`, and `SmartActionCenterWidget.tsx`.
+  - Upgraded `/dashboard` & `/client-portal` with customizable canvas & Action Center integration, fixed `dashboards.api.ts` `/dashboard-widgets/:id` URL bug (`P3-BUG-01`) & `/analytics` rate display, added WebSocket `eventId` LRU dedup + `resourceVersion` guard (`useRealtime.ts`), reconnect resync (`RealtimeProvider.tsx`), and workspace-scoped unread counts (`NotificationsPopover.tsx`).
+- **Verification**:
+  - Added `backend/test/unit/part3-dashboard-ecosystem.spec.ts` and `web-frontend/tests/unit/part3-dashboards-ui.test.ts`; regenerated `contracts/api/openapi.json`.
+  - Backend: `tsc --noEmit` (0), `24/24` unit suites (`180/180` PASS), `7/7` integration suites (`31/31` PASS), `2/2` E2E security suites (`14/14` PASS), `nest build` (0).
+  - Frontend: `npm run typecheck` (0), `17/17` unit suites (`64/64` PASS), isolated Next.js build (`47/47` routes).
+  - Live HTTP E2E + Concurrency Benchmark (`localhost:4000` & `localhost:3000`): Workflows A–G PASS, `120` concurrent requests (`0` errors, `10.94ms` avg / `14.62ms` P95 warm overview), backend `36.0 MB` RSS, `11/11` web routes `HTTP 200`.
+
+### Part 2 of 3 — Enterprise-Grade Role-Based Dashboards, Dedicated Client Portal, Business Intelligence & Personalized Workspace Experience (2026-11-29)
+
+#### Added & Upgraded
+- **Centralized Dashboard Statistics Engine & Registry (`backend/src/modules/dashboards/`)**:
+  - Created `dashboard-metrics.helper.ts` with timezone-aware boundaries (`resolveWorkspaceTimeBoundaries`), duplicate join elimination (`deduplicateById`), standardized metrics (`computeStandardizedTaskMetrics`, null-safe rates avoiding false `100%` on empty workspaces), deterministic project health (`computeProjectHealth`), deterministic Today's Focus scoring (`scoreFocusTask`), and shift-end-aware attendance metrics (`computeAttendanceSummary`).
+  - Created `DashboardStatisticsService` (`GET /workspaces/:workspaceId/dashboards/overview`, `GET /workspaces/:workspaceId/dashboards/catalog`, `DashboardOverviewQueryDto`) enforcing RBAC & resource scopes before aggregation across all 10 perspectives (`OWNER_OVERVIEW`, `ADMIN_OVERVIEW`, `DEPARTMENT_HEAD_OVERVIEW`, `MANAGER_OVERVIEW`, `PROJECT_MANAGER_OVERVIEW`, `HR_ATTENDANCE_OVERVIEW`, `MY_WORK`, `CLIENT_PORTAL`, `GUEST_WORKSPACE`, `PERSONAL_OVERVIEW`) with `(workspaceId, userId, permissionRevision, perspective, period, filters)` cache isolation, `OutboxService` invalidation, and `?fresh=1` bypass.
+  - Extended `DASHBOARD_REGISTRY` with `supportedWorkspaceTypes`, `requiredCapabilities`, `requiredModules`, `resourceScope`, `defaultLayout`, `availableWidgets`, `quickActions`, `supportedFilters`, and `DASHBOARD_WIDGET_CATALOG` for Part 3 compatibility.
+- **HR Module Timezone Fix, Offline Resilience & Preference Bug Fix (`backend/src/modules/hr/`, `user-context/`)**:
+  - Added offline `DevFallbackStore` parity to `EmployeesService`, `AttendanceService`, and `LeaveService` without seeding fake records, and aligned `AttendanceService.checkIn`/`checkOut` with workspace IANA timezones.
+  - Fixed `UserContextService.updateWorkspaceUserState` handling of `preferredDashboard: null` to allow resetting preferences without returning `403`.
+- **Shared Frontend Widget Suite, Role Dashboards, HR Console & Client Portal (`web-frontend/src/`)**:
+  - Built `DashboardWidgetShell.tsx`, `DashboardCharts.tsx`, `DashboardQuickActions.tsx`, and `DashboardRoleViews.tsx`, upgraded `dashboards.api.ts`, and refactored `/dashboard` to connect every perspective to real data, functional quick actions, clickable KPI/task drilldowns (`TaskDetailDrawer`), `?view=` validation, and live Socket.IO/mutation synchronization.
+  - Upgraded `/attendance` (`HrAttendanceOverviewView` analytics, inline leave review, fixed today-only stats, explicit biometric hardware unavailability notice) and `/client-portal` (business switcher, summary cards, task attachment downloads, `readAt` unread badge fix, 25MB validation, live socket updates).
+- **Verification**:
+  - Added `backend/test/unit/part2-dashboards-engine.spec.ts` and `web-frontend/tests/unit/part2-dashboards-ui.test.ts`; regenerated `contracts/api/openapi.json`.
+  - Backend: `tsc --noEmit` (0 errors), `23/23` unit suites (`168/168` PASS), `7/7` integration suites (`31/31` PASS), `nest build` clean (`2/3` `test:e2e` suites passing including security/auth).
+  - Frontend: `npm run typecheck` (0 errors), `16/16` unit suites (`60/60` PASS), isolated Next.js build (`47/47` routes).
+  - Live HTTP E2E (`PART2_LIVE_E2E_ALL_PASSED`) verified cold/warm cache metrics, task/attendance/personal workflows, `403` isolation boundaries, and `HTTP 200` on all 13 verified routes.
+
+### Part 1 of 3 — Enterprise-Grade Role-Based Dashboard Architecture, Authorization, Dynamic Navigation & Multi-Workspace Foundation (2026-11-29)
 
 #### Added
-- Pushed the full Phase 0 project tree (documentation, `.ai/` memory, `docs/`, governance files) to `main` of `beastzmartin/intellixbot`, committed on top of the existing `Initial commit` (fast-forward, no force push). The remote's placeholder `README.md` was replaced with the project README.
+- **Database Schema & Migration (`backend/prisma/migrations/20261129150000_part1_context_dashboard_navigation_foundation`)**:
+  - Added `permissionRevision` (`Int @default(1)`) to `Workspace` and `WorkspaceMembership`, plus `preferredDashboard` and `navigationPrefs` to `UserWorkspaceState`.
+  - Documented rollback SQL and added membership query indexes on `department_members` and `project_members`; validated schema and regenerated Prisma Client `v5.22.0`.
+- **Centralized Security Context, Dashboard Resolution & Dynamic Navigation (`backend/src/modules/`)**:
+  - `AuthorizationService`: Added `UserWorkspaceSecurityContext`, `resolveUserSecurityContext`, `permissionRevision` tracking, and real-time `'permissions.changed'` event emission via optional `OutboxService` (`invalidatePermissionCache` & `invalidateAndNotify`).
+  - `DashboardsModule`: Created `DASHBOARD_REGISTRY` (10 perspectives: `OWNER_OVERVIEW`, `ADMIN_OVERVIEW`, `DEPARTMENT_HEAD_OVERVIEW`, `MANAGER_OVERVIEW`, `PROJECT_MANAGER_OVERVIEW`, `HR_ATTENDANCE_OVERVIEW`, `MY_WORK`, `CLIENT_PORTAL`, `GUEST_WORKSPACE`, `PERSONAL_OVERVIEW`) with `resolveDashboardsForContext`, added `GET /workspaces/:workspaceId/dashboards/resolve`, and added authorization checks on widget mutations (`addWidget`, `updateWidget`, `deleteWidget`).
+  - `UserContextModule`: Added `NAVIGATION_REGISTRY` + `resolveAuthorizedNavigation`, enriched `GET /me/context` & `POST /me/context/switch-workspace` with `{ securityContext, dashboardContext, navigation }`, added `GET /me/dashboards/resolve`, and enforced authorized `preferredDashboard` validation (`403 DASHBOARD_PERSPECTIVE_FORBIDDEN`) & `navigationPrefs` persistence in `PUT /me/workspaces/:workspaceId/preference`.
+- **Web Frontend Architecture, Deep Links & Navigation Parity (`web-frontend/src/`)**:
+  - Added `DashboardViewSwitcher`, `navigation-fallback.ts`, and `navigation-registry.ts`; upgraded `WorkspaceContext` (`securityContext`, `dashboardContext`, `navigationGroups`, `navigationItems`, `permissionRevision`, `selectDashboardPerspective`), `RealtimeProvider` (`'permissions.changed'` / `'member.invitation.accepted'` listeners -> `atmp:permissions-changed`), `ProtectedRoute` + `(auth)/verify-otp` (`?redirect=` preservation + `dashboardContext.redirectPath` / `/client-portal` / `/onboarding` auto-routing), `/dashboard` (`?view=` resolution fallback), `Sidebar`, and `MobileNav` (collapsible groups, role & active perspective badge, permission skeleton, desktop/mobile parity, Attendance/Tasks `ModuleSwitcher`).
+- **Verification & Contracts**:
+  - Regenerated `contracts/api/openapi.json`; added `backend/test/unit/part1-role-dashboard-navigation.spec.ts` and `web-frontend/tests/unit/part1-navigation-dashboard.test.ts`.
+  - Backend: `npx tsc --noEmit` (0 errors), `22/22` unit suites (`158/158` PASS), `7/7` integration suites (`31/31` PASS), `nest build` clean (`2/3` `test:e2e` suites passing including security/auth; pre-existing `app.e2e-spec.ts` asserts legacy `"Phase 1"` label).
+  - Frontend: `npm run typecheck` (0 errors), `15/15` unit suites (`58/58` PASS), isolated Next.js build (`47/47` routes cleanly built).
+  - Live Part 1 HTTP E2E (`PART1_LIVE_E2E_ALL_PASSED`) across backend (`4000`) and frontend (`3000`).
 
-### Phase 0: Project Foundation and Planning (Initialized 2026-11-26)
+### Complete Workspace-Wise Data Isolation, Dynamic Module Integration & Real-Time Synchronization (2026-11-29)
+
+#### Changed & Fixed
+- **Backend Security, Isolation & Offline Resilience**:
+  - `ActivityFeedService`: Removed unconditional dev bypass in `assertWorkspaceAccess`, required `ACTIVE` membership/client contact status, enforced `WORKSPACE_READ`, and filtered `INTERNAL_ONLY` items for client users.
+  - `NotificationsController` & `NotificationsService` & `NotificationDto`: Added `AuthorizationService` checks on workspace-scoped notification operations, added `workspaceId` query support to `unread-count`, added `GET /notifications/unread-by-workspace`, migrated `workspaceId` DTO validation to `@IsEntityId()`, and added offline fallbacks to `getNotifications` and `markAllAsRead`.
+  - `TasksService` & `ProductivityViewsService`: Added `projectAccess.assertProjectAction` on task comments/reactions/attachments, blocked cross-workspace `bulkOperations`, applied workspace timezone + `untilDone` carry-forward in `getMyTasks('today')`, enforced `projectAccess` on `getPredefinedFilterTasks`, enforced `SPECIFIC` share scope in `getSavedView`, and expanded `searchWorkspace` across Tasks, Projects, TaskLists, Ideas, Employees, Departments, Clients, and Files.
+  - `ProjectsService`, `ProjectCollaborationService`, `ChecklistsService`, `WorkspacesService`, `ReportsService`, `RealtimeGateway`, `SubscriptionService`: Validated cross-workspace member/department/task links, prevented unsubscribed task room presence spoofing and private-project workspace room broadcasts, removed production fail-open in `verifyDepartmentAccess`, and added offline fallbacks for `dev_ws_*` project creation and checklist review queues.
+- **Web Frontend Context, Sidebar, Search & Page Sync**:
+  - Updated `apiClient` (`client.ts`) with full workspace endpoint abort coverage and `workspaceEpoch` stale-response rejection, `RealtimeProvider` with `atmp:workspace-switched` room cleanup, `Sidebar` with dynamic workspace-scoped count pills, `Header` & `WorkspaceSwitcher` with workspace-scoped and per-workspace unread badges, `CommandPalette` with module/permission filtering + live `/search`, and fixed `/notifications`, `/activity`, `/projects/[projectId]`, `/tasks/[taskId]`, `/approvals`, `/automations`, `/workload`, and `ProjectFormModal`.
+- **Verification**:
+  - Backend: `npx tsc --noEmit` (`0` errors), `npm run test:unit` (`21/21` suites, `146/146` PASS), `npm run build` (`0` errors).
+  - Web Frontend: `npm run typecheck` (`0` errors), `npm test` (`14/14` suites, `55/55` PASS).
+  - Live Multi-Workspace E2E (`MULTI_WORKSPACE_ISOLATION_E2E_PASSED`): Verified zero leakage across Business A, Business B, and Personal Workspace plus `HTTP 200` on all 15 web routes.
+
+### AppShell Sidebar Layout for Approvals, Automations & Workload Routes (2026-11-29)
 
 #### Added
-- **Core Governance & Identity**:
-  - Initialized `PROJECT.md` establishing master project identity, objectives, and cross-client architectural tenets.
-  - Initialized `AGENTS.md` specifying mandatory AI coding agent operating protocols and non-negotiable constraints.
-  - Initialized `REQUIREMENTS.md` with structured `REQ-XXX` traceability matrix, statuses, and non-functional requirements.
-  - Initialized `ARCHITECTURE.md` detailing Modular Monolith topology, codebase separation, and real-time event bus.
-  - Initialized `ROADMAP.md` mapping out 12 distinct execution phases and dependency gates.
-  - Initialized `SECURITY.md` establishing threat mitigation standards, OTP defense models, and data protection rules.
-  - Initialized `CONTRIBUTING.md` setting Git branch conventions, Conventional Commits, and PR quality gates.
-  - Initialized `README.md` offering an exhaustive documentation map and structural index.
-- **Persistent AI Memory System**:
-  - Established `.ai/` directory structure housing `MEMORY.md`, `CONTEXT.md`, `RULES.md`, `PROGRESS.md`, `DECISIONS.md`, `CURRENT_TASK.md`, `KNOWN_ISSUES.md`, `NEXT_STEPS.md`, and `HANDOFF.md`.
-- **System Directory Structure**:
-  - Scaffolding of decoupled project directories: `backend/`, `web-frontend/`, `mobile-frontend/`, `contracts/`, `infrastructure/`, `docs/`, and `.ai/`.
+- Created `layout.tsx` (`ProtectedRoute` + `AppShell`) for `web-frontend/src/app/approvals/layout.tsx`, `web-frontend/src/app/automations/layout.tsx`, and `web-frontend/src/app/workload/layout.tsx` so all three pages render with the shared workspace sidebar and header.
+- Verified with `npm run typecheck` (`0` errors), `npm test` (`14/14` suites, `55/55` tests PASS), and live Next.js route checks (`HTTP 200` on `/approvals`, `/automations`, `/workload`).
 
-#### Planned
-- Recorded the Ideas & Innovation Management module specification in `docs/product/IDEAS_MODULE.md` and added it as a planned module in `ROADMAP.md` (after Phases 4–5). No implementation.
+### Workspace Creation Bad Request & Offline Multi-Workspace / Invitations Stabilization (2026-11-28)
 
-#### Blocked
-- Mobile Number OTP Provider integration marked `STATUS: BLOCKED` pending user provision of vendor documentation (`DEPENDENCY: OTP Provider Documentation`).
-- Mobile Application implementation marked `STATUS: BLOCKED` pending dedicated Phase 8 Mobile Master Prompt.
+#### Fixed
+- **DTO Normalization & Web Payload Alignment (`backend/src/modules/workspaces/dto/`, `web-frontend/src/`)**:
+  - Normalized `timeFormat` (`'12H' | '24H'`), uppercase `type`, and empty-string `contactEmail` (`""` -> `undefined`) in `CreateWorkspaceDto` and `UpdateWorkspaceDto`; accepted `moduleWarningsAck` alongside `acknowledgeDependencyWarnings` on `UpdateWorkspaceSettingsDto`.
+  - Updated `CreateWorkspaceWizardModal.tsx` and `web-frontend/src/app/settings/page.tsx` payloads (`businessName`, `industryType`, `'12H'|'24H'`, `workingDays: number[]`, `acknowledgeDependencyWarnings`).
+- **CommonJS Circular Dependency Fix (`default-statuses.constant.ts`)**:
+  - Extracted `DEFAULT_STATUSES` into `backend/src/modules/task-statuses/constants/default-statuses.constant.ts` so `DevFallbackStore` avoids importing `TaskStatusesService -> AuthorizationService`, restoring proper Nest DI injection of `AuthorizationService.devStore` (`sameInstance: true`) when switching into newly created `dev_ws_*` workspaces offline.
+- **Offline `DevFallbackStore` Parity (`WorkspacesService`, `AuthorizationService`, `InvitationsService`)**:
+  - Added offline fallbacks across `WorkspacesService` (`updateWorkspace`, `duplicateWorkspace`, `getModuleDisableImpact`, `getWorkspaceSettings`, `updateWorkspaceSettings`, `getWorkspaceSubscription`) and stripped `undefined` keys before spread so `PATCH /workspaces/:id` retains `enabledModules`.
+  - Added `invitations` in-memory store to `DevFallbackStore`, added offline fallbacks in `AuthorizationService` (`validateDelegationCeiling`, `assertCanDelegatePermissions`, `getSystemRoleId`), and hardened `InvitationsService` (`createInvitation`, `resolveRoleIdFromDto`, `listInvitationsForScope`, `verifyInvitationToken`, `getPendingInvitationsForUser`, `declineInvitation`, `revokeInvitation`) so `PERSONAL` workspace invitations deterministically return HTTP `400` and Business/Team invitations return HTTP `201` even when PostgreSQL is offline.
+- **Verification**:
+  - Backend: `npx tsc --noEmit` (0 errors), `npm run test:unit` (`21/21` suites, `146/146` tests PASS), `npm run build` (0 errors), and live compiled server on port `4000` verified via HTTP E2E (`ALL_E2E_CHECKS_PASSED`).
+  - Frontend: `npm run typecheck` (0 errors), `npm test` (`14/14` suites, `55/55` tests PASS).
+
+### Advanced Multi-Workspace Management, Private Personal Workspace & Unified Invitation System (2026-11-28)
+
+#### Added
+- **Database Schema & Migration (`backend/prisma/migrations/20261129120000_multi_workspace_personal_unified_invitations`)**:
+  - Extended `Workspace` (`country`, `workspaceSize`, `enabledModules`), `WorkspaceMembership` (`memberType`, `moduleAccess`, `scopedProjectIds`, `scopedTaskIds`, `guestPermissions`, `expiresAt`, `taskAssignmentEligible`), `Invitation` (`invitationType`, `departmentIds`, `departmentRole`, `projectIds`, `projectRole`, `moduleAccess`, `scopedTaskIds`, `guestPermissions`, `taskAssignmentEligible`, `isReusableLink`, `maxUses`, `useCount`, `clientId`, `clientPermissionsJson`), `WorkspaceSettings` (`enabledModules`, `moduleWarningsAck`, `integrationConfigs`), `UserWorkspacePreference` (`lastActiveModule`), and `WorkspaceSubscription` (`walletBalanceCents`, `walletCurrency`).
+  - Added models `UserWorkspaceState` (favorites, pinning, sort order, last visited tracking) and `WorkspaceIdea` (`workspace_ideas`).
+- **Backend Multi-Workspace, Isolation, Lifecycle & Unified Invitations (`backend/src/modules/`)**:
+  - `RbacModule`: added `IDEA_*` & `INTEGRATIONS_*` permissions, `PROJECT_COLLABORATOR` system role (`SELECTED_PROJECTS`), module catalog helpers, strict `PERSONAL` owner-only isolation, automatic temporary `GUEST` expiration enforcement, and per-member `moduleAccess` gating in `AuthorizationService`.
+  - `UserContextModule` & `UsersModule`: `@IsEntityId()` workspace switch validation, `PUT /me/workspaces/:workspaceId/preference`, `PUT /me/workspaces/reorder`, `GET /me/my-work` cross-workspace aggregator, and guaranteed private Personal Workspace onboarding without forcing redundant organization creation on invited users.
+  - `WorkspacesModule`: `duplicateWorkspace()` (settings, modules, roles, and templates only; zero operational/secret copying), `getModuleDisableImpact()`, masked secret handling on integrations, extensible wallet/seat capacity in `getWorkspaceSubscription()`, `getMemberOffboardingImpact()`, `updateMemberModuleAccess()`, `convertGuestToMember()`, department/project cleanup on remove/leave, and Workspace Ideas CRUD (`/workspaces/:id/ideas`).
+  - `InvitationsModule`: unified 7-preset engine (`EMPLOYEE`, `MANAGER`, `ADMIN`, `DEPARTMENT_MEMBER`, `PROJECT_COLLABORATOR`, `EXTERNAL_CLIENT`, `GUEST`), Personal Workspace invite blocking, direct active-member scope assignment, reusable non-privileged invite link enforcement, token rotation on permission edits, retry delivery endpoint, and isolated `EXTERNAL_CLIENT` delegation to `ProjectClientsService` via `forwardRef` without creating `Employee` records.
+- **Web Frontend Multi-Workspace UX, Unified Invite Modal & New Routes (`web-frontend/src/`)**:
+  - Per-tab `sessionStorage` active workspace isolation paired with `abortStaleWorkspaceRequests()` and `workspaceEpoch` in `apiClient` & `WorkspaceContext`, `module-visibility.ts`, `CreateWorkspaceWizardModal`, keyboard-accessible `WorkspaceSwitcher` (collapsed + expanded), module-aware `Sidebar` & `MobileNav`, `AccountCenterModal` with cross-workspace My Work, cross-workspace `NotificationsPopover`, `AppShell` switching skeleton overlay, `/dashboard` Launch Checklist, `/ideas` (w/ Convert-to-Task), `/calendar`, and `/settings` (`Branding`, `Modules w/ Dependency Warnings`, `Integrations`, `Billing & Wallet`).
+  - Single reusable `<InviteMemberModal>` integrated across Header, Sidebar, AppShell, `/people`, `/attendance/employees`, `/departments`, `/departments/[departmentId]`, `ProjectPeopleTab`, `/clients`, and `AdvancedAddTaskModal` Assignee picker; upgraded `/workspaces`, `/people` (category tabs, retry, reusable badge), `MemberDetailDrawer` (offboarding impact, module access toggles, guest promotion), `/invitations/accept`, and `/onboarding`.
+- **Verification**:
+  - Backend: `npx tsc --noEmit` (0 errors), `21/21` Jest unit suites (`144/144` tests PASS including `test/unit/multi-workspace-unified-invites.spec.ts`), and `contracts/api/openapi.json` regenerated.
+  - Frontend: `npm run typecheck` (0 errors), `npm test` (`14/14` suites, `55/55` tests PASS including `tests/unit/multi-workspace-invitations.test.ts`), and isolated production build (`NEXT_DIST_DIR=.next-verify npm run build`, `47/47` routes).
+
+### Reports Internal Server Error & Dev Fallback Shielding Fix (2026-11-28)
+
+#### Fixed
+- **Resolved 500 Internal Server Error Across Reports Endpoints**:
+  - Fixed 3 type error blockers in `backend/src/modules/auth/services/auth.service.ts` (`normalizeToE164` and `dto.otp` / `dto.code` checks) that prevented `nest build` from updating the production `dist/` bundle.
+  - Recompiled backend distribution with `npm run build` so that the modern `ReportsController`, `ReportsService`, and `ReportQueryEngineService` routes (`/overview`, `/metadata`, `/tasks`, `/employees`, `/departments`, `/projects`, `/time-logs`, `/approvals`) are present in `dist/`.
+  - Added in-memory `reports` and `reportSchedules` collections to `DevFallbackStore` and guarded `listReports`, `getReport`, `createReport`, `updateReport`, `deleteReport`, `listSchedules`, `createSchedule`, `updateSchedule`, `deleteSchedule`, and `processDueSchedules` with try/catch dev-store fallbacks when PostgreSQL is offline.
+  - Mapped `@Get(['', 'definitions'])` on `listReports` in `ReportsController` so both `/reports` and `/reports/definitions` route directly without falling through to `:reportId`.
+  - Verified 12/12 reports endpoints returning HTTP 200 OK and frontend routes `/reports` and `/attendance/reports` returning HTTP 200 OK.
+
+### Advanced Reports & Analytics Module (2026-11-28)
+
+#### Added
+- **Database Schema & Migration (`backend/prisma/migrations/20261128120000_advanced_reports_analytics`)**:
+  - Extended `ReportDefinition` (`reportType`, `sharedWithUserIds`, `shareToken`, `isDefault`, `lastRunAt`), `ReportExport` (`metadataJson`), and `ReportSchedule` (`frequency`, `dayOfWeek`, `dayOfMonth`, `hour`, `minute`, `timezone`, `channels`, `filterConfig`, `lastStatus`, `lastError`), and introduced `ReportScheduleDelivery`.
+- **Backend Reporting, Export & Scheduled Delivery Engine (`backend/src/modules/reports/`)**:
+  - `ReportQueryEngineService`, `ReportsService`, `ReportsController`, and `report.dto.ts` powering 8 report tabs (`Overview`, `Task`, `Employee`, `Department`, `Project`, `Time Log`, `Approval`, `Saved`) with live PostgreSQL analytics, period-over-period comparisons, clickable task metric drilldowns, deduplicated employee/department attribution, transparent workload tiers (`FREE`, `BALANCED`, `BUSY`, `OVERLOADED` via `TaskConfigurationService` with zero arbitrary scores), project milestone/deadline/client-approval metrics, and task working time strictly isolated from HR Attendance.
+  - `report-export.helper.ts`: formula-injection-sanitized CSV and `.xlsx` (`exceljs`), plus pure-TypeScript multi-page landscape PDF 1.4 (`generateStructuredPdf`) with metadata header blocks and permission/workspace-verified download tokens.
+  - Scheduled delivery across `IN_APP` (`NotificationsService`), `EMAIL` (`EmailService.sendScheduledReportEmail`), and `WHATSAPP` (`IntellixService.sendScheduledReportTemplate` gated on `INTELLIX_REPORT_TEMPLATE` and strictly isolated from OTP `authentication_template`), plus `WORKSPACE_ROLE_PERMISSIONS` alignment in `permissions.constant.ts`.
+  - Regenerated `contracts/api/openapi.json` via `--transpile-only` and added `backend/test/unit/advanced-reports.spec.ts`.
+- **Web Frontend Reports Studio (`web-frontend/src/app/reports/`, `web-frontend/src/components/reports/`)**:
+  - Added `/reports` `<AppShell>` layout (`layout.tsx`) and upgraded `reports/page.tsx` with all 8 interactive tabs, period comparison indicators, interactive SVG charts (`ReportCharts.tsx`), `ReportBuilderModal.tsx` (8 date presets, multi-select filters, custom fields, grouping), `ScheduleShareModals.tsx` (Share, Schedule, Pin to Dashboard), Bearer-authenticated `downloadExportFile()`, print view, `TaskDetailDrawer` drilldown, Dashboard Quick Action shortcut, strict Attendance → HR Reports separation (`/attendance/reports`), and `web-frontend/tests/unit/advanced-reports.test.ts`.
+
+### Project Workspace Sub-Resources Dev-Fallback Shielding & Port 4000 Daemon Stabilization (2026-11-27)
+
+#### Fixed
+- **Project Sub-Resources HTTP 500 Internal Server Errors in Offline Mode**:
+  - `ProjectClientsService`: Guarded `listProjectClients` with try/catch returning `{ clients: [], invitations: [], approvals: [] }` when PostgreSQL is offline.
+  - `ProjectCollaborationService`: Guarded `listMembers`, `listDepartments`, `listFiles`, `listProjectComments`, and `listActivity` with try/catch returning in-memory dev entities or empty arrays without throwing 500 errors.
+  - `ProjectsService`: Guarded `getProgressHistory`, `getEligibleAssignees`, `getNotificationPreferences`, `getProjectOverview`, `getProjectWorkload`, `getProjectReports`, `exportProjectData`, and `getDeleteImpact` with try/catch and devStore fallbacks.
+  - `TasksService`: Added devStore fallback for `reopenTask` to toggle completed tasks back to active status seamlessly in offline mode.
+  - `TaskRemindersService`: Added `devModeLogged` suppression for background 30-second polling DB warnings.
+- **Query Tasks DTO Limit & Offline Project Endpoint Resilience**:
+  - `QueryTasksDto`: Increased `@Max(100)` to `@Max(500)` on `limit` in `task.dto.ts` to support frontend views (such as project boards, tables, and sections) requesting batches of up to 200 tasks without payload validation rejection.
+  - Terminated orphan node processes, built backend cleanly, and verified all 28 API routes with end-to-end Python test suite returning 200 OK.
+  - Shielded `ProjectFilesTab`, `ProjectCommentsTab`, `ProjectActivityReportsSettingsTabs`, and `ProjectWorkloadTab` with `.catch()` fallbacks so sub-resource load failures do not trigger unhandled runtime errors.
+- **Port 4000 Daemon & Process Lifecycle**:
+  - Terminated orphan node processes holding port 4000, rebuilt backend distribution (`npm run build`), and successfully started NestJS daemon (`npm run start:prod`).
+  - Verified 100% pass across all 12 project endpoints, authentication, task unified creation, and task completion/reopening lifecycle.
+
+### Task Detail Drawer UI Redesign & Glass Effect Elimination (2026-11-27)
+
+#### Changed
+- **Zero Glassmorphism & Solid High-Contrast Styling**:
+  - Replaced translucent blurry overlay (`bg-black/40 backdrop-blur-[2px]`) with a solid, crisp dark backdrop (`bg-slate-900/60 transition-opacity duration-200`).
+  - Replaced translucent drawer header (`bg-card/60 backdrop-blur-sm`) with a solid sticky card header (`bg-card border-b border-border`).
+  - Upgraded drawer panel to solid `bg-background` with crisp 1px borders (`border-l border-border`) and strong shadow (`shadow-2xl`).
+- **Superb Linear / ClickUp-Style Two-Column Task Details Layout**:
+  - **Quick Action Ribbon**: Added top status ribbon featuring a 1-click "Mark Complete" / "Completed" toggle button, status selector with colored category dot, priority badge with urgency colors, and relative due date urgency indicator (`Overdue by Xd`, `Due Today`, `Due Tomorrow`).
+  - **Prominent Title Input**: Seamless, borderless `text-2xl font-bold tracking-tight text-foreground` title editor with instant save on blur or Enter.
+  - **Desktop 2-Column Split (Stacked on Mobile)**:
+    - *Left / Work Column*: Description card with markdown preview/editor, subtasks with progress bar and inline quick-add, checklists with proof submission/reviewer actions, dependencies cards ("Blocked by" & "Blocking"), attachments grid with drag-and-drop trigger, and tabbed Comments & Activity Feed with emoji reaction pills and typing indicator.
+    - *Right / Properties Sidebar*: Dedicated properties card with Assignees avatar stack and search picker, Due Date picker, Until Done toggle, Project Group & Milestone selectors, Client Visibility & Sign-off toggles, and live Time Tracker with active stopwatch. Custom fields, approval governance, and time log cards are neatly stacked on the right.
+
+### Task Detail Drawer React Hook Ordering & Dev-Fallback 500 Error Resolution (2026-11-27)
+
+#### Fixed
+- **React Rules of Hooks Violation in `TaskDetailDrawer.tsx`**:
+  - Relocated custom field state, proof modal state, and approval submission `useState` & `useEffect` hooks declared after an early `if (!isOpen) return null;` to the top of the component body.
+  - Moved `if (!isOpen) return null;` to the end of the function body just before the JSX return block, guaranteeing that every React hook runs unconditionally in the same exact order on every render cycle.
+- **Backend 500 Errors on Task Detail Drawer Endpoints**:
+  - `TasksService`: Added `devStore` checks and try/catch guards returning empty arrays (`[]`) in `getTaskComments()`, `getTaskAttachments()`, and `getTaskActivity()` when PostgreSQL is offline, and added a safe `NotFoundException` (404) fallback in `getTask()`.
+  - `TaskRelationsService`: Injected `DevFallbackStore` and returned `{ predecessors: [], successors: [] }` in `listDependencies()` during offline dev mode.
+  - `TimeTrackingService`: Injected `DevFallbackStore` and returned `[]` in `listTaskTimeEntries()` and `null`/`[]` in `getActiveTimer()` / `getAllActiveTimers()` during offline dev mode.
+  - `NotificationsService`: Wrapped `getUnreadCount()` in a try/catch returning `{ unreadCount: 0 }` during offline dev mode.
+  - `WorkspacesService`: Added in-memory `getDevOverview()` fallback aggregating memberships, departments, projects, and tasks for `getWorkspaceOverview()`.
+  - `OutboxService`: Suppressed repeat background database connection error logging in offline development mode.
+- **Frontend Task Drawer Metadata Loading & Status Guards**:
+  - Passed `workspaceId={activeWorkspaceId || workspace?.id || ''}` to `TaskDetailDrawer` in `my-tasks/page.tsx` and `today/page.tsx` to ensure metadata (custom fields, labels, statuses) loads during workspace hydration.
+  - Guarded `task.status?.category` and `task.status?.name` across List, Kanban, and Table views to prevent undefined property access errors.
+
+### Workflow Automations, Enterprise Reporting Engine & Approval Management Sidebar Integration & Instant Task Visibility Resolution (2026-11-27)
+
+#### Added
+- **Sidebar & Mobile Navigation Prominence**:
+  - Promoted **Approvals** (`/approvals`, `CheckCircle2`), **Automations** (`/automations`, `Zap`), and **Reports** (`/reports`, `BarChart3`) into `tasksMainNav` in `Sidebar.tsx` and `MobileNav.tsx` directly beneath `Dashboard` and `My Tasks`.
+  - Removed restrictive permission gates (`approval.view`, `automation.view`) that caused items to hide when workspace permissions were initializing or unmatched.
+  - Added `/tasks` route alias redirecting cleanly to `/my-tasks` with fallback loader to avoid 404 errors.
+- **Instant Task Creation & Live Visibility Pipeline**:
+  - **Dev Fallback Store Auto-Attribution**: Defaulted assignees to `[userId]` (creator) when `assigneeIds` is omitted, and defaulted `ownerId` to `userId`, guaranteeing that newly created tasks are attributed to the active user.
+  - **Real-Time Outbox Emission**: Added `outboxService.recordEvent({ eventType: 'task.created', ... })` in `createTaskInDevStore` to dispatch WebSocket notifications to `workspace:${workspaceId}` immediately upon creation.
+  - **Productivity Views 'Today' Inclusion**: Modified `getMyTasks('today')` in `ProductivityViewsService` (both Prisma query and dev fallback) so tasks created today without an explicit due date (`dueDate === null && createdAt is today`) appear under the `Today` view.
+  - **Frontend CustomEvent Broadcast & Subscriptions**:
+    - `AdvancedAddTaskModal`: Dispatches `window.dispatchEvent(new CustomEvent('task:created', { detail: result.primaryTask }))` upon successful task creation.
+    - `AppShell`: Dispatches `task:created` on global quick-create completion.
+    - `my-tasks`: Subscribes to `task:created` and `useRealtimeChannel`, auto-selects newly created tasks in the drawer, displays tab count badges across all 9 views, and provides an empty state shortcut to view all tasks.
+    - `dashboard` and `today`: Added `task:created` listeners and `useRealtimeChannel` subscriptions for instant live updates without page reloads.
+
+### Advanced Activity Feed & Real-Time Workspace Activity Tracking (2026-11-27)
+
+#### Added
+- **Centralized Activity Backend Engine (`backend/src/modules/activity/`)**:
+  - `ActivityModule`: Registered in `AppModule`.
+  - `ActivityQueryDto` & `ExportActivityDto`: Full query specification supporting search, 20 activity categories, quickTabs, date presets (`today`, `yesterday`, `last7days`, `last30days`, `custom`), entity filters, priority, source, and pagination.
+  - `ActivityFeedService`: Centralized activity engine aggregating task, project, and system events with role-based visibility, dynamic category count computation, CSV/JSON export, and in-memory `devActivities` fallback store.
+  - Real-time WebSocket outbox dispatch: Broadcasts event `'activity.created'` to Socket.IO room `workspace:${workspaceId}` on new activities.
+  - `ActivityController`: Endpoints for listing activities, dynamic counts, detailed activity item with diffs/related events, and CSV/JSON export.
+- **OpenAPI Specification**:
+  - Regenerated `contracts/api/openapi.json` with all `/workspaces/:workspaceId/activity*` endpoints.
+- **Web Frontend Activity Feed & Interactive UI (`web-frontend/src/`)**:
+  - `activity.api.ts`: API client for feed, dynamic category counts, details, and file export.
+  - Sidebar & Mobile navigation: Added `Activity` (`/activity`, icon: `Activity`) to Tasks module navigation items.
+  - `ActivityLayout` (`app/activity/layout.tsx`): Wrapped in `ProtectedRoute` and `AppShell`.
+  - `ActivityFeedPage` (`app/activity/page.tsx`): Real-time activity feed with live WebSocket connection badge, live stream toggle, dynamic category tabs, search input, date range pills, chronological timeline (Today/Yesterday/Earlier), floating new activity pill, pagination, and empty state.
+  - `ActivityTimelineItem`: Component with category icons/color themes, diff pills, clickable deep links, relative time, and source badges.
+  - `ActivityDetailDrawer`: Slide-over drawer with value diffs, associated context deep links, proof previews, automation run details, related history, and token sanitization.
+  - `ActivityFilterDrawer`: Advanced filter builder with localStorage-persisted saved filter views.
+  - `ActivityExportModal`: Modal for CSV and JSON exports.
+  - `activity-feed.test.ts`: Automated unit test suite verifying category mapping, date filters, metadata sanitization, and grouping.
+
+### Unified Add Task System & Project / Team / Department Integration Repair (2026-11-27)
+
+#### Fixed
+- **Root-Cause Project, Team Member & Department Selection Failures**:
+  - Replaced strict `@IsUUID('4')` DTO validators on optional/dev IDs with shared `NormalizeOptionalId`, `NormalizeIdArray`, and `IsEntityId` validators (`backend/src/common/dto/id-validators.ts`) across `task.dto.ts`, `project.dto.ts`, `department.dto.ts`, `label.dto.ts`, `custom-field.dto.ts`, `checklist.dto.ts`, and `task-relation.dto.ts`, plus added `@Allow()` / `@IsDefined()` on `draftData`, `templateData`, and `proofData` for strict `forbidNonWhitelisted` compatibility.
+  - Fixed `workspacesApi.getDepartments` in `web-frontend/src/lib/api/workspaces.api.ts` to unwrap paginated `{ data, meta }` envelopes into arrays.
+  - Fixed `ProjectsService.listProjects` `where.OR` overwrite bug (`where.AND`) and empty `accessibleIds` tenant leak; added `forTaskCreation` filtering in `ProjectListQueryDto` + `ProjectsService`.
+  - Filtered inactive/deleted/external-client (`CLIENT_EXTERNAL`) users in `ProjectAccessService.getEligibleAssignees`, `WorkspacesService.getMembers`, `DepartmentsService.listMembers`, and `TasksService`.
+  - Fixed missing required schema fields (`TaskDepartment.assignedBy`, `TaskWatcher.workspaceId`) and registered `HrModule` in `AppModule`.
+  - Removed hardcoded sample members/departments (`WORKSPACE_MEMBERS`, `INITIAL_DEPARTMENTS`, `SAMPLE_DEPARTMENT`, `SAMPLE_TASKS`, `SAMPLE_ACTIVITIES`) from `DepartmentModals.tsx`, `app/departments/page.tsx`, and `app/departments/[departmentId]/page.tsx`.
+  - Fixed `activity-feed.service.ts` outbox `resourceVersion` and `prisma.workspaceMembership` compile errors.
+
+#### Added & Upgraded
+- **Database Schema & Migration (`backend/prisma/schema.prisma`, `20261127160000_unified_add_task_system`)**:
+  - Extended `Task` with `assignmentMode`, `primaryAssigneeId`, `requiresCompletionProof`, `completionProofType`, `completionProofPrompt`, `completionProofData`, `completionProofNotes`, `completionProofSubmittedAt`, `sourceModule`, `sourceRecordId`, and `defaultDueTimeApplied`; extended `TaskTemplate` with `scopeType`, `departmentId`, `projectId`, `category`, `icon`, `color`, and `isActive`.
+- **Shared `DevFallbackStore` & Unified Backend Orchestration (`backend/src/`)**:
+  - Added global `DevFallbackStore` (`database.module.ts`) unifying PostgreSQL-offline resilience across Tasks, Projects, Departments, Workspaces, Lists, Statuses, Labels, Custom Fields, Clients, Approvals, TaskSettings, Drafts, and Templates.
+  - Built `TaskUnifiedService` (`GET /workspaces/:workspaceId/tasks/create-context`, `POST /workspaces/:workspaceId/tasks/unified` supporting `COLLABORATIVE` vs `INDIVIDUAL` & `assignToDepartmentMembers`, persistent `TaskDraft` CRUD, and `TaskTemplate` CRUD + validated `resolveTemplateForAddTask`), plus upgraded `TasksService` (`idempotencyKey` deduplication, inline subtasks/attachments/labels/dependencies, `submitCompletionProof()`, and `moveTask` / `bulkMoveTasksToProject` with conflict resolution).
+- **Web Frontend Unified Add Task & Contextual Entrypoints (`web-frontend/src/`)**:
+  - Built `AdvancedAddTaskModal.tsx`, `task-creation-adapters.ts`, and `QuickCreateTaskModal.tsx` wrapper with grouped project picker + inline `+ Create Project` & `+ Add Members / Department`, live workload indicators, `COLLABORATIVE` vs `INDIVIDUAL` toggle, checklists/subtasks/recurrence/reminders/dependencies/approval/completion-proof/client-visibility, draft resume/save, and template saving.
+  - Upgraded `TaskMoveModal.tsx` (Inbox detach & assignee conflict resolution actions), `TaskDetailDrawer.tsx` (task completion proof submission card & project-scoped statuses), `templates/page.tsx` (Task + Project templates bound to active workspace), and contextual Add Task triggers on Dashboard, My Tasks, Today, Upcoming, Overdue, Inbox, Departments, Department Details, MemberDetailDrawer, and Clients.
+- **Verification**:
+  - Backend: `npx tsc --noEmit` (0 errors), `npx jest` (`26/26` suites, `159/159` PASS including `unified-add-task.spec.ts`), `npm run openapi:export` (`contracts/api/openapi.json`), `npm run build` (`nest build` clean), and live HTTP E2E smoke test on `dist/main.js` passing.
+  - Web Frontend: `npm test` (`11/11` suites, `44/44` PASS including `unified-add-task.test.ts`), `NEXT_DIST_DIR=.next-verify npm run build` (`43/43` routes PASS), and final `npm run typecheck` (0 errors).
+
+### Part 23 — Advanced Task Settings & Centralized Workspace Configuration Engine (2026-11-27)
+
+#### Added & Upgraded
+- **Database Schema & Migration (`backend/prisma/schema.prisma`, `20261127140000_advanced_task_settings_engine`)**:
+  - Restored Part-17 `ApprovalWorkflowVersion`, `ApprovalSubmission`, `ApprovalComment`, `ApprovalDelegation`, `ApprovalSettings`, and `ApprovalAuditLog` models into `schema.prisma` and generated Prisma Client v5.22.0.
+  - Added `WorkspaceTaskPolicy`, `ScopedTaskConfigOverride`, `TaskApprovalRule`, `TaskTimeTrackingRule`, `TaskSettingsAuditLog`, and `ChecklistItemSubmission` alongside extensions to `Task`, `ChecklistItem`, `CustomField`, `TaskReminder`, `TimeEntry`, `SavedView`, and `UserWorkspacePreference`.
+- **Backend Configuration Engine & Modules (`backend/src/`)**:
+  - Implemented `TaskSettingsModule` (`TaskConfigurationService`, `TaskSettingsService`, `TaskRemindersService`, `TaskSettingsController`) supporting hierarchical inheritance (Platform -> Workspace -> Department -> Project -> Template -> Personal -> Task) with non-bypassable admin security/approval/proof ceilings, WhatsApp usage estimation, audit logging, and IntellixAPI `INTELLIX_TASK_REMINDER_TEMPLATE` dispatch isolated from OTP `authentication_template`.
+  - Extended `ChecklistsService` (proof validation for `COMMENT`/`PHOTO`/`VIDEO`/`DOCUMENT`/`MULTI`/`CUSTOM`, versioned `ChecklistItemSubmission`, anti-self-approval reviewer gate, blocking completion checks, and `OFF`/`RECURRING_ONLY`/`ALL_TASKS` auto-completion + occurrence reset), `CustomFieldsService` (23 field types, safe recursive-descent formula evaluator, scope/role/client privacy defaults, archive/restore preserving data), `TimeTrackingService` (rule-based `AUTO` timers on `In Progress`, simultaneous timer control, threshold alerts, manual revision history & approvals), `WorkloadService` (4 contiguous tiers, unique deduplicated attribution across direct & department assignments, warn/confirm/block evaluation), `ProductivityViewsService` (personal vs workspace saved views, pin/duplicate/reorder, 12 TZ-aware predefined filters), and `TasksService`.
+  - Added `TASK_SETTINGS_*`, `CHECKLIST_REVIEW`, and `TIME_TRACKING_APPROVE` RBAC permissions; fixed TypeScript compilation issues in `projects.service.ts`, `project-access.service.ts`, `clients.service.ts`, and `tasks.service.ts`; regenerated `contracts/api/openapi.json`.
+- **Web Frontend Experience (`web-frontend/src/`)**:
+  - Built `/settings/tasks` with 7 modular configuration tabs (`RemindersTab`, `ApprovalTab`, `ChecklistsTab`, `FiltersDefaultsTab`, `WorkloadTab`, `TimeTrackingTab`, `FieldsTab`), origin badges, reset controls, and permission gating.
+  - Built `/checklists` centralized checklist & proof review queue page, upgraded `my-tasks` with TZ-aware predefined filter preset pills, `QuickCreateTaskModal` (reminder count cap/suggestions, due time default, overload warning/block banner), `TaskDetailDrawer` (proof submission & revision history modal, reviewer actions, editable custom fields, time log approvals, next recurring occurrence action), `Sidebar`, `MobileNav`, `WorkspaceSwitcher`, `settings/page.tsx`, and `next.config.js` (`NEXT_DIST_DIR` override support).
+- **Verification**:
+  - Backend: `npx tsc --noEmit` (0 errors), `npm run test:unit` (`18/18` suites, `121/121` PASS including `task-settings-engine.spec.ts`), `npm run build` (0 errors).
+  - Web Frontend: `npm run typecheck` (0 errors), `npm test` (`10/10` suites, `39/39` PASS including `task-settings.test.ts`), `NEXT_DIST_DIR=.next-verify npm run build` (`43/43` routes PASS).
+
+### Tasks and Attendance Dual-Module Architecture & Navigation Upgrade (2026-11-27)
+
+#### Added
+- **Module State & Context (`web-frontend/src/lib/module/ModuleContext.tsx`)**:
+  - `ModuleProvider` and `useModule` hook managing `'tasks' | 'attendance'` active module state.
+  - Automatic bidirectional route synchronization and persistent `localStorage` preference (`atmp_active_module`).
+- **Module Switcher (`web-frontend/src/components/layout/ModuleSwitcher.tsx`)**:
+  - Segmented control mounted directly below WorkspaceSwitcher header on both Desktop Sidebar and Mobile Nav Drawer.
+- **Dedicated Attendance Module Sub-Routes (`web-frontend/src/app/attendance/`)**:
+  - `/attendance` (Home Dashboard with live KPIs, punch actions, quick links, and filtered attendance log).
+  - `/attendance/leave` (Leave Management re-using core leave engine).
+  - `/attendance/corrections` (Punch adjustment requests, missed scan disputes, and review audit trail).
+  - `/attendance/employees` (Roster displaying shift schedules, biometric status, and shared workspace employee profiles).
+  - `/attendance/reports` (Punctuality, overtime audit, monthly timesheets, and export triggers).
+  - `/attendance/devices` (ZKTeco, Anviz, Hikvision terminal status, ping connectivity, and biometric sync logs).
+  - `/attendance/settings` (Shift timings, grace period, half-day thresholds, overtime policy, and weekend definitions).
+- **Unit Test Suite (`web-frontend/tests/unit/module-switcher.test.ts`)**:
+  - Verified routing destinations, module resolution, and clean isolation between Tasks and Attendance navigation items.
+
+#### Changed
+- **Tasks Module Sidebar (`web-frontend/src/components/layout/Sidebar.tsx`)**:
+  - Removed `/attendance` and `/leave` links from the Tasks module view.
+  - Kept all task features, projects tree, automations, approvals, templates, departments, and members intact.
+- **Mobile Navigation (`web-frontend/src/components/layout/MobileNav.tsx`)**:
+  - Added module switcher and dynamic navigation list for mobile viewports.
+
+### Project Page Duplicate Sidebar Fix (2026-11-27)
+
+#### Fixed
+- **AppShell Layout Nesting (`web-frontend/src/app/projects/`)**:
+  - Removed redundant nested `<AppShell>` inside `web-frontend/src/app/projects/[projectId]/layout.tsx`.
+  - Promoted `<ProtectedRoute>` and `<AppShell>` to `web-frontend/src/app/projects/layout.tsx` so both project lists and project detail views inherit a single shared sidebar and navigation header.
+
+### Dev-Fallback System for Project CRUD Without PostgreSQL (2026-11-27)
+
+#### Added
+- **`AuthorizationService` dev-fallback** (`backend/src/modules/rbac/services/authorization.service.ts`):
+  - `isDevFallbackGranted()` helper identifies known dev actor/workspace IDs.
+  - `can()` method: try-catch around Prisma workspace lookup; auto-grants permissions for dev users when DB is unreachable.
+- **`ProjectsService` in-memory store** (`backend/src/modules/projects/services/projects.service.ts`):
+  - `devProjects` Map and `devProjectCounter` for ephemeral in-memory project storage.
+  - `createProject()`: Full try-catch with DB connection error detection; creates in-memory project with all fields when PostgreSQL is offline.
+  - `listProjects()`: Returns in-memory projects filtered by workspace on DB failure.
+  - `getProject()`: Returns in-memory project with full detail structure (owner, counts, permissions) when ID matches a dev project.
+  - `getWorkspaceProjectSummary()`: Computes summary stats from in-memory projects on DB failure.
+
+#### Fixed
+- **`project.dto.ts`**: Added `Transform` import from `class-transformer`. Relaxed `@IsUUID('4')` to `@IsString()` on `UpdateProjectDto.ownerId`, `allowedAssigneeUserIds`, `allowedAssigneeDeptIds`, `labelIds`, and `accessRoleIds` for dev-mode non-UUID ID compatibility.
+- **400 Bad Request on project creation**: Root cause was `@IsUUID('4')` validators rejecting dev-fallback IDs like `admin_dev_id_001`.
+- **500 Internal Server Error on project creation**: Root cause was `AuthorizationService.can()` calling `prisma.workspace.findUnique()` which threw with PostgreSQL offline.
+- **500 on `GET /projects` listing**: Root cause was `ProjectAccessService.getAccessibleProjectIds()` failing without DB.
+
+### Web Frontend TypeScript & Compilation Fixes (2026-11-27)
+
+#### Fixed
+- **Workspaces API (`web-frontend/src/lib/api/workspaces.api.ts`)**:
+  - Corrected syntax error in `DashboardSummary` interface where nested `metrics` and the outer interface were missing closing braces and had duplicated properties.
+  - Removed duplicate method declarations (`removeMember`, `bulkMemberAction`, `getDepartments`) at the bottom of the module.
+- **Client API (`web-frontend/src/lib/api/client.ts`)**:
+  - Re-exported `API_CONFIG` from `./config` to satisfy imports in `clients.api.ts`.
+- **Projects API & Modal (`web-frontend/src/lib/api/projects.api.ts`, `ProjectFormModal.tsx`)**:
+  - Added `limit?: number; page?: number;` to `ProjectListQuery` for Sidebar recent project queries.
+  - Guaranteed `name: string` type requirement in `createProject` and `updateProject` payload invocations.
+- **Tasks API & Drawer (`web-frontend/src/lib/api/tasks.api.ts`, `TaskDetailDrawer.tsx`)**:
+  - Added `requiresApproval?: boolean; approvalStatus?: string; approvalRequestId?: string | null;` to `TaskItem` interface for Phase 8 approval workflows.
+- **Build & Verification**:
+  - Clean `npx tsc --noEmit` passing with 0 errors.
+  - Full `npm run build` completed with all 35 static/dynamic routes successfully generated.
+  - Re-seeded development cache; verified dev server serves HTTP 200 OK for HTML and CSS stylesheets.
+
+---
+
+### Advanced Project Management, Project Teams, Departments & Client Portal (Completed 2026-11-27)
+
+#### Added & Upgraded
+- **Database Schema & SQL Migration (`backend/prisma/schema.prisma`, `20261127120000_advanced_project_clients_portal`)**:
+  - Extended `User` (`accountType`), `Project` (`progressStatus`, `progressCalculationMode`, `taskAssignmentPolicy`, `allowedAssigneeUserIds`, `allowedAssigneeDeptIds`, `clientPortalEnabled`), `ProjectMember` (`customPermissions`), `ProjectDepartment` (`membershipMode`, `selectedUserIds`, `responsibilities`), `ProjectActivity` (`visibility`, `visibleClientIds`), `ProjectAttachment` (categories, descriptions, versions, visibility, `downloadEnabled`), `Task` (`visibility`, `visibleClientIds`, `requiresClientApproval`, `clientApprovalStatus`, `isClientRequest`, `requestedByClientId`), `Milestone` (`deliverables`, visibility, client approval), `TaskComment`, and `TaskAttachment`.
+  - Added `MilestoneDependency`, `ProjectBookmark`, `ProjectRecentView`, `ProjectNotificationPreference`, `ProjectProgressHistory`, `ProjectComment`, `ProjectCommentMention`, `ProjectCommentReaction`, `ProjectCommentRead`, `Client`, `ClientContact`, `ProjectClient`, `ClientInvitation`, `ClientApproval`, `ClientApprovalHistory`, and `ClientNotificationDeliveryLog`.
+- **Clients & Client Portal Module (`backend/src/modules/clients/`, `rbac/`, `user-context/`, `notifications/`, `auth/providers/intellix/`)**:
+  - Built isolated workspace client directory, contact management, project client attachment/invitation workflow, deliverable approval requests & resubmissions, and dedicated `/client-portal/*` endpoints filtering strictly by client permissions and `CLIENT_VISIBLE` / `SELECTED_CLIENTS` visibility.
+  - Updated `UserContextService` so `EXTERNAL_CLIENT`-only accounts skip personal workspace auto-provisioning and receive `clientPortalAccess` summaries.
+  - Added `PROJECT_MANAGE_CLIENTS`, `PROJECT_REQUEST_CLIENT_APPROVAL`, and `CLIENT_*` permissions plus configurable `INTELLIX_CLIENT_INVITATION_TEMPLATE` & `INTELLIX_PROJECT_UPDATE_TEMPLATE` dispatchers (preserving OTP `authentication_template` strictly).
+- **Project Teams, Progress, Task Assignment & Discussions (`backend/src/modules/projects/`, `tasks/`)**:
+  - Added Automatic vs Manual progress engine (`ProjectProgressService` excluding cancelled and approval-pending tasks), `ProjectProgressHistory`, `SELECTED_ONLY` vs `DYNAMIC` department membership sync without duplicates, and strict `taskAssignmentPolicy` validation across task creation & assignment.
+  - Added bookmarks, recent views, threaded `ProjectComment` discussions (`INTERNAL_ONLY` / `CLIENT_VISIBLE` / `SELECTED_CLIENTS`), file versioning & visibility, milestone dependencies, filterable activity, and JSON project export.
+  - Regenerated OpenAPI 3.1 contract in `contracts/api/openapi.json`.
+- **Web Frontend Experience (`web-frontend/src/`)**:
+  - Added `clientsApi` and upgraded `projectsApi`, `tasksApi`, `workspacesApi`, `WorkspaceContext`, `ProtectedRoute`, `verify-otp`, `Sidebar`, `MobileNav`, and `CommandPalette`.
+  - Simplified `ProjectFormModal` creation flow with automatic redirect to `/projects/[projectId]`, plus `/projects` quick filters (`Favorites`, `Recent`, `Client Projects`, `Internal Only`).
+  - Redesigned `/projects/[projectId]` header controls and 8 live-counted navigation tabs (`Overview`, `Tasks`, `People` [`Team` | `Clients`], `Comments`, `Files`, `Milestones`, `Activity`, `Settings`) alongside assignee rule enforcement and client visibility in `QuickCreateTaskModal` and `TaskDetailDrawer`.
+  - Built `/clients` directory, `/invitations/client/accept` OTP onboarding page, and standalone `/client-portal` workspace.
+  - Verified with `backend/test/unit/project-clients-portal.spec.ts` (`9/9` PASS; 12 backend suites `82/82` PASS) and `web-frontend/tests/unit/project-client-portal.test.ts` (`33/33` tests PASS; `35/35` Next.js build routes).
+
+### Advanced Approval Management & Workflow System (Completed 2026-11-27)
+
+#### Added & Upgraded
+- **Database Schema & SQL Migration (`backend/prisma/schema.prisma`, `20261127003000_advanced_approval_management`)**:
+  - Added models: `ApprovalWorkflowVersion` (immutable version snapshots), `ApprovalSubmission` (multi-submission revision records), `ApprovalComment` (internal notes and discussion thread), `ApprovalDelegation` (out-of-office temporary approver delegations), `ApprovalSettings` (workspace governance policies), and `ApprovalAuditLog` (tamper-evident audit trail).
+  - Extended models: `ApprovalWorkflow` (module category, versioning, conditions, policies, deadline hours, escalation rules), `ApprovalRequest` (dynamic approver target, multi-module linking, evidence URLs, revision notes, delegation), `ApprovalDecision` (mandatory rejection/revision reasons, delegated targets), and `Task` (`requiresApproval`, `approvalWorkflowId`, `approvalStatus`).
+- **RBAC & Governance (`backend/src/modules/rbac/constants/permissions.constant.ts`)**:
+  - Registered `APPROVAL_READ`, `APPROVAL_SUBMIT`, `APPROVAL_DECIDE`, `APPROVAL_MANAGE`, `APPROVAL_EXPORT` into system roles.
+- **Backend Workflow Engine (`backend/src/modules/approvals/`)**:
+  - Implemented `ApprovalsService` and `ApprovalsController` with 22 endpoints: multi-stage evaluation (`ANY_ONE`, `ALL_MUST_APPROVE`, `MINIMUM_COUNT`), conditions evaluation, dynamic approvers (`REPORTING_MANAGER`, `DEPARTMENT_HEAD`, `PROJECT_OWNER`, `WORKSPACE_OWNER`, `WORKSPACE_ADMIN`, `SPECIFIC_USER`), self-approval prevention with owner bypass, transactional outbox events, version snapshots, simulation test runner, and KPI analytics.
+  - Exported updated OpenAPI 3.1 specification to `contracts/api/openapi.json`.
+- **Web Frontend Approvals Workspace (`web-frontend/src/`)**:
+  - Added dedicated `/approvals` page featuring 5 operational tabs: `ApprovalDashboardTab` (8 KPI metrics, average turnaround, upcoming deadlines, department breakdown), `ApprovalInboxTab` (8 subtabs, list/table views, module filters, bulk actions), `ApprovalWorkflowBuilder` (visual multi-stage builder, duplication, simulation modal), `ApprovalDelegationsTab` (temporary backup approvers), and `ApprovalSettingsTab` (workspace policies).
+  - Added `ApprovalReviewDrawer` with multi-stage visual pipeline, evidence preview, comments thread, audit trail, and decision modals with mandatory feedback.
+  - Integrated dynamic "Awaiting My Sign-off" badge count into `Sidebar.tsx` and `MobileNav.tsx`.
+  - Integrated Approval Governance card and "Submit for Approval" action into `TaskDetailDrawer.tsx`.
+  - Added real-time Socket.IO synchronization via `useRealtimeChannel`.
+  - Added unit test suite `web-frontend/tests/unit/approvals-management.test.ts` (all 29 tests pass; Next.js 32/32 routes compile cleanly).
+
+### Advanced Multi-Workspace Management, Members, Invitations, Granular RBAC & HR Upgrade (Completed 2026-11-26)
+
+#### Added & Upgraded
+- **Database Schema & Migration (`backend/prisma/schema.prisma`, `20261127000000_multi_workspace_members_rbac`)**:
+  - Extended `User`, `Workspace`, `WorkspaceMembership`, `RolePermission`, `Permission`, `Invitation`, `AuditLog`, and `Department`.
+  - Added `MemberPermissionOverride`, `WorkspaceSettings`, `UserWorkspacePreference`, `Employee`, `AttendanceRecord`, `LeaveRequest`, `WorkspaceSubscription`, and `WorkspaceInvoice`.
+- **Granular RBAC & Permissions (`backend/src/modules/rbac/`)**:
+  - Added `PermissionScope` (`NO_ACCESS`, `SELF`, `TEAM_DEPARTMENT`, `PROJECT`, `ASSIGNED`, `ALL`), expanded module/action `PermissionKey` matrix, explicit `DENY` per-member override precedence, clone-on-write custom workspace roles, role duplication/reset/bulk assignment, delegation ceiling checks, and archived workspace read-only enforcement.
+- **Workspaces, Onboarding, User Context & Audit (`backend/src/modules/workspaces/`, `users/`, `user-context/`, `audit/`)**:
+  - Added workspace branding, lifecycle operations (create, edit, archive, restore, transfer ownership, last-owner leave guard, confirmed permanent deletion), workspace overview statistics, 7-section workspace settings, extensible billing/subscription + invoice tracking without mock payment gateways, cross-session active workspace persistence (`UserWorkspacePreference`), conditional onboarding workspace creation (`skipWorkspaceCreation`), and recursive secret redaction in `AuditService` + `GET /workspaces/:workspaceId/audit-logs`.
+- **HR & Multi-Channel Invitations (`backend/src/modules/hr/`, `invitations/`, `auth/providers/intellix/`)**:
+  - Added `HrModule` (`EmployeesService`, `AttendanceService`, `LeaveService`, `HrController`) for workspace-scoped employees (`EMP-XXXX`), check-in/out & late detection, and overlap-validated leave approvals.
+  - Upgraded `InvitationsModule` + `EmailService` + `IntellixService.sendWorkspaceInvitation` supporting WhatsApp (gated on `INTELLIX_INVITATION_TEMPLATE` without misusing `authentication_template`), Email (gated on `EMAIL_API_*`), shareable links, CSV/bulk invitations, edit/extend/resend with token rotation, and `Serializable` acceptance creating membership + employee profile + department link.
+- **Workspace Isolation & Web Frontend (`web-frontend/src/`)**:
+  - Fixed `ProductivityViewsService` workspace filtering and removed silent DB bypass in `Realtime` `SubscriptionService`.
+  - Added `WorkspaceContext` (`activeWorkspaceId`, `workspaceEpoch`, `hasPermission`, `getScope`), `WorkspaceSwitcher`, `/workspaces`, `/members`, `/people`, `/invitations/accept`, `/settings` (7 sections including Security/Audit & Billing), `/attendance`, `/leave`, `InviteMemberModal`, `RolesPermissionsPanel`, `MemberDetailDrawer`, and workspace-reactive views.
+  - Added `backend/test/unit/multi-workspace-rbac-hr.spec.ts`, `web-frontend/tests/unit/workspace-permissions.test.ts`, and refreshed `contracts/api/openapi.json`.
+
+### Advanced Project Management — Full Module Upgrade & Integration (Completed 2026-11-26)
+
+#### Added & Upgraded
+- **Database Schema & Migration (`backend/prisma/schema.prisma`, `20261126220000_advanced_project_management`)**:
+  - Extended `Project`, `Milestone`, and `Task` (`taskGroupId`, `milestoneId`, `untilDone`, `weight`), preserving `Task` as a single canonical entity.
+  - Added `ProjectMember`, `ProjectMemberHistory`, `ProjectDepartment`, `ProjectAccessRole`, `ProjectTaskGroup`, `ProjectLabel`, `ProjectActivity`, `ProjectAttachment`, and `ProjectTemplate`.
+- **Backend Project Engine (`backend/src/modules/projects/`, `rbac/`, `tasks/`, `departments/`, `productivity-views/`, `realtime/`, `notifications/`)**:
+  - Added RBAC permissions (`project.manage_members`, `project.manage_milestones`, `project.view_reports`, `project.manage_settings`).
+  - Implemented `ProjectAccessService` (`PUBLIC`, `PRIVATE`, `RESTRICTED` visibility + project-level role matrix `OWNER`, `MANAGER`, `TEAM_LEAD`, `MEMBER`, `VIEWER`, direct vs department-inherited membership deduplication and recalculation on department changes).
+  - Implemented `ProjectProgressService` (`TASK_COUNT`, `MILESTONE_BASED`, `WEIGHTED`, subtask/archived/deleted/cancelled exclusion, `autoCompleteOn100` opt-in).
+  - Implemented `ProjectCollaborationService` (custom task groups with safe ungrouping/reassignment on deletion, milestones with incomplete-task warnings, sanitized file uploads/authorized downloads, activity timeline, and project templates) plus 8 project reports + CSV export in `ProjectsService`.
+  - Enforced project visibility and synchronized progress/activity across `TasksService`, `DepartmentsService`, `ProductivityViewsService` (search, my-tasks, dashboard summary `projectWidgets`), `SubscriptionService`, and `NotificationsService`.
+- **Web Frontend Project Workspace (`web-frontend/src/`)**:
+  - Upgraded `/projects` (heading, subtitle, `+ New Project`, 6 summary cards, Grid/List/Table/Kanban/Timeline/Archived views, search/filters/sorting with persisted preferences).
+  - Implemented `ProjectFormModal` (template selector, rich details, dates validation, departments, members, tags, hours/budget), `ProjectLifecycleModals` (archive, duplicate, complete with incomplete-task warning, soft-delete impact preview), and `ProjectActionMenu`.
+  - Built `/projects/[projectId]` 11-tab workspace (`Overview`, `Tasks` sections with drag-drop, `Board`, `Timeline` Gantt, `Milestones`, `Members`, `Workload`, `Files`, `Activity`, `Reports` + CSV export, `Settings`).
+  - Integrated `/dashboard` live widgets, `Sidebar` live project directory, `/templates` project templates tab, `QuickCreateTaskModal`, `MobileNav`, and `TaskDetailDrawer` (`taskGroupId`, `milestoneId`, `untilDone`).
+  - Added `backend/test/unit/advanced-projects.spec.ts` and `web-frontend/tests/unit/projects-management.test.ts`.
+
+### Localhost Development & Auth Hotfix (Completed 2026-11-26)
+
+#### Fixed & Added
+- **CSS & Static Assets 404 Fix**:
+  - Removed `output: 'standalone'` from `web-frontend/next.config.js` which caused Next.js dev server to misroute static bundles.
+  - Added `./src/lib/**/*.{js,ts,jsx,tsx,mdx}` to `web-frontend/tailwind.config.js` content paths.
+  - Purged stale `.next` build cache and restarted Next.js dev server, resolving the 404 errors on `/_next/static/css/app/layout.css` and client chunks.
+- **Login Route & Endpoint Mismatch**:
+  - Aliased backend auth routes to accept both `@Post(['send-otp', 'otp/send'])`, `@Post(['verify-otp', 'otp/verify'])`, and `@Post(['resend-otp', 'otp/resend'])`.
+  - Updated frontend `web-frontend/src/lib/api/auth.api.ts` to call `/auth/send-otp`, `/auth/verify-otp`, and `/auth/resend-otp` with properly mapped payloads (`challengeId`, `phoneNumber`, `otp`, `code`, `clientPlatform: 'WEB'`).
+  - Added optional fields `code` and `phoneNumber` in `VerifyOtpDto` and `ResendOtpDto` to ensure backward and forward compatibility with frontend clients.
+  - Returned root-level `accessToken` and `expiresIn` in `verifyOtp` response to ensure seamless token storage across different frontend state stores.
+  - Added development mode fallback in `UsersService.getProfile`, `updateProfile`, and `completeOnboarding` to check `AuthService.devUsers` when PostgreSQL is offline on local bare-metal machines.
+  - Updated `contracts/api/openapi.json` with the new endpoint paths.
+
+### Phase 7: Real-Time Collaboration, Advanced Notifications & Cross-Device Synchronization (Completed 2026-11-26)
+
+#### Added
+- **Transactional Outbox Event Pipeline**:
+  - Created `OutboxEvent` schema in `backend/prisma/schema.prisma` with aggregate metadata, event versioning, status (`PENDING`, `PROCESSING`, `PUBLISHED`, `FAILED`, `DEAD_LETTER`), and retry attempts.
+  - Implemented `OutboxService` in `backend/src/modules/events/` with transactional event logging, background poller (1s interval) with exponential backoff, and in-process subscriber dispatcher.
+- **Authenticated Socket.IO WebSocket Gateway**:
+  - Implemented `RealtimeGateway` on `/realtime` namespace with JWT handshake verification, personal user channel auto-join (`user:{id}`), and connection lifecycle hooks.
+  - Implemented `SubscriptionService` enforcing strict multi-tenant authorization for channels (`workspace:{id}`, `project:{id}`, `task:{id}`, `department:{id}`).
+  - Built domain event routing forwarding outbox events to appropriate room subscribers.
+- **Collaborative Presence & Ephemeral State**:
+  - Implemented `PresenceService` managing task viewing state (`viewing:start`, `viewing:stop`) and comment typing indicators (`typing:start`, `typing:stop`) with TTL auto-expiration.
+- **Notification Engine & Quiet Hours**:
+  - Added `Notification`, `NotificationPreference`, `NotificationQuietHours`, and `PushSubscription` models to Prisma schema.
+  - Implemented `NotificationsService` with event listeners (`task.assignee.added`, `comment.created`, `comment.mention.created`, `department.member.added`), recipient resolution, deduplication, unread count caching, snooze, and archive.
+  - Created `NotificationsController` with 15 endpoints for querying notifications, badge counts, read/unread toggles, archive/restore, snooze, preferences, quiet hours, and push subscriptions.
+- **Collaborative Mentions & Comment Reactions**:
+  - Added `CommentMention` and `CommentReaction` models to Prisma schema.
+  - Updated `createTaskComment` to parse `@mentions`, persist `CommentMention`, and emit `comment.mention.created` events.
+  - Added `toggleCommentReaction` method and `POST /tasks/:taskId/comments/:commentId/reactions` endpoint emitting `comment.reaction.added` events.
+- **Web Frontend Real-Time Client & Presence**:
+  - Created `web-frontend/src/lib/realtime/client.ts` with Socket.IO client factory and reconnect logic.
+  - Created `RealtimeProvider.tsx` context provider managing connection lifecycle and tracking active room subscriptions.
+  - Created `useRealtimeChannel` and `useRealtimeUser` hooks for declarative channel subscriptions.
+  - Created `useTaskPresence` hook managing active task viewers and typing indicators.
+- **Notifications UI & Center**:
+  - Built `NotificationsPopover.tsx` in `Header.tsx` with live unread badge, interactive recent notifications stream, one-click read, and mark all read.
+  - Created dedicated `/notifications` page with 5 filter tabs (All, Unread, Mentions, Assigned to Me, Reminders), snooze dropdown, archive, and resource navigation.
+  - Added Notifications & Quiet Hours tab in `/settings` with category toggles and DND scheduler.
+- **Live Task Collaboration**:
+  - Added live viewers badge, typing indicators, and emoji reaction pills (`👍`, `❤️`, `🚀`, `👀`) to `TaskDetailDrawer.tsx`.
+  - Added real-time event synchronization in `MyTasksPage` (`/my-tasks`).
+- **Automated Tests & Quality**:
+  - Added `backend/test/unit/realtime-notifications.spec.ts` (11 tests passing).
+  - All 19 backend test suites passing (95 tests passing).
+  - Web frontend typecheck and production build passing with 21 routes.
+
+### Phase 7: Real-Time Collaboration, Advanced Notifications & Cross-Device Synchronization (Completed 2026-11-26)
+
+#### Added
+- **Transactional Outbox Event Pipeline**:
+  - Created `OutboxEvent` schema in `backend/prisma/schema.prisma` with aggregate metadata, event versioning, status (`PENDING`, `PROCESSING`, `PUBLISHED`, `FAILED`, `DEAD_LETTER`), and retry attempts.
+  - Implemented `OutboxService` in `backend/src/modules/events/` with transactional event logging, background poller (1s interval) with exponential backoff, and in-process subscriber dispatcher.
+- **Authenticated Socket.IO WebSocket Gateway**:
+  - Implemented `RealtimeGateway` on `/realtime` namespace with JWT handshake verification, personal user channel auto-join (`user:{id}`), and connection lifecycle hooks.
+  - Implemented `SubscriptionService` enforcing strict multi-tenant authorization for channels (`workspace:{id}`, `project:{id}`, `task:{id}`, `department:{id}`).
+  - Built domain event routing forwarding outbox events to appropriate room subscribers.
+- **Collaborative Presence & Ephemeral State**:
+  - Implemented `PresenceService` managing task viewing state (`viewing:start`, `viewing:stop`) and comment typing indicators (`typing:start`, `typing:stop`) with TTL auto-expiration.
+- **Notification Engine & Quiet Hours**:
+  - Added `Notification`, `NotificationPreference`, `NotificationQuietHours`, and `PushSubscription` models to Prisma schema.
+  - Implemented `NotificationsService` with event listeners (`task.assignee.added`, `comment.created`, `comment.mention.created`, `department.member.added`), recipient resolution, deduplication, unread count caching, snooze, and archive.
+  - Created `NotificationsController` with 15 endpoints for querying notifications, badge counts, read/unread toggles, archive/restore, snooze, preferences, quiet hours, and push subscriptions.
+- **Collaborative Mentions & Comment Reactions**:
+  - Added `CommentMention` and `CommentReaction` models to Prisma schema.
+  - Updated `createTaskComment` to parse `@mentions`, persist `CommentMention`, and emit `comment.mention.created` events.
+  - Added `toggleCommentReaction` method and `POST /tasks/:taskId/comments/:commentId/reactions` endpoint emitting `comment.reaction.added` events.
+- **Web Frontend Real-Time Client & Presence**:
+  - Created `web-frontend/src/lib/realtime/client.ts` with Socket.IO client factory and reconnect logic.
+  - Created `RealtimeProvider.tsx` context provider managing connection lifecycle and tracking active room subscriptions.
+  - Created `useRealtimeChannel` and `useRealtimeUser` hooks for declarative channel subscriptions.
+  - Created `useTaskPresence` hook managing active task viewers and typing indicators.
+- **Notifications UI & Center**:
+  - Built `NotificationsPopover.tsx` in `Header.tsx` with live unread badge, interactive recent notifications stream, one-click read, and mark all read.
+  - Created dedicated `/notifications` page with 5 filter tabs (All, Unread, Mentions, Assigned to Me, Reminders), snooze dropdown, archive, and resource navigation.
+  - Added Notifications & Quiet Hours tab in `/settings` with category toggles and DND scheduler.
+- **Live Task Collaboration**:
+  - Added live viewers badge, typing indicators, and emoji reaction pills (`👍`, `❤️`, `🚀`, `👀`) to `TaskDetailDrawer.tsx`.
+  - Added real-time event synchronization in `MyTasksPage` (`/my-tasks`).
+- **Automated Tests & Quality**:
+  - Added `backend/test/unit/realtime-notifications.spec.ts` (11 tests passing).
+  - All 19 backend test suites passing (95 tests passing).
+  - Web frontend typecheck and production build passing with 21 routes.
+
+### Phase 6: Complete Advanced Task Management Web Experience (Completed 2026-11-26)
+
+#### Added
+- **Task Detail Experience (`TaskDetailDrawer.tsx` & `/tasks/[taskId]` page)**:
+  - Built comprehensive slide-over drawer (`w-full md:w-[720px] lg:w-[800px]`) and standalone full-page view (`/tasks/:id`).
+  - Implemented header with task key badge (`ENG-101`), project breadcrumb, favorite star toggle, share link button, fullscreen expand/collapse toggle, more actions dropdown (duplicate, move, archive, trash), and close button.
+  - Added inline editable title with auto-save on blur or Enter.
+  - Implemented core properties matrix: status dropdown with category dots (`NOT_STARTED`, `ACTIVE`, `DONE`, `CANCELLED`), priority dropdown (Urgent, High, Medium, Low, None), due date picker, assignees multi-picker with search, member avatars, and quick attach/detach.
+  - Added live time tracking widget with running timer counting elapsed seconds, start/stop toggle, total tracked time vs estimate, and `LogTimeModal` for manual entries.
+  - Implemented markdown description editor with view/edit toggle and auto-save.
+  - Added subtasks hierarchy tree with progress bar roll-up (`X/Y (Z%)`), completion checkboxes, task key, priority badge, and inline quick subtask add (`+ Add subtask...`).
+  - Added checklists section supporting multiple checklists, progress bars, item completion toggle, inline item add, and item deletion.
+  - Added task dependencies section displaying predecessors ("Blocked by") and successors ("Blocking") with lag time and remove action.
+  - Added file attachments section with upload picker, file size, mime-type, and delete action.
+  - Added bottom tabs: Comments tab with threaded comments list, author avatar, timestamp, markdown rendering, reply composer, `@` mentions; Activity timeline tab displaying real backend `TaskActivity` audit log.
+- **Personal Productivity Suite**:
+  - `/inbox`: Quick-capture personal stream with fast inline task entry (`tasksApi.getOrCreateInbox`) and triage.
+  - `/today`: Daily focused schedule with Overdue, Due Today, and Completed Today sections.
+  - `/upcoming`: Deadlines grouped by time horizons (Tomorrow, Later This Week, Next Week & Later).
+  - `/overdue`: Overdue tasks with days-overdue badge, reschedule to today quick action, and priority sorting.
+  - `/my-tasks`: Unified task management with 9 view filters (Today, Upcoming, Overdue, Completed, Assigned by Me, Created by Me, Following, No Due Date, All), view mode switcher (List, Kanban Board, Table), search bar, and batch operations.
+- **Project Detail & 8 Task Views (`/projects/[projectId]`)**:
+  - Implemented project header with identifier prefix badge, accent color tag, name, description, favorite star, progress gauge, and 8 view switcher tabs:
+    1. **Overview**: Project health gauge, metric cards (Total, Completed, Active, Overdue), priority breakdown bars, team members list.
+    2. **List View**: Grouped task sections, subtask hierarchy, inline quick add, status checkboxes, column headers.
+    3. **Kanban Board View**: Workflow columns by status (`To Do`, `In Progress`, `Done`), task cards with priority badges, assignee avatars, subtask progress, due dates.
+    4. **Table View**: Spreadsheet-style dense grid, sticky column headers, inline status/priority editing, progress percentages, bulk row selection (`X` key).
+    5. **Calendar View**: Monthly calendar grid with day cells, scheduled task pills, click-to-view detail drawer, Month navigation controls.
+    6. **Timeline View**: Horizontal Gantt schedule bars showing task timeframes and task keys.
+    7. **Gantt Chart**: Dependency connection indicators and milestone schedule bars.
+    8. **Workload View**: Team member capacity allocation bars and task count metrics.
+- **Projects Directory (`/projects`)**:
+  - Real API integration via `projectsApi.getProjects(workspaceId)`.
+  - Grid and List layout switcher.
+  - Create Project dialog with name, key prefix generation, accent color, and description.
+- **Productivity Controls & Modals**:
+  - `FilterBuilder.tsx`: Multi-factor filter popover with field, operator (`equals`), value (`priority`, `statusCategory`), and active condition count.
+  - `BulkActionToolbar.tsx`: Floating action toolbar for batch updates (`status`, `priority`, `due date`, `archive`, `trash`).
+  - `SavedViewsModal.tsx`: Modal to save custom filter, sort, group, and view mode configurations with sharing and default toggles.
+  - `TaskMoveModal.tsx`: Dialog to move a task across projects and task lists.
+  - `TaskDuplicateModal.tsx`: Dialog to clone a task with options to preserve subtasks, checklists, and assignees.
+  - `LogTimeModal.tsx`: Manual time tracking modal with duration (hours/minutes), description, and billable toggle.
+  - `/templates`: Template directory with categorized project/task templates (Engineering, Product, Marketing) and "Use Template" action.
+  - `/archive`: Archived tasks management with one-click restore.
+  - `/trash`: Trash bin with soft-deleted tasks and restore action.
+- **Backend Extensions**:
+  - Added task comments endpoints: `GET /api/v1/tasks/:taskId/comments`, `POST /api/v1/tasks/:taskId/comments`, `DELETE /api/v1/comments/:commentId`.
+  - Added task attachments endpoints: `GET /api/v1/tasks/:taskId/attachments`, `POST /api/v1/tasks/:taskId/attachments`, `DELETE /api/v1/attachments/:attachmentId`.
+  - Real database persistence on Prisma models `TaskComment` and `TaskAttachment`.
+- **Automated Testing Suite**:
+  - Added unit test suite `web-frontend/tests/unit/task-management.test.ts` (15 total unit tests passing 100%).
+  - TypeScript compilation (`tsc --noEmit`) passing with 0 errors across frontend and backend.
+  - Next.js production build (`next build`) passing with all 20 routes compiled, optimized, and verified.
+  - Backend test suite passing 100% (18 test suites, 84 tests passing).
+
+---
+
+### Phase 5: Premium Web Frontend Foundation, Design System, WhatsApp Auth & Application Shell (Completed 2026-11-26)
+
+---
+
+## [2026-11-29] — Premium Login & OTP Page Redesign
+
+### Changed — `web-frontend`
+- **`src/app/(auth)/login/page.tsx`**: Complete premium UI redesign.
+  - Split two-panel layout: dark branding panel (desktop, left 52%) + clean form panel (right).
+  - Branding panel: logo, "Work smarter. Ship faster. Together." headline, 4 feature highlights (Zap, Users, BarChart3, Clock icons), social proof stats (10K+ teams, 2M+ tasks, 99.9% uptime).
+  - Form panel: mobile-first centered layout, country-code select + phone input fused in a single focus-within ring, WhatsApp hint with emerald icon, 3 trust badges (Encrypted / No password / WhatsApp), terms footer.
+  - Removed glassmorphism. Solid `bg-card`, `border-border`, `bg-foreground` (branding panel).
+  - All existing auth logic, `authApi.sendOtp`, session storage, redirect handling preserved unchanged.
+- **`src/app/(auth)/verify-otp/page.tsx`**: Complete premium OTP page redesign.
+  - Matching split-panel layout: branding panel with WhatsApp icon, security highlights; form panel with OTP boxes.
+  - 6 individual `OtpInput` sub-components with: auto-advance on digit entry, Backspace clears and jumps back, ArrowLeft/Right navigation, paste fills all 6 boxes from clipboard, `onFocus` → `select()` for instant overwrite.
+  - Progress bar shows how many digits are filled (0–100%).
+  - Auto-submit when all 6 digits are entered (no manual button press required for fast flow).
+  - Circular countdown SVG timer with per-second animated ring (replaces plain text).
+  - Shake animation (`animate-shake`) on wrong OTP + clears all boxes + refocuses box 1.
+  - Success banner with green check on verified state.
+  - All existing auth logic (`authApi.verifyOtp`, `authApi.resendOtp`, `login()`, post-auth redirect, client-portal fork, onboarding redirect) preserved unchanged.
+- **`tailwind.config.js`**: Added `keyframes.shake` and `animation.shake` for OTP error feedback.
+
+### Verification
+- `npx tsc --noEmit`: **0 errors**
+- `npm test`: **14/14 suites, 55/55 tests PASS**

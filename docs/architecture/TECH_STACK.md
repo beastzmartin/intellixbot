@@ -20,9 +20,9 @@ This document provides a comparative analysis of production-grade technologies e
 | **Modularity & Domain Boundaries** | Exceptional in NestJS (Dependency Injection, modular modules, guards, decorators). | Medium. Requires manual architectural enforcement to avoid spaghetti code. | High. Strict compiler guarantees and trait systems enforce boundaries. |
 | **Operational & Maintenance Cost** | Low. Vast developer talent pool, ubiquitous hosting and monitoring support. | Low. Small binary distributions, low container footprint. | Medium. Talent scarcity, higher developer acquisition cost. |
 
-### Proposed Backend Selection: **Node.js (TypeScript) + Fastify (via NestJS or Standalone Clean Architecture)**
-- **Status**: `PROPOSED`
-- **Rationale**: Provides the ideal balance between developer productivity, modularity, type-safety shared across the repository (`contracts/`), and extreme I/O performance via Fastify's HTTP engine (2x faster than Express). Supports clean Modular Monolith boundaries via NestJS module decorators or explicit Clean Architecture dependency containers.
+### Implemented Backend Selection: **Node.js 22 LTS (TypeScript 5) + NestJS 10 + Prisma 5 + PostgreSQL 16 + Redis 7.2**
+- **Status**: `APPROVED & IMPLEMENTED` (Phase 1 Baseline)
+- **Rationale**: Provides the ideal balance between developer productivity, modularity, type-safety shared across the repository (`contracts/`), and extreme I/O performance. Enforces clean Modular Monolith boundaries via NestJS module decorators, dependency injection, and centralized lifecycle management.
 
 ---
 
