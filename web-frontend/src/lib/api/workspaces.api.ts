@@ -151,22 +151,6 @@ export interface UserWorkspaceSecurityContext {
   permissionRevision: number;
 }
 
-export interface WorkspaceIdea {
-  id: string;
-  workspaceId: string;
-  authorId: string;
-  title: string;
-  description?: string | null;
-  category: string;
-  status: 'DRAFT' | 'EXPLORING' | 'PLANNED' | 'CONVERTED' | 'ARCHIVED' | string;
-  priority: 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT' | string;
-  tags: string[];
-  linkedTaskId?: string | null;
-  createdAt: string;
-  updatedAt: string;
-  author?: { id: string; displayName?: string | null; avatarUrl?: string | null };
-}
-
 export interface WorkspaceMember {
   id: string;
   workspaceId: string;
@@ -590,36 +574,6 @@ export const workspacesApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
-  },
-
-  listIdeas: async (workspaceId: string, status?: string): Promise<WorkspaceIdea[]> => {
-    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
-    return apiClient<WorkspaceIdea[]>(`/workspaces/${workspaceId}/ideas${qs}`);
-  },
-
-  createIdea: async (
-    workspaceId: string,
-    payload: { title: string; description?: string; category?: string; status?: string; priority?: string; tags?: string[] }
-  ): Promise<WorkspaceIdea> => {
-    return apiClient<WorkspaceIdea>(`/workspaces/${workspaceId}/ideas`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  },
-
-  updateIdea: async (
-    workspaceId: string,
-    ideaId: string,
-    payload: Partial<WorkspaceIdea>
-  ): Promise<WorkspaceIdea> => {
-    return apiClient<WorkspaceIdea>(`/workspaces/${workspaceId}/ideas/${ideaId}`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    });
-  },
-
-  deleteIdea: async (workspaceId: string, ideaId: string) => {
-    return apiClient(`/workspaces/${workspaceId}/ideas/${ideaId}`, { method: 'DELETE' });
   },
 
   updateSubscription: async (

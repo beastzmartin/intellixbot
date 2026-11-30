@@ -1,376 +1,609 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
-import {
-  ArrowUpRight,
-  CheckCircle2,
-  Lightbulb,
-  Plus,
-  Search,
-  Sparkles,
-  Trash2,
-} from 'lucide-react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { CalendarDays, Columns3, LayoutGrid, Lightbulb, List, Plus, Search, SlidersHorizontal, X } from 'lucide-react';
+import { IdeaBoard } from '@/components/ideas/IdeaBoard';
+import { IdeaCard } from '@/components/ideas/IdeaCard';
+import { IdeaDrawer } from '@/components/ideas/IdeaDrawer';
+import { IdeaFormDefaults, IdeaFormModal } from '@/components/ideas/IdeaFormModal';
+import { MenuItem, VISIBILITY, errorText, fieldClass } from '@/components/ideas/IdeaShared';
+import { IdeaCalendar, IdeaList } from '@/components/ideas/IdeaViews';
+import { PromoteIdea } from '@/components/ideas/PromoteIdea';
+import { StageManagerDialog } from '@/components/ideas/StageManagerDialog';
 import { Button } from '@/components/ui/Button';
-import { Input } from '@/components/ui/Input';
-import { Badge } from '@/components/ui/Badge';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Skeleton } from '@/components/ui/Skeleton';
-import { AdvancedAddTaskModal } from '@/components/tasks/AdvancedAddTaskModal';
-import { workspacesApi, WorkspaceIdea } from '@/lib/api/workspaces.api';
+import { Idea, IdeaBoardColumn, IdeaMeta, IdeaQuery, IdeaStats, IdeaVisibility, ideasApi } from '@/lib/api/ideas.api';
+import {
+  CONVERSION_LABELS, DEFAULT_VIEW_STATE, GroupBy, IdeaViewState, REVIEW_LABELS, monthGrid, moveCard, readViewState, titleCase,
+} from '@/lib/ideas/helpers';
+import { useRealtimeChannel } from '@/lib/realtime/useRealtime';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { cn } from '@/lib/utils';
 
-const STATUS_TABS = ['ALL', 'DRAFT', 'EXPLORING', 'PLANNED', 'CONVERTED', 'ARCHIVED'] as const;
-
-const PRIORITY_BADGES: Record<string, 'destructive' | 'warning' | 'default' | 'secondary'> = {
-  URGENT: 'destructive',
-  HIGH: 'warning',
-  MEDIUM: 'default',
-  LOW: 'secondary',
-};
+const SPACES: Array<[IdeaViewState['space'], string]> = [
+  ['ALL', 'All Spaces'], ['SKETCHPAD', 'Sketchpad'], ['OPEN', 'Open Floor'], ['TEAM', 'Team Room'],
+];
+const SCOPES: Array<[IdeaViewState['scope'], string]> = [
+  ['all', 'All Ideas'], ['mine', 'My Ideas'], ['trending', 'Trending'], ['rejected', 'Rejected'], ['archived', 'Archived'],
+];
+const VIEW_ICONS = [
+  ['kanban', Columns3, 'Kanban'], ['list', List, 'List'], ['grid', LayoutGrid, 'Grid'], ['calendar', CalendarDays, 'Calendar'],
+] as const;
 
 export default function IdeasPage() {
-  const { activeWorkspace, activeWorkspaceId, workspaceEpoch } = useWorkspace();
+  return (
+    <Suspense fallback={<Skeleton className="h-64" />}>
+      <IdeasScreen />
+    </Suspense>
+  );
+}
 
-  const [ideas, setIdeas] = useState<WorkspaceIdea[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState<(typeof STATUS_TABS)[number]>('ALL');
+function IdeasScreen() {
+  const { activeWorkspaceId } = useWorkspace();
+  if (!activeWorkspaceId) return <p className="py-16 text-center text-sm text-muted-foreground">Select a workspace to see its ideas.</p>;
+  // A key per workspace keeps one workspace's ideas from ever showing in another
+  return <IdeasWorkspace key={activeWorkspaceId} workspaceId={activeWorkspaceId} />;
+}
+
+function IdeasWorkspace({ workspaceId }: { workspaceId: string }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const openId = useSearchParams().get('idea');
+
+  const [meta, setMeta] = useState<IdeaMeta | null>(null);
+  const [stats, setStats] = useState<IdeaStats | null>(null);
+  const [view, setView] = useState<IdeaViewState | null>(null);
+  const [columns, setColumns] = useState<IdeaBoardColumn[] | null>(null);
+  const [ideas, setIdeas] = useState<Idea[] | null>(null);
+  const [pageInfo, setPageInfo] = useState({ page: 1, totalPages: 1, total: 0 });
+  const [page, setPage] = useState(1);
+  const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [search, setSearch] = useState('');
+  const [debounced, setDebounced] = useState('');
+  const [showFilters, setShowFilters] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [form, setForm] = useState<{ idea?: Idea; defaults?: IdeaFormDefaults } | null>(null);
+  const [promoteId, setPromoteId] = useState<string | null>(null);
+  const [managingStages, setManagingStages] = useState(false);
+  const [version, setVersion] = useState(0);
+  const [notice, setNotice] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [capture, setCapture] = useState('');
+  const [captureVisibility, setCaptureVisibility] = useState<IdeaVisibility>('PRIVATE');
+  const [captureDepartment, setCaptureDepartment] = useState('');
+  const [capturing, setCapturing] = useState(false);
+  const captureRef = useRef<HTMLInputElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const sequence = useRef(0);
+  const saveTimer = useRef<ReturnType<typeof setTimeout>>();
 
-  const [createOpen, setCreateOpen] = useState(false);
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [category, setCategory] = useState('Product');
-  const [priority, setPriority] = useState<'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT'>('MEDIUM');
-  const [tagsInput, setTagsInput] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-
-  const [convertingIdea, setConvertingIdea] = useState<WorkspaceIdea | null>(null);
-
-  const loadIdeas = useCallback(async () => {
-    if (!activeWorkspaceId) {
-      setIdeas([]);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    try {
-      const list = await workspacesApi.listIdeas(activeWorkspaceId).catch(() => []);
-      setIdeas(Array.isArray(list) ? list : []);
-    } finally {
-      setLoading(false);
-    }
-  }, [activeWorkspaceId, workspaceEpoch]);
+  const refresh = useCallback(() => setVersion((v) => v + 1), []);
+  const fail = useCallback((err: unknown) => setNotice({ text: errorText(err), bad: true }), []);
+  const openIdea = useCallback(
+    (id: string | null) => router.replace(id ? `${pathname}?idea=${id}` : pathname, { scroll: false }),
+    [router, pathname],
+  );
 
   useEffect(() => {
-    void loadIdeas();
-  }, [loadIdeas]);
+    ideasApi.preferences(workspaceId)
+      .then((r) => setView(readViewState(r.preferences)))
+      .catch(() => setView(DEFAULT_VIEW_STATE));
+  }, [workspaceId]);
 
-  const filteredIdeas = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return ideas.filter((idea) => {
-      if (statusFilter !== 'ALL' && idea.status !== statusFilter) return false;
-      if (!q) return true;
-      return (
-        idea.title.toLowerCase().includes(q) ||
-        (idea.description || '').toLowerCase().includes(q) ||
-        (idea.category || '').toLowerCase().includes(q) ||
-        (idea.tags || []).some((t) => t.toLowerCase().includes(q))
-      );
+  const change = (patch: Partial<IdeaViewState>) => {
+    setView((current) => {
+      const next = { ...(current || DEFAULT_VIEW_STATE), ...patch };
+      clearTimeout(saveTimer.current);
+      saveTimer.current = setTimeout(() => ideasApi.savePreferences(workspaceId, next).catch(() => null), 600);
+      return next;
     });
-  }, [ideas, statusFilter, search]);
+    if (!('collapsed' in patch) && !('groupBy' in patch)) {
+      setPage(1);
+      setSelected(new Set());
+    }
+  };
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeWorkspaceId || !title.trim()) return;
-    setSaving(true);
-    setError('');
+  useEffect(() => {
+    const t = setTimeout(() => { setDebounced(search.trim()); setPage(1); }, 300);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  const query: IdeaQuery = useMemo(() => {
+    if (!view) return {};
+    const filters: Record<string, any> = { ...view.filters };
+    if (filters.minVotes) filters.minVotes = Number(filters.minVotes);
+    return { ...filters, space: view.space, scope: view.scope, search: debounced || undefined, sort: view.sort || undefined };
+  }, [view?.filters, view?.space, view?.scope, view?.sort, debounced]);
+
+  // The board shows live stages only; trending, rejected and archived read better as a grid
+  const effectiveView = view?.view === 'kanban' && view.scope !== 'all' && view.scope !== 'mine' ? 'grid' : view?.view;
+
+  useEffect(() => {
+    ideasApi.meta(workspaceId)
+      .then((m) => { setMeta(m); setLoadError(''); })
+      .catch((e) => e?.name !== 'AbortError' && setLoadError(errorText(e)));
+    ideasApi.stats(workspaceId).then(setStats).catch(() => null);
+  }, [workspaceId, version]);
+
+  const viewReady = Boolean(view);
+  useEffect(() => {
+    if (!viewReady) return;
+    const mine = ++sequence.current;
+    const current = () => mine === sequence.current;
+    const onError = (e: any) => current() && e?.name !== 'AbortError' && setLoadError(errorText(e));
+    if (effectiveView === 'kanban') {
+      ideasApi.board(workspaceId, query)
+        .then((r) => current() && (setColumns(r.stages), setLoadError('')))
+        .catch(onError);
+      return;
+    }
+    const days = monthGrid(month.getFullYear(), month.getMonth());
+    const listQuery: IdeaQuery = effectiveView === 'calendar'
+      ? {
+          ...query,
+          sort: 'created',
+          scheduledFrom: days[0].toISOString(),
+          scheduledTo: new Date(days[41].getTime() + 86_399_000).toISOString(),
+          limit: 100,
+        }
+      : { ...query, page, limit: 24 };
+    ideasApi.list(workspaceId, listQuery)
+      .then((r) => current() && (setIdeas(r.items), setPageInfo(r.meta), setLoadError('')))
+      .catch(onError);
+  }, [workspaceId, viewReady, query, effectiveView, page, month, version]);
+
+  // Realtime events only say that something changed; data is refetched through the API
+  const realtimeTimer = useRef<ReturnType<typeof setTimeout>>();
+  useRealtimeChannel(`workspace:${workspaceId}`, {
+    'idea.changed': () => {
+      clearTimeout(realtimeTimer.current);
+      realtimeTimer.current = setTimeout(refresh, 500);
+    },
+  });
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+      if (target.closest('input,textarea,select,[contenteditable]') || document.querySelector('[role=dialog]')) return;
+      if (e.key === 'n' && meta?.permissions.create) { e.preventDefault(); setForm({}); }
+      else if (e.key === 'i') { e.preventDefault(); captureRef.current?.focus(); }
+      else if (e.key === '/') { e.preventDefault(); searchRef.current?.focus(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [meta]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), notice.bad ? 8000 : 4000);
+    return () => clearTimeout(t);
+  }, [notice]);
+
+  const quickCreate = async (input: { title: string; visibility: IdeaVisibility; departmentIds?: string[]; stageId?: string }) => {
     try {
-      const tags = tagsInput
-        .split(',')
-        .map((t) => t.trim())
-        .filter(Boolean);
-      await workspacesApi.createIdea(activeWorkspaceId, {
-        title: title.trim(),
-        description: description.trim() || undefined,
-        category: category.trim() || 'General',
-        status: 'DRAFT',
-        priority,
-        tags,
+      await ideasApi.create(workspaceId, input);
+      refresh();
+      return true;
+    } catch (err) {
+      fail(err);
+      return false;
+    }
+  };
+
+  const submitCapture = async () => {
+    const title = capture.trim();
+    if (!title || capturing) return;
+    if (captureVisibility === 'DEPARTMENTS' && !captureDepartment) return setNotice({ text: 'Choose a department.', bad: true });
+    setCapturing(true);
+    const ok = await quickCreate({
+      title,
+      visibility: captureVisibility,
+      ...(captureVisibility === 'DEPARTMENTS' ? { departmentIds: [captureDepartment] } : {}),
+    });
+    setCapturing(false);
+    if (ok) {
+      setCapture('');
+      setNotice({ text: 'Idea saved.' });
+      captureRef.current?.focus();
+    }
+  };
+
+  const patchIdea = (id: string, patch: Partial<Idea>) => {
+    setIdeas((list) => list && list.map((i) => (i.id === id ? { ...i, ...patch } : i)));
+    setColumns((cols) => cols && cols.map((c) => ({ ...c, items: c.items.map((i) => (i.id === id ? { ...i, ...patch } : i)) })));
+  };
+
+  // Optimistic updates: apply at once, restore if the server refuses
+  const vote = async (idea: Idea) => {
+    patchIdea(idea.id, { voted: !idea.voted, voteCount: idea.voteCount + (idea.voted ? -1 : 1) });
+    try {
+      await ideasApi.vote(workspaceId, idea.id, !idea.voted);
+      refresh();
+    } catch (err) {
+      patchIdea(idea.id, { voted: idea.voted, voteCount: idea.voteCount });
+      fail(err);
+    }
+  };
+
+  const move = async (idea: Idea, stageId: string, neighbours: { afterIdeaId?: string; beforeIdeaId?: string } = {}) => {
+    const target = meta?.stages.find((s) => s.id === stageId);
+    // Entering "Converted" always means creating the task
+    if (target?.kind === 'CONVERTED' && !idea.linkedTaskId) {
+      if (idea.capabilities.promote) setPromoteId(idea.id);
+      else fail({ message: 'You cannot promote this idea to a task.' });
+      return;
+    }
+    const before = columns;
+    if (columns) setColumns(moveCard(columns, idea.id, stageId, neighbours));
+    try {
+      await ideasApi.move(workspaceId, idea.id, { stageId, ...neighbours });
+      refresh();
+    } catch (err) {
+      setColumns(before);
+      fail(err);
+      refresh();
+    }
+  };
+
+  const act = async (action: () => Promise<unknown>, done: string) => {
+    try {
+      await action();
+      setNotice({ text: done });
+      refresh();
+    } catch (err) {
+      fail(err);
+    }
+  };
+
+  const menuFor = (idea: Idea): MenuItem[] => {
+    const can = idea.capabilities;
+    const items: MenuItem[] = [{ label: 'Open', onSelect: () => openIdea(idea.id) }];
+    if (can.edit) items.push({ label: can.share ? 'Edit and share' : 'Edit', onSelect: () => setForm({ idea }) });
+    if (can.promote) items.push({ label: 'Promote to Task', onSelect: () => setPromoteId(idea.id) });
+    if (can.move) {
+      items.push({ label: 'Move to', heading: true, onSelect: () => undefined });
+      for (const stage of meta?.stages || []) {
+        if (stage.id !== idea.stageId) items.push({ label: stage.name, onSelect: () => move(idea, stage.id) });
+      }
+    }
+    if (can.archive || can.delete) items.push({ label: 'Manage', heading: true, onSelect: () => undefined });
+    if (can.archive) {
+      items.push(
+        idea.archivedAt
+          ? { label: 'Restore', onSelect: () => act(() => ideasApi.restore(workspaceId, idea.id), 'Idea restored.') }
+          : { label: 'Archive', onSelect: () => act(() => ideasApi.archive(workspaceId, idea.id), 'Idea archived.') },
+      );
+    }
+    if (can.delete) {
+      items.push({
+        label: 'Delete',
+        danger: true,
+        onSelect: () => {
+          if (!window.confirm(`Delete "${idea.title}"?`)) return;
+          act(async () => {
+            await ideasApi.remove(workspaceId, idea.id);
+            if (openId === idea.id) openIdea(null);
+          }, 'Idea deleted.');
+        },
       });
-      setTitle('');
-      setDescription('');
-      setTagsInput('');
-      setCreateOpen(false);
-      await loadIdeas();
-    } catch (err: any) {
-      setError(err?.message || 'Unable to save idea.');
-    } finally {
-      setSaving(false);
+    }
+    return items;
+  };
+
+  const bulk = async (action: string, extra: { stageId?: string; priority?: string } = {}) => {
+    if (action === 'DELETE' && !window.confirm(`Delete ${selected.size} ideas?`)) return;
+    try {
+      const result = await ideasApi.bulk(workspaceId, { ideaIds: Array.from(selected), action, ...extra });
+      setNotice(result.failures.length
+        ? { text: `${result.succeeded} updated, ${result.failures.length} skipped: ${result.failures[0].message}`, bad: true }
+        : { text: `${result.succeeded} ideas updated.` });
+      setSelected(new Set());
+      refresh();
+    } catch (err) {
+      fail(err);
     }
   };
 
-  const handleStatusChange = async (idea: WorkspaceIdea, nextStatus: string) => {
-    if (!activeWorkspaceId) return;
+  const select = (id: string, on: boolean) =>
+    setSelected((current) => {
+      const next = new Set(current);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+
+  const loadMore = async (stageId: string) => {
+    const column = columns?.find((c) => c.id === stageId);
+    if (!column) return;
+    // A board column holds up to 100 cards; beyond that the paged list is the better view
+    if (column.items.length >= 100) return change({ view: 'list', filters: { ...view!.filters, stageId } });
     try {
-      await workspacesApi.updateIdea(activeWorkspaceId, idea.id, { status: nextStatus });
-      await loadIdeas();
-    } catch {
-      // Soft fail
+      const result = await ideasApi.list(workspaceId, {
+        ...query, stageId, sort: view?.sort || 'position', limit: Math.min(column.items.length + 30, 100), page: 1,
+      });
+      setColumns((cols) => cols && cols.map((c) => (c.id === stageId ? { ...c, items: result.items } : c)));
+    } catch (err) {
+      fail(err);
     }
   };
 
-  const handleDelete = async (ideaId: string) => {
-    if (!activeWorkspaceId) return;
-    try {
-      await workspacesApi.deleteIdea(activeWorkspaceId, ideaId);
-      setIdeas((prev) => prev.filter((item) => item.id !== ideaId));
-    } catch {
-      // Soft fail
-    }
+  if (loadError && !meta) {
+    return (
+      <div className="py-16 text-center">
+        <p role="alert" className="text-sm text-destructive">{loadError}</p>
+        <Button variant="secondary" className="mt-3" onClick={refresh}>Try Again</Button>
+      </div>
+    );
+  }
+  if (!meta || !view) {
+    return (
+      <div className="space-y-4" aria-busy="true">
+        <Skeleton className="h-10 w-60" />
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8">
+          {Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="h-16" />)}
+        </div>
+        <Skeleton className="h-96" />
+      </div>
+    );
+  }
+
+  const cards: Array<[string, number | string | undefined, Partial<IdeaViewState> | null]> = [
+    ['Total Ideas', stats?.total, { scope: 'all', filters: {} }],
+    ['My Ideas', stats?.mine, { scope: 'mine', filters: {} }],
+    ['Total Votes', stats?.votes, null],
+    ['Total Suggestions', stats?.suggestions, null],
+    ['Awaiting Review', stats?.awaitingReview, { scope: 'all', view: 'list', filters: { review: 'PENDING' } }],
+    ['Scheduled Conversions', stats?.scheduled, { scope: 'all', view: 'list', filters: { conversion: 'SCHEDULED' } }],
+    ['Converted into Tasks', stats?.converted, { scope: 'all', view: 'list', filters: { conversion: 'CONVERTED' } }],
+    ['Conversion Rate', stats ? `${stats.conversionRate}%` : undefined, null],
+  ];
+  const filterSelect = (key: string, label: string, options: Array<[string, string]>) => (
+    <select aria-label={label} className={`${fieldClass} !h-8 !text-xs`} value={view.filters[key] || ''}
+      onChange={(e) => {
+        const filters = { ...view.filters };
+        if (e.target.value) filters[key] = e.target.value;
+        else delete filters[key];
+        change({ filters });
+      }}>
+      <option value="">{label}</option>
+      {options.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+    </select>
+  );
+  const people = meta.members.map((m) => [m.id, m.displayName || 'Member'] as [string, string]);
+  const filterCount = Object.keys(view.filters).length;
+  const loading = effectiveView === 'kanban' ? !columns : !ideas;
+  const empty = !loading && effectiveView !== 'calendar' && effectiveView !== 'kanban' && ideas!.length === 0;
+  const writableDepartments = meta.departments.filter((d) => d.canShare);
+
+  const quickAddInColumn = (stageId: string, title: string) => {
+    // A card added inside a space belongs to that space
+    const teamDepartment = view.filters.departmentId || writableDepartments[0]?.id;
+    const visibility: IdeaVisibility =
+      view.space === 'SKETCHPAD' ? 'PRIVATE'
+        : view.space === 'OPEN' ? 'WORKSPACE'
+          : view.space === 'TEAM' ? 'DEPARTMENTS'
+            : captureVisibility === 'WORKSPACE' ? 'WORKSPACE' : 'PRIVATE';
+    return quickCreate({
+      title, stageId, visibility,
+      ...(visibility === 'DEPARTMENTS' && teamDepartment ? { departmentIds: [teamDepartment] } : {}),
+    });
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="flex items-center gap-2 text-2xl font-extrabold tracking-tight text-foreground">
-            <Lightbulb className="h-6 w-6 text-amber-500" />
-            <span>Ideas Backlog</span>
-          </h1>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Capture concepts in{' '}
-            <span className="font-semibold text-foreground">{activeWorkspace?.name || 'workspace'}</span> and
-            convert validated ideas directly into actionable tasks.
-          </p>
+    <div className="min-w-0 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="flex items-center gap-2 text-2xl font-extrabold tracking-tight">
+          <Lightbulb className="h-6 w-6 text-amber-500" aria-hidden /> Ideas
+        </h1>
+        <div className="flex gap-2">
+          {meta.permissions.manageStages && <Button variant="secondary" onClick={() => setManagingStages(true)}>Columns</Button>}
+          {meta.permissions.create && <Button onClick={() => setForm({})} title="Shortcut: N"><Plus className="h-4 w-4" />New Idea</Button>}
         </div>
-
-        <Button size="sm" onClick={() => setCreateOpen((v) => !v)} className="gap-1.5">
-          <Plus className="h-4 w-4" />
-          Capture Idea
-        </Button>
       </div>
 
-      {createOpen && (
-        <Card className="border-primary/30 bg-primary/5">
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-sm">
-              <Sparkles className="h-4 w-4 text-primary" />
-              New Workspace Idea
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleCreate} className="space-y-3">
-              {error && (
-                <div className="rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-600">
-                  {error}
-                </div>
-              )}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div className="sm:col-span-2">
-                  <Input
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    placeholder="Idea headline..."
-                    required
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <Input
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value)}
-                    placeholder="Category"
-                  />
-                  <select
-                    value={priority}
-                    onChange={(e) => setPriority(e.target.value as any)}
-                    className="h-10 rounded-xl border border-border bg-background px-2.5 text-xs text-foreground"
-                  >
-                    <option value="LOW">Low</option>
-                    <option value="MEDIUM">Medium</option>
-                    <option value="HIGH">High</option>
-                    <option value="URGENT">Urgent</option>
-                  </select>
-                </div>
-              </div>
+      <div className="grid grid-cols-4 gap-2 xl:grid-cols-8">
+        {cards.map(([label, value, target]) => (
+          <button key={label} type="button" disabled={!target} onClick={() => target && change(target)}
+            className="min-w-0 rounded-xl border border-border bg-card px-2 py-2 text-left enabled:hover:border-primary/40 sm:px-3">
+            <span className="block text-lg font-bold tabular-nums">{value ?? '–'}</span>
+            <span className="block break-words text-[10px] leading-tight text-muted-foreground sm:text-[11px]">{label}</span>
+          </button>
+        ))}
+      </div>
 
-              <textarea
-                rows={2}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Notes, hypothesis, or context..."
-                className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground"
-              />
-
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <Input
-                  value={tagsInput}
-                  onChange={(e) => setTagsInput(e.target.value)}
-                  placeholder="Tags (comma separated, e.g. UX, Q4, Growth)"
-                  className="sm:max-w-sm"
-                />
-                <div className="flex items-center gap-2">
-                  <Button type="button" variant="ghost" size="sm" onClick={() => setCreateOpen(false)}>
-                    Cancel
-                  </Button>
-                  <Button type="submit" size="sm" loading={saving}>
-                    Save Idea
-                  </Button>
-                </div>
-              </div>
-            </form>
-          </CardContent>
-        </Card>
+      {meta.permissions.create && (
+        <form onSubmit={(e) => { e.preventDefault(); submitCapture(); }} className="flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-card p-2">
+          <input ref={captureRef} value={capture} maxLength={255} aria-label="Quick idea" placeholder="Capture an idea and press Enter"
+            onChange={(e) => setCapture(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                setForm({ defaults: { title: capture, visibility: captureVisibility, departmentIds: captureDepartment ? [captureDepartment] : [] } });
+                setCapture('');
+              }
+              if (e.key === 'Escape') { setCapture(''); e.currentTarget.blur(); }
+            }}
+            className="h-9 min-w-48 flex-1 bg-transparent px-2 text-sm placeholder:text-muted-foreground focus:outline-hidden" />
+          <select aria-label="Visibility of the new idea" className={`${fieldClass} !w-auto`} value={captureVisibility}
+            onChange={(e) => setCaptureVisibility(e.target.value as IdeaVisibility)}>
+            <option value="PRIVATE">{VISIBILITY.PRIVATE.label}</option>
+            {meta.permissions.share && <option value="WORKSPACE">{VISIBILITY.WORKSPACE.label}</option>}
+            {meta.permissions.share && writableDepartments.length > 0 && <option value="DEPARTMENTS">{VISIBILITY.DEPARTMENTS.label}</option>}
+          </select>
+          {captureVisibility === 'DEPARTMENTS' && (
+            <select aria-label="Department" className={`${fieldClass} !w-auto`} value={captureDepartment} onChange={(e) => setCaptureDepartment(e.target.value)}>
+              <option value="">Choose department</option>
+              {writableDepartments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </select>
+          )}
+          <Button type="submit" variant="secondary" loading={capturing} disabled={!capture.trim()}>Save</Button>
+          <span className="hidden w-full px-2 text-[11px] text-muted-foreground lg:block">
+            I focuses this box · Enter saves · Ctrl or ⌘ + Enter adds details · N new idea · / search
+          </span>
+        </form>
       )}
 
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap gap-1.5">
-          {STATUS_TABS.map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              onClick={() => setStatusFilter(tab)}
-              className={cn(
-                'rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors',
-                statusFilter === tab
-                  ? 'bg-primary text-primary-foreground'
-                  : 'bg-surface text-muted-foreground border border-border hover:text-foreground',
-              )}
-            >
-              {tab === 'ALL' ? `All (${ideas.length})` : tab}
+      <nav aria-label="Idea spaces" className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-border [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {SPACES.map(([key, label]) => (
+          <button key={key} type="button" aria-current={view.space === key ? 'page' : undefined} onClick={() => change({ space: key })}
+            className={cn('-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-sm font-semibold',
+              view.space === key ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')}>
+            {label}
+          </button>
+        ))}
+      </nav>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <select aria-label="Show" className={`${fieldClass} !h-8 !w-auto !text-xs font-semibold`} value={view.scope}
+          onChange={(e) => change({ scope: e.target.value as IdeaViewState['scope'] })}>
+          {SCOPES.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+        <div className="relative min-w-40 flex-1 sm:max-w-xs">
+          <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-muted-foreground" aria-hidden />
+          <input ref={searchRef} aria-label="Search ideas" placeholder="Search ideas" value={search} onChange={(e) => setSearch(e.target.value)}
+            className={`${fieldClass} !h-8 !pl-8 !text-xs`} />
+        </div>
+        <Button size="sm" variant={filterCount ? 'primary' : 'secondary'} aria-expanded={showFilters} onClick={() => setShowFilters((s) => !s)}>
+          <SlidersHorizontal className="h-3.5 w-3.5" />Filters{filterCount ? ` (${filterCount})` : ''}
+        </Button>
+        {view.scope !== 'trending' && effectiveView !== 'calendar' && (
+          <select aria-label="Sort" className={`${fieldClass} !h-8 !w-auto !text-xs`} value={view.sort} onChange={(e) => change({ sort: e.target.value })}>
+            <option value="">{effectiveView === 'kanban' ? 'Board order' : 'Recent activity'}</option>
+            {effectiveView === 'kanban' && <option value="recent">Recent activity</option>}
+            <option value="popular">Most popular</option>
+            <option value="discussed">Most discussed</option>
+            <option value="created">Newest</option>
+            <option value="priority">Priority</option>
+            <option value="title">Title</option>
+          </select>
+        )}
+        {effectiveView === 'kanban' && (
+          <select aria-label="Group by" className={`${fieldClass} !h-8 !w-auto !text-xs`} value={view.groupBy} onChange={(e) => change({ groupBy: e.target.value as GroupBy })}>
+            <option value="none">No grouping</option>
+            {['department', 'assignee', 'priority', 'category'].map((g) => <option key={g} value={g}>By {g}</option>)}
+          </select>
+        )}
+        <div role="group" aria-label="View" className="ml-auto flex rounded-lg border border-border p-0.5">
+          {VIEW_ICONS.map(([key, Icon, label]) => (
+            <button key={key} type="button" aria-pressed={view.view === key} title={label} aria-label={`${label} view`}
+              onClick={() => change({ view: key, sort: '' })}
+              className={cn('rounded-md px-2 py-1', view.view === key ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-surface-hover')}>
+              <Icon className="h-4 w-4" />
             </button>
           ))}
         </div>
-
-        <div className="relative w-full sm:w-64">
-          <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search ideas or tags..."
-            className="h-9 pl-8 text-xs"
-          />
-        </div>
       </div>
 
-      {loading ? (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {[1, 2, 3].map((i) => (
-            <Skeleton key={i} className="h-44 rounded-2xl" />
-          ))}
-        </div>
-      ) : filteredIdeas.length === 0 ? (
-        <Card className="border-dashed">
-          <CardContent className="py-12 text-center">
-            <Lightbulb className="mx-auto h-10 w-10 text-muted-foreground/50" />
-            <h3 className="mt-3 text-sm font-bold text-foreground">No ideas match your filter</h3>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Jot down brainstorms here before turning them into tracked workspace tasks.
-            </p>
-          </CardContent>
-        </Card>
-      ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {filteredIdeas.map((idea) => (
-            <Card key={idea.id} className="flex flex-col justify-between">
-              <CardHeader className="space-y-2 p-5 pb-3">
-                <div className="flex items-start justify-between gap-2">
-                  <Badge variant={PRIORITY_BADGES[idea.priority] || 'secondary'} className="text-[10px]">
-                    {idea.priority}
-                  </Badge>
-                  <select
-                    value={idea.status}
-                    onChange={(e) => void handleStatusChange(idea, e.target.value)}
-                    className="rounded-lg border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground"
-                  >
-                    <option value="DRAFT">Draft</option>
-                    <option value="EXPLORING">Exploring</option>
-                    <option value="PLANNED">Planned</option>
-                    <option value="CONVERTED">Converted</option>
-                    <option value="ARCHIVED">Archived</option>
-                  </select>
-                </div>
-
-                <CardTitle className="text-base leading-snug">{idea.title}</CardTitle>
-                {idea.description && (
-                  <p className="line-clamp-3 text-xs text-muted-foreground">{idea.description}</p>
-                )}
-
-                <div className="flex flex-wrap gap-1 pt-1">
-                  <Badge variant="outline" className="text-[10px]">
-                    {idea.category || 'General'}
-                  </Badge>
-                  {(idea.tags || []).map((tag) => (
-                    <Badge key={tag} variant="secondary" className="text-[10px]">
-                      #{tag}
-                    </Badge>
-                  ))}
-                </div>
-              </CardHeader>
-
-              <CardContent className="flex items-center justify-between gap-2 border-t border-border p-4 pt-3">
-                {idea.linkedTaskId ? (
-                  <Link
-                    href={`/tasks/${idea.linkedTaskId}`}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 hover:underline"
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    View Linked Task
-                  </Link>
-                ) : (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => setConvertingIdea(idea)}
-                    className="gap-1.5 text-xs"
-                  >
-                    <ArrowUpRight className="h-3.5 w-3.5 text-primary" />
-                    Convert to Task
-                  </Button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => void handleDelete(idea.id)}
-                  className="rounded-lg p-1.5 text-muted-foreground hover:bg-rose-500/10 hover:text-rose-600"
-                  title="Delete idea"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </CardContent>
-            </Card>
-          ))}
+      {showFilters && (
+        <div className="grid grid-cols-2 gap-2 rounded-xl border border-border bg-card p-3 sm:grid-cols-3 lg:grid-cols-5">
+          {filterSelect('departmentId', 'Any department', meta.departments.map((d) => [d.id, d.name]))}
+          {filterSelect('creatorId', 'Any creator', people)}
+          {filterSelect('assigneeId', 'Any assignee', people)}
+          {filterSelect('stageId', 'Any stage', meta.stages.map((s) => [s.id, s.name]))}
+          {filterSelect('tag', 'Any tag', meta.tags.map((t) => [t, t]))}
+          {filterSelect('priority', 'Any priority', ['URGENT', 'HIGH', 'MEDIUM', 'LOW'].map((p) => [p, titleCase(p)]))}
+          {filterSelect('category', 'Any category', meta.categories.map((c) => [c, titleCase(c)]))}
+          {filterSelect('minVotes', 'Any votes', [['1', '1+ votes'], ['5', '5+ votes'], ['10', '10+ votes'], ['25', '25+ votes']])}
+          {filterSelect('review', 'Any review status', Object.entries(REVIEW_LABELS))}
+          {filterSelect('conversion', 'Any conversion status', [
+            ['NOT_CONVERTED', 'Not converted'], ['SCHEDULED', 'Scheduled'], ['BLOCKED', CONVERSION_LABELS.BLOCKED],
+            ['FAILED', CONVERSION_LABELS.FAILED], ['CONVERTED', 'Converted'],
+          ])}
+          {filterCount > 0 && <Button size="sm" variant="ghost" onClick={() => change({ filters: {} })}>Clear filters</Button>}
         </div>
       )}
 
-      {convertingIdea && (
-        <AdvancedAddTaskModal
-          isOpen={true}
-          onClose={() => setConvertingIdea(null)}
-          workspaceId={activeWorkspaceId || undefined}
-          sourceModule="IDEA"
-          sourceRecordId={convertingIdea.id}
-          ideaDraft={{
-            id: convertingIdea.id,
-            title: convertingIdea.title,
-            description: convertingIdea.description || undefined,
-            tags: Array.isArray(convertingIdea.tags) ? convertingIdea.tags : [],
+      {selected.size > 0 && (
+        <div role="region" aria-label="Bulk actions" className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-primary bg-card p-2 text-xs shadow-lg">
+          <span className="px-1 font-semibold">{selected.size} selected</span>
+          <select aria-label="Move selected to" className={`${fieldClass} !h-8 !w-auto !text-xs`} value=""
+            onChange={(e) => e.target.value && bulk('MOVE', { stageId: e.target.value })}>
+            <option value="">Move to…</option>
+            {meta.stages.filter((s) => s.kind !== 'CONVERTED').map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+          <select aria-label="Set priority of selected" className={`${fieldClass} !h-8 !w-auto !text-xs`} value=""
+            onChange={(e) => e.target.value && bulk('PRIORITY', { priority: e.target.value })}>
+            <option value="">Priority…</option>
+            {['URGENT', 'HIGH', 'MEDIUM', 'LOW'].map((p) => <option key={p} value={p}>{titleCase(p)}</option>)}
+          </select>
+          <Button size="sm" variant="secondary" onClick={() => bulk(view.scope === 'archived' ? 'RESTORE' : 'ARCHIVE')}>
+            {view.scope === 'archived' ? 'Restore' : 'Archive'}
+          </Button>
+          <Button size="sm" variant="destructive" onClick={() => bulk('DELETE')}>Delete</Button>
+          <button type="button" aria-label="Clear selection" onClick={() => setSelected(new Set())} className="ml-auto rounded-lg p-1.5">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {loadError && <p role="alert" className="text-sm text-destructive">{loadError}</p>}
+      {view.view === 'kanban' && effectiveView !== 'kanban' && <p className="text-xs text-muted-foreground">This selection is shown as a grid.</p>}
+
+      {loading ? (
+        <div className="flex gap-3 overflow-hidden" aria-busy="true">
+          {Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-80 w-72 shrink-0" />)}
+        </div>
+      ) : empty ? (
+        <div className="rounded-2xl border border-dashed border-border py-16 text-center">
+          <Lightbulb className="mx-auto h-8 w-8 text-muted-foreground" aria-hidden />
+          <p className="mt-2 text-sm font-semibold">
+            {debounced || filterCount ? 'No ideas match' : view.scope === 'trending' ? 'Nothing is trending this week' : 'No ideas here yet'}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {debounced || filterCount ? 'Change the search or clear the filters.' : view.scope === 'all' ? 'Capture the first one above.' : 'Switch the selection to see other ideas.'}
+          </p>
+        </div>
+      ) : effectiveView === 'kanban' ? (
+        <IdeaBoard columns={columns!} groupBy={view.groupBy} collapsed={view.collapsed}
+          onToggleCollapse={(id) => change({ collapsed: view.collapsed.includes(id) ? view.collapsed.filter((x) => x !== id) : [...view.collapsed, id] })}
+          onOpen={(i) => openIdea(i.id)} onVote={vote} menuFor={menuFor} selected={selected} onSelect={select}
+          // A sorted board ignores manual positions, so only the column change is sent
+          onMove={(idea, stageId, neighbours) => {
+            if (view.sort && idea.stageId === stageId) return setNotice({ text: 'Switch to Board order to reorder cards.', bad: true });
+            move(idea, stageId, view.sort ? {} : neighbours);
           }}
-          onTaskCreated={async (createdTask) => {
-            if (activeWorkspaceId) {
-              await workspacesApi
-                .updateIdea(activeWorkspaceId, convertingIdea.id, {
-                  status: 'CONVERTED',
-                  linkedTaskId: createdTask?.id || null,
-                })
-                .catch(() => null);
-              await loadIdeas();
-            }
-            setConvertingIdea(null);
-          }}
-        />
+          onQuickAdd={meta.permissions.create ? quickAddInColumn : undefined}
+          onLoadMore={loadMore} />
+      ) : effectiveView === 'list' ? (
+        <IdeaList ideas={ideas!} stages={meta.stages} onOpen={(i) => openIdea(i.id)} onVote={vote} menuFor={menuFor} selected={selected} onSelect={select} />
+      ) : effectiveView === 'grid' ? (
+        <div className="grid items-start gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+          {ideas!.map((i) => (
+            <IdeaCard key={i.id} idea={i} onOpen={(x) => openIdea(x.id)} onVote={vote} menu={menuFor(i)} selected={selected.has(i.id)} onSelect={select} />
+          ))}
+        </div>
+      ) : (
+        <IdeaCalendar ideas={ideas!} month={month} onMonth={setMonth} onOpen={(i) => openIdea(i.id)} />
+      )}
+
+      {(effectiveView === 'list' || effectiveView === 'grid') && pageInfo.totalPages > 1 && (
+        <div className="flex items-center justify-center gap-3 text-xs">
+          <Button size="sm" variant="secondary" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</Button>
+          <span>Page {page} of {pageInfo.totalPages} · {pageInfo.total} ideas</span>
+          <Button size="sm" variant="secondary" disabled={page >= pageInfo.totalPages} onClick={() => setPage(page + 1)}>Next</Button>
+        </div>
+      )}
+
+      {openId && (
+        <IdeaDrawer workspaceId={workspaceId} ideaId={openId} meta={meta} version={version} onClose={() => openIdea(null)} onChanged={refresh}
+          onEdit={(idea) => setForm({ idea })} onPromote={setPromoteId} menuFor={menuFor} />
+      )}
+      {form && (
+        <IdeaFormModal open workspaceId={workspaceId} meta={meta} idea={form.idea} defaults={form.defaults} onClose={() => setForm(null)}
+          onSaved={(_, warning) => { setNotice(warning ? { text: warning, bad: true } : { text: 'Idea saved.' }); refresh(); }} />
+      )}
+      <PromoteIdea workspaceId={workspaceId} ideaId={promoteId} onClose={() => { setPromoteId(null); refresh(); }}
+        onConverted={(text) => { setNotice({ text }); refresh(); }} />
+      {managingStages && (
+        <StageManagerDialog workspaceId={workspaceId} stages={meta.stages} onClose={() => setManagingStages(false)} onChanged={refresh} />
+      )}
+      {notice && (
+        <div role="status" className={cn('fixed bottom-4 left-1/2 z-[80] w-max max-w-[90vw] -translate-x-1/2 rounded-xl border bg-card px-4 py-2.5 text-sm shadow-xl',
+          notice.bad ? 'border-destructive text-destructive' : 'border-border')}>
+          {notice.text}
+        </div>
       )}
     </div>
   );

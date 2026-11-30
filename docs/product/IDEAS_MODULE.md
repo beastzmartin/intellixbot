@@ -1,8 +1,6 @@
 # Ideas & Innovation Management Module — Specification
 
-- **Status**: `PLANNED` (specification only; no implementation)
-- **Target Phase**: After Phase 4 (Core Task & Project Engine) and Phase 5 (Advanced Views / Kanban). See [ROADMAP.md](../../ROADMAP.md) §2.
-- **Dependencies**: Phase 1 (backend foundation), Phase 2 (auth — blocked on OTP docs), Phase 3 (web shell), Phase 4 (tasks, projects, departments, workspace members), Phase 5 (Kanban primitives), Phase 6 (notifications, real-time).
+- **Status**: `IMPLEMENTED` except AI assistance (2026-11-30). As built: [../architecture/IDEAS_MODULE.md](../architecture/IDEAS_MODULE.md)
 - **Source**: Product owner's brief, recorded verbatim in summary form below. Requirement IDs are to be assigned in `REQUIREMENTS.md` when the module is scheduled.
 
 > Implementation rules still apply when this module starts: reuse existing services (tasks, projects, departments, approvals, notifications, tags, AI, audit, storage), server-side authorization on every operation, workspace-scoped queries, RFC 7807 errors, and no new dependencies without approval.

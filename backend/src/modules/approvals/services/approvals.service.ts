@@ -387,7 +387,15 @@ export class ApprovalsService {
   /**
    * Submits a record (Task, Project, TimeEntry, etc.) for formal approval.
    */
+  /** Idea reviews share these tables, but who may see and decide them is checked by the Ideas module. */
+  private assertNotIdeaReview(request: { module?: string | null } | null) {
+    if (request?.module === 'IDEA') {
+      throw new ForbiddenException({ code: 'USE_IDEA_REVIEW', message: 'Open the idea to review it.' });
+    }
+  }
+
   async createApprovalRequest(userId: string, workspaceId: string, dto: CreateApprovalRequestDto) {
+    if (dto.module === 'IDEA') this.assertNotIdeaReview(dto);
     let effectiveWorkspaceId = (workspaceId || '').trim();
     let task: any = null;
     let project: any = null;
@@ -864,9 +872,9 @@ export class ApprovalsService {
       };
     }
 
-    const where: any = { workspaceId };
+    const where: any = { workspaceId, module: { not: 'IDEA' } };
 
-    if (query.module) where.module = query.module;
+    if (query.module && query.module !== 'IDEA') where.module = query.module;
     if (query.status) where.status = query.status;
     if (query.priority) where.priority = query.priority;
     if (query.projectId) where.projectId = query.projectId;
@@ -1005,6 +1013,7 @@ export class ApprovalsService {
     if (!req) {
       throw new NotFoundException({ code: 'APPROVAL_NOT_FOUND', message: 'Approval request not found.' });
     }
+    this.assertNotIdeaReview(req);
 
     await this.authz.assertPermission(userId, PermissionKey.APPROVAL_READ, {
       workspaceId: req.workspaceId,
@@ -1050,6 +1059,7 @@ export class ApprovalsService {
     if (!request) {
       throw new NotFoundException({ code: 'APPROVAL_NOT_FOUND', message: 'Approval request not found.' });
     }
+    this.assertNotIdeaReview(request);
 
     if (request.status !== 'PENDING' && request.status !== 'IN_REVIEW') {
       throw new BadRequestException({
@@ -1798,6 +1808,7 @@ export class ApprovalsService {
     if (!request) {
       throw new NotFoundException({ code: 'APPROVAL_NOT_FOUND', message: 'Approval request not found.' });
     }
+    this.assertNotIdeaReview(request);
 
     if (request.status !== 'CHANGES_REQUESTED') {
       throw new BadRequestException({
@@ -1908,6 +1919,7 @@ export class ApprovalsService {
     if (!request) {
       throw new NotFoundException({ code: 'APPROVAL_NOT_FOUND', message: 'Approval request not found.' });
     }
+    this.assertNotIdeaReview(request);
 
     if (request.status !== 'PENDING' && request.status !== 'IN_REVIEW') {
       throw new BadRequestException({
@@ -1958,6 +1970,7 @@ export class ApprovalsService {
     if (!request) {
       throw new NotFoundException({ code: 'APPROVAL_NOT_FOUND', message: 'Approval request not found.' });
     }
+    this.assertNotIdeaReview(request);
 
     await this.authz.assertPermission(userId, PermissionKey.APPROVAL_MANAGE, {
       workspaceId: request.workspaceId,
@@ -2030,6 +2043,7 @@ export class ApprovalsService {
     if (!request) {
       throw new NotFoundException({ code: 'APPROVAL_NOT_FOUND', message: 'Approval request not found.' });
     }
+    this.assertNotIdeaReview(request);
 
     await this.authz.assertPermission(userId, PermissionKey.APPROVAL_READ, {
       workspaceId: request.workspaceId,
@@ -2167,27 +2181,27 @@ export class ApprovalsService {
       upcomingDeadlines,
       departments,
     ] = await Promise.all([
-      this.prisma.approvalRequest.count({ where: { workspaceId } }),
-      this.prisma.approvalRequest.count({ where: { workspaceId, status: { in: ['PENDING', 'IN_REVIEW'] } } }),
+      this.prisma.approvalRequest.count({ where: { workspaceId, module: { not: 'IDEA' } } }),
+      this.prisma.approvalRequest.count({ where: { workspaceId, module: { not: 'IDEA' }, status: { in: ['PENDING', 'IN_REVIEW'] } } }),
       this.prisma.approvalRequest.count({
         where: {
-          workspaceId,
+          workspaceId, module: { not: 'IDEA' },
           status: { in: ['PENDING', 'IN_REVIEW'] },
           requestedById: { not: userId },
         },
       }),
-      this.prisma.approvalRequest.count({ where: { workspaceId, status: 'APPROVED' } }),
-      this.prisma.approvalRequest.count({ where: { workspaceId, status: 'REJECTED' } }),
-      this.prisma.approvalRequest.count({ where: { workspaceId, status: 'CHANGES_REQUESTED' } }),
+      this.prisma.approvalRequest.count({ where: { workspaceId, module: { not: 'IDEA' }, status: 'APPROVED' } }),
+      this.prisma.approvalRequest.count({ where: { workspaceId, module: { not: 'IDEA' }, status: 'REJECTED' } }),
+      this.prisma.approvalRequest.count({ where: { workspaceId, module: { not: 'IDEA' }, status: 'CHANGES_REQUESTED' } }),
       this.prisma.approvalRequest.count({
         where: {
-          workspaceId,
+          workspaceId, module: { not: 'IDEA' },
           status: { in: ['PENDING', 'IN_REVIEW'] },
           dueAt: { lt: now },
         },
       }),
       this.prisma.approvalRequest.findMany({
-        where: { workspaceId },
+        where: { workspaceId, module: { not: 'IDEA' } },
         include: {
           task: { select: { id: true, taskKey: true, title: true } },
           requester: { select: { id: true, displayName: true, avatarUrl: true } },
@@ -2197,7 +2211,7 @@ export class ApprovalsService {
       }),
       this.prisma.approvalRequest.findMany({
         where: {
-          workspaceId,
+          workspaceId, module: { not: 'IDEA' },
           status: { in: ['PENDING', 'IN_REVIEW'] },
           dueAt: { gte: now },
         },
@@ -2218,7 +2232,7 @@ export class ApprovalsService {
     // Average turnaround time calculation
     const resolvedSamples = await this.prisma.approvalRequest.findMany({
       where: {
-        workspaceId,
+        workspaceId, module: { not: 'IDEA' },
         resolvedAt: { not: null },
       },
       select: { requestedAt: true, resolvedAt: true },

@@ -20,6 +20,7 @@ import { TaskConfigurationService } from '../../task-settings/services/task-conf
 import { getTimezoneDayBoundsUtc } from '../../task-settings/task-settings.constants';
 import { TasksService } from '../../tasks/services/tasks.service';
 import { Prisma } from '@prisma/client';
+import { ideaVisibilityWhere, loadIdeaViewerSafe } from '../../ideas/idea-visibility';
 
 @Injectable()
 export class ProductivityViewsService {
@@ -537,11 +538,15 @@ export class ProductivityViewsService {
             ? (this.prisma as any).workspaceIdea
                 ?.findMany?.({
                   where: {
-                    workspaceId,
-                    deletedAt: null,
-                    OR: [
-                      { title: { contains: q, mode: 'insensitive' } },
-                      { description: { contains: q, mode: 'insensitive' } },
+                    AND: [
+                      ideaVisibilityWhere(await loadIdeaViewerSafe(this.prisma, userId, workspaceId)),
+                      { archivedAt: null },
+                      {
+                        OR: [
+                          { title: { contains: q, mode: 'insensitive' } },
+                          { description: { contains: q, mode: 'insensitive' } },
+                        ],
+                      },
                     ],
                   },
                   take: 10,
@@ -666,6 +671,7 @@ export class ProductivityViewsService {
             .filter(
               (i) =>
                 i.workspaceId === workspaceId &&
+                (i.visibility !== 'PRIVATE' || i.authorId === userId) &&
                 !i.deletedAt &&
                 (i.title?.toLowerCase().includes(ql) || i.description?.toLowerCase().includes(ql)),
             )

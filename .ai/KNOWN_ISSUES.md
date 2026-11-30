@@ -119,3 +119,10 @@
 ## 8. Parallel edits (2026-11-30)
 - **CONFLICT-001** (`RESOLVED` in source, 2026-11-30): another editor saved `tasks.service.ts` from an older copy. Atomic task keys, plan checks, `listRemovedTasks`, `SELECTED_PROJECTS` scope, storage quota check and dependency `createdBy` restored; the new `PlatformStorageService` code kept. Verified on the test database: 253/253, E2E 171/172 (QA-001).
 - **CONFLICT-002** (`RESOLVED`, 2026-11-30): integrations migration applied to the development database and port 4000 restarted; unused `ReasonModal` import removed from `integrations.tsx`, production build passes, all five tabs open.
+
+## 9. Ideas Module (2026-11-30)
+- **IDEA-001** (`OPEN`): AI assistance not built; no AI provider or settings exist.
+- **IDEA-002** (`RESOLVED`, 2026-11-30): migration applied to the development database and backend restarted. A signed-in browser check on port 3000 is still pending.
+- **IDEA-003** (`OPEN`): `main` at `5d4f2b5` still holds an unfinished copy of the Ideas migration and schema (from `8a74f3e`). The finished work is on `feature/ideas-innovation-module`; do not deploy `main` until that branch is merged.
+- **IDEA-004** (`OPEN`): Ideas code is Prettier-formatted but keeps `any` in places (ESLint `no-explicit-any`), as do older modules.
+- **QA-002** (`OPEN`): `multi-login-http` "lists devices..." failed once in a full serial run and passed on every rerun.

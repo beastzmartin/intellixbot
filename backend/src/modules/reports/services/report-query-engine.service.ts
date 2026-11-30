@@ -2011,7 +2011,8 @@ export class ReportQueryEngineService {
     const dateWindow = this.resolveDateWindow(filters, scopeInfo.workspaceTimezone);
     const now = new Date();
 
-    const where: any = { workspaceId };
+    // Idea reviews are reported inside the Ideas module, which applies idea visibility
+    const where: any = { workspaceId, module: { not: 'IDEA' } };
     if (!scopeInfo.isUnscopedAll) {
       where.OR = [
         { requestedById: { in: scopeInfo.teamUserIds } },
@@ -2019,7 +2020,7 @@ export class ReportQueryEngineService {
       ];
     }
     if (filters.approvalStatuses?.length) where.status = { in: filters.approvalStatuses };
-    if (filters.module) where.module = filters.module;
+    if (filters.module && filters.module !== 'IDEA') where.module = filters.module;
     if (filters.projectIds?.length) where.projectId = { in: filters.projectIds };
     if (filters.departmentIds?.length) where.departmentId = { in: filters.departmentIds };
     if (filters.employeeIds?.length) where.requestedById = { in: filters.employeeIds };

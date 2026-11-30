@@ -32,8 +32,6 @@ import {
   UpdateMemberProfileDto,
   UpdateMemberModuleAccessDto,
   ConvertGuestMemberDto,
-  CreateWorkspaceIdeaDto,
-  UpdateWorkspaceIdeaDto,
   RemoveOrDeactivateMemberDto,
   BulkMemberActionDto,
   UpdateSubscriptionDto,
@@ -351,49 +349,6 @@ export class WorkspacesController {
     @Body() dto: ConvertGuestMemberDto,
   ) {
     return this.workspacesService.convertGuestToMember(userId, workspaceId, memberId, dto);
-  }
-
-  @Get(':workspaceId/ideas')
-  @ApiOperation({ summary: 'List Workspace Ideas' })
-  async listIdeas(
-    @CurrentUser('id') userId: string,
-    @Param('workspaceId') workspaceId: string,
-    @Query('status') status?: string,
-  ) {
-    return this.workspacesService.listIdeas(userId, workspaceId, status);
-  }
-
-  @Post(':workspaceId/ideas')
-  @HttpCode(HttpStatus.CREATED)
-  @ApiOperation({ summary: 'Create Workspace Idea' })
-  async createIdea(
-    @CurrentUser('id') userId: string,
-    @Param('workspaceId') workspaceId: string,
-    @Body() dto: CreateWorkspaceIdeaDto,
-  ) {
-    return this.workspacesService.createIdea(userId, workspaceId, dto);
-  }
-
-  @Patch(':workspaceId/ideas/:ideaId')
-  @ApiOperation({ summary: 'Update Workspace Idea' })
-  async updateIdea(
-    @CurrentUser('id') userId: string,
-    @Param('workspaceId') workspaceId: string,
-    @Param('ideaId') ideaId: string,
-    @Body() dto: UpdateWorkspaceIdeaDto,
-  ) {
-    return this.workspacesService.updateIdea(userId, workspaceId, ideaId, dto);
-  }
-
-  @Delete(':workspaceId/ideas/:ideaId')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Delete Workspace Idea' })
-  async deleteIdea(
-    @CurrentUser('id') userId: string,
-    @Param('workspaceId') workspaceId: string,
-    @Param('ideaId') ideaId: string,
-  ) {
-    return this.workspacesService.deleteIdea(userId, workspaceId, ideaId);
   }
 
   @Get(':workspaceId/permissions')

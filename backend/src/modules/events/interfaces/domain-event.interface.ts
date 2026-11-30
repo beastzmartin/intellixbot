@@ -52,5 +52,6 @@ export type DomainEventType =
   | 'department.member.removed'
   | 'notification.created'
   | 'notification.read'
+  | 'idea.changed'
   | 'time_tracking.started'
   | 'time_tracking.stopped';

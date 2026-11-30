@@ -22,7 +22,7 @@ function resolveNotificationTargetPath(n: AppNotification): string {
   if (type === 'LEAVE') return '/attendance/leave';
   if (type === 'ATTENDANCE') return '/attendance';
   if (type === 'INVITATION') return '/account?tab=invitations';
-  if (type === 'IDEA') return '/ideas';
+  if (type === 'IDEA') return n.resourceId ? `/ideas?idea=${n.resourceId}` : '/ideas';
   return '/notifications';
 }
 

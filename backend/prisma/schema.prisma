@@ -3472,6 +3472,8 @@ model WorkspaceIdea {
   commentCount    Int      @default(0) @map("comment_count")
   suggestionCount Int      @default(0) @map("suggestion_count")
   attachmentCount Int      @default(0) @map("attachment_count")
+  discussionCount Int      @default(0) @map("discussion_count") // comments plus suggestions
+  priorityRank    Int      @default(2) @map("priority_rank") // LOW 1 .. URGENT 4, for sorting
   lastActivityAt  DateTime @default(now()) @map("last_activity_at")
 
   workspace         Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)

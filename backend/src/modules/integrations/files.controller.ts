@@ -34,7 +34,15 @@ export class FilesController {
     private readonly authz: AuthorizationService,
   ) {}
 
+  /** Idea files follow idea visibility, which only the Ideas endpoints check. */
+  private assertNotIdeaFile(entityType?: string) {
+    if (String(entityType || '').toUpperCase() === 'IDEA_ATTACHMENT') {
+      throw new ForbiddenException({ code: 'USE_IDEA_ATTACHMENTS', message: 'Open this file from its idea.' });
+    }
+  }
+
   private async assertCanReadAsset(userId: string, asset: any, queryWorkspaceId?: string) {
+    this.assertNotIdeaFile(asset.entityType);
     if (queryWorkspaceId && asset.workspaceId) {
       this.storage.assertWorkspaceIsolation(asset.workspaceId, queryWorkspaceId);
     }
@@ -54,6 +62,7 @@ export class FilesController {
   }
 
   private async assertCanDeleteAsset(userId: string, asset: any, queryWorkspaceId?: string) {
+    this.assertNotIdeaFile(asset.entityType);
     if (queryWorkspaceId && asset.workspaceId) {
       this.storage.assertWorkspaceIsolation(asset.workspaceId, queryWorkspaceId);
     }
@@ -86,6 +95,7 @@ export class FilesController {
     if (!file || !file.buffer) {
       throw new BadRequestException({ code: 'FILE_REQUIRED', message: 'Attach a file under form field "file".' });
     }
+    this.assertNotIdeaFile(entityType);
     await this.authz.assertPermission(userId, PermissionKey.WORKSPACE_READ, { workspaceId });
     const uploaded = await this.storage.uploadFile({
       workspaceId,

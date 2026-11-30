@@ -1,3 +1,13 @@
+# AI Agent Handoff Brief — 2026-11-30 (Ideas module)
+
+## State
+- **Status**: `IMPLEMENTED`; migration applied to the development database and backend rebuilt and restarted on port 4000 (2026-11-30). AI assistance not built (no provider exists).
+- **Verification**: backend unit 253/253; `ideas.e2e-spec.ts` 8/8; full E2E 178/180 on the last full run (QA-001, plus one multi-login session test that then passed 43/43 twice and alone); web 96/96, type check and production build; migration checked on a temporary database; browser check as owner (board, drag, keyboard move, review, promote, list, calendar, dark, 375 px) on ports 4100/3100 with the test database.
+- Read first: `docs/architecture/IDEAS_MODULE.md`.
+- Port 4000 now runs `npm run start:dev` from an agent preview; restart it if it is not listening. Pre-migration rows: `backend/pre-ideas-backup.dump` (JSON, git-ignored).
+
+---
+
 # AI Agent Handoff Brief — 2026-11-30 (Assign New Task form redesign)
 
 ## State

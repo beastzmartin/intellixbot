@@ -54,6 +54,7 @@ import { SaasCoreModule } from './modules/saas/core/saas-core.module';
 import { SaasModule } from './modules/saas/saas.module';
 import { ActivityModule } from './modules/activity/activity.module';
 import { PlatformIntegrationsModule } from './modules/integrations/integrations.module';
+import { IdeasModule } from './modules/ideas/ideas.module';
 
 @Module({
   imports: [
@@ -115,6 +116,7 @@ import { PlatformIntegrationsModule } from './modules/integrations/integrations.
     PeopleModule,
     ActivityModule,
     SaasModule,
+    IdeasModule,
   ],
   providers: [
     {

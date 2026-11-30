@@ -65,6 +65,7 @@ import {
   TaskCreateContextResponse,
   TaskItem,
   tasksApi,
+  type CreateUnifiedTaskPayload,
 } from '@/lib/api/tasks.api';
 import { workloadApi } from '@/lib/api/workload.api';
 import {
@@ -97,6 +98,10 @@ export interface AdvancedAddTaskModalProps extends AddTaskModalTriggerContext {
   taskId?: string;
   initialTask?: TaskItem | null;
   onUpdated?: (task: TaskItem) => void;
+  /** Create the task through another module (for example idea conversion) instead of the task endpoint. */
+  submitOverride?: (payload: CreateUnifiedTaskPayload) => Promise<{ primaryTask: TaskItem }>;
+  submitLabel?: string;
+  headerNote?: string;
 }
 
 const PRIORITY_OPTIONS = [
@@ -301,6 +306,9 @@ export function AdvancedAddTaskModal({
   sourceModule,
   sourceRecordId,
   ideaDraft,
+  submitOverride,
+  submitLabel,
+  headerNote,
 }: AdvancedAddTaskModalProps) {
   const { user } = useAuth();
   const { activeWorkspaceId, workspaces } = useWorkspace();
@@ -320,12 +328,14 @@ export function AdvancedAddTaskModal({
   );
 
   const contextKey = useMemo(() => {
+    // A converting idea keeps its own draft, so another form's draft is never offered here
+    if (submitOverride && sourceRecordId) return `idea:${sourceRecordId}`;
     if (defaultProjectId) return `project:${defaultProjectId}`;
     if (defaultDepartmentId) return `department:${defaultDepartmentId}`;
     if (defaultEmployeeId) return `employee:${defaultEmployeeId}`;
     if (defaultClientId) return `client:${defaultClientId}`;
     return 'global';
-  }, [defaultProjectId, defaultDepartmentId, defaultEmployeeId, defaultClientId]);
+  }, [defaultProjectId, defaultDepartmentId, defaultEmployeeId, defaultClientId, submitOverride, sourceRecordId]);
 
   const contextSeqRef = useRef(0);
   const idempotencyKeyRef = useRef(makeIdempotencyKey());
@@ -516,15 +526,16 @@ export function AdvancedAddTaskModal({
   const resetFormFields = useCallback(() => {
     setTitle(ideaDraft?.title || '');
     setDescription(ideaDraft?.description || '');
-    setPriority('MEDIUM');
+    setPriority(ideaDraft?.priority || 'MEDIUM');
     setTaskType(defaultClientId ? 'REQUEST' : 'TASK');
     setStatusId('');
     setProjectId(defaultProjectId || ideaDraft?.suggestedProjectId || '');
     setTaskListId(defaultTaskListId || '');
     setTaskGroupId(defaultTaskGroupId || '');
     setMilestoneId(defaultMilestoneId || '');
-    setDepartmentIds(defaultDepartmentId ? [defaultDepartmentId] : []);
-    setAssignToDepartmentMembers(false);
+    const startingDepartment = defaultDepartmentId || ideaDraft?.departmentId;
+    setDepartmentIds(startingDepartment ? [startingDepartment] : []);
+    setAssignToDepartmentMembers(Boolean(ideaDraft?.assignToDepartmentMembers));
     setAssigneeIds(
       defaultEmployeeId
         ? [defaultEmployeeId]
@@ -1027,7 +1038,7 @@ export function AdvancedAddTaskModal({
     }
 
     const initialProj = defaultProjectId || ideaDraft?.suggestedProjectId || '';
-    const initialDept = defaultDepartmentId || '';
+    const initialDept = defaultDepartmentId || ideaDraft?.departmentId || '';
     loadCreateContext(initialProj, initialDept, defaultTemplateId || undefined).then(() => {
       if (defaultTemplateId && resolvedWorkspaceId) {
         tasksApi
@@ -1602,7 +1613,9 @@ export function AdvancedAddTaskModal({
         templateId: selectedTemplateId || undefined,
       });
 
-      const result = await tasksApi.createUnifiedTask(resolvedWorkspaceId, payload);
+      const result = submitOverride
+        ? await submitOverride(payload)
+        : await tasksApi.createUnifiedTask(resolvedWorkspaceId, payload);
       if (pendingBinaryFiles.length > 0 && result.primaryTask?.id) {
         for (const file of pendingBinaryFiles) {
           await tasksApi.uploadTaskAttachment(result.primaryTask.id, file, { visibility });
@@ -1770,6 +1783,10 @@ export function AdvancedAddTaskModal({
                 </Button>
               </div>
             </div>
+          )}
+
+          {headerNote && !isEditMode && (
+            <p className="rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs text-foreground">{headerNote}</p>
           )}
 
           {/* Resume Draft Banner */}
@@ -4120,7 +4137,9 @@ export function AdvancedAddTaskModal({
               >
                 {isEditMode
                   ? 'Save Changes'
-                  : expectedCreatedCount > 1
+                  : submitLabel
+                    ? submitLabel
+                    : expectedCreatedCount > 1
                     ? `Assign ${expectedCreatedCount} Tasks`
                     : 'Assign Now'}
               </Button>

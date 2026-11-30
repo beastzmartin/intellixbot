@@ -37,6 +37,7 @@ import {
 import { DashboardOverviewQueryDto } from '../dto/dashboard.dto';
 import { DashboardTelemetryService } from './dashboard-telemetry.service';
 import { SmartActionCenterService } from './smart-action-center.service';
+import { ideaVisibilityWhere, loadIdeaViewerSafe } from '../../ideas/idea-visibility';
 
 interface CachedDashboardEntry {
   expiresAt: number;
@@ -1594,7 +1595,7 @@ export class DashboardStatisticsService implements OnModuleInit {
         ...taskMetrics,
         personalProjectsCount: projects.length,
         ideasCount: ideas.length,
-        convertedIdeasCount: ideas.filter((i) => Boolean(i.convertedTaskId)).length,
+        convertedIdeasCount: ideas.filter((i: any) => Boolean(i.linkedTaskId || i.convertedTaskId)).length,
         checklistPendingCount: checklists.filter((c) => !c.isCompleted).length,
       },
       charts: {
@@ -1791,7 +1792,7 @@ export class DashboardStatisticsService implements OnModuleInit {
         this.prisma.invitation.count({ where: { workspaceId: wsId, status: 'PENDING' } }),
         hasMod('approvals')
           ? this.prisma.approvalRequest.findMany({
-            where: { workspaceId: wsId, status: { in: ['PENDING', 'IN_REVIEW'] } },
+            where: { workspaceId: wsId, module: { not: 'IDEA' }, status: { in: ['PENDING', 'IN_REVIEW'] } },
             orderBy: { requestedAt: 'desc' },
             take: 20,
           })
@@ -2021,6 +2022,7 @@ export class DashboardStatisticsService implements OnModuleInit {
           this.prisma.approvalRequest.findMany({
             where: {
               workspaceId: wsId,
+              module: { not: 'IDEA' },
               status: { in: ['PENDING', 'IN_REVIEW'] },
               OR: [
                 { requestedById: { in: authorizedUserIds } },
@@ -2517,11 +2519,13 @@ export class DashboardStatisticsService implements OnModuleInit {
           where: { workspaceId: wsId, deletedAt: null, status: { not: 'ARCHIVED' } },
           orderBy: { updatedAt: 'desc' },
         }),
-        this.prisma.workspaceIdea.findMany({
-          where: { workspaceId: wsId },
-          orderBy: { createdAt: 'desc' },
-          take: 25,
-        }),
+        loadIdeaViewerSafe(this.prisma, userId, wsId).then((viewer) =>
+          this.prisma.workspaceIdea.findMany({
+            where: { AND: [ideaVisibilityWhere(viewer), { archivedAt: null }] },
+            orderBy: { createdAt: 'desc' },
+            take: 25,
+          }),
+        ),
         this.prisma.checklistItem.findMany({
           where: { checklist: { task: { workspaceId: wsId, deletedAt: null } } },
           include: { checklist: { select: { title: true, task: { select: { id: true, title: true, taskKey: true } } } } },
@@ -2562,7 +2566,9 @@ export class DashboardStatisticsService implements OnModuleInit {
           (t) => t.workspaceId === wsId && !t.deletedAt && !t.isArchived,
         );
         const projects = this.devStore.getWorkspaceProjects(wsId);
-        const ideas = Array.from(this.devStore.ideas.values()).filter((i) => i.workspaceId === wsId);
+        const ideas = Array.from(this.devStore.ideas.values()).filter(
+          (i) => i.workspaceId === wsId && (i.visibility !== 'PRIVATE' || i.authorId === userId),
+        );
         return {
           tasks,
           projects,

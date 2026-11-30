@@ -6,6 +6,17 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Ideas & Innovation module (2026-11-30)
+
+#### Added
+- Idea spaces (private, workspace, department), board with custom columns and limits, list, grid and calendar views, voting, suggestions, threaded comments, mentions, reactions, files, follow, timeline.
+- Review with history; promote to task through the existing task form; scheduled and after-approval conversion.
+- Permissions `idea.share`, `collaborate`, `suggest`, `review`, `promote`, `schedule`, `stages.manage`; migration `20261201000000_ideas_innovation_module`.
+
+#### Changed
+- Old `/workspaces/:id/ideas` handlers moved to the Ideas module (create now defaults to private; `status` and `linkedTaskId` can no longer be set by clients).
+- Search and dashboard show only ideas the person may see; idea files and idea reviews are excluded from generic endpoints.
+
 ### Task fixes restored (2026-11-30)
 
 - Fixes lost from `tasks.service.ts` to a parallel edit were merged back beside the new storage code.

@@ -327,7 +327,7 @@ export class DashboardsService {
               return { widgetId: widget.id, data: [] };
             }
             const approvals = await this.prisma.approvalRequest.findMany({
-              where: { workspaceId, status: { in: ['PENDING', 'IN_REVIEW'] } },
+              where: { workspaceId, module: { not: 'IDEA' }, status: { in: ['PENDING', 'IN_REVIEW'] } },
               include: {
                 task: { select: { id: true, taskKey: true, title: true } },
                 requester: { select: { id: true, displayName: true } },

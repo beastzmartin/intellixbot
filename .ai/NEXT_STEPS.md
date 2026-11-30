@@ -1,5 +1,10 @@
 # Prioritized Next Steps Queue
 
+### Next (Ideas):
+1. Sign in on port 3000 and check Ideas with real workspace data.
+2. Merge `feature/ideas-innovation-module` into `main`.
+3. Owner: decide on an AI provider before AI assistance is built.
+
 ### Next (Team access):
 1. Owner: review People > Team access and add each person to their projects.
 

@@ -1,5 +1,13 @@
 # Active Task Specification
 
+## Completed (2026-11-30): Ideas & Innovation module
+
+- **Status**: `IMPLEMENTED`; migration applied to the development database and backend rebuilt and restarted on port 4000 (2026-11-30). AI assistance not built (no provider exists).
+- **Verification**: backend unit 253/253; `ideas.e2e-spec.ts` 8/8; full E2E 178/180 on the last full run (QA-001, plus one multi-login session test that then passed 43/43 twice and alone); web 96/96, type check and production build; migration checked on a temporary database; browser check as owner (board, drag, keyboard move, review, promote, list, calendar, dark, 375 px) on ports 4100/3100 with the test database.
+- Read first: `docs/architecture/IDEAS_MODULE.md`.
+
+---
+
 ## Task fixes restored (2026-11-30)
 
 - See CONFLICT-001 and CONFLICT-002 in `.ai/KNOWN_ISSUES.md`.

@@ -992,6 +992,7 @@ export class SmartActionCenterService {
       return await this.prisma.approvalRequest.findMany({
         where: {
           workspaceId: secCtx.workspaceId,
+          module: { not: 'IDEA' },
           status: { in: ['PENDING', 'IN_REVIEW'] },
           ...(query.projectId ? { projectId: query.projectId } : {}),
           ...(query.departmentId ? { departmentId: query.departmentId } : {}),

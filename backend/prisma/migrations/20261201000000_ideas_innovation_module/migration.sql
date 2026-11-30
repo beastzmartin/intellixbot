@@ -195,7 +195,33 @@ ALTER TABLE "idea_followers" ADD CONSTRAINT "idea_followers_idea_id_fkey" FOREIG
 ALTER TABLE "idea_activities" ADD CONSTRAINT "idea_activities_idea_id_fkey" FOREIGN KEY ("idea_id") REFERENCES "workspace_ideas"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 
+ALTER TABLE "workspace_ideas" ADD COLUMN     "discussion_count" INTEGER NOT NULL DEFAULT 0,
+ADD COLUMN     "priority_rank" INTEGER NOT NULL DEFAULT 2;
+
 -- Backfill existing ideas (board columns are assigned on first use of each workspace)
 UPDATE "workspace_ideas" SET "last_activity_at" = "updated_at";
+UPDATE "workspace_ideas" SET "priority_rank" = CASE "priority" WHEN 'LOW' THEN 1 WHEN 'HIGH' THEN 3 WHEN 'URGENT' THEN 4 ELSE 2 END;
 UPDATE "workspace_ideas" SET "archived_at" = "updated_at" WHERE "status" = 'ARCHIVED';
 UPDATE "workspace_ideas" SET "conversion_state" = 'SUCCEEDED', "converted_at" = "updated_at" WHERE "linked_task_id" IS NOT NULL;
+
+-- Custom roles that could already create ideas keep the everyday actions that creating used to cover
+INSERT INTO "permissions" ("id", "key", "name", "category")
+SELECT gen_random_uuid()::text, v.key, v.name, 'IDEA'
+FROM (VALUES
+  ('idea.share', 'Share Ideas'),
+  ('idea.collaborate', 'Vote and Comment on Ideas'),
+  ('idea.suggest', 'Suggest on Ideas'),
+  ('idea.promote', 'Promote Ideas to Tasks'),
+  ('idea.schedule', 'Schedule Idea Conversions')
+) AS v(key, name)
+ON CONFLICT ("key") DO NOTHING;
+
+INSERT INTO "role_permissions" ("id", "role_id", "permission_id", "scope", "granted")
+SELECT gen_random_uuid()::text, rp."role_id", np."id", rp."scope", true
+FROM "role_permissions" rp
+JOIN "permissions" op ON op."id" = rp."permission_id" AND op."key" = 'idea.create'
+JOIN "roles" r ON r."id" = rp."role_id" AND r."is_system_role" = false
+CROSS JOIN "permissions" np
+WHERE rp."granted" = true
+  AND np."key" IN ('idea.share', 'idea.collaborate', 'idea.suggest', 'idea.promote', 'idea.schedule')
+ON CONFLICT ("role_id", "permission_id") DO NOTHING;

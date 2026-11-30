@@ -7,6 +7,9 @@ export interface IdeaDraftContext {
   tags?: string[];
   suggestedProjectId?: string;
   suggestedAssigneeIds?: string[];
+  priority?: string;
+  departmentId?: string;
+  assignToDepartmentMembers?: boolean;
   attachments?: Array<{ originalFileName: string; mimeType: string; sizeBytes: number; storageKey?: string }>;
 }
 
