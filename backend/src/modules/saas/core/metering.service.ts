@@ -126,6 +126,8 @@ export class MeteringService {
       const eventKey =
         type === 'SUBSCRIPTION_ENDING'
           ? 'subscription.expiring'
+          : type === 'PAYMENT_RECEIVED'
+          ? 'billing.payment_confirmed'
           : title.includes('limit reached')
           ? 'usage.quota_exceeded'
           : 'usage.limit_approaching';
@@ -182,6 +184,64 @@ export class MeteringService {
         this.logger.warn(
           `Billing notification (${type}) persistence failed for workspace ${workspaceId}: ${(err as Error).message}`,
         );
+      }
+    }
+  }
+
+  /**
+   * Billing events for the workspace owner and billing contacts, through the central notification
+   * engine (in-app, email and WhatsApp per the event's channel settings). Never throws.
+   */
+  async notifyBilling(
+    workspaceId: string,
+    eventKey: string,
+    variables: Record<string, string>,
+    dedupe: string,
+    fallback: { title: string; body: string },
+  ): Promise<void> {
+    const ws = await this.prisma.workspace
+      .findUnique({ where: { id: workspaceId, deletedAt: null }, select: { ownerId: true, name: true } })
+      .catch(() => null);
+    if (!ws) return;
+    const vars = { workspace_name: ws.name, action_url: '/billing', ...variables };
+    if (this.notificationEngine) {
+      try {
+        await this.notificationEngine.dispatch({
+          eventKey,
+          workspaceId,
+          targetUserId: ws.ownerId,
+          recipientUserIds: [ws.ownerId],
+          resourceType: 'WORKSPACE',
+          resourceId: workspaceId,
+          occurrenceKey: dedupe,
+          priority: 'HIGH',
+          suppressSelf: false,
+          bypassQuietHours: false,
+          variables: vars,
+          metadata: { legacyType: eventKey },
+        });
+        return;
+      } catch (err) {
+        this.logger.warn(`Billing notification (${eventKey}) dispatch failed for workspace ${workspaceId}: ${(err as Error).message}`);
+      }
+    }
+    try {
+      await this.prisma.notification.create({
+        data: {
+          recipientUserId: ws.ownerId,
+          workspaceId,
+          type: eventKey,
+          category: 'BILLING',
+          resourceType: 'workspace',
+          resourceId: workspaceId,
+          title: fallback.title,
+          body: fallback.body,
+          deduplicationKey: dedupe,
+        },
+      });
+    } catch (err) {
+      if ((err as Prisma.PrismaClientKnownRequestError).code !== 'P2002') {
+        this.logger.warn(`Billing notification (${eventKey}) persistence failed: ${(err as Error).message}`);
       }
     }
   }

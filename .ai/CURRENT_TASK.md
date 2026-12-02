@@ -1,5 +1,20 @@
 # Active Task Specification
 
+## Completed (2026-12-02): Modular Subscription & Billing System (`backend/` + `web-frontend/`)
+
+- **Status**: `COMPLETED` & `VERIFIED` (`mobile-frontend/` untouched, `ISSUE-002` `BLOCKED`; APIs mobile-ready).
+- **Delivered**:
+  - **Schema** (`20261211000000_modular_billing`): `billing_modules`, `module_bundles`, `subscription_items`, `module_seat_assignments`, `payment_method_configs`, `manual_payment_submissions`, `payment_receipts`, `trial_claims`; `workspace_subscriptions.billing_mode`, `payments.expires_at`, `coupons.module_codes`; CHECK constraints, partial unique indexes (one live submission per UTR, one open submission per order), `invoice_guard` immutability trigger, append-only receipts.
+  - **Backend** (`backend/src/modules/saas/modular/`): pure pricing engine (`pricing.ts`), `ModularSubscriptionService` (items, terms rebuild, intent application, seat assignment with row locks), `ModularBillingService` (quotes with proration/bundles/coupons/GST, manual + online checkout, trials with abuse guard, renewal scheduling, renewal invoices, order expiry), `ManualPaymentsService` (methods, QR, submissions with private proof files, approve/reject/correction with self-approval block), `ModularAdminService` (modules, bundles, billing settings, complimentary, extensions, negotiated prices, seat overrides), `BillingAnalyticsService` (MRR, ARR, seats, outstanding, conversion, churn, revenue), controllers for workspace + platform. Seat enforcement inside `EntitlementsService`/`AuthorizationService`; `BillingService` gained MODULAR intents, OPEN→PAID invoices and receipts; seven `billing.*` notification events; scheduler billing jobs.
+  - **Web**: `/billing` rebuilt around `components/billing/ModularBilling.tsx` (summary ledger, modules, marketplace + live statement, checkout with GSTIN, seats matrix, pay drawer, payments/invoices/receipts; old plan/wallet/details kept as a tab); Super Admin `Billing` group (Payment Verification, Revenue, Modules & Pricing, Payment Methods, Billing Settings) and a Modules & seats tab in the workspace drawer.
+  - **Docs**: `docs/product/MODULAR_BILLING.md`.
+- **Verification (post-final-edit)**:
+  - **Backend**: `tsc --noEmit` (0), `nest build` (0), unit `35/35` suites `294/294` PASS (new `modular-pricing.spec.ts` 13/13), integration `7/7` `33/33` PASS, PostgreSQL E2E `modular-billing.e2e-spec.ts` `29/29` PASS, regressions `saas-platform` + `team-access` + `cross-tenant-security` `81/81` PASS; migration `20261211000000_modular_billing` applied to `task_management_dev` and `task_management_test`; `contracts/api/openapi.json` re-exported.
+  - **Web**: `tsc --noEmit` (0), `npm test` `140/140` PASS, offline-proxied `next build` (0).
+  - **Browser** (isolated server on the test database, outbound WhatsApp/email pointed at a dead local port, example test OTP): signed in as the E2E customer, `/billing` overview (bundle-aware cycle total), Modules and pricing live prorated quote with bundle + CGST/SGST, seat assignment, checkout → OPEN invoice → pay drawer (UPI, bank, QR) → reference submission; as a test reviewer `/super-admin/billing/verifications` → approve (order succeeded, audit line), Revenue, Modules & Pricing, Payment Methods, Billing Settings; 390px without horizontal overflow. Found and fixed during the check: cycle total ignoring bundles; proration measured against the whole (early-renewed) period.
+
+---
+
 ## Completed (2026-12-02): Unified Authentication & Google Sign-In Upgrade (`backend/` + `web-frontend/`)
 
 - **Status**: `COMPLETED` & `VERIFIED` (`mobile-frontend/` untouched `.gitkeep` / `BLOCKED` per `ISSUE-002`; mobile-ready REST APIs, OpenAPI contract, and Google native SDK guide delivered).

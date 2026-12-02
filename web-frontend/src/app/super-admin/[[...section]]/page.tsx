@@ -13,6 +13,7 @@ import { NotificationManagementPage } from '@/components/admin/pages/notificatio
 import { IntegrationsPage } from '@/components/admin/pages/integrations';
 import { AuthenticationPage } from '@/components/admin/pages/authentication';
 import { AnalyticsPage, DashboardPage, HealthPage } from '@/components/admin/pages/overview';
+import { BillingModulesPage, BillingSettingsPage, PaymentMethodsPage, RevenuePage, VerificationsPage } from '@/components/admin/pages/billing';
 
 const PAGES: Record<string, React.ReactNode> = {
   '': <DashboardPage />,
@@ -24,6 +25,11 @@ const PAGES: Record<string, React.ReactNode> = {
   'personal-workspaces': <WorkspacesPage personal />,
   customers: <CustomersPage />,
   invitations: <InvitationsPage />,
+  'billing/verifications': <VerificationsPage />,
+  'billing/revenue': <RevenuePage />,
+  'billing/modules': <BillingModulesPage />,
+  'billing/methods': <PaymentMethodsPage />,
+  'billing/settings': <BillingSettingsPage />,
   plans: <PlansPage />,
   subscriptions: <SubscriptionsPage />,
   payments: <PaymentsPage />,

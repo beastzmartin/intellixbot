@@ -12,6 +12,7 @@ import { WalletsService } from '../core/wallets.service';
 import { AffiliatesService } from './affiliates.service';
 import { CouponsService } from './coupons.service';
 import { GatewayEvent, PaymentGateway, ProviderKey, RazorpayGateway, StripeGateway } from './gateways';
+import { ModularIntent, ModularSubscriptionService } from '../modular/modular-subscription.service';
 
 type Tx = Prisma.TransactionClient;
 export interface QuoteLine {
@@ -21,7 +22,8 @@ export interface QuoteLine {
   amountMinor: number;
 }
 export interface Intent {
-  purpose: 'SUBSCRIPTION' | 'SEATS' | 'WALLET';
+  purpose: 'SUBSCRIPTION' | 'SEATS' | 'WALLET' | 'MODULAR';
+  modular?: ModularIntent;
   planId?: string;
   planRevision?: number;
   cycle?: BillingCycle;
@@ -46,6 +48,9 @@ interface PurchaseRequest {
 }
 
 const OPEN = ['CREATED', 'PENDING'];
+/** Manual orders that were closed without payment can never be fulfilled afterwards. */
+const CLOSED_MANUAL = ['CANCELLED', 'EXPIRED', 'FAILED'];
+const fmt = (minor: number, currency: string) => `${currency} ${(minor / 100).toFixed(2)}`;
 
 @Injectable()
 export class BillingService {
@@ -65,6 +70,7 @@ export class BillingService {
     private readonly notices: AccountNoticeService,
     razorpay: RazorpayGateway,
     stripe: StripeGateway,
+    private readonly modular: ModularSubscriptionService,
   ) {
     this.gateways = { RAZORPAY: razorpay, STRIPE: stripe };
   }
@@ -169,6 +175,12 @@ export class BillingService {
     }
     if (!this.subscriptions.isPaid(plan)) {
       throw new BadRequestException({ code: 'NOTHING_TO_PAY', message: 'This plan is free. Switch to it without checkout.' });
+    }
+    if (sub.billingMode === 'MODULAR' && this.unused(sub) > 0) {
+      throw new BadRequestException({
+        code: 'MODULAR_SUBSCRIPTION_ACTIVE',
+        message: 'This workspace pays per module. Plans can be chosen when the current paid period ends.',
+      });
     }
     const seats = Math.max(0, req.seats ?? sub.seats ?? 0);
     const renewing = sub.planId === plan.id && sub.status !== 'TRIAL' && sub.status !== 'COMPLIMENTARY';
@@ -316,8 +328,8 @@ export class BillingService {
     }
   }
 
-  private createPayment(
-    userId: string,
+  createPayment(
+    userId: string | null,
     workspaceId: string,
     sub: WorkspaceSubscription,
     intent: Intent,
@@ -342,8 +354,8 @@ export class BillingService {
     });
   }
 
-  private checkoutView(p: Payment) {
-    return { paymentId: p.id, status: p.status, provider: p.provider, amountMinor: p.amountMinor, currency: p.currency, checkoutUrl: p.checkoutUrl };
+  checkoutView(p: Payment) {
+    return { paymentId: p.id, status: p.status, provider: p.provider, amountMinor: p.amountMinor, currency: p.currency, checkoutUrl: p.checkoutUrl, expiresAt: p.expiresAt };
   }
 
   // ---------------------------------------------------------------- Webhook
@@ -447,6 +459,7 @@ export class BillingService {
         await tx.$queryRaw`SELECT 1 FROM "payments" WHERE "id" = ${paymentId} FOR UPDATE`;
         const p = await tx.payment.findUniqueOrThrow({ where: { id: paymentId } });
         if (p.fulfilledAt) return 'Already fulfilled';
+        if (p.provider === 'MANUAL' && CLOSED_MANUAL.includes(p.status)) return 'This order is closed';
         if (e.amountMinor !== p.amountMinor || e.currency !== p.currency) {
           await tx.payment.update({
             where: { id: p.id },
@@ -485,7 +498,10 @@ export class BillingService {
           if (last) await tx.couponRedemption.update({ where: { id: last.id }, data: { cyclesUsed: { increment: 1 } } });
         }
         await this.affiliates.onPaid(paid, intent.subtotalMinor - intent.discountMinor, tx);
-        if (p.amountMinor > 0) await this.invoice(tx, paid, intent, sub);
+        if (p.amountMinor > 0) {
+          const invoice = await this.issueInvoice(tx, paid, intent, sub, 'PAID');
+          await this.receipt(tx, paid, invoice.id);
+        }
         await this.audit.log(
           actor,
           {
@@ -507,13 +523,23 @@ export class BillingService {
       this.subscriptions.changed(p.workspaceId);
       this.entitlements.invalidate(p.workspaceId);
       if (p.amountMinor > 0) {
-        await this.metering.notifyOwner(p.workspaceId, 'PAYMENT_RECEIVED', 'Payment received', 'Your payment was confirmed. The invoice is in Billing & Subscription.', `paid:${p.id}`);
+        await this.metering.notifyBilling(
+          p.workspaceId,
+          'billing.payment_confirmed',
+          { amount: fmt(p.amountMinor, p.currency), reference: p.offlineReference || p.providerPaymentId || p.id.slice(0, 8) },
+          `paid:${p.id}`,
+          { title: 'Payment confirmed', body: 'Your payment was confirmed. The invoice and receipt are in Billing & Subscription.' },
+        );
       }
     }
     return done;
   }
 
   private async apply(tx: Tx, p: Payment, i: Intent, sub: WorkspaceSubscription, by: ChangeSource): Promise<void> {
+    if (i.purpose === 'MODULAR') {
+      await this.modular.apply(tx, p, i.modular as ModularIntent, sub, by);
+      return;
+    }
     if (i.purpose === 'WALLET') {
       await this.wallets.credit(
         p.workspaceId,
@@ -567,24 +593,49 @@ export class BillingService {
     );
   }
 
-  private async invoice(tx: Tx, p: Payment, i: Intent, sub: WorkspaceSubscription): Promise<void> {
+  /** Gap-free yearly numbering shared by invoices and receipts, allocated inside the caller's transaction. */
+  async nextNumber(tx: Tx, series: 'invoice' | 'receipt'): Promise<string> {
     const s = await this.settings.all();
     const year = new Date().getUTCFullYear();
-    const key = `billing.invoiceCounter.${year}`;
+    const key = series === 'invoice' ? `billing.invoiceCounter.${year}` : `billing.receiptCounter.${year}`;
     const [row] = await tx.$queryRaw<Array<{ value: string }>>`
       INSERT INTO "system_settings" ("id","key","value","updated_at")
       VALUES (gen_random_uuid()::text, ${key}, '1', now())
       ON CONFLICT ("key") DO UPDATE SET "value" = (("system_settings"."value")::int + 1)::text, "updated_at" = now()
       RETURNING "value"`;
-    const customer = p.customerId ? await tx.billingCustomer.findUnique({ where: { id: p.customerId } }) : null;
+    const prefix = series === 'invoice' ? s['billing.invoicePrefix'] : s['billing.receiptPrefix'];
+    return `${prefix}-${year}-${String(row.value).padStart(5, '0')}`;
+  }
+
+  /**
+   * Issues the invoice for an order. Manual orders get an OPEN invoice when placed; payment marks that same
+   * invoice PAID with the service period that actually applies. Amounts never change once issued.
+   */
+  async issueInvoice(tx: Tx, p: Payment, i: Intent, sub: WorkspaceSubscription, status: 'OPEN' | 'PAID') {
     const after = await tx.workspaceSubscription.findUniqueOrThrow({ where: { id: sub.id } });
-    await tx.workspaceInvoice.create({
+    const existing = await tx.workspaceInvoice.findUnique({ where: { paymentId: p.id } });
+    if (existing) {
+      if (status === 'PAID' && existing.status === 'OPEN') {
+        return tx.workspaceInvoice.update({
+          where: { id: existing.id },
+          data: { status: 'PAID', paidAt: new Date(), periodStart: after.currentPeriodStart, periodEnd: after.currentPeriodEnd || existing.periodEnd },
+        });
+      }
+      return existing;
+    }
+    const s = await this.settings.all();
+    const number = await this.nextNumber(tx, 'invoice');
+    const customer = p.customerId ? await tx.billingCustomer.findUnique({ where: { id: p.customerId } }) : null;
+    const open = status === 'OPEN';
+    const periodStart = open && i.modular ? new Date(i.modular.periodStart) : after.currentPeriodStart;
+    const periodEnd = open && i.modular ? new Date(i.modular.periodEnd) : after.currentPeriodEnd || new Date();
+    return tx.workspaceInvoice.create({
       data: {
         workspaceId: p.workspaceId,
         subscriptionId: sub.id,
         customerId: p.customerId,
         paymentId: p.id,
-        invoiceNumber: `${s['billing.invoicePrefix']}-${year}-${String(row.value).padStart(5, '0')}`,
+        invoiceNumber: number,
         amountCents: i.totalMinor,
         subtotalMinor: i.subtotalMinor,
         discountMinor: i.discountMinor,
@@ -592,12 +643,30 @@ export class BillingService {
         taxDetails: JSON.stringify(i.taxDetails || []),
         lines: JSON.stringify(i.lines),
         currency: i.currency,
-        status: 'PAID',
-        paidAt: new Date(),
-        periodStart: after.currentPeriodStart,
-        periodEnd: after.currentPeriodEnd || new Date(),
+        status,
+        paidAt: open ? null : new Date(),
+        dueAt: open ? p.expiresAt : null,
+        periodStart,
+        periodEnd,
         seller: JSON.stringify({ name: s['billing.sellerName'], address: s['billing.sellerAddress'], taxId: s['billing.sellerTaxId'], sac: s['billing.sacCode'] }),
         buyer: JSON.stringify({ name: customer?.companyName || customer?.name, email: customer?.billingEmail, taxId: customer?.taxId, address: parseJson(customer?.address, null) }),
+      },
+    });
+  }
+
+  /** One receipt per successful payment. Append-only in the database. */
+  private async receipt(tx: Tx, p: Payment, invoiceId: string): Promise<void> {
+    if (await tx.paymentReceipt.findUnique({ where: { paymentId: p.id } })) return;
+    await tx.paymentReceipt.create({
+      data: {
+        receiptNumber: await this.nextNumber(tx, 'receipt'),
+        paymentId: p.id,
+        workspaceId: p.workspaceId,
+        invoiceId,
+        amountMinor: p.amountMinor,
+        currency: p.currency,
+        method: p.provider,
+        reference: p.offlineReference || p.providerPaymentId,
       },
     });
   }

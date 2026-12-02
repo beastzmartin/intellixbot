@@ -27,6 +27,7 @@ export class SaasSeedService implements OnApplicationBootstrap {
   }
 
   async seed(): Promise<void> {
+    await this.seedModules();
     if (!(await this.prisma.systemSetting.findUnique({ where: { key: 'saas.migratedAt' } }))) {
       await this.settings.set({ 'saas.migratedAt': new Date().toISOString() });
     }
@@ -98,5 +99,35 @@ export class SaasSeedService implements OnApplicationBootstrap {
       create: { metric: 'whatsapp_messages', currency },
       update: {},
     });
+  }
+
+  /**
+   * The two sellable modules, created once as unpublished drafts without prices. The platform owner sets
+   * prices and publishes them from Billing > Modules; nothing is sold before that.
+   */
+  async seedModules(): Promise<void> {
+    const currency = await this.settings.get('branding.defaultCurrency');
+    const modules = [
+      {
+        code: 'TASK_MANAGEMENT',
+        name: 'Task Management',
+        description: 'Tasks, projects, ideas, templates, checklists, approvals, automations, time tracking, calendar and reports.',
+        keys: ['tasks', 'projects', 'ideas', 'templates', 'checklists', 'approvals', 'automation', 'time_tracking', 'calendar', 'reports', 'custom_fields', 'location_verification', 'completion_proof', 'whatsapp_reminders', 'advanced_reports'],
+        sortOrder: 10,
+      },
+      {
+        code: 'ATTENDANCE_MANAGEMENT',
+        name: 'Attendance Management',
+        description: 'Attendance, shifts and leave management for your team.',
+        keys: ['attendance', 'leave'],
+        sortOrder: 20,
+      },
+    ];
+    for (const m of modules) {
+      if (await this.prisma.billingModule.findUnique({ where: { code: m.code } })) continue;
+      await this.prisma.billingModule
+        .create({ data: { code: m.code, name: m.name, description: m.description, entitlementKeys: JSON.stringify(m.keys), currency, status: 'DRAFT', minSeats: 1, includedSeats: 0, sortOrder: m.sortOrder } })
+        .catch(() => undefined);
+    }
   }
 }

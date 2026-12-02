@@ -16,7 +16,7 @@ export class CouponsService {
   /** Every rule is checked here, on the server, for quotes and again at redemption. */
   async validate(
     code: string,
-    ctx: { customerId: string; planId: string | null; subtotalMinor: number; currency: string },
+    ctx: { customerId: string; planId: string | null; subtotalMinor: number; currency: string; moduleCodes?: string[] },
     tx: Tx = this.prisma,
   ): Promise<{ coupon: Coupon; discountMinor: number }> {
     const coupon = await tx.coupon.findUnique({ where: { code: code.trim().toUpperCase() } });
@@ -30,6 +30,10 @@ export class CouponsService {
     const plans = parseJson<string[] | null>(coupon.planIds, null);
     if (plans?.length && (!ctx.planId || !plans.includes(ctx.planId))) {
       this.fail('This code does not apply to the selected plan.');
+    }
+    const modules = parseJson<string[] | null>(coupon.moduleCodes, null);
+    if (modules?.length && !(ctx.moduleCodes || []).some((c) => modules.includes(c))) {
+      this.fail('This code does not apply to the selected modules.');
     }
     const customers = parseJson<string[] | null>(coupon.customerIds, null);
     if (customers?.length && !customers.includes(ctx.customerId)) {

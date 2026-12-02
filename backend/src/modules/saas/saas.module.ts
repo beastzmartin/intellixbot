@@ -18,18 +18,26 @@ import { PlatformNotificationsController } from './platform/platform-notificatio
 import { PlatformAdminGuard } from './platform/platform-admin.guard';
 import { SaasSchedulerService } from './platform/saas-scheduler.service';
 import { SupportService } from './platform/support.service';
+import { BillingAnalyticsService } from './modular/billing-analytics.service';
+import { ManualPaymentsService } from './modular/manual-payments.service';
+import { ModularAdminService } from './modular/modular-admin.service';
+import { ModularBillingService } from './modular/modular-billing.service';
+import { ModularPortalService } from './modular/modular-portal.service';
+import { ModularSubscriptionService } from './modular/modular-subscription.service';
+import { ModularBillingController, PlatformBillingController } from './modular/modular.controllers';
 import { PlatformTeamService } from './platform/team.service';
 
 @Module({
   imports: [WorkspacesModule],
   controllers: [
     PlatformAdminController, PlatformNotificationsController, BillingController, SupportController, SupportAccessController, AffiliateController,
-    AnnouncementsController, PublicController, PaymentWebhookController,
+    AnnouncementsController, PublicController, PaymentWebhookController, ModularBillingController, PlatformBillingController,
   ],
   providers: [
     AffiliatesService, AnnouncementsService, BillingService, CommerceService, CouponsService, OperationsService,
     PlatformAdminGuard, PlatformDirectoryService, PlatformTeamService, PortalService, RazorpayGateway,
-    SaasSchedulerService, StripeGateway, SupportService,
+    SaasSchedulerService, StripeGateway, SupportService, BillingAnalyticsService, ManualPaymentsService, ModularAdminService,
+    ModularBillingService, ModularPortalService, ModularSubscriptionService,
   ],
 })
 export class SaasModule {}

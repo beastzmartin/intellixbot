@@ -51,6 +51,20 @@ export const SETTING_DEFAULTS = {
   'billing.sacCode': '',
   'billing.invoicePrefix': 'INV',
   'billing.provider': null as string | null,
+  'billing.sellerCountry': 'IN',
+  'billing.receiptPrefix': 'RCPT',
+  'billing.currencies': ['INR'] as string[],
+  /** Access once a subscription has expired: data stays either way. */
+  'billing.expiredAccess': 'READ_ONLY' as 'READ_ONLY' | 'BLOCKED',
+  'billing.trial.days': 14,
+  'billing.trial.memberLimit': 5,
+  /** Entitlement keys withheld while a modular trial runs. */
+  'billing.trial.excludedFeatures': [] as string[],
+  /** Granted to every modular workspace with at least one module; needs no seat. */
+  'billing.modular.coreKeys': ['employees', 'departments', 'clients', 'integrations', 'advanced_security'] as string[],
+  'billing.manual.enabled': true,
+  'billing.manual.orderValidityDays': 7,
+  'billing.renewalNoticeDays': 7,
   'affiliate.enabled': false,
   'affiliate.defaultCommissionBps': 0,
   'affiliate.holdDays': 30,

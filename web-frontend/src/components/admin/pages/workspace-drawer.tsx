@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/Button';
 import { Notice } from '@/components/auth/AuthShell';
 import { day, fromMinor, label, limitText, money, num, toMinor, when } from '@/lib/admin/format';
 import { useAdminAccess } from '../AdminShell';
+import { ModularAccount } from './billing';
 import { ActionDialog, Check, Choice, Drawer, Facts, Field, LoadState, Meter, Panel, PlainTable, Status, Tabs, adminSend, useAdmin } from '../kit';
 
 type Dialog = null | 'assign' | 'trial' | 'overrides' | 'offline' | 'wallet' | 'access' | { title: string; path: string; confirm: string; danger?: boolean; text: string };
@@ -12,7 +13,7 @@ type Dialog = null | 'assign' | 'trial' | 'overrides' | 'offline' | 'wallet' | '
 export function WorkspaceDrawer({ id, onClose }: { id: string; onClose: () => void }) {
   const me = useAdminAccess();
   const { data: w, error, loading, reload } = useAdmin<any>(`/workspaces/${id}`);
-  const [tab, setTab] = useState<'overview' | 'usage' | 'features' | 'billing' | 'activity'>('overview');
+  const [tab, setTab] = useState<'overview' | 'modules' | 'usage' | 'features' | 'billing' | 'activity'>('overview');
   const [dialog, setDialog] = useState<Dialog>(null);
   const close = () => setDialog(null);
   const s = w?.subscription;
@@ -26,7 +27,7 @@ export function WorkspaceDrawer({ id, onClose }: { id: string; onClose: () => vo
         {w?.private && <Notice tone="info">Personal workspaces are private. Nothing inside them can be opened from here.</Notice>}
         {w && !w.private && (
           <>
-            <Tabs tabs={[['overview', 'Overview'], ['usage', 'Usage'], ['features', 'Features'], ['billing', 'Billing'], ['activity', 'Activity']]} value={tab} onChange={setTab} />
+            <Tabs tabs={[['overview', 'Overview'], ['modules', 'Modules & seats'], ['usage', 'Usage'], ['features', 'Features'], ['billing', 'Billing'], ['activity', 'Activity']]} value={tab} onChange={setTab} />
             {tab === 'overview' && (
               <>
                 <Facts
@@ -72,6 +73,7 @@ export function WorkspaceDrawer({ id, onClose }: { id: string; onClose: () => vo
                 </div>
               </>
             )}
+            {tab === 'modules' && <ModularAccount workspaceId={id} />}
             {tab === 'usage' && <div className="space-y-4">{Object.entries(w.usage as Record<string, { used: number; limit: number | null }>).map(([k, u]) => <Meter key={k} name={label(k.replace(/_max$/, ''))} used={u.used} limit={u.limit} />)}</div>}
             {tab === 'features' && (
               <PlainTable

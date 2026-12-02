@@ -24,6 +24,8 @@ export type StoredEntityType =
   | 'EMPLOYEE_DOCUMENT'
   | 'USER_AVATAR'
   | 'WORKSPACE_LOGO'
+  | 'PAYMENT_PROOF'
+  | 'PAYMENT_QR'
   | 'GENERAL';
 
 export interface UploadStoredFileInput {

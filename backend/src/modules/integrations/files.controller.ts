@@ -39,6 +39,9 @@ export class FilesController {
     if (String(entityType || '').toUpperCase() === 'REPORT_FILE') {
       throw new ForbiddenException({ code: 'USE_REPORTS', message: 'Open this file from Reports.' });
     }
+    if (['PAYMENT_PROOF', 'PAYMENT_QR'].includes(String(entityType || '').toUpperCase())) {
+      throw new ForbiddenException({ code: 'USE_BILLING', message: 'Open this file from Billing.' });
+    }
     if (String(entityType || '').toUpperCase() === 'IDEA_ATTACHMENT') {
       throw new ForbiddenException({ code: 'USE_IDEA_ATTACHMENTS', message: 'Open this file from its idea.' });
     }

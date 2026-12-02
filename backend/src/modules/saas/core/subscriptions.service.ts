@@ -269,11 +269,19 @@ export class SubscriptionsService {
     tx: Tx = this.prisma,
   ): Promise<WorkspaceSubscription> {
     const start = opts.periodStart || new Date();
+    if (sub.billingMode === 'MODULAR') {
+      // Moving to a plan ends per-module billing; seat assignments are kept for a later return
+      await tx.subscriptionItem.updateMany({
+        where: { subscriptionId: sub.id, status: { in: ['ACTIVE', 'SCHEDULED_REMOVAL'] } },
+        data: { status: 'REMOVED', removedAt: new Date(), pendingSeats: null },
+      });
+    }
     return this.change(
       sub,
       opts.type,
       {
         ...this.mirror(this.terms(plan), opts.seats),
+        billingMode: 'PLAN',
         planId: plan.id,
         planRevision: plan.revision,
         billingCycle: opts.cycle,
@@ -408,6 +416,8 @@ export class SubscriptionsService {
 
   /** Scheduled downgrades take effect here. A change to a paid plan waits for its renewal payment. */
   private async applyPending(sub: WorkspaceSubscription): Promise<boolean> {
+    // Modular changes are applied by the renewal payment itself
+    if (sub.billingMode === 'MODULAR') return false;
     const p = JSON.parse(sub.pendingChange as string) as {
       planId: string;
       billingCycle: BillingCycle;

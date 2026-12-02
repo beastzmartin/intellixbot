@@ -117,16 +117,16 @@ export class AuthorizationService {
   }
 
   /** Platform availability and subscription entitlement for one permission. */
-  private async planAllows(workspaceId: string, permission: string): Promise<boolean> {
+  private async planAllows(workspaceId: string, permission: string, actorId?: string): Promise<boolean> {
     const e = await this.entitlements?.forWorkspace(workspaceId);
-    return !e || this.entitlements!.allowsPermission(e, permission);
+    return !e || this.entitlements!.allowsPermission(e, permission, actorId);
   }
 
   /** Never cached with the matrix, so plan, flag, and suspension changes apply immediately. */
-  private withinPlan(matrix: EffectivePermissionMatrix, e: WorkspaceEntitlements): EffectivePermissionMatrix {
+  private withinPlan(matrix: EffectivePermissionMatrix, e: WorkspaceEntitlements, actorId?: string): EffectivePermissionMatrix {
     const permissions = { ...matrix.permissions };
     for (const [key, entry] of Object.entries(permissions)) {
-      if (entry.granted && !this.entitlements!.allowsPermission(e, key)) {
+      if (entry.granted && !this.entitlements!.allowsPermission(e, key, actorId)) {
         permissions[key] = { granted: false, scope: PermissionScope.NO_ACCESS, source: 'MODULE_DISABLED' };
       }
     }
@@ -134,7 +134,9 @@ export class AuthorizationService {
       ...matrix,
       permissions,
       enabledModules: matrix.enabledModules?.filter(
-        (m) => ALWAYS_ALLOWED_MODULES.includes(m) || e.modules.has(m),
+        (m) =>
+          ALWAYS_ALLOWED_MODULES.includes(m) ||
+          (e.modules.has(m) && (!actorId || this.entitlements!.hasSeatFor(e, m, actorId))),
       ),
     };
   }
@@ -470,7 +472,7 @@ export class AuthorizationService {
         }
       }
 
-      if (!(await this.planAllows(workspaceId, permission))) return false;
+      if (!(await this.planAllows(workspaceId, permission, actorId))) return false;
 
       const membership = workspace.members?.[0];
       if (membership && this.isMembershipExpired(membership)) {
@@ -684,7 +686,7 @@ export class AuthorizationService {
       return { ...matrix, permissions: {} };
     }
     const e = await this.entitlements?.forWorkspace(workspaceId);
-    return e ? this.withinPlan(matrix, e) : matrix;
+    return e ? this.withinPlan(matrix, e, actorId) : matrix;
   }
 
   /** Tells people who belong to the workspace why a plan-based denial happened. Outsiders learn nothing. */
@@ -692,7 +694,7 @@ export class AuthorizationService {
     if (!this.entitlements) return;
     const matrix = await this.computePermissionMatrix(actorId, workspaceId);
     if (matrix.isOwner || matrix.permissions[permission]?.granted) {
-      await this.entitlements.explain(workspaceId, permission);
+      await this.entitlements.explain(workspaceId, permission, actorId);
     }
   }
 
@@ -1289,7 +1291,7 @@ export class AuthorizationService {
     const raw = await this.computePermissionMatrix(actorId, workspaceId);
     const plan = await this.entitlements?.forWorkspace(workspaceId);
     // Dashboards, search, and navigation are built from this context
-    const matrix = plan ? this.withinPlan(raw, plan) : raw;
+    const matrix = plan ? this.withinPlan(raw, plan, actorId) : raw;
     const memRev = this.revisionCounterMap.get(revKey) || this.revisionCounterMap.get(workspaceId) || 1;
 
     if (matrix.workspaceStatus === 'NOT_FOUND' || matrix.workspaceStatus === 'FORBIDDEN') {

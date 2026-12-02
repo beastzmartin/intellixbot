@@ -33084,6 +33084,1277 @@
         ]
       }
     },
+    "/api/v1/workspaces/{workspaceId}/billing/modular": {
+      "get": {
+        "operationId": "ModularBillingController_overview",
+        "summary": "Modules, seats, trial, orders, invoices, receipts and payment methods",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Billing & Subscription"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/billing/modular/quote": {
+      "post": {
+        "operationId": "ModularBillingController_quote",
+        "summary": "Price a module purchase or upgrade (prorated when a period is running)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModularChoiceDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Billing & Subscription"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/billing/modular/checkout": {
+      "post": {
+        "operationId": "ModularBillingController_checkout",
+        "summary": "Place an order; manual orders issue an open invoice",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModularCheckoutDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Billing & Subscription"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/billing/modular/renewal/quote": {
+      "post": {
+        "operationId": "ModularBillingController_renewalQuote",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Billing & Subscription"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/billing/modular/renewal": {
+      "post": {
+        "operationId": "ModularBillingController_renew",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenewDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Billing & Subscription"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/billing/modular/trial": {
+      "post": {
+        "operationId": "ModularBillingController_trial",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrialModulesDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Billing & Subscription"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/billing/modular/schedule": {
+      "post": {
+        "operationId": "ModularBillingController_schedule",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Billing & Subscription"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/billing/modular/seats": {
+      "get": {
+        "operationId": "ModularBillingController_seats",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Billing & Subscription"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "ModularBillingController_assign",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SeatAssignDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Billing & Subscription"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/billing/modular/orders/{paymentId}/cancel": {
+      "post": {
+        "operationId": "ModularBillingController_cancelOrder",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "paymentId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Billing & Subscription"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/billing/modular/orders/{paymentId}/submissions": {
+      "post": {
+        "operationId": "ModularBillingController_submit",
+        "summary": "Submit a UTR / reference, amount and proof for a manual order",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "paymentId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmissionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Billing & Subscription"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/billing/modular/submissions/{id}/proof": {
+      "get": {
+        "operationId": "ModularBillingController_proof",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Billing & Subscription"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/billing/modular/methods/{id}/qr": {
+      "get": {
+        "operationId": "ModularBillingController_qr",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Billing & Subscription"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/billing/modular/receipts/{id}/pdf": {
+      "get": {
+        "operationId": "ModularBillingController_receipt",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Billing & Subscription"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/analytics": {
+      "get": {
+        "operationId": "PlatformBillingController_stats",
+        "summary": "MRR, ARR, seats, outstanding, trial conversion, churn, revenue",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/modules": {
+      "get": {
+        "operationId": "PlatformBillingController_modules",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "PlatformBillingController_createModule",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModuleDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/modules/{id}": {
+      "put": {
+        "operationId": "PlatformBillingController_updateModule",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModuleDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/modules/{id}/status": {
+      "post": {
+        "operationId": "PlatformBillingController_moduleStatus",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StatusDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/bundles": {
+      "get": {
+        "operationId": "PlatformBillingController_bundles",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "PlatformBillingController_createBundle",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BundleDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/bundles/{id}": {
+      "put": {
+        "operationId": "PlatformBillingController_updateBundle",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BundleDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/bundles/{id}/status": {
+      "post": {
+        "operationId": "PlatformBillingController_bundleStatus",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StatusDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/settings": {
+      "get": {
+        "operationId": "PlatformBillingController_settings",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "PlatformBillingController_saveSettings",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/methods": {
+      "get": {
+        "operationId": "PlatformBillingController_methods",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "PlatformBillingController_createMethod",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MethodDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/methods/{id}": {
+      "put": {
+        "operationId": "PlatformBillingController_updateMethod",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MethodDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/methods/{id}/qr": {
+      "post": {
+        "operationId": "PlatformBillingController_uploadQr",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/QrDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "get": {
+        "operationId": "PlatformBillingController_qr",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/verifications": {
+      "get": {
+        "operationId": "PlatformBillingController_queue",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/verifications/{id}": {
+      "get": {
+        "operationId": "PlatformBillingController_detail",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/verifications/{id}/proof": {
+      "get": {
+        "operationId": "PlatformBillingController_proof",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/verifications/{id}/decide": {
+      "post": {
+        "operationId": "PlatformBillingController_decide",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/workspaces/{id}": {
+      "get": {
+        "operationId": "PlatformBillingController_workspace",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/workspaces/{id}/complimentary": {
+      "post": {
+        "operationId": "PlatformBillingController_complimentary",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComplimentaryDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/workspaces/{id}/extend": {
+      "post": {
+        "operationId": "PlatformBillingController_extend",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExtendDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/workspaces/{id}/pricing": {
+      "put": {
+        "operationId": "PlatformBillingController_pricing",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PricingDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/workspaces/{id}/seats": {
+      "put": {
+        "operationId": "PlatformBillingController_seats",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SeatsAdminDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{workspaceId}/ideas": {
       "get": {
         "operationId": "IdeasController_list",
@@ -35057,10 +36328,6 @@
       "description": "WhatsApp OTP login, verification, token rotation, and multi-device sessions"
     },
     {
-      "name": "Account Security",
-      "description": "Login methods, password, two-factor authentication, step-up, and security activity"
-    },
-    {
       "name": "User Profile & Onboarding",
       "description": "Authenticated user profile and onboarding setup"
     },
@@ -35127,6 +36394,14 @@
     {
       "name": "Time Tracking",
       "description": "Server-authoritative timer tracking and manual logs"
+    },
+    {
+      "name": "Workload Management",
+      "description": "Team workload balance, criteria thresholds, and capacity planning"
+    },
+    {
+      "name": "Task Settings",
+      "description": "Centralized hierarchical workspace task configuration engine"
     },
     {
       "name": "Productivity & Views",
@@ -46535,15 +47810,7 @@
       },
       "SettingsDto": {
         "type": "object",
-        "properties": {
-          "reason": {
-            "type": "string",
-            "description": "Recorded in the audit log"
-          }
-        },
-        "required": [
-          "reason"
-        ]
+        "properties": {}
       },
       "UpdatePlatformChannelConfigDto": {
         "type": "object",
@@ -46933,6 +48200,74 @@
         "properties": {}
       },
       "ConsentDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "ModularChoiceDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "ModularCheckoutDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "RenewDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "TrialModulesDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "ScheduleDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "SeatAssignDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "SubmissionDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "ModuleDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "StatusDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "BundleDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "MethodDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "QrDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "DecideDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "ComplimentaryDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "ExtendDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "PricingDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "SeatsAdminDto": {
         "type": "object",
         "properties": {}
       },

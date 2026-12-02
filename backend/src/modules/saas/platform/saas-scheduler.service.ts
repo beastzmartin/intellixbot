@@ -2,6 +2,8 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/commo
 import { getZonedParts, normalizeTimeZone } from '../../../common/utils/timezone-date.util';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { MeteringService } from '../core/metering.service';
+import { ModularBillingService } from '../modular/modular-billing.service';
+import { ModularSubscriptionService } from '../modular/modular-subscription.service';
 import { SubscriptionsService } from '../core/subscriptions.service';
 import { AnnouncementsService } from './announcements.service';
 import { OperationsService } from './operations.service';
@@ -18,6 +20,8 @@ export class SaasSchedulerService implements OnModuleInit, OnModuleDestroy {
     private readonly announcements: AnnouncementsService,
     private readonly operations: OperationsService,
     private readonly metering: MeteringService,
+    private readonly modularBilling: ModularBillingService,
+    private readonly modular: ModularSubscriptionService,
   ) {}
 
   onModuleInit(): void {
@@ -35,11 +39,29 @@ export class SaasSchedulerService implements OnModuleInit, OnModuleDestroy {
       if (!(await this.lease())) return;
       await this.subscriptions.sweep();
       await this.remind();
+      await this.billingJobs();
       await this.announcements.tick();
       if (new Date().getUTCMinutes() === 0) await this.operations.usageRetention();
     } catch (err) {
       this.logger.debug(`Scheduler skipped: ${(err as Error).message}`);
     }
+  }
+
+  /** Renewal invoices ahead of period ends, lapsing unpaid manual orders, and seats of people who left. */
+  async billingJobs(now = new Date()): Promise<{ renewals: number; expired: number; released: number }> {
+    const out = { renewals: 0, expired: 0, released: 0 };
+    for (const [k, job] of [
+      ['renewals', () => this.modularBilling.issueRenewals(now)],
+      ['expired', () => this.modularBilling.expireOrders(now)],
+      ['released', () => this.modular.releaseInactive()],
+    ] as const) {
+      try {
+        out[k] = await job();
+      } catch (err) {
+        this.logger.warn(`Billing job ${k} skipped: ${(err as Error).message}`);
+      }
+    }
+    return out;
   }
 
   /** Each reminder is sent once: its deduplication key names the period and the step. */

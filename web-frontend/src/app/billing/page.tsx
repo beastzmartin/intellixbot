@@ -10,11 +10,27 @@ import { Cycle, PublicPlan, Quote, saasApi } from '@/lib/api/saas.api';
 import { priceLine } from '@/components/saas/price';
 import { day, label, limitText, money, num, toMinor, when } from '@/lib/admin/format';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
+import { ModularBilling } from '@/components/billing/ModularBilling';
 
 type Tab = 'plan' | 'usage' | 'wallet' | 'payments' | 'details';
 const CYCLES: Array<[Cycle, string]> = [['MONTHLY', 'Monthly'], ['QUARTERLY', 'Quarterly'], ['YEARLY', 'Yearly']];
 
 export default function BillingPage() {
+  const { activeWorkspaceId, activeWorkspace, refreshContext } = useWorkspace();
+  if ((activeWorkspace?.type || '').toUpperCase() === 'PERSONAL') {
+    return <PageHeader title="Billing & Subscription" hint="Personal workspaces are free and have no subscription. Switch to a business workspace to see its billing." />;
+  }
+  if (!activeWorkspaceId) return <PageHeader title="Billing & Subscription" />;
+  return (
+    <>
+      <PageHeader title="Billing & Subscription" hint={activeWorkspace?.name} />
+      <ModularBilling key={activeWorkspaceId} workspaceId={activeWorkspaceId} onChanged={refreshContext} legacy={<LegacyBilling embedded />} />
+    </>
+  );
+}
+
+/** Plan-based billing, wallet and billing details: kept for plan subscribers and shown inside the modular page. */
+function LegacyBilling({ embedded = false }: { embedded?: boolean }) {
   const { activeWorkspaceId, activeWorkspace, refreshContext } = useWorkspace();
   const [b, setB] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
@@ -75,27 +91,26 @@ export default function BillingPage() {
     setNote({ tone: 'success', text });
   };
   const s = b?.subscription;
-  if ((activeWorkspace?.type || '').toUpperCase() === 'PERSONAL') {
-    return <PageHeader title="Billing & Subscription" hint="Personal workspaces are free and have no subscription. Switch to a business workspace to see its billing." />;
-  }
+  const modular = s?.planCode === 'MODULAR';
+  const view: Tab = (tab === 'plan' && modular) || (tab === 'payments' && embedded) ? 'usage' : tab;
   return (
     <>
-      <PageHeader title="Billing & Subscription" hint={activeWorkspace?.name} />
+      {!embedded && <PageHeader title="Billing & Subscription" hint={activeWorkspace?.name} />}
       {note && <Notice tone={note.tone} className="mb-4">{note.text}</Notice>}
       <LoadState error={error} loading={!b} has={Boolean(b)} onRetry={load}>
         {b && s && (
           <div className="space-y-6">
-            <section className="rounded-2xl border border-border bg-surface px-5 py-3">
+            {!embedded && <section className="rounded-2xl border border-border bg-surface px-5 py-3">
               <dl className="grid grid-cols-2 gap-x-6 md:grid-cols-4">
                 <Stat name="Plan" value={s.planName} note={<Status value={s.status} />} />
                 <Stat name={s.status === 'TRIAL' ? 'Trial days left' : s.cancelAtPeriodEnd ? 'Ends on' : 'Renews on'} value={s.status === 'TRIAL' ? num(s.trialDaysLeft) : day(s.currentPeriodEnd)} note={s.graceEndsAt ? `Grace period until ${day(s.graceEndsAt)}` : s.pendingChange ? `Plan change on ${day(s.pendingChange.effectiveAt)}` : undefined} />
                 <Stat name="Seats" value={`${num(b.usage.find((u: any) => u.key === 'seats')?.used)} of ${limitText(b.usage.find((u: any) => u.key === 'seats')?.limit)}`} note={s.seats ? `${s.seats} additional` : undefined} />
                 <Stat name="Wallet" value={b.wallets.length ? money(b.wallets.reduce((n: number, w: any) => n + w.balanceMinor, 0), b.wallets[0].currency) : '0'} />
               </dl>
-            </section>
-            {s.access === 'READ_ONLY' && <Notice tone="info">This workspace is read-only until it has an active plan. Nothing has been deleted.</Notice>}
-            <Tabs<Tab> tabs={[['plan', 'Plans'], ['usage', 'Usage and features'], ['wallet', 'Wallet'], ['payments', 'Payments and invoices'], ['details', 'Billing details']]} value={tab} onChange={setTab} />
-            {tab === 'plan' && (
+            </section>}
+            {!embedded && s.access === 'READ_ONLY' && <Notice tone="info">This workspace is read-only until it has an active plan. Nothing has been deleted.</Notice>}
+            <Tabs<Tab> tabs={[...(modular ? [] : ([['plan', 'Plans']] as Array<[Tab, string]>)), ['usage', 'Usage and features'], ['wallet', 'Wallet'], ...(embedded ? [] : ([['payments', 'Payments and invoices']] as Array<[Tab, string]>)), ['details', 'Billing details']]} value={view} onChange={setTab} />
+            {view === 'plan' && (
               <>
                 {!b.paymentsAvailable && <Notice tone="info">Online payment is not set up on this platform yet. Contact support to pay by bank transfer.</Notice>}
                 <PlanList plans={b.plans} current={s} canManage={b.canManage} onChoose={setBuy} onTrial={(p) => apply(() => saasApi.trial(activeWorkspaceId as string, p.id), `Your ${p.name} trial has started.`).catch((e) => setNote({ tone: 'error', text: e.message }))} />
@@ -108,20 +123,20 @@ export default function BillingPage() {
                 )}
               </>
             )}
-            {tab === 'usage' && (
+            {view === 'usage' && (
               <div className="grid gap-6 lg:grid-cols-2">
                 <Panel title="Usage"><div className="space-y-4">{b.usage.map((u: any) => <Meter key={u.key} name={`${u.name}${u.monthly ? ' this month' : ''}`} used={u.used} limit={u.limit} />)}</div></Panel>
                 <Panel title="Features"><ul className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">{b.modules.map((m: any) => <li key={m.key} className={m.included ? '' : 'text-muted-foreground'}>{m.included ? '✓' : '–'} {m.name}{m.reason === 'MAINTENANCE' && ' (maintenance)'}{m.reason === 'PLATFORM_OFF' && ' (off)'}</li>)}</ul></Panel>
               </div>
             )}
-            {tab === 'wallet' && <WalletTab b={b} workspaceId={activeWorkspaceId as string} onRecharge={() => setDialog('recharge')} />}
-            {tab === 'payments' && (
+            {view === 'wallet' && <WalletTab b={b} workspaceId={activeWorkspaceId as string} onRecharge={() => setDialog('recharge')} />}
+            {view === 'payments' && (
               <>
                 <Panel title="Invoices"><PlainTable rows={b.invoices} empty="No invoices yet." columns={[{ key: 'invoiceNumber', name: 'Invoice' }, { key: 'a', name: 'Amount', right: true, render: (i) => money(i.amountCents, i.currency) }, { key: 'status', name: 'Status', render: (i) => <Status value={i.status} /> }, { key: 'p', name: 'Period', render: (i) => `${day(i.periodStart)} – ${day(i.periodEnd)}` }, { key: 'x', name: 'Download', render: (i) => <Button size="sm" variant="ghost" onClick={() => apiDownload(`/workspaces/${activeWorkspaceId}/billing/invoices/${i.id}/pdf`, `${i.invoiceNumber}.pdf`).catch((e) => setNote({ tone: 'error', text: e.message }))}>PDF</Button> }]} /></Panel>
                 <Panel title="Payments"><PlainTable rows={b.payments} empty="No payments yet." columns={[{ key: 'purpose', name: 'For', render: (p) => label(p.purpose) }, { key: 'a', name: 'Amount', right: true, render: (p) => money(p.amountMinor, p.currency) }, { key: 's', name: 'Status', render: (p) => <><Status value={p.status} />{p.refundedMinor > 0 && <div className="text-xs text-muted-foreground">Refunded {money(p.refundedMinor, p.currency)}</div>}</> }, { key: 'd', name: 'Date', render: (p) => when(p.createdAt) }, { key: 'x', name: '', render: (p) => b.canManage && p.status === 'PENDING' && p.checkoutUrl ? <a className="text-primary hover:underline" href={p.checkoutUrl}>Continue payment</a> : null }]} /></Panel>
               </>
             )}
-            {tab === 'details' && <Details b={b} onSave={(d) => apply(() => saasApi.details(activeWorkspaceId as string, d), 'Billing details saved.')} />}
+            {view === 'details' && <Details b={b} onSave={(d) => apply(() => saasApi.details(activeWorkspaceId as string, d), 'Billing details saved.')} />}
           </div>
         )}
       </LoadState>

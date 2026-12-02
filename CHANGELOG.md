@@ -6,6 +6,20 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Added (Modular Subscription & Billing, 2026-12-02)
+- Migration `20261211000000_modular_billing`: billing modules, bundles, subscription items, seat assignments, payment methods, manual payment submissions, receipts, trial claims; `billing_mode`, `expires_at`, `module_codes` columns; integrity CHECKs, partial unique indexes and an invoice immutability trigger.
+- Per-module pricing engine with monthly/yearly prices, per-seat charges, module and bundle discounts, coupons, GST (CGST/SGST/IGST), prorated additions and renewal scheduling (`backend/src/modules/saas/modular/`).
+- Seat assignment and enforcement in the central authorization path; `403 SEAT_REQUIRED`, `409 SEAT_LIMIT_REACHED`.
+- Free modular trial with configurable length, member limit, withheld features and one-trial-per-identity guard.
+- Manual payments (UPI, QR, bank transfer) with reference/UTR and proof submission, platform verification queue (approve, reject, request correction), OPEN → PAID invoices, receipts, renewal invoices and order expiry jobs.
+- Super Admin billing console: Payment Verification, Revenue (MRR, ARR, seats, outstanding, conversion, churn, revenue by month and module), Modules & Pricing, Payment Methods, Billing Settings, per-workspace modules, seats, negotiated prices, complimentary access and extensions.
+- Workspace `/billing` rebuilt for modules, seats, checkout with GSTIN, payment submission, invoices and receipts.
+- `billing.*` notification events in the central notification engine; `docs/product/MODULAR_BILLING.md`; unit and PostgreSQL E2E tests.
+
+### Fixed (Modular Subscription & Billing, 2026-12-02)
+- Payment confirmation notifications were dispatched under the usage-alert event key; they now use `billing.payment_confirmed`.
+- Assigning a plan to a workspace now ends module billing cleanly; plan quotes refuse to discard a running modular period.
+
 ### Added (Unified Authentication & Google Sign-In Upgrade, 2026-12-02)
 - Added additive Prisma migration `20261210000000_unified_auth_google_signin` (`OAuthAccount.displayName` & `OAuthAccount.avatarUrl`) applied to development and test databases, plus regenerated `contracts/api/openapi.json`.
 - Added mobile-ready `POST /api/v1/auth/google/native` ID token verification and guided `OAUTH_LINK_CHALLENGE` endpoints (`POST /auth/google/link/{challenge,confirm}`) in `GoogleOAuthService` / `GoogleController`.

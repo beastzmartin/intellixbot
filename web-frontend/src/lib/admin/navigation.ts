@@ -33,6 +33,16 @@ export const ADMIN_NAV: AdminNavGroup[] = [
     ],
   },
   {
+    name: 'Billing',
+    items: [
+      i('billing/verifications', 'Payment Verification', 'BadgeCheck', 'payments.read'),
+      i('billing/revenue', 'Revenue', 'LineChart', 'analytics.read'),
+      i('billing/modules', 'Modules & Pricing', 'Package', 'plans.read'),
+      i('billing/methods', 'Payment Methods', 'Landmark', 'payments.read'),
+      i('billing/settings', 'Billing Settings', 'Receipt', 'settings.read'),
+    ],
+  },
+  {
     name: 'Monetization',
     items: [
       i('plans', 'Subscription Plans', 'Layers', 'plans.read'),

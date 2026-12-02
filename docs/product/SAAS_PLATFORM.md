@@ -41,3 +41,6 @@ Administrators see account metadata only. Personal workspace names and content a
 
 ## Audit
 `platform_audit_logs`: append-only trigger plus SHA-256 chain; "Verify integrity" recomputes it.
+
+## Modular billing
+Per-module subscriptions, seats, trials, manual payments and the billing console are described in `docs/product/MODULAR_BILLING.md`. Workspaces with `billing_mode = MODULAR` use module items instead of a plan; everything above about access, limits and payments still applies.

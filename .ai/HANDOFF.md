@@ -1,3 +1,18 @@
+# AI Agent Handoff Brief — 2026-12-02 (Modular Subscription & Billing Complete)
+
+## State
+- **Status**: `COMPLETED` & `VERIFIED`, not committed. `mobile-frontend/` untouched (`ISSUE-002`).
+- **Running processes**: none left running by this session (isolated verify servers on :4105/:3105 stopped; `.claude/launch.json` restored).
+- **Databases**: migration `20261211000000_modular_billing` applied to `task_management_dev` and `task_management_test`. The test database currently holds E2E billing data plus one promoted test reviewer; it is rebuilt by every E2E suite.
+- **Read first**: `docs/product/MODULAR_BILLING.md`, `.ai/KNOWN_ISSUES.md` section 19 (BILL-001..008), DEC-082..086.
+- **Before customers can buy (BILL-001)**: price and publish the modules, add payment methods (UPI/bank/QR) and seller GST details in `/super-admin/billing/*`.
+- **Verification (post-final-edit)**:
+  - **Backend**: `tsc --noEmit` (0), `nest build` (0), unit `35/35` suites `294/294` PASS (new `modular-pricing.spec.ts` 13/13), integration `7/7` `33/33` PASS, PostgreSQL E2E `modular-billing.e2e-spec.ts` `29/29` PASS, regressions `saas-platform` + `team-access` + `cross-tenant-security` `81/81` PASS; migration `20261211000000_modular_billing` applied to `task_management_dev` and `task_management_test`; `contracts/api/openapi.json` re-exported.
+  - **Web**: `tsc --noEmit` (0), `npm test` `140/140` PASS, offline-proxied `next build` (0).
+  - **Browser** (isolated server on the test database, outbound WhatsApp/email pointed at a dead local port, example test OTP): signed in as the E2E customer, `/billing` overview (bundle-aware cycle total), Modules and pricing live prorated quote with bundle + CGST/SGST, seat assignment, checkout → OPEN invoice → pay drawer (UPI, bank, QR) → reference submission; as a test reviewer `/super-admin/billing/verifications` → approve (order succeeded, audit line), Revenue, Modules & Pricing, Payment Methods, Billing Settings; 390px without horizontal overflow. Found and fixed during the check: cycle total ignoring bundles; proration measured against the whole (early-renewed) period.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-02 (Unified Authentication & Google Sign-In Complete)
 
 ## State

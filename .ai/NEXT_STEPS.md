@@ -1,5 +1,11 @@
 # Prioritized Next Steps Queue
 
+## Modular Subscription & Billing Complete (2026-12-02)
+1. Platform owner: set module prices and publish them, configure bundles, add UPI / bank / QR payment methods, seller GSTIN, state code, SAC and tax rate at `/super-admin/billing/*` (BILL-001).
+2. Decide whether existing plan workspaces should be offered a move to modules (BILL-002), and whether plans stay on sale alongside modules.
+3. Approve WhatsApp templates for the new `billing.*` events in the notification console so WhatsApp delivery works (email and in-app work as configured).
+4. Mobile billing screens once `ISSUE-002` is unblocked (BILL-008).
+
 ## Unified Authentication & Google Sign-In Complete (2026-12-02)
 - Unified Web + API authentication (`Continue with Google`, `Email + Password`, `Mobile + WhatsApp OTP`), mandatory WhatsApp OTP engine, guided OAuth linking, `/account` + inline `/settings?tab=security`, and Super Admin `/super-admin/authentication` implemented and verified (`:4000` `task-5458` + `:3000` `task-5459`).
 - **Operational Follow-Ups**:

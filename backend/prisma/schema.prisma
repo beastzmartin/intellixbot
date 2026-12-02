@@ -144,6 +144,7 @@ model User {
   managedLinks             EmployeeReportingRelationship[] @relation("ReportingManager")
   approvalStageSeats       ApprovalStageApprover[]
   onboarding               UserOnboarding?
+  moduleSeats              ModuleSeatAssignment[]
 
   @@index([phoneNumber])
   @@index([email])
@@ -489,6 +490,7 @@ model Workspace {
   supportGrants                SupportAccessGrant[]
   couponRedemptions            CouponRedemption[]
   invoices                     WorkspaceInvoice[]
+  moduleSeats                  ModuleSeatAssignment[]
   employees                    Employee[]
   attendanceRecords            AttendanceRecord[]
   leaveRequests                LeaveRequest[]
@@ -3440,6 +3442,7 @@ model WorkspaceSubscription {
   statusBeforeSuspension String?   @map("status_before_suspension")
   pendingChange          String?   @map("pending_change") // JSON { planId, billingCycle, effectiveAt }
   complimentaryReason    String?   @map("complimentary_reason")
+  billingMode            String    @default("PLAN") @map("billing_mode") // PLAN (legacy plans) or MODULAR (per-module pricing)
   version                Int       @default(1) // Optimistic concurrency for lifecycle changes
   createdAt              DateTime  @default(now()) @map("created_at")
   updatedAt              DateTime  @updatedAt @map("updated_at")
@@ -3449,6 +3452,7 @@ model WorkspaceSubscription {
   customer  BillingCustomer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
   invoices  WorkspaceInvoice[]
   events    SubscriptionEvent[]
+  items     SubscriptionItem[]
 
   @@index([status, currentPeriodEnd])
   @@index([planId])
@@ -4579,6 +4583,7 @@ model Payment {
   failureCode       String?   @map("failure_code")
   failureMessage    String?   @map("failure_message")
   offlineReference  String?   @map("offline_reference")
+  expiresAt         DateTime? @map("expires_at") // Manual orders lapse when unpaid by this time
   createdBy         String?   @map("created_by")
   fulfilledAt       DateTime? @map("fulfilled_at")
   succeededAt       DateTime? @map("succeeded_at")
@@ -4586,9 +4591,11 @@ model Payment {
   createdAt         DateTime  @default(now()) @map("created_at")
   updatedAt         DateTime  @updatedAt @map("updated_at")
 
-  workspace Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
-  customer  BillingCustomer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
-  refunds   Refund[]
+  workspace   Workspace                 @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  customer    BillingCustomer?          @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  refunds     Refund[]
+  submissions ManualPaymentSubmission[]
+  receipt     PaymentReceipt?
 
   @@unique([provider, providerOrderId])
   @@unique([provider, providerPaymentId])
@@ -4647,6 +4654,7 @@ model Coupon {
   maxRedemptions    Int?      @map("max_redemptions")
   perCustomerLimit  Int       @default(1) @map("per_customer_limit")
   planIds           String?   @map("plan_ids") // JSON array; null = every plan
+  moduleCodes       String?   @map("module_codes") // JSON array of billing module codes; null = every module
   customerIds       String?   @map("customer_ids") // JSON array; null = every customer
   firstPurchaseOnly Boolean   @default(false) @map("first_purchase_only")
   minimumMinor      Int       @default(0) @map("minimum_minor")
@@ -5653,4 +5661,171 @@ model NotificationAuditLog {
   @@index([scope, workspaceId, createdAt])
   @@index([targetType, targetId])
   @@map("notification_audit_logs")
+}
+
+// ---------------------------------------------------------------- Modular billing
+
+/// A sellable product (Task Management, Attendance Management, ...). Prices are in minor units.
+model BillingModule {
+  id               String   @id @default(uuid())
+  code             String   @unique
+  name             String
+  description      String?
+  entitlementKeys  String   @map("entitlement_keys") // JSON array of entitlement catalog keys this module unlocks
+  status           String   @default("DRAFT") // DRAFT, PUBLISHED, ARCHIVED
+  currency         String   @default("INR")
+  baseMonthlyMinor Int      @default(0) @map("base_monthly_minor")
+  baseYearlyMinor  Int      @default(0) @map("base_yearly_minor")
+  seatMonthlyMinor Int      @default(0) @map("seat_monthly_minor")
+  seatYearlyMinor  Int      @default(0) @map("seat_yearly_minor")
+  discountBps      Int      @default(0) @map("discount_bps") // Standing module discount, 0..10000
+  minSeats         Int      @default(1) @map("min_seats")
+  includedSeats    Int      @default(0) @map("included_seats") // Seats covered by the base fee
+  maxSeats         Int?     @map("max_seats")
+  trialEligible    Boolean  @default(true) @map("trial_eligible")
+  sortOrder        Int      @default(0) @map("sort_order")
+  revision         Int      @default(1)
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  items SubscriptionItem[]
+
+  @@index([status, sortOrder])
+  @@map("billing_modules")
+}
+
+model ModuleBundle {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  name        String
+  description String?
+  moduleCodes String   @map("module_codes") // JSON array of module codes, at least two
+  discountBps Int      @default(0) @map("discount_bps")
+  status      String   @default("DRAFT") // DRAFT, PUBLISHED, ARCHIVED
+  sortOrder   Int      @default(0) @map("sort_order")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("module_bundles")
+}
+
+/// One purchased module on a workspace subscription, with the price terms agreed at purchase.
+model SubscriptionItem {
+  id             String    @id @default(uuid())
+  subscriptionId String    @map("subscription_id")
+  workspaceId    String    @map("workspace_id")
+  moduleId       String    @map("module_id")
+  moduleCode     String    @map("module_code")
+  moduleName     String    @map("module_name")
+  status         String    @default("ACTIVE") // ACTIVE, SCHEDULED_REMOVAL, REMOVED
+  seats          Int       @default(1) // Purchased seats in total
+  pendingSeats   Int?      @map("pending_seats") // Seat count that applies from the next renewal
+  terms          String // JSON snapshot: prices, discount, seat rules, entitlement keys
+  customTerms    String?   @map("custom_terms") // JSON negotiated price override set by the platform
+  addedAt        DateTime  @default(now()) @map("added_at")
+  removedAt      DateTime? @map("removed_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  subscription WorkspaceSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  module       BillingModule         @relation(fields: [moduleId], references: [id], onDelete: Restrict)
+
+  @@unique([subscriptionId, moduleCode])
+  @@index([workspaceId, status])
+  @@map("subscription_items")
+}
+
+model ModuleSeatAssignment {
+  id          String   @id @default(uuid())
+  workspaceId String   @map("workspace_id")
+  moduleCode  String   @map("module_code")
+  userId      String   @map("user_id")
+  assignedBy  String?  @map("assigned_by")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, moduleCode, userId])
+  @@index([userId])
+  @@map("module_seat_assignments")
+}
+
+/// Offline ways to pay (UPI, QR code, bank transfer, ...), shown to customers at checkout.
+model PaymentMethodConfig {
+  id           String   @id @default(uuid())
+  type         String // UPI, QR_CODE, BANK_TRANSFER, OTHER
+  label        String
+  instructions String?
+  details      String // JSON, by type: { upiId, payeeName } / { accountName, accountNumber, ifsc, bankName, branch, swift }
+  qrAssetId    String?  @map("qr_asset_id")
+  currency     String?
+  isActive     Boolean  @default(true) @map("is_active")
+  sortOrder    Int      @default(0) @map("sort_order")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  submissions ManualPaymentSubmission[]
+
+  @@map("payment_method_configs")
+}
+
+/// A customer's statement that they paid an order offline, with its reference and proof.
+model ManualPaymentSubmission {
+  id           String    @id @default(uuid())
+  paymentId    String    @map("payment_id")
+  workspaceId  String    @map("workspace_id")
+  methodId     String    @map("method_id")
+  reference    String // UTR / transaction reference as entered
+  referenceKey String    @map("reference_key") // Normalised, for duplicate detection
+  amountMinor  Int       @map("amount_minor")
+  currency     String
+  paidAt       DateTime  @map("paid_at")
+  proofAssetId String?   @map("proof_asset_id")
+  proofName    String?   @map("proof_name")
+  note         String?
+  status       String    @default("SUBMITTED") // SUBMITTED, APPROVED, REJECTED, CORRECTION_REQUESTED
+  submittedBy  String    @map("submitted_by")
+  reviewerId   String?   @map("reviewer_id")
+  reviewNote   String?   @map("review_note")
+  reviewedAt   DateTime? @map("reviewed_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  payment Payment             @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  method  PaymentMethodConfig @relation(fields: [methodId], references: [id], onDelete: Restrict)
+
+  @@index([status, createdAt])
+  @@index([paymentId])
+  @@index([workspaceId, createdAt])
+  @@map("manual_payment_submissions")
+}
+
+model PaymentReceipt {
+  id            String   @id @default(uuid())
+  receiptNumber String   @unique @map("receipt_number")
+  paymentId     String   @unique @map("payment_id")
+  workspaceId   String   @map("workspace_id")
+  invoiceId     String?  @map("invoice_id")
+  amountMinor   Int      @map("amount_minor")
+  currency      String
+  method        String
+  reference     String?
+  issuedAt      DateTime @default(now()) @map("issued_at")
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@index([workspaceId, issuedAt])
+  @@map("payment_receipts")
+}
+
+/// One trial per identity: user, verified phone, verified email, tax id. Hashes only.
+model TrialClaim {
+  id           String   @id @default(uuid())
+  identityHash String   @unique @map("identity_hash")
+  kind         String // USER, PHONE, EMAIL, TAX_ID
+  workspaceId  String   @map("workspace_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([workspaceId])
+  @@map("trial_claims")
 }

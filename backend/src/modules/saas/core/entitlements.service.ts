@@ -12,6 +12,7 @@ import {
   currentPeriod,
   parseJson,
 } from './catalog';
+import { PlatformSettingsService } from './platform-settings.service';
 import { PERSONAL_PLAN, SubscriptionsService } from './subscriptions.service';
 
 export interface FlagRules {
@@ -38,6 +39,12 @@ export interface WorkspaceEntitlements {
   limits: Record<string, number | null>;
   /** Why a catalog key is not usable, for clear messages and the admin matrix. */
   denied: Record<string, 'NOT_IN_PLAN' | 'PLATFORM_OFF' | 'MAINTENANCE' | 'NOT_AVAILABLE'>;
+  /** Modular billing only: entitlement key -> module codes whose seat unlocks it. */
+  seatModules?: Map<string, string[]>;
+  /** Modular billing only: module code -> users holding one of its seats. */
+  seatHolders?: Map<string, Set<string>>;
+  /** Modular billing only: module code -> module name, for messages. */
+  seatNames?: Map<string, string>;
 }
 
 const READ_SUFFIX = new Set([
@@ -94,6 +101,7 @@ export class EntitlementsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly subscriptions: SubscriptionsService,
+    private readonly settings: PlatformSettingsService,
   ) {
     this.subscriptions.onChange((id) => this.invalidate(id));
   }
@@ -141,6 +149,7 @@ export class EntitlementsService {
     let status: WorkspaceEntitlements['status'] = 'PERSONAL';
     let overrides: PlanOverrides = {};
     let extraSeats = 0;
+    let modular: Pick<WorkspaceEntitlements, 'seatModules' | 'seatHolders' | 'seatNames'> = {};
 
     if (isPersonal) {
       const plan = await this.prisma.subscriptionPlan.findUnique({
@@ -155,6 +164,7 @@ export class EntitlementsService {
       status = this.subscriptions.effectiveStatus(sub);
       overrides = parseJson<PlanOverrides>(sub.overrides, {});
       extraSeats = sub.seats;
+      if (sub.billingMode === 'MODULAR') modular = await this.loadSeats(workspaceId);
     }
 
     const granted = new Set(terms.modules);
@@ -180,8 +190,10 @@ export class EntitlementsService {
       }
     }
 
+    const expiredBlocked =
+      (status === 'EXPIRED' || status === 'CANCELLED') && (await this.settings.get('billing.expiredAccess')) === 'BLOCKED';
     const access =
-      ws.status === 'SUSPENDED' || status === 'SUSPENDED'
+      ws.status === 'SUSPENDED' || status === 'SUSPENDED' || expiredBlocked
         ? 'BLOCKED'
         : isPersonal || ACTIVE_STATUSES.has(status)
           ? 'FULL'
@@ -196,7 +208,49 @@ export class EntitlementsService {
       modules,
       limits,
       denied,
+      ...modular,
     };
+  }
+
+  /** Seat holders per module. Only active members count; a removed member's seat no longer grants anything. */
+  private async loadSeats(workspaceId: string): Promise<Pick<WorkspaceEntitlements, 'seatModules' | 'seatHolders' | 'seatNames'>> {
+    const [items, seats, active] = await Promise.all([
+      this.prisma.subscriptionItem.findMany({
+        where: { workspaceId, status: { in: ['ACTIVE', 'SCHEDULED_REMOVAL'] } },
+        select: { moduleCode: true, moduleName: true, terms: true },
+      }),
+      this.prisma.moduleSeatAssignment.findMany({ where: { workspaceId }, select: { moduleCode: true, userId: true } }),
+      this.prisma.workspaceMembership.findMany({ where: { workspaceId, status: 'ACTIVE' }, select: { userId: true } }),
+    ]);
+    const members = new Set(active.map((m) => m.userId));
+    const seatModules = new Map<string, string[]>();
+    const seatHolders = new Map<string, Set<string>>();
+    const seatNames = new Map<string, string>();
+    for (const i of items) {
+      seatNames.set(i.moduleCode, i.moduleName);
+      seatHolders.set(i.moduleCode, new Set());
+      for (const k of parseJson<{ entitlementKeys?: string[] }>(i.terms, {}).entitlementKeys || []) {
+        seatModules.set(k, [...(seatModules.get(k) || []), i.moduleCode]);
+      }
+    }
+    for (const s of seats) if (members.has(s.userId)) seatHolders.get(s.moduleCode)?.add(s.userId);
+    return { seatModules, seatHolders, seatNames };
+  }
+
+  /** Modular billing: the module codes a person would need a seat in to use this permission, or null if none is needed. */
+  seatDenial(e: WorkspaceEntitlements, permission: string, userId?: string | null): string[] | null {
+    if (!userId || !e.seatModules || !e.seatHolders) return null;
+    const key = featureFor(permission) || getModuleForPermissionKey(permission);
+    if (!key) return null;
+    const codes = e.seatModules.get(key);
+    if (!codes?.length) return null;
+    return codes.some((c) => e.seatHolders!.get(c)?.has(userId)) ? null : codes;
+  }
+
+  /** Whether one person holds a seat that unlocks this entitlement key (true when no seat is needed). */
+  hasSeatFor(e: WorkspaceEntitlements, key: string, userId: string): boolean {
+    const codes = e.seatModules?.get(key);
+    return !codes?.length || codes.some((c) => e.seatHolders?.get(c)?.has(userId));
   }
 
   private async loadFlags(): Promise<FeatureFlag[]> {
@@ -229,11 +283,11 @@ export class EntitlementsService {
 
   // ------------------------------------------------------------ Permissions
 
-  allowsPermission(e: WorkspaceEntitlements, permission: string): boolean {
-    return this.permissionDenial(e, permission) === null;
+  allowsPermission(e: WorkspaceEntitlements, permission: string, userId?: string | null): boolean {
+    return this.permissionDenial(e, permission, userId) === null;
   }
 
-  private permissionDenial(e: WorkspaceEntitlements, permission: string): string | null {
+  private permissionDenial(e: WorkspaceEntitlements, permission: string, userId?: string | null): string | null {
     if (e.access === 'BLOCKED' && !BLOCKED_ALLOWED.has(permission)) return 'WORKSPACE_SUSPENDED';
     const module = getModuleForPermissionKey(permission);
     const feature = featureFor(permission);
@@ -241,6 +295,7 @@ export class EntitlementsService {
       return 'FEATURE_NOT_AVAILABLE';
     }
     if (feature && !e.modules.has(feature)) return 'FEATURE_NOT_AVAILABLE';
+    if (this.seatDenial(e, permission, userId)) return 'SEAT_REQUIRED';
     if (e.access === 'READ_ONLY' && !READ_ONLY_EXCEPTIONS.has(permission)) {
       const last = permission.slice(permission.lastIndexOf('.') + 1);
       if (!READ_SUFFIX.has(last)) return 'WORKSPACE_READ_ONLY';
@@ -249,11 +304,23 @@ export class EntitlementsService {
   }
 
   /** Turns a plan-based denial into an error the customer can act on. */
-  async explain(workspaceId: string, permission: string): Promise<void> {
+  async explain(workspaceId: string, permission: string, userId?: string | null): Promise<void> {
     const e = await this.forWorkspace(workspaceId);
-    const reason = e && this.permissionDenial(e, permission);
+    const reason = e && this.permissionDenial(e, permission, userId);
     if (!e || !reason) return;
     const key = featureFor(permission) || getModuleForPermissionKey(permission);
+    if (reason === 'SEAT_REQUIRED') {
+      const codes = this.seatDenial(e, permission, userId) || [];
+      const names = codes.map((c) => e.seatNames?.get(c) || c).join(' or ');
+      throw new ForbiddenException({
+        code: 'SEAT_REQUIRED',
+        message: `You do not have a ${names} seat in this workspace. Ask a workspace admin to assign you one.`,
+        workspaceId: e.workspaceId,
+        feature: key,
+        modules: codes,
+        upgradeRequired: false,
+      });
+    }
     throw this.error(e, reason, key);
   }
 
