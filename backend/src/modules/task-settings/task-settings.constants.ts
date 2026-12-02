@@ -1,3 +1,4 @@
+import { zonedWallClockToUtc } from '../../common/utils/timezone-date.util';
 export type ConfigOriginLevel =
   | 'PLATFORM_DEFAULT'
   | 'WORKSPACE'
@@ -327,31 +328,7 @@ export function zonedLocalDateTimeToUtc(
   minute: number,
   timeZone: string,
 ): Date {
-  // Initial guess in UTC
-  const utcGuess = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
-  const formatter = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  });
-
-  const parts = formatter.formatToParts(new Date(utcGuess));
-  const get = (type: string) => parseInt(parts.find((p) => p.type === type)?.value || '0', 10);
-  const renderedAsUtc = Date.UTC(
-    get('year'),
-    get('month') - 1,
-    get('day'),
-    get('hour') === 24 ? 0 : get('hour'),
-    get('minute'),
-    get('second'),
-  );
-  const offsetMs = renderedAsUtc - utcGuess;
-  return new Date(utcGuess - offsetMs);
+  return zonedWallClockToUtc(year, month, day, hour, minute, 0, timeZone);
 }
 
 export function getTimezoneDayBoundsUtc(
@@ -368,6 +345,10 @@ export function getTimezoneDayBoundsUtc(
   const dateKey = formatter.format(referenceDate); // YYYY-MM-DD
   const [y, m, d] = dateKey.split('-').map((n) => parseInt(n, 10));
   const startUtc = zonedLocalDateTimeToUtc(y, m, d, 0, 0, tz);
-  const endUtc = new Date(startUtc.getTime() + 24 * 60 * 60 * 1000 - 1);
+  const next = new Date(Date.UTC(y, m - 1, d + 1));
+  // The next local midnight, because a day is not always 24 hours long
+  const endUtc = new Date(
+    zonedLocalDateTimeToUtc(next.getUTCFullYear(), next.getUTCMonth() + 1, next.getUTCDate(), 0, 0, tz).getTime() - 1,
+  );
   return { startUtc, endUtc, dateKey };
 }

@@ -1,5 +1,6 @@
 'use client';
 
+import { MemberReporting } from '@/components/hierarchy/Hierarchy';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { CheckSquare, X } from 'lucide-react';
@@ -209,6 +210,7 @@ export function MemberDetailDrawer(props: Props) {
           {d && (
             <React.Fragment key={`${d.id}:${current}`}>
               {current === 'overview' && <Overview {...shared} />}
+              {current === 'overview' && d && !d.pending && d.userId && <MemberReporting workspaceId={workspaceId} userId={d.userId} />}
               {current === 'account' && <Account {...shared} />}
               {current === 'permissions' && <Permissions {...shared} />}
               {current === 'departments' && <Departments {...shared} />}

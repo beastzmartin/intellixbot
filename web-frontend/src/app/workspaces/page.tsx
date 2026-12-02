@@ -29,6 +29,7 @@ import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Input } from '@/components/ui/Input';
 import { Dialog } from '@/components/ui/Dialog';
+import { AssetImage } from '@/components/ui/AssetImage';
 import { CreateWorkspaceWizardModal } from '@/components/workspaces/CreateWorkspaceWizardModal';
 
 export default function WorkspacesPage() {
@@ -323,10 +324,18 @@ export default function WorkspacesPage() {
                   <CardHeader className="p-5 pb-3 flex flex-row items-start justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
                       {ws.logoUrl ? (
-                        <img
+                        <AssetImage
                           src={ws.logoUrl}
                           alt={ws.name}
                           className="w-10 h-10 rounded-xl object-cover border border-border shrink-0"
+                          fallback={
+                            <div
+                              className="w-10 h-10 rounded-xl text-white flex items-center justify-center font-bold text-base shrink-0"
+                              style={{ backgroundColor: color }}
+                            >
+                              {ws.icon || ws.name.charAt(0).toUpperCase()}
+                            </div>
+                          }
                         />
                       ) : (
                         <div

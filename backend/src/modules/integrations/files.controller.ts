@@ -34,8 +34,11 @@ export class FilesController {
     private readonly authz: AuthorizationService,
   ) {}
 
-  /** Idea files follow idea visibility, which only the Ideas endpoints check. */
+  /** Idea and report files follow rules that only their own endpoints check. */
   private assertNotIdeaFile(entityType?: string) {
+    if (String(entityType || '').toUpperCase() === 'REPORT_FILE') {
+      throw new ForbiddenException({ code: 'USE_REPORTS', message: 'Open this file from Reports.' });
+    }
     if (String(entityType || '').toUpperCase() === 'IDEA_ATTACHMENT') {
       throw new ForbiddenException({ code: 'USE_IDEA_ATTACHMENTS', message: 'Open this file from its idea.' });
     }

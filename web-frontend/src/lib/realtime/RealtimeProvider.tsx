@@ -95,6 +95,8 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
     s.on('member.invitation.accepted', onPermissionsChanged);
     s.on('notification.unread_count.changed', onNotificationUnreadChanged);
     s.on('notification.created', onNotificationUnreadChanged);
+    s.on('notification.read', onNotificationUnreadChanged);
+    s.on('notification.updated', onNotificationUnreadChanged);
 
     const onWorkspaceSwitched = () => {
       const prevChannels = Array.from(subscriptionsRef.current);

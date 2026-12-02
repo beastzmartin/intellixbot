@@ -5,11 +5,13 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 import { OutboxService } from '../../events/services/outbox.service';
 import { NotificationsService } from '../../notifications/services/notifications.service';
+import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { DEFAULT_IDEA_STAGES, IdeaStageKind, STATUS_BY_STAGE_KIND } from '../ideas.constants';
@@ -42,6 +44,7 @@ export class IdeaCoreService {
     private readonly audit: AuditService,
     private readonly outbox: OutboxService,
     private readonly notifications: NotificationsService,
+    @Optional() private readonly notificationEngine?: NotificationEngineService,
   ) {}
 
   /** Asserts idea.read and resolves everything the rules need about this person. */
@@ -314,21 +317,61 @@ export class IdeaCoreService {
           !canViewIdea(await loadIdeaViewer(this.prisma, recipient, idea.workspaceId), idea)
         )
           continue;
-        await this.notifications.createNotification({
-          recipientUserId: recipient,
-          workspaceId: idea.workspaceId,
-          actorId,
-          type: message.type,
-          category: 'IDEA_UPDATE',
-          resourceType: 'IDEA',
-          resourceId: idea.id,
-          title: message.title,
-          body: message.body.slice(0, 240),
-          metadata: { deepLink: `/ideas?idea=${idea.id}` },
-          deduplicationKey: message.dedupe
-            ? `idea:${idea.id}:${message.dedupe}:${recipient}`
-            : undefined,
-        });
+        if (this.notificationEngine) {
+          const eventKey =
+            message.type === 'IDEA_CONVERTED'
+              ? 'idea.converted_to_task'
+              : message.type === 'IDEA_APPROVED'
+                ? 'idea.approved'
+                : message.type === 'IDEA_REJECTED'
+                  ? 'idea.rejected'
+                  : message.type === 'IDEA_COMMENT'
+                    ? 'idea.comment.added'
+                    : message.type === 'IDEA_MENTION'
+                      ? 'idea.user.mentioned'
+                      : message.type === 'IDEA_CONVERSION_REMINDER' ||
+                          message.type === 'IDEA_CONVERSION_FAILED' ||
+                          message.type === 'IDEA_SUBMITTED' ||
+                          message.type === 'IDEA_CHANGES_REQUESTED'
+                        ? 'idea.status.changed'
+                        : 'idea.shared';
+          await this.notificationEngine.dispatch({
+            eventKey,
+            workspaceId: idea.workspaceId,
+            actorId,
+            recipientUserIds: [recipient],
+            resourceType: 'IDEA',
+            resourceId: idea.id,
+            occurrenceKey: message.dedupe || `${message.type}:${Date.now()}`,
+            variables: {
+              idea_title: idea.title,
+              idea_summary: message.body.slice(0, 240),
+              comment_preview: message.body.slice(0, 240),
+              idea_status: message.title,
+              task_title: idea.title,
+            },
+            metadata: {
+              overrideRecipientTypes: ['TARGET_USER'],
+              legacyType: message.type,
+            },
+          });
+        } else {
+          await this.notifications.createNotification({
+            recipientUserId: recipient,
+            workspaceId: idea.workspaceId,
+            actorId,
+            type: message.type,
+            category: 'IDEA_UPDATE',
+            resourceType: 'IDEA',
+            resourceId: idea.id,
+            title: message.title,
+            body: message.body.slice(0, 240),
+            metadata: { deepLink: `/ideas?idea=${idea.id}` },
+            deduplicationKey: message.dedupe
+              ? `idea:${idea.id}:${message.dedupe}:${recipient}`
+              : undefined,
+          });
+        }
       } catch (err: any) {
         this.logger.warn(`Idea notification failed: ${err?.message}`);
       }

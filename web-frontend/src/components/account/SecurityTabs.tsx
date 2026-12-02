@@ -289,7 +289,20 @@ export function ConnectedTab({ security, reload }: TabProps) {
         <Row
           title="Google"
           badge={g.connected && <Badge variant="success">Connected</Badge>}
-          detail={g.connected ? `${g.email || 'Google account'}, since ${when(g.connectedAt)}` : 'Not connected'}
+          detail={
+            g.connected ? (
+              <span className="inline-flex items-center gap-2">
+                {g.avatarUrl && (
+                  <img src={g.avatarUrl} alt={g.displayName || g.email || 'Google profile'} className="h-5 w-5 rounded-full object-cover" />
+                )}
+                <span>
+                  {[g.displayName, g.email].filter(Boolean).join(' · ') || 'Google account'} — linked {when(g.connectedAt)}
+                </span>
+              </span>
+            ) : (
+              'Not connected — link your Google identity for one-click sign-in'
+            )
+          }
         >
           {g.connected ? (
             <Button size="sm" variant="outline" loading={busy} onClick={() => run(async () => { await accountApi.disconnectGoogle(); await reload(); })}>

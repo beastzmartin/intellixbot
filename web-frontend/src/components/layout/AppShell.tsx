@@ -14,6 +14,8 @@ import { AddPersonModal } from '@/components/people/AddPersonModal';
 import { PlatformBanners } from '@/components/saas/PlatformBanners';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 
+const SIDEBAR_COLLAPSED_KEY = 'atmp_sidebar_collapsed';
+
 /** The workspace shell is for signed-in people only, whichever layout mounts it. */
 export function AppShell({ children }: { children: React.ReactNode }) {
   return (
@@ -24,11 +26,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 }
 
 function AppShellFrame({ children }: { children: React.ReactNode }) {
-  const { activeWorkspace, activeWorkspaceId, isSwitching, refreshContext } = useWorkspace();
+  const { activeWorkspaceId, isSwitching, refreshContext } = useWorkspace();
   const [collapsed, setCollapsed] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [quickCreateOpen, setQuickCreateOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(SIDEBAR_COLLAPSED_KEY);
+      if (saved === '1') setCollapsed(true);
+    } catch {
+      // Ignore storage access failures
+    }
+  }, []);
+
+  const toggleCollapsed = () => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? '1' : '0');
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
@@ -50,34 +74,45 @@ function AppShellFrame({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col md:flex-row">
-      <Sidebar collapsed={collapsed} onToggleCollapse={() => setCollapsed(!collapsed)} />
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-3 focus:z-[80] focus:rounded-lg focus:border focus:border-border focus:bg-surface focus:px-3 focus:py-1.5 focus:text-xs focus:font-medium focus:text-foreground focus:shadow-popover"
+      >
+        Skip to content
+      </a>
+
+      <Sidebar collapsed={collapsed} onToggleCollapse={toggleCollapsed} />
+
       <div
         className={cn(
-          'flex-1 flex flex-col min-w-0 transition-all duration-300',
-          collapsed ? 'md:pl-16' : 'md:pl-64',
+          'flex-1 flex flex-col min-w-0',
+          collapsed ? 'md:pl-16' : 'md:pl-[248px]',
         )}
       >
-        {activeWorkspace?.brandColor && (
-          <div
-            className="h-0.5 w-full shrink-0"
-            style={{ backgroundColor: activeWorkspace.brandColor }}
-          />
-        )}
-        <MobileNav />
+        <MobileNav
+          open={mobileNavOpen}
+          onOpenChange={setMobileNavOpen}
+          hideTopBar
+        />
         <Header
           sidebarCollapsed={collapsed}
-          onToggleSidebar={() => setCollapsed(!collapsed)}
+          onToggleSidebar={toggleCollapsed}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
           onOpenCommandPalette={() => setCommandPaletteOpen(true)}
           onOpenQuickCreate={() => setQuickCreateOpen(true)}
         />
         <PlatformBanners />
-        <main className="relative flex-1 p-4 md:p-8 max-w-7xl mx-auto w-full">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="relative flex-1 px-4 py-5 sm:px-6 sm:py-6 lg:px-8 max-w-[1480px] mx-auto w-full outline-none"
+        >
           {isSwitching && (
-            <div className="fixed inset-0 z-40 flex items-center justify-center bg-background/70 backdrop-blur-xs">
-              <div className="flex items-center gap-3 rounded-2xl border border-border bg-surface px-5 py-3 shadow-xl">
-                <Loader2 className="h-5 w-5 animate-spin text-primary" />
-                <span className="text-sm font-semibold text-foreground">
-                  Switching workspace...
+            <div className="fixed inset-0 z-40 flex items-center justify-center bg-background/80">
+              <div className="flex items-center gap-2.5 rounded-xl border border-border bg-surface-elevated px-4 py-2.5 shadow-popover">
+                <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" strokeWidth={1.5} />
+                <span className="text-[13px] font-medium text-foreground">
+                  Switching workspace
                 </span>
               </div>
             </div>

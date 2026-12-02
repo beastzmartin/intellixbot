@@ -1,60 +1,313 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import {
   BarChart3,
   Download,
   Calendar,
   FileSpreadsheet,
-  FileText,
   Printer,
   TrendingUp,
   Clock,
   AlertTriangle,
-  CheckCircle2,
-  Filter,
+  ArrowLeft,
+  Loader2,
 } from 'lucide-react';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
+import {
+  hrApi,
+  AttendanceRecord,
+  EmployeeProfile,
+  LeaveRequestItem,
+} from '@/lib/api/hr.api';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/Card';
 
+type AttendanceReportTab = 'timesheet' | 'overtime' | 'punctuality' | 'leave';
+
+function monthDateBounds(ym: string): { from: string; to: string } {
+  const [yStr, mStr] = ym.split('-');
+  const year = Number(yStr) || new Date().getUTCFullYear();
+  const month = Number(mStr) || new Date().getUTCMonth() + 1;
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const mm = String(month).padStart(2, '0');
+  return {
+    from: `${year}-${mm}-01`,
+    to: `${year}-${mm}-${String(lastDay).padStart(2, '0')}`,
+  };
+}
+
+function formatDurationMinutes(totalMins: number): string {
+  const safe = Math.max(0, Math.round(totalMins));
+  const h = Math.floor(safe / 60);
+  const m = safe % 60;
+  return `${h}h ${String(m).padStart(2, '0')}m`;
+}
+
+function safeCsvCell(value: unknown): string {
+  const raw = value === null || value === undefined ? '' : String(value);
+  const neutralized = /^[\s\u0000-\u001f\ufeff]*[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${neutralized.replace(/"/g, '""')}"`;
+}
+
 export default function AttendanceReportsPage() {
-  const { activeWorkspace } = useWorkspace();
-  const [selectedMonth, setSelectedMonth] = useState('2026-11');
-  const [reportType, setReportType] = useState('timesheet');
+  const { activeWorkspaceId, activeWorkspace, workspaceEpoch, hasPermission } = useWorkspace();
+  const [selectedMonth, setSelectedMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [reportType, setReportType] = useState<AttendanceReportTab>('timesheet');
+  const [employees, setEmployees] = useState<EmployeeProfile[]>([]);
+  const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
+  const [leaves, setLeaves] = useState<LeaveRequestItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
 
-  const handleExport = (format: 'CSV' | 'Excel' | 'PDF') => {
-    setExportNotice(`Preparing ${format} export for ${selectedMonth}... Download will start shortly.`);
-    setTimeout(() => {
-      setExportNotice(null);
-    }, 4000);
-  };
+  const canExportAttendance =
+    hasPermission('attendance.export') ||
+    hasPermission('reports.export') ||
+    hasPermission('reports.export.csv');
+  const canViewAttendance = hasPermission('attendance.view');
+  const canViewLeaves = hasPermission('leave.view');
 
-  const sampleReportRows = [
-    { code: 'EMP-001', name: 'System Administrator', daysPresent: 22, lateCount: 1, totalHours: '176h 20m', overtime: '8h 30m', leaveTaken: 0, punctuality: '98%' },
-    { code: 'EMP-002', name: 'Operations Lead', daysPresent: 21, lateCount: 2, totalHours: '168h 45m', overtime: '4h 15m', leaveTaken: 1, punctuality: '95%' },
-    { code: 'EMP-003', name: 'Software Engineer', daysPresent: 22, lateCount: 0, totalHours: '180h 10m', overtime: '12h 00m', leaveTaken: 0, punctuality: '100%' },
-    { code: 'EMP-004', name: 'Product Designer', daysPresent: 20, lateCount: 3, totalHours: '160h 00m', overtime: '2h 30m', leaveTaken: 2, punctuality: '92%' },
-  ];
+  const loadData = useCallback(async () => {
+    if (!activeWorkspaceId) {
+      setEmployees([]);
+      setAttendance([]);
+      setLeaves([]);
+      setLoading(false);
+      return;
+    }
+    const { from, to } = monthDateBounds(selectedMonth);
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const [empList, attList, leaveList] = await Promise.all([
+        hrApi.listEmployees(activeWorkspaceId).catch(() => []),
+        canViewAttendance
+          ? hrApi.listAttendance(activeWorkspaceId, { from, to })
+          : Promise.resolve([]),
+        canViewLeaves
+          ? hrApi.listLeaveRequests(activeWorkspaceId, { status: 'APPROVED' })
+          : Promise.resolve([]),
+      ]);
+      setEmployees(Array.isArray(empList) ? empList : []);
+      setAttendance(Array.isArray(attList) ? attList : []);
+      setLeaves(Array.isArray(leaveList) ? leaveList : []);
+    } catch (err: any) {
+      setErrorMsg(err?.detail || err?.message || 'Unable to load HR & attendance records.');
+      setAttendance([]);
+      setLeaves([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [activeWorkspaceId, selectedMonth, canViewAttendance, canViewLeaves]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData, workspaceEpoch]);
+
+  const { from, to } = useMemo(() => monthDateBounds(selectedMonth), [selectedMonth]);
+
+  const aggregated = useMemo(() => {
+    const byUser = new Map<
+      string,
+      {
+        userId: string;
+        code: string;
+        name: string;
+        daysPresent: number;
+        onTimeDays: number;
+        lateCount: number;
+        absentCount: number;
+        workMinutes: number;
+        excessMinutes: number;
+        leaveDays: number;
+      }
+    >();
+
+    const ensureRow = (
+      userId: string,
+      fallback?: { code?: string; name?: string },
+    ) => {
+      let row = byUser.get(userId);
+      if (!row) {
+        const emp = employees.find((e) => e.userId === userId);
+        row = {
+          userId,
+          code: emp?.employeeCode || fallback?.code || userId.slice(0, 8).toUpperCase(),
+          name: emp?.fullName || fallback?.name || 'Workspace Member',
+          daysPresent: 0,
+          onTimeDays: 0,
+          lateCount: 0,
+          absentCount: 0,
+          workMinutes: 0,
+          excessMinutes: 0,
+          leaveDays: 0,
+        };
+        byUser.set(userId, row);
+      }
+      return row;
+    };
+
+    for (const emp of employees) {
+      if (emp.status === 'ACTIVE') {
+        ensureRow(emp.userId, { code: emp.employeeCode, name: emp.fullName });
+      }
+    }
+
+    for (const rec of attendance) {
+      const row = ensureRow(rec.userId, {
+        code: rec.employee?.employeeCode,
+        name: rec.employee?.fullName || rec.user?.displayName || undefined,
+      });
+      if (rec.status === 'PRESENT') {
+        row.daysPresent += 1;
+        row.onTimeDays += 1;
+      } else if (rec.status === 'LATE') {
+        row.daysPresent += 1;
+        row.lateCount += 1;
+      } else if (rec.status === 'HALF_DAY') {
+        row.daysPresent += 0.5;
+        row.onTimeDays += 0.5;
+      } else if (rec.status === 'ABSENT') {
+        row.absentCount += 1;
+      }
+      const mins = Math.max(0, Number(rec.workMinutes || 0));
+      row.workMinutes += mins;
+      if (mins > 480) {
+        row.excessMinutes += mins - 480;
+      }
+    }
+
+    const monthStartMs = Date.parse(`${from}T00:00:00Z`);
+    const monthEndMs = Date.parse(`${to}T23:59:59Z`);
+    for (const lv of leaves) {
+      if (lv.status !== 'APPROVED') continue;
+      const startMs = Date.parse(lv.startDate);
+      const endMs = Date.parse(lv.endDate);
+      if (Number.isNaN(startMs) || Number.isNaN(endMs)) continue;
+      if (endMs < monthStartMs || startMs > monthEndMs) continue;
+      const overlapStart = Math.max(startMs, monthStartMs);
+      const overlapEnd = Math.min(endMs, monthEndMs);
+      const overlapDays = Math.max(1, Math.round((overlapEnd - overlapStart) / 86_400_000) + 1);
+      const row = ensureRow(lv.userId, {
+        code: lv.employee?.employeeCode,
+        name: lv.employee?.fullName || lv.user?.displayName || undefined,
+      });
+      row.leaveDays += Math.min(Number(lv.totalDays || overlapDays), overlapDays);
+    }
+
+    const allRows = Array.from(byUser.values())
+      .map((r) => {
+        const checkInTotal = r.onTimeDays + r.lateCount;
+        const punctualityPct =
+          checkInTotal > 0 ? Math.round((r.onTimeDays / checkInTotal) * 1000) / 10 : null;
+        return {
+          ...r,
+          punctualityPct,
+          totalHoursFormatted: formatDurationMinutes(r.workMinutes),
+          excessHoursFormatted: formatDurationMinutes(r.excessMinutes),
+        };
+      })
+      .filter((r) => {
+        if (reportType === 'overtime') return r.excessMinutes > 0 || r.workMinutes > 0;
+        if (reportType === 'punctuality') return r.lateCount > 0 || r.daysPresent > 0 || r.absentCount > 0;
+        if (reportType === 'leave') return r.leaveDays > 0 || r.absentCount > 0;
+        return r.daysPresent > 0 || r.workMinutes > 0 || r.lateCount > 0 || r.leaveDays > 0 || r.absentCount > 0;
+      })
+      .sort((a, b) => b.workMinutes - a.workMinutes || a.name.localeCompare(b.name));
+
+    const totalWorkMinutes = allRows.reduce((s, r) => s + r.workMinutes, 0);
+    const totalExcessMinutes = allRows.reduce((s, r) => s + r.excessMinutes, 0);
+    const totalLeaveDays = allRows.reduce((s, r) => s + r.leaveDays, 0);
+    const totalOnTime = allRows.reduce((s, r) => s + r.onTimeDays, 0);
+    const totalCheckIns = allRows.reduce((s, r) => s + r.onTimeDays + r.lateCount, 0);
+    const avgPunctualityPct =
+      totalCheckIns > 0 ? Math.round((totalOnTime / totalCheckIns) * 1000) / 10 : null;
+
+    return {
+      rows: allRows,
+      summary: {
+        avgPunctualityPct,
+        totalWorkMinutes,
+        totalExcessMinutes,
+        totalLeaveDays,
+      },
+    };
+  }, [employees, attendance, leaves, from, to, reportType]);
+
+  const handleExportCsv = () => {
+    if (!canExportAttendance) {
+      setErrorMsg('You do not have permission to export attendance reports.');
+      return;
+    }
+    const headers = [
+      'Employee Code',
+      'Employee Name',
+      'Period',
+      'Days Present',
+      'Late Count',
+      'Absences',
+      'Total Work Hours',
+      'Excess (>8h/day)',
+      'Approved Leave Days',
+      'Punctuality %',
+    ];
+    const lines = [
+      headers.map(safeCsvCell).join(','),
+      ...aggregated.rows.map((r) =>
+        [
+          r.code,
+          r.name,
+          selectedMonth,
+          r.daysPresent,
+          r.lateCount,
+          r.absentCount,
+          r.totalHoursFormatted,
+          r.excessHoursFormatted,
+          r.leaveDays,
+          r.punctualityPct === null ? 'N/A' : `${r.punctualityPct}%`,
+        ]
+          .map(safeCsvCell)
+          .join(','),
+      ),
+    ];
+    const csv = `\uFEFF${lines.join('\r\n')}`;
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `hr-attendance-${selectedMonth}-${reportType}.csv`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+    setExportNotice(`Downloaded ${aggregated.rows.length} HR attendance rows for ${selectedMonth} as CSV.`);
+    setTimeout(() => setExportNotice(null), 4000);
+  };
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
+          <Link
+            href="/attendance"
+            className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground mb-1"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" /> Back to Attendance
+          </Link>
           <div className="flex items-center gap-2">
             <h1 className="text-2xl font-extrabold text-foreground tracking-tight flex items-center gap-2.5">
               <BarChart3 className="w-6 h-6 text-primary" />
-              <span>HR & Attendance Reports</span>
+              <span>HR &amp; Attendance Reports</span>
             </h1>
             <Badge variant="outline" className="text-[10px] font-semibold text-primary border-primary/30 bg-primary/10">
-              Analytics Hub
+              Live HR Data
             </Badge>
           </div>
           <p className="text-xs text-muted-foreground mt-1">
-            Monthly payroll timesheets, overtime audit, punctuality analysis, and exportable reports for {activeWorkspace?.name || 'your workspace'}.
+            Attendance logs, shift punctuality, and approved leave summaries for {activeWorkspace?.name || 'your workspace'} (separate from task time logs).
           </p>
         </div>
 
@@ -62,7 +315,8 @@ export default function AttendanceReportsPage() {
           <Button
             size="sm"
             variant="outline"
-            onClick={() => handleExport('CSV')}
+            disabled={!canExportAttendance || aggregated.rows.length === 0}
+            onClick={handleExportCsv}
             className="gap-1.5 text-xs font-semibold"
           >
             <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
@@ -70,75 +324,82 @@ export default function AttendanceReportsPage() {
           </Button>
           <Button
             size="sm"
-            variant="outline"
-            onClick={() => handleExport('Excel')}
-            className="gap-1.5 text-xs font-semibold"
-          >
-            <Download className="w-4 h-4 text-primary" />
-            <span>Excel</span>
-          </Button>
-          <Button
-            size="sm"
             variant="secondary"
-            onClick={() => handleExport('PDF')}
+            onClick={() => window.print()}
             className="gap-1.5 text-xs font-semibold"
           >
             <Printer className="w-4 h-4" />
-            <span>Print / PDF</span>
+            <span>Print / Save PDF</span>
           </Button>
         </div>
       </div>
 
+      {errorMsg && (
+        <div className="p-3 rounded-xl border border-destructive/30 bg-destructive/10 text-xs text-destructive font-medium">
+          {errorMsg}
+        </div>
+      )}
+
       {exportNotice && (
         <div className="p-3 rounded-xl border border-primary/20 bg-primary/10 text-xs text-primary font-medium flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0 text-primary" />
+          <Download className="w-4 h-4 shrink-0 text-primary" />
           <span>{exportNotice}</span>
         </div>
       )}
 
-      {/* KPI Cards */}
+      {/* KPI Cards computed strictly from real HR records */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card className="p-4 border-border/70 hover:border-emerald-500/40 transition-all">
+        <Card className="p-4 border-border/70">
           <div className="flex items-center justify-between text-muted-foreground mb-1.5">
             <span className="text-[11px] font-bold uppercase tracking-wider">Average Punctuality</span>
             <TrendingUp className="w-4 h-4 text-emerald-500" />
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">96.3%</span>
+            <span className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">
+              {aggregated.summary.avgPunctualityPct === null
+                ? 'N/A'
+                : `${aggregated.summary.avgPunctualityPct}%`}
+            </span>
             <span className="text-[11px] text-muted-foreground">on-time rate</span>
           </div>
         </Card>
 
-        <Card className="p-4 border-border/70 hover:border-primary/40 transition-all">
+        <Card className="p-4 border-border/70">
           <div className="flex items-center justify-between text-muted-foreground mb-1.5">
             <span className="text-[11px] font-bold uppercase tracking-wider">Total Work Hours</span>
             <Clock className="w-4 h-4 text-primary" />
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-2xl font-extrabold text-foreground">685h 15m</span>
-            <span className="text-[11px] text-muted-foreground">logged this month</span>
+            <span className="text-2xl font-extrabold text-foreground">
+              {formatDurationMinutes(aggregated.summary.totalWorkMinutes)}
+            </span>
+            <span className="text-[11px] text-muted-foreground">recorded attendance</span>
           </div>
         </Card>
 
-        <Card className="p-4 border-border/70 hover:border-amber-500/40 transition-all">
+        <Card className="p-4 border-border/70">
           <div className="flex items-center justify-between text-muted-foreground mb-1.5">
-            <span className="text-[11px] font-bold uppercase tracking-wider">Total Overtime</span>
+            <span className="text-[11px] font-bold uppercase tracking-wider">Excess (&gt;8h/day)</span>
             <AlertTriangle className="w-4 h-4 text-amber-500" />
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-2xl font-extrabold text-amber-600 dark:text-amber-400">27h 15m</span>
-            <span className="text-[11px] text-muted-foreground">approved overtime</span>
+            <span className="text-2xl font-extrabold text-amber-600 dark:text-amber-400">
+              {formatDurationMinutes(aggregated.summary.totalExcessMinutes)}
+            </span>
+            <span className="text-[11px] text-muted-foreground">above 8h/day shifts</span>
           </div>
         </Card>
 
-        <Card className="p-4 border-border/70 hover:border-purple-500/40 transition-all">
+        <Card className="p-4 border-border/70">
           <div className="flex items-center justify-between text-muted-foreground mb-1.5">
             <span className="text-[11px] font-bold uppercase tracking-wider">Leave Utilization</span>
             <Calendar className="w-4 h-4 text-purple-500" />
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-2xl font-extrabold text-purple-600 dark:text-purple-400">3 days</span>
-            <span className="text-[11px] text-muted-foreground">across all teams</span>
+            <span className="text-2xl font-extrabold text-purple-600 dark:text-purple-400">
+              {aggregated.summary.totalLeaveDays} days
+            </span>
+            <span className="text-[11px] text-muted-foreground">approved leave</span>
           </div>
         </Card>
       </div>
@@ -148,14 +409,14 @@ export default function AttendanceReportsPage() {
         <div className="flex items-center gap-1.5 overflow-x-auto">
           {[
             { id: 'timesheet', label: 'Monthly Timesheet' },
-            { id: 'overtime', label: 'Overtime Summary' },
-            { id: 'punctuality', label: 'Late In / Early Out' },
+            { id: 'overtime', label: 'Excess Shift Hours' },
+            { id: 'punctuality', label: 'Late In / Punctuality' },
             { id: 'leave', label: 'Leave & Absences' },
           ].map((tab) => (
             <button
               key={tab.id}
               type="button"
-              onClick={() => setReportType(tab.id)}
+              onClick={() => setReportType(tab.id as AttendanceReportTab)}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
                 reportType === tab.id
                   ? 'bg-primary text-primary-foreground shadow-xs'
@@ -178,64 +439,74 @@ export default function AttendanceReportsPage() {
         </div>
       </div>
 
-      {/* Report Data Preview Table */}
       <Card>
         <CardHeader className="border-b border-border pb-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
-              <CardTitle className="text-base capitalize">{reportType.replace(/_/g, ' ')} Report Preview</CardTitle>
+              <CardTitle className="text-base capitalize">{reportType} Attendance Summary</CardTitle>
               <CardDescription className="text-xs">
-                Generated from recorded check-ins and verified biometric logs for period {selectedMonth}.
+                Computed from scope-filtered workspace check-ins and approved leaves ({from} to {to}).
               </CardDescription>
             </div>
             <Badge variant="secondary" className="text-[10px] self-start sm:self-auto">
-              Ready for Payroll Export
+              {loading ? 'Loading...' : `${aggregated.rows.length} employees`}
             </Badge>
           </div>
         </CardHeader>
 
         <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-muted-foreground">
-              <thead className="bg-muted/40 text-foreground font-semibold border-b border-border uppercase text-[11px]">
-                <tr>
-                  <th className="px-4 py-3">Employee</th>
-                  <th className="px-4 py-3">Days Present</th>
-                  <th className="px-4 py-3">Late Count</th>
-                  <th className="px-4 py-3">Total Work Hours</th>
-                  <th className="px-4 py-3">Overtime</th>
-                  <th className="px-4 py-3">Leaves</th>
-                  <th className="px-4 py-3 text-right">Punctuality</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {sampleReportRows.map((row) => (
-                  <tr key={row.code} className="hover:bg-muted/40 transition-colors">
-                    <td className="px-4 py-3 font-semibold text-foreground">
-                      <div>{row.name}</div>
-                      <div className="text-[11px] font-mono text-muted-foreground">{row.code}</div>
-                    </td>
-                    <td className="px-4 py-3 font-semibold text-foreground">{row.daysPresent} days</td>
-                    <td className="px-4 py-3">
-                      <span className={row.lateCount > 0 ? 'text-amber-500 font-semibold' : 'text-muted-foreground'}>
-                        {row.lateCount}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 font-mono font-medium text-foreground">{row.totalHours}</td>
-                    <td className="px-4 py-3 font-mono text-emerald-600 dark:text-emerald-400 font-medium">
-                      +{row.overtime}
-                    </td>
-                    <td className="px-4 py-3">{row.leaveTaken}</td>
-                    <td className="px-4 py-3 text-right">
-                      <Badge variant="outline" className="text-[10px] font-semibold">
-                        {row.punctuality}
-                      </Badge>
-                    </td>
+          {loading ? (
+            <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>Loading attendance and leave records...</span>
+            </div>
+          ) : aggregated.rows.length === 0 ? (
+            <div className="py-12 text-center text-xs text-muted-foreground">
+              No attendance or approved leave records found for {selectedMonth}.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs text-muted-foreground">
+                <thead className="bg-muted/40 text-foreground font-semibold border-b border-border uppercase text-[11px]">
+                  <tr>
+                    <th className="px-4 py-3">Employee</th>
+                    <th className="px-4 py-3">Days Present</th>
+                    <th className="px-4 py-3">Late Count</th>
+                    <th className="px-4 py-3">Total Work Hours</th>
+                    <th className="px-4 py-3">Excess (&gt;8h/d)</th>
+                    <th className="px-4 py-3">Approved Leaves</th>
+                    <th className="px-4 py-3 text-right">Punctuality</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {aggregated.rows.map((row) => (
+                    <tr key={row.userId} className="hover:bg-muted/40 transition-colors">
+                      <td className="px-4 py-3 font-semibold text-foreground">
+                        <div>{row.name}</div>
+                        <div className="text-[11px] font-mono text-muted-foreground">{row.code}</div>
+                      </td>
+                      <td className="px-4 py-3 font-semibold text-foreground">{row.daysPresent} days</td>
+                      <td className="px-4 py-3">
+                        <span className={row.lateCount > 0 ? 'text-amber-500 font-semibold' : 'text-muted-foreground'}>
+                          {row.lateCount}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 font-mono font-medium text-foreground">{row.totalHoursFormatted}</td>
+                      <td className="px-4 py-3 font-mono text-emerald-600 dark:text-emerald-400 font-medium">
+                        {row.excessHoursFormatted}
+                      </td>
+                      <td className="px-4 py-3">{row.leaveDays}</td>
+                      <td className="px-4 py-3 text-right">
+                        <Badge variant="outline" className="text-[10px] font-semibold">
+                          {row.punctualityPct === null ? 'N/A' : `${row.punctualityPct}%`}
+                        </Badge>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </CardContent>
       </Card>
     </div>

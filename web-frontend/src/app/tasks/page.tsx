@@ -9,7 +9,6 @@ export default function TasksPage() {
       initialScope="ALL"
       contextKey="TASKS_HUB"
       title="Tasks"
-      subtitle="Unified workspace tasks hub across projects, departments, checklists, and approvals."
     />
   );
 }

@@ -291,9 +291,9 @@ export function ProjectFilesTab({
       </div>
 
       {/* File Table */}
-      <div className="rounded-2xl border border-border bg-card overflow-x-auto">
+      <div className="rounded-xl border border-border bg-surface overflow-x-auto">
         <table className="w-full text-left text-xs">
-          <thead className="bg-muted/40 border-b border-border text-muted-foreground uppercase font-semibold">
+          <thead className="bg-muted/35 border-b border-border text-muted-foreground font-medium">
             <tr>
               <th className="p-3">File Name & Description</th>
               <th className="p-3">Category / Link</th>

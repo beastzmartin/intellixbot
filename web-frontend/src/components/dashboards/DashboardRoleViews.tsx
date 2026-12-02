@@ -13,14 +13,15 @@ import {
   Clock,
   CreditCard,
   FileCheck2,
+  Flag,
   FolderKanban,
   Lightbulb,
   LogIn,
   LogOut,
   Mail,
   ShieldAlert,
-  Sparkles,
   Square,
+  Target,
   Timer,
   TrendingUp,
   UserCheck,
@@ -32,6 +33,7 @@ import { Card, CardContent } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Avatar } from '@/components/ui/Avatar';
+import { formatDue } from '@/lib/tasks/task-format';
 import { cn } from '@/lib/utils';
 import type { DashboardOverviewResponse } from '@/lib/api/dashboards.api';
 import { hrApi } from '@/lib/api/hr.api';
@@ -51,12 +53,18 @@ import {
 } from './DashboardCharts';
 
 const PRIO_COLOR: Record<string, string> = {
-  URGENT: 'text-rose-600 dark:text-rose-400 border-rose-500/30 bg-rose-500/10',
-  HIGH: 'text-amber-600 dark:text-amber-400 border-amber-500/30 bg-amber-500/10',
-  MEDIUM: 'text-sky-600 dark:text-sky-400 border-sky-500/30 bg-sky-500/10',
-  LOW: 'text-emerald-600 dark:text-emerald-400 border-emerald-500/30 bg-emerald-500/10',
-  NONE: 'text-muted-foreground border-border bg-surface-hover',
-};
+  // Priority reads as text; only the two that ask for attention get a colour
+  URGENT: 'border-transparent px-0 text-destructive',
+  HIGH: 'border-transparent px-0 text-amber-700 dark:text-amber-400',
+  MEDIUM: 'border-transparent px-0 text-muted-foreground',
+  LOW: 'border-transparent px-0 text-muted-foreground',
+  NONE: 'border-transparent px-0 text-muted-foreground',
+}
+
+function formatPriorityLabel(priority: string): string {
+  if (!priority || priority === 'NONE') return 'None';
+  return priority.charAt(0) + priority.slice(1).toLowerCase();
+}
 
 function formatDurationSeconds(sec: number): string {
   const s = Math.max(0, Math.round(sec || 0));
@@ -82,19 +90,19 @@ function TaskPreviewRow({
     !isDone && task.dueDate && new Date(task.dueDate).getTime() < Date.now();
 
   return (
-    <div className="flex items-center justify-between gap-2.5 p-2.5 rounded-xl border border-border/70 bg-background/60 hover:bg-surface-hover/50 transition-colors">
+    <div className="flex items-center justify-between gap-2.5 px-1 py-2.5 rounded-md hover:bg-surface-hover transition-colors duration-150">
       <div className="flex items-center gap-2.5 min-w-0 flex-1">
         {onToggleComplete && (
           <button
             type="button"
             onClick={() => onToggleComplete(task)}
             aria-label={isDone ? `Reopen ${task.title}` : `Complete ${task.title}`}
-            className="text-muted-foreground hover:text-primary shrink-0 cursor-pointer"
+            className="text-muted-foreground hover:text-primary-ink shrink-0 cursor-pointer"
           >
             {isDone ? (
-              <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+              <CheckCircle2 className="h-4 w-4 text-success" strokeWidth={1.5} />
             ) : (
-              <CheckSquare className="h-4 w-4" />
+              <CheckSquare className="h-4 w-4" strokeWidth={1.5} />
             )}
           </button>
         )}
@@ -105,29 +113,29 @@ function TaskPreviewRow({
         >
           <div className="flex items-center gap-1.5 flex-wrap">
             {task.taskKey && (
-              <span className="text-[10px] font-mono text-muted-foreground shrink-0">
+              <span className="text-[11px] font-mono tabular-nums text-muted-foreground shrink-0">
                 {task.taskKey}
               </span>
             )}
             <span
               className={cn(
-                'text-xs font-semibold truncate group-hover:text-primary transition-colors',
+                'text-xs font-medium truncate group-hover:text-primary-ink transition-colors duration-150',
                 isDone ? 'line-through text-muted-foreground' : 'text-foreground',
               )}
             >
               {task.title}
             </span>
           </div>
-          <div className="flex items-center gap-2 mt-0.5 text-[10px] text-muted-foreground flex-wrap">
+          <div className="flex items-center gap-2 mt-0.5 text-[11px] text-muted-foreground flex-wrap">
             {task.project?.name && (
               <span className="truncate max-w-[140px]">{task.project.name}</span>
             )}
             {reasonLabel && (
-              <span className="font-semibold text-primary">{reasonLabel}</span>
+              <span className="font-medium text-primary-ink">{reasonLabel}</span>
             )}
             {task.approvalStatus &&
               ['PENDING', 'IN_REVIEW', 'CHANGES_REQUESTED'].includes(task.approvalStatus) && (
-                <span className="text-amber-600 dark:text-amber-400 font-semibold">
+                <span className="text-warning font-medium">
                   {task.approvalStatus.replace(/_/g, ' ')}
                 </span>
               )}
@@ -138,22 +146,20 @@ function TaskPreviewRow({
         {task.dueDate && (
           <span
             className={cn(
-              'text-[10px] font-medium px-1.5 py-0.5 rounded-md border',
-              isOverdue
-                ? 'border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400'
-                : 'border-border text-muted-foreground',
+              'text-[11px] font-mono tabular-nums font-medium px-1.5 py-0.5 rounded-md border',
+              isOverdue ? 'border-transparent px-0 text-destructive' : 'border-transparent px-0 text-muted-foreground',
             )}
           >
-            {new Date(task.dueDate).toLocaleDateString()}
+            {formatDue(task.dueDate, task.dueTimezone)}
           </span>
         )}
         <span
           className={cn(
-            'text-[10px] font-bold px-1.5 py-0.5 rounded-md border',
+            'text-[11px] font-medium px-1.5 py-0.5 rounded-md border',
             PRIO_COLOR[prio] || PRIO_COLOR.NONE,
           )}
         >
-          {prio}
+          {formatPriorityLabel(prio)}
         </span>
       </div>
     </div>
@@ -197,9 +203,9 @@ export function ExecutiveOverviewView({
         />
         <DashboardMetricCard
           widgetId="kpi_overdue_tasks"
-          label="Overdue Tasks"
+          label="Overdue tasks"
           value={s.overdueTasks ?? 0}
-          sublabel={`${s.dueTodayTasks ?? 0} due today`}
+          sublabel={`${s.dueTodayTasks ?? 0} due today · all dates`}
           icon={AlertTriangle}
           tone={s.overdueTasks > 0 ? 'rose' : 'emerald'}
           href="/overdue"
@@ -215,9 +221,9 @@ export function ExecutiveOverviewView({
         />
         <DashboardMetricCard
           widgetId="kpi_completion_rate"
-          label="Completion Rate"
+          label="Completion rate"
           value={s.completionRate !== null && s.completionRate !== undefined ? `${s.completionRate}%` : null}
-          unavailableLabel="N/A (No tasks)"
+          unavailableLabel="—"
           sublabel={
             s.onTimeCompletionRate !== null && s.onTimeCompletionRate !== undefined
               ? `${s.onTimeCompletionRate}% on-time`
@@ -293,28 +299,28 @@ export function ExecutiveOverviewView({
           emptyTitle="No departments configured"
           emptyDescription="Create functional departments to organize members and measure team execution."
         >
-          <div className="space-y-2.5">
+          <div className="-mx-1 divide-y divide-border-subtle">
             {(sec.departments || []).slice(0, 6).map((dept: any) => (
               <Link
                 key={dept.id}
                 href={`/departments/${dept.id}`}
-                className="flex items-center justify-between gap-3 p-2.5 rounded-xl border border-border/70 hover:border-primary/40 hover:bg-surface-hover/40 transition-colors"
+                className="flex items-center justify-between gap-3 px-1 py-2.5 rounded-md hover:bg-surface-hover transition-colors duration-150"
               >
                 <div className="min-w-0">
-                  <p className="text-xs font-bold text-foreground truncate">{dept.name}</p>
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs font-medium text-foreground truncate">{dept.name}</p>
+                  <p className="text-[11px] text-muted-foreground tabular-nums">
                     {dept.headName ? `Head: ${dept.headName} · ` : ''}
                     {dept.activeMembers} member{dept.activeMembers === 1 ? '' : 's'} · {dept.assignedTasks} tasks
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   {dept.overdueTasks > 0 && (
-                    <Badge variant="destructive" className="text-[10px]">
+                    <Badge variant="destructive">
                       {dept.overdueTasks} overdue
                     </Badge>
                   )}
-                  <span className="text-xs font-bold text-foreground">
-                    {dept.completionRate !== null ? `${dept.completionRate}%` : 'N/A'}
+                  <span className="text-xs font-mono tabular-nums font-medium text-foreground">
+                    {dept.completionRate !== null ? `${dept.completionRate}%` : '—'}
                   </span>
                 </div>
               </Link>
@@ -324,8 +330,8 @@ export function ExecutiveOverviewView({
 
         <DashboardSection
           widgetId="project_health_list"
-          title="Active Projects & Health"
-          description="Progress & deadline status across workspace projects"
+          title="Active projects & health"
+          description="Progress and deadline status across workspace projects"
           icon={FolderKanban}
           badgeText={(sec.projects || []).length}
           actionHref="/projects"
@@ -333,26 +339,26 @@ export function ExecutiveOverviewView({
           emptyTitle="No active projects"
           emptyDescription="Launch a project to monitor milestones, team progress, and deliverables."
         >
-          <div className="space-y-2.5">
+          <div className="-mx-1 divide-y divide-border-subtle">
             {(sec.projects || []).slice(0, 6).map((proj: any) => (
               <Link
                 key={proj.id}
                 href={`/projects/${proj.id}`}
-                className="block p-2.5 rounded-xl border border-border/70 hover:border-primary/40 hover:bg-surface-hover/40 transition-colors space-y-1.5"
+                className="block px-1 py-2.5 rounded-md hover:bg-surface-hover transition-colors duration-150 space-y-1.5"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-foreground truncate">{proj.name}</span>
+                  <span className="text-xs font-medium text-foreground truncate">{proj.name}</span>
                   <ProjectHealthPill health={proj.health} />
                 </div>
-                <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                <div className="flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
                   <span>
                     {proj.completedTasks}/{proj.totalTasks} tasks · {proj.memberCount} members
                   </span>
-                  <span className="font-semibold text-foreground">{proj.progress}%</span>
+                  <span className="font-mono font-medium text-foreground">{proj.progress}%</span>
                 </div>
-                <div className="h-1.5 rounded-full bg-surface-hover overflow-hidden">
+                <div className="h-1 rounded-full bg-muted overflow-hidden">
                   <div
-                    className="h-full rounded-full bg-primary transition-all"
+                    className="h-full rounded-full bg-primary"
                     style={{ width: `${Math.min(100, Math.max(0, proj.progress || 0))}%` }}
                   />
                 </div>
@@ -373,12 +379,12 @@ export function ExecutiveOverviewView({
         >
           <div className="space-y-3 text-xs">
             <div className="grid grid-cols-2 gap-2.5">
-              <div className="p-3 rounded-xl border border-border bg-surface-hover/40">
-                <p className="text-[11px] text-muted-foreground font-semibold">Automations</p>
+              <div className="p-3 rounded-lg border border-border bg-background/50">
+                <p className="text-[11px] text-muted-foreground font-medium">Automations</p>
                 {sec.operationsHealth?.automations?.available ? (
-                  <p className="font-bold text-foreground mt-1">
+                  <p className="font-medium font-mono tabular-nums text-foreground mt-1">
                     {sec.operationsHealth.automations.activeRules} active ·{' '}
-                    <span className={sec.operationsHealth.automations.failedExecutionsRecent > 0 ? 'text-rose-500' : 'text-emerald-500'}>
+                    <span className={sec.operationsHealth.automations.failedExecutionsRecent > 0 ? 'text-destructive' : 'text-success'}>
                       {sec.operationsHealth.automations.failedExecutionsRecent} failed
                     </span>
                   </p>
@@ -386,46 +392,46 @@ export function ExecutiveOverviewView({
                   <p className="text-muted-foreground mt-1">Disabled</p>
                 )}
               </div>
-              <div className="p-3 rounded-xl border border-border bg-surface-hover/40">
-                <p className="text-[11px] text-muted-foreground font-semibold">WhatsApp / Email</p>
-                <p className="font-bold text-foreground mt-1">
+              <div className="p-3 rounded-lg border border-border bg-background/50">
+                <p className="text-[11px] text-muted-foreground font-medium">WhatsApp / Email</p>
+                <p className="font-medium font-mono text-foreground mt-1">
                   WA: {sec.operationsHealth?.integrations?.whatsappOtp?.status || 'UNKNOWN'}
                 </p>
-                <p className="text-[10px] text-muted-foreground">
+                <p className="text-[11px] font-mono text-muted-foreground">
                   Email: {sec.operationsHealth?.integrations?.email?.status || 'NOT_CONFIGURED'}
                 </p>
               </div>
             </div>
 
             {sec.attendanceSummary && (
-              <div className="p-3 rounded-xl border border-border bg-surface-hover/40 flex items-center justify-between">
+              <div className="p-3 rounded-lg border border-border bg-background/50 flex items-center justify-between">
                 <div>
-                  <p className="font-semibold text-foreground">Today&apos;s Attendance</p>
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="font-medium text-foreground">Today&apos;s attendance</p>
+                  <p className="text-[11px] text-muted-foreground tabular-nums">
                     {sec.attendanceSummary.presentToday} present · {sec.attendanceSummary.lateArrivals} late · {sec.attendanceSummary.onLeave} on leave
                   </p>
                 </div>
-                <Link href="/attendance" className="text-xs font-semibold text-primary hover:underline">
-                  HR Console
+                <Link href="/attendance" className="text-xs font-medium text-primary-ink hover:underline">
+                  HR console
                 </Link>
               </div>
             )}
 
             {sec.billingSummary?.available && (
-              <div className="p-3 rounded-xl border border-indigo-500/20 bg-indigo-500/5 flex items-center justify-between">
+              <div className="p-3 rounded-lg border border-border bg-background/50 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
-                  <CreditCard className="h-4 w-4 text-indigo-500 shrink-0" />
+                  <CreditCard className="h-4 w-4 text-muted-foreground shrink-0" strokeWidth={1.5} />
                   <div>
-                    <p className="font-bold text-foreground">
+                    <p className="font-medium text-foreground">
                       {sec.billingSummary.planName} ({sec.billingSummary.status})
                     </p>
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-[11px] font-mono tabular-nums text-muted-foreground">
                       {sec.billingSummary.activeMembers}/{sec.billingSummary.memberLimit} seats · Wallet{' '}
                       {(sec.billingSummary.walletBalanceCents / 100).toFixed(2)} {sec.billingSummary.walletCurrency}
                     </p>
                   </div>
                 </div>
-                <Link href="/settings?tab=billing" className="text-xs font-semibold text-primary hover:underline">
+                <Link href="/settings?tab=billing" className="text-xs font-medium text-primary-ink hover:underline">
                   Manage
                 </Link>
               </div>
@@ -433,7 +439,7 @@ export function ExecutiveOverviewView({
 
             {!isOwner && sec.restrictions && (
               <p className="text-[11px] text-muted-foreground flex items-center gap-1.5 pt-1">
-                <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                <ShieldAlert className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
                 Owner-only billing, workspace deletion, and ownership transfer controls are restricted.
               </p>
             )}
@@ -442,7 +448,7 @@ export function ExecutiveOverviewView({
 
         <DashboardSection
           widgetId="recent_activity"
-          title="Recent Activity & Pending Reviews"
+          title="Recent activity & pending reviews"
           description="Latest workspace audit trail and items awaiting attention"
           icon={Activity}
           actionHref="/activity"
@@ -451,17 +457,17 @@ export function ExecutiveOverviewView({
           emptyTitle="Quiet workspace feed"
           emptyDescription="New task mutations, approvals, and membership events will appear here."
         >
-          <div className="space-y-2">
+          <div className="-mx-1 divide-y divide-border-subtle">
             {(sec.pendingApprovals || []).slice(0, 3).map((apr: any) => (
               <Link
                 key={apr.id}
                 href="/approvals"
-                className="flex items-center justify-between p-2 rounded-xl border border-amber-500/30 bg-amber-500/5 text-xs"
+                className="flex items-center justify-between px-1 py-2.5 rounded-md hover:bg-surface-hover text-xs transition-colors duration-150"
               >
-                <span className="font-semibold text-foreground truncate">
+                <span className="font-medium text-foreground truncate">
                   Approval: {apr.title || apr.entityType}
                 </span>
-                <Badge variant="warning" className="text-[10px]">
+                <Badge variant="warning">
                   {apr.status}
                 </Badge>
               </Link>
@@ -551,7 +557,7 @@ export function TeamDepartmentOverviewView({
           icon={CheckSquare}
           className="lg:col-span-7"
           headerRight={
-            <div className="flex flex-wrap gap-1">
+            <div className="inline-flex flex-wrap gap-0.5 rounded-lg border border-border bg-muted/70 p-0.5">
               {(
                 [
                   ['assignedToTeam', 'Team'],
@@ -566,10 +572,10 @@ export function TeamDepartmentOverviewView({
                   type="button"
                   onClick={() => setQueueTab(key)}
                   className={cn(
-                    'px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer',
+                    'px-2 py-0.5 rounded-md text-[11px] font-medium cursor-pointer tabular-nums transition-colors duration-150',
                     queueTab === key
-                      ? 'bg-primary text-primary-foreground'
-                      : 'text-muted-foreground hover:bg-surface-hover',
+                      ? 'bg-surface text-foreground shadow-card'
+                      : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
                   {label} ({(queues[key] || []).length})
@@ -589,7 +595,7 @@ export function TeamDepartmentOverviewView({
         </DashboardSection>
 
         <DashboardSection
-          title="Team Member Workload"
+          title="Team member workload"
           description="Active assigned workload and due commitments across authorized members"
           icon={Users}
           actionHref="/workload"
@@ -598,25 +604,25 @@ export function TeamDepartmentOverviewView({
           emptyTitle="No team members in scope"
           emptyDescription="Assign members to your reporting tree or managed departments to view live capacity."
         >
-          <div className="space-y-2.5">
+          <div className="-mx-1 divide-y divide-border-subtle">
             {(sec.teamWorkload || []).slice(0, 8).map((m: any) => (
               <div
                 key={m.userId}
-                className="flex items-center justify-between gap-2.5 p-2.5 rounded-xl border border-border/70"
+                className="flex items-center justify-between gap-2.5 px-1 py-2.5 rounded-md hover:bg-surface-hover"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <Avatar name={m.name} src={m.avatarUrl} size="sm" />
                   <div className="min-w-0">
-                    <p className="text-xs font-bold text-foreground truncate">{m.name}</p>
-                    <p className="text-[10px] text-muted-foreground truncate">
+                    <p className="text-xs font-medium text-foreground truncate">{m.name}</p>
+                    <p className="text-[11px] text-muted-foreground truncate">
                       {m.designation} {m.departmentName ? `· ${m.departmentName}` : ''}
                     </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0 text-[11px]">
-                  <span className="font-semibold text-foreground">{m.activeTasks} active</span>
+                  <span className="font-mono tabular-nums font-medium text-foreground">{m.activeTasks} active</span>
                   {m.overdueTasks > 0 && (
-                    <Badge variant="destructive" className="text-[10px]">
+                    <Badge variant="destructive">
                       {m.overdueTasks} late
                     </Badge>
                   )}
@@ -736,14 +742,14 @@ export function ProjectManagerView({
           tone={s.overdueTasks > 0 ? 'rose' : 'emerald'}
         />
         <DashboardMetricCard
-          label="Upcoming Milestones"
+          label="Upcoming milestones"
           value={s.upcomingMilestones ?? 0}
           sublabel={`${s.pendingClientApprovals ?? 0} client deliverables`}
-          icon={Sparkles}
+          icon={Flag}
           tone="amber"
         />
         <DashboardMetricCard
-          label="Project Time"
+          label="Project time"
           value={`${s.recordedHours ?? 0}h`}
           sublabel={`of ${s.estimatedHours ?? 0}h estimated`}
           icon={Clock}
@@ -753,7 +759,7 @@ export function ProjectManagerView({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <DashboardSection
-          title="Managed Project Portfolio"
+          title="Managed project portfolio"
           description="Live progress, health status, and milestone deliverables across your authorized projects"
           icon={FolderKanban}
           actionHref="/projects"
@@ -767,23 +773,23 @@ export function ProjectManagerView({
               <Link
                 key={p.id}
                 href={`/projects/${p.id}`}
-                className="p-3.5 rounded-xl border border-border hover:border-primary/40 hover:shadow-xs transition-all space-y-2 block"
+                className="block space-y-2 rounded-lg border border-border p-3.5 transition-colors duration-150 hover:bg-surface-hover"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="text-xs font-bold text-foreground truncate">{p.name}</p>
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-xs font-medium text-foreground truncate">{p.name}</p>
+                    <p className="text-[11px] text-muted-foreground tabular-nums">
                       {p.completedTasks}/{p.totalTasks} tasks · {p.memberCount} members
                     </p>
                   </div>
                   <ProjectHealthPill health={p.health} />
                 </div>
-                <div className="h-1.5 rounded-full bg-surface-hover overflow-hidden">
+                <div className="h-1 rounded-full bg-muted overflow-hidden">
                   <div className="h-full bg-primary rounded-full" style={{ width: `${p.progress}%` }} />
                 </div>
-                <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+                <div className="flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
                   <span>{p.dueDate ? `Due ${new Date(p.dueDate).toLocaleDateString()}` : 'No due date'}</span>
-                  <span className="font-bold text-foreground">{p.progress}%</span>
+                  <span className="font-mono font-medium text-foreground">{p.progress}%</span>
                 </div>
               </Link>
             ))}
@@ -791,8 +797,8 @@ export function ProjectManagerView({
         </DashboardSection>
 
         <DashboardSection
-          title="Project Health Breakdown"
-          description="Deterministic health rules based on schedule and overdue work"
+          title="Project health breakdown"
+          description="Schedule and risk health rules"
           icon={Activity}
           className="lg:col-span-4"
         >
@@ -802,7 +808,7 @@ export function ProjectManagerView({
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <DashboardSection
-          title="Department Contributions"
+          title="Department contributions"
           description="Task deliverables across contributing departments"
           icon={Building2}
           isEmpty={!sec.departmentContributions || sec.departmentContributions.length === 0}
@@ -815,7 +821,7 @@ export function ProjectManagerView({
               value: d.completed,
               max: Math.max(1, d.total),
               sublabel: `${d.completed}/${d.total} done`,
-              color: '#10b981',
+              color: 'var(--success)',
             }))}
           />
         </DashboardSection>
@@ -919,7 +925,7 @@ export function EmployeeMyWorkView({
   return (
     <div className="space-y-5">
       {msg && (
-        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-700 dark:text-amber-300">
+        <div className="rounded-xl border border-warning/30 bg-warning/10 p-2.5 text-xs text-warning">
           {msg}
         </div>
       )}
@@ -927,7 +933,7 @@ export function EmployeeMyWorkView({
       {/* Focused Personal KPIs */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <DashboardMetricCard
-          label="Due Today"
+          label="Due today"
           value={s.dueTodayTasks ?? 0}
           sublabel={`${s.overdueTasks ?? 0} overdue`}
           icon={Clock}
@@ -935,7 +941,7 @@ export function EmployeeMyWorkView({
           href="/today"
         />
         <DashboardMetricCard
-          label="Open Assigned"
+          label="Open assigned"
           value={s.pendingTasks ?? 0}
           sublabel={`${s.inProgressTasks ?? 0} in progress · ${s.estimatedActiveHours ?? 0}h est`}
           icon={CheckSquare}
@@ -943,15 +949,15 @@ export function EmployeeMyWorkView({
           href="/my-tasks"
         />
         <DashboardMetricCard
-          label="My Completion Rate"
+          label="My completion rate"
           value={s.completionRate !== null && s.completionRate !== undefined ? `${s.completionRate}%` : null}
-          unavailableLabel="N/A"
+          unavailableLabel="—"
           sublabel={`${s.weeklyCompleted ?? 0} completed this week`}
           icon={TrendingUp}
           tone="emerald"
         />
         <DashboardMetricCard
-          label="Checklists Pending"
+          label="Checklists pending"
           value={s.checklistPendingCount ?? 0}
           sublabel={s.checklistReturnedCount ? `${s.checklistReturnedCount} need correction` : 'Personal items'}
           icon={CheckCircle2}
@@ -965,11 +971,11 @@ export function EmployeeMyWorkView({
         <div className="lg:col-span-8 space-y-5">
           <DashboardSection
             widgetId="todays_focus"
-            title="Today's Focus"
-            description="Deterministic daily priority ordering based on deadlines, priority, and returned work"
-            icon={Sparkles}
+            title="Today's focus"
+            description="Prioritized by deadlines, urgency, and returned work"
+            icon={Target}
             isEmpty={!sec.todaysFocus || sec.todaysFocus.length === 0}
-            emptyTitle="You're all caught up!"
+            emptyTitle="All caught up"
             emptyDescription="No urgent, overdue, or due-today tasks require immediate focus."
           >
             <div className="space-y-2">
@@ -987,19 +993,19 @@ export function EmployeeMyWorkView({
 
           <DashboardSection
             widgetId="my_work_queues"
-            title="My Work Queues"
-            description="Switch across your assigned tasks, deadlines, and review items"
+            title="My work queues"
+            description="Switch across assigned tasks, deadlines, and review items"
             icon={CheckSquare}
             actionHref="/my-tasks"
             headerRight={
-              <div className="flex flex-wrap gap-1">
+              <div className="inline-flex flex-wrap gap-0.5 rounded-lg border border-border bg-muted/70 p-0.5">
                 {(
                   [
-                    ['assigned', 'All Open'],
+                    ['assigned', 'Open'],
                     ['dueToday', 'Today'],
                     ['overdue', 'Overdue'],
                     ['upcoming', 'Upcoming'],
-                    ['inProgress', 'In Progress'],
+                    ['inProgress', 'In progress'],
                     ['awaitingApproval', 'Approval'],
                     ['returnedForCorrection', 'Returned'],
                     ['completed', 'Done'],
@@ -1010,10 +1016,10 @@ export function EmployeeMyWorkView({
                     type="button"
                     onClick={() => setQueueTab(k)}
                     className={cn(
-                      'px-2 py-1 rounded-lg text-[10px] font-semibold cursor-pointer',
+                      'px-2 py-0.5 rounded-md text-[11px] font-medium cursor-pointer tabular-nums transition-colors duration-150',
                       queueTab === k
-                        ? 'bg-primary text-primary-foreground'
-                        : 'text-muted-foreground hover:bg-surface-hover',
+                        ? 'bg-surface text-foreground shadow-card'
+                        : 'text-muted-foreground hover:text-foreground',
                     )}
                   >
                     {lbl} ({(workQueues[k] || []).length})
@@ -1041,49 +1047,49 @@ export function EmployeeMyWorkView({
         {/* Right Column: My Time, My Attendance, My Projects, Inbox */}
         <div className="lg:col-span-4 space-y-5">
           {myTime.available ? (
-            <DashboardSection title="My Time Tracking" icon={Timer} actionHref="/my-tasks" actionLabel="Time Logs">
+            <DashboardSection title="My time tracking" icon={Timer} actionHref="/my-tasks" actionLabel="Time logs">
               <div className="space-y-3 text-xs">
                 {myTime.activeTimer ? (
-                  <div className="p-3 rounded-xl border border-indigo-500/30 bg-indigo-500/10 flex items-center justify-between gap-2">
+                  <div className="p-3 rounded-lg border border-primary/30 bg-primary/10 flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="font-bold text-indigo-600 dark:text-indigo-400">Active Timer</p>
+                      <p className="font-medium text-primary-ink">Active timer</p>
                       <p className="truncate text-foreground font-medium">{myTime.activeTimer.task?.title}</p>
                     </div>
                     <Button size="sm" variant="destructive" isLoading={timerBusy} onClick={handleStopTimer} className="gap-1 text-xs shrink-0">
-                      <Square className="h-3 w-3" /> Stop
+                      <Square className="h-3 w-3" strokeWidth={1.5} /> Stop
                     </Button>
                   </div>
                 ) : (
-                  <p className="text-[11px] text-muted-foreground">No active timer running. Open any task to start tracking.</p>
+                  <p className="text-xs text-muted-foreground">No active timer running. Open any task to start tracking.</p>
                 )}
                 <div className="grid grid-cols-2 gap-2">
-                  <div className="p-2.5 rounded-xl border border-border bg-surface-hover/40">
-                    <p className="text-[10px] text-muted-foreground">Today</p>
-                    <p className="text-sm font-bold text-foreground">{formatDurationSeconds(myTime.todaySeconds)}</p>
+                  <div className="p-2.5 rounded-lg border border-border bg-background/50">
+                    <p className="text-[11px] text-muted-foreground">Today</p>
+                    <p className="text-sm font-medium font-mono tabular-nums text-foreground">{formatDurationSeconds(myTime.todaySeconds)}</p>
                   </div>
-                  <div className="p-2.5 rounded-xl border border-border bg-surface-hover/40">
-                    <p className="text-[10px] text-muted-foreground">This Week</p>
-                    <p className="text-sm font-bold text-foreground">{formatDurationSeconds(myTime.weekSeconds)}</p>
+                  <div className="p-2.5 rounded-lg border border-border bg-background/50">
+                    <p className="text-[11px] text-muted-foreground">This week</p>
+                    <p className="text-sm font-medium font-mono tabular-nums text-foreground">{formatDurationSeconds(myTime.weekSeconds)}</p>
                   </div>
                 </div>
               </div>
             </DashboardSection>
           ) : (
-            <DashboardUnavailableBanner title="Time Tracking Disabled" message="Time tracking module is currently disabled in this workspace." />
+            <DashboardUnavailableBanner title="Time tracking disabled" message="Time tracking module is currently disabled in this workspace." />
           )}
 
           {myAttendance.available ? (
-            <DashboardSection title="My Attendance" icon={Clock} actionHref="/attendance" actionLabel="History">
+            <DashboardSection title="My attendance" icon={Clock} actionHref="/attendance" actionLabel="History">
               <div className="space-y-3 text-xs">
                 <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground">Status Today</span>
+                  <span className="text-muted-foreground">Status today</span>
                   <Badge variant={myAttendance.checkedIn ? 'success' : 'default'}>
                     {String(myAttendance.status || 'NOT_CHECKED_IN').replace(/_/g, ' ')}
                   </Badge>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground">Hours Recorded</span>
-                  <span className="font-bold text-foreground">
+                  <span className="text-muted-foreground">Hours recorded</span>
+                  <span className="font-mono tabular-nums font-medium text-foreground">
                     {Math.floor((myAttendance.workMinutes || 0) / 60)}h {(myAttendance.workMinutes || 0) % 60}m
                   </span>
                 </div>
@@ -1116,28 +1122,28 @@ export function EmployeeMyWorkView({
             isEmpty={!sec.myProjects || sec.myProjects.length === 0}
             emptyTitle="No assigned project tasks"
           >
-            <div className="space-y-2">
+            <div className="-mx-1 divide-y divide-border-subtle">
               {(sec.myProjects || []).slice(0, 5).map((p: any) => (
                 <Link
                   key={p.id}
                   href={`/projects/${p.id}`}
-                  className="flex items-center justify-between p-2.5 rounded-xl border border-border hover:border-primary/40 text-xs"
+                  className="flex items-center justify-between px-1 py-2.5 rounded-md hover:bg-surface-hover transition-colors duration-150 text-xs"
                 >
                   <div className="min-w-0">
-                    <p className="font-semibold text-foreground truncate">{p.name}</p>
-                    <p className="text-[10px] text-muted-foreground">
+                    <p className="font-medium text-foreground truncate">{p.name}</p>
+                    <p className="text-[11px] text-muted-foreground tabular-nums">
                       {p.myTaskCount} assigned task{p.myTaskCount === 1 ? '' : 's'}
                       {p.myOverdueCount > 0 ? ` · ${p.myOverdueCount} overdue` : ''}
                     </p>
                   </div>
-                  <span className="font-bold text-foreground">{Math.round(p.progress || 0)}%</span>
+                  <span className="font-mono tabular-nums font-medium text-foreground">{Math.round(p.progress || 0)}%</span>
                 </Link>
               ))}
             </div>
           </DashboardSection>
 
           <DashboardSection
-            title="My Inbox"
+            title="My inbox"
             description="Latest assignments, mentions, and updates"
             icon={Mail}
             actionHref="/notifications"
@@ -1145,15 +1151,15 @@ export function EmployeeMyWorkView({
             emptyTitle="Inbox zero"
             emptyDescription="No unread alerts or assignments right now."
           >
-            <div className="space-y-2">
+            <div className="-mx-1 divide-y divide-border-subtle">
               {(sec.myInbox || []).slice(0, 5).map((n: any) => (
                 <Link
                   key={n.id}
                   href={n.actionUrl || '/notifications'}
-                  className="block p-2 rounded-xl border border-border/70 hover:bg-surface-hover/50 text-xs"
+                  className="block px-1 py-2.5 rounded-md hover:bg-surface-hover transition-colors duration-150 text-xs"
                 >
-                  <p className="font-semibold text-foreground truncate">{n.title}</p>
-                  {n.body && <p className="text-[10px] text-muted-foreground truncate">{n.body}</p>}
+                  <p className="font-medium text-foreground truncate">{n.title}</p>
+                  {n.body && <p className="text-[11px] text-muted-foreground truncate">{n.body}</p>}
                 </Link>
               ))}
             </div>
@@ -1201,7 +1207,7 @@ export function HrAttendanceOverviewView({
   return (
     <div className="space-y-5">
       {errMsg && (
-        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-600 dark:text-rose-400">
+        <div className="rounded-xl border border-destructive/30 bg-destructive/10 p-2.5 text-xs text-destructive">
           {errMsg}
         </div>
       )}
@@ -1263,17 +1269,17 @@ export function HrAttendanceOverviewView({
           emptyTitle="No pending leave requests"
           emptyDescription="All employee leave applications are up to date."
         >
-          <div className="space-y-2.5">
+          <div className="-mx-1 divide-y divide-border-subtle">
             {(sec.pendingLeaveRequests || []).slice(0, 6).map((lv: any) => (
               <div
                 key={lv.id}
-                className="p-2.5 rounded-xl border border-border flex items-center justify-between gap-2 text-xs"
+                className="px-1 py-2.5 rounded-md hover:bg-surface-hover flex items-center justify-between gap-2 text-xs"
               >
                 <div className="min-w-0">
-                  <p className="font-bold text-foreground truncate">
+                  <p className="font-medium text-foreground truncate">
                     {lv.employee?.fullName || 'Employee'} · {lv.leaveType}
                   </p>
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-[11px] font-mono tabular-nums text-muted-foreground">
                     {new Date(lv.startDate).toLocaleDateString()} – {new Date(lv.endDate).toLocaleDateString()} ({lv.totalDays}d)
                   </p>
                 </div>
@@ -1283,7 +1289,7 @@ export function HrAttendanceOverviewView({
                     variant="primary"
                     disabled={busyId === lv.id}
                     onClick={() => handleLeaveDecision(lv.id, 'approve')}
-                    className="h-7 px-2 text-[10px]"
+                    className="h-7 px-2.5 text-xs"
                   >
                     Approve
                   </Button>
@@ -1292,7 +1298,7 @@ export function HrAttendanceOverviewView({
                     variant="outline"
                     disabled={busyId === lv.id}
                     onClick={() => handleLeaveDecision(lv.id, 'reject')}
-                    className="h-7 px-2 text-[10px]"
+                    className="h-7 px-2.5 text-xs"
                   >
                     Reject
                   </Button>
@@ -1305,8 +1311,8 @@ export function HrAttendanceOverviewView({
 
       {/* Today's Roster Table + Biometric Hardware Dependency Status */}
       <DashboardSection
-        title="Employee Attendance Roster Today"
-        description="Live check-in, check-out, schedule exception status"
+        title="Employee attendance roster today"
+        description="Live check-in, check-out, and schedule exception status"
         icon={Users}
         actionHref="/attendance"
         isEmpty={!sec.employeeAttendanceToday || sec.employeeAttendanceToday.length === 0}
@@ -1315,19 +1321,19 @@ export function HrAttendanceOverviewView({
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
-              <tr className="border-b border-border text-[10px] uppercase text-muted-foreground">
-                <th className="py-2 pr-3">Employee</th>
-                <th className="py-2 pr-3">Department</th>
-                <th className="py-2 pr-3">Status</th>
-                <th className="py-2 pr-3">Check In</th>
-                <th className="py-2 pr-3">Check Out</th>
-                <th className="py-2">Worked</th>
+              <tr className="border-b border-border text-xs font-medium text-muted-foreground">
+                <th className="py-2 pr-3 font-medium">Employee</th>
+                <th className="py-2 pr-3 font-medium">Department</th>
+                <th className="py-2 pr-3 font-medium">Status</th>
+                <th className="py-2 pr-3 font-medium">Check in</th>
+                <th className="py-2 pr-3 font-medium">Check out</th>
+                <th className="py-2 font-medium">Worked</th>
               </tr>
             </thead>
             <tbody>
               {(sec.employeeAttendanceToday || []).slice(0, 15).map((row: any) => (
                 <tr key={row.employeeId} className="border-b border-border/50 last:border-0">
-                  <td className="py-2 pr-3 font-semibold text-foreground">{row.fullName}</td>
+                  <td className="py-2 pr-3 font-medium text-foreground">{row.fullName}</td>
                   <td className="py-2 pr-3 text-muted-foreground">{row.departmentName || '—'}</td>
                   <td className="py-2 pr-3">
                     <Badge
@@ -1338,15 +1344,14 @@ export function HrAttendanceOverviewView({
                             ? 'success'
                             : 'default'
                       }
-                      className="text-[10px]"
                     >
                       {row.todayStatus.replace(/_/g, ' ')}
                     </Badge>
                   </td>
-                  <td className="py-2 pr-3 text-muted-foreground">
+                  <td className="py-2 pr-3 font-mono tabular-nums text-muted-foreground">
                     {row.checkInAt ? new Date(row.checkInAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
                   </td>
-                  <td className="py-2 pr-3 text-muted-foreground">
+                  <td className="py-2 pr-3 font-mono tabular-nums text-muted-foreground">
                     {row.checkOutAt ? new Date(row.checkOutAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
                   </td>
                   <td className="py-2 font-medium text-foreground">
@@ -1439,9 +1444,9 @@ export function PersonalOverviewView({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <DashboardSection
-          title="Today's Focus"
+          title="Today's focus"
           description="Your highest-priority personal work right now"
-          icon={Sparkles}
+          icon={Target}
           actionHref="/today"
           className="lg:col-span-7"
           isEmpty={!sec.todaysFocus || sec.todaysFocus.length === 0}
@@ -1463,22 +1468,22 @@ export function PersonalOverviewView({
 
         <div className="lg:col-span-5 space-y-5">
           <DashboardSection
-            title="Recent Personal Ideas"
+            title="Recent personal ideas"
             description="Private brainstorms convertible into tasks"
             icon={Lightbulb}
             actionHref="/ideas"
             isEmpty={!sec.personalIdeas || sec.personalIdeas.length === 0}
             emptyTitle="No saved ideas yet"
           >
-            <div className="space-y-2">
+            <div className="-mx-1 divide-y divide-border-subtle">
               {(sec.personalIdeas || []).slice(0, 5).map((idea: any) => (
                 <Link
                   key={idea.id}
                   href="/ideas"
-                  className="flex items-center justify-between p-2.5 rounded-xl border border-border hover:border-primary/40 text-xs"
+                  className="flex items-center justify-between px-1 py-2.5 rounded-md hover:bg-surface-hover transition-colors duration-150 text-xs"
                 >
-                  <span className="font-semibold text-foreground truncate">{idea.title}</span>
-                  <Badge variant={idea.convertedTaskId ? 'success' : 'default'} className="text-[10px]">
+                  <span className="font-medium text-foreground truncate">{idea.title}</span>
+                  <Badge variant={idea.convertedTaskId ? 'success' : 'default'}>
                     {idea.convertedTaskId ? 'Converted' : 'Idea'}
                   </Badge>
                 </Link>
@@ -1487,20 +1492,20 @@ export function PersonalOverviewView({
           </DashboardSection>
 
           <DashboardSection
-            title="Personal Time & Deadlines"
+            title="Personal time & deadlines"
             description="Private time summary"
             icon={Timer}
           >
             <div className="grid grid-cols-2 gap-2 text-xs">
-              <div className="p-2.5 rounded-xl border border-border bg-surface-hover/40">
-                <p className="text-[10px] text-muted-foreground">Today Logged</p>
-                <p className="text-sm font-bold text-foreground">
+              <div className="p-2.5 rounded-lg border border-border bg-background/50">
+                <p className="text-[11px] text-muted-foreground">Today logged</p>
+                <p className="text-sm font-medium font-mono tabular-nums text-foreground">
                   {formatDurationSeconds(sec.personalTime?.todaySeconds || 0)}
                 </p>
               </div>
-              <div className="p-2.5 rounded-xl border border-border bg-surface-hover/40">
-                <p className="text-[10px] text-muted-foreground">Upcoming Due</p>
-                <p className="text-sm font-bold text-foreground">{(sec.upcoming || []).length} tasks</p>
+              <div className="p-2.5 rounded-lg border border-border bg-background/50">
+                <p className="text-[11px] text-muted-foreground">Upcoming due</p>
+                <p className="text-sm font-medium font-mono tabular-nums text-foreground">{(sec.upcoming || []).length} tasks</p>
               </div>
             </div>
           </DashboardSection>
@@ -1529,7 +1534,7 @@ export function GuestWorkspaceView({
     <div className="space-y-5">
       <DashboardUnavailableBanner
         tone="info"
-        title={s.readOnlyViewer ? 'Restricted Viewer Collaborator' : 'Scoped Guest Workspace'}
+        title={s.readOnlyViewer ? 'Restricted viewer collaborator' : 'Scoped guest workspace'}
         message={
           s.expiresAt
             ? `You only see explicitly shared projects and tasks. Temporary access expires ${new Date(s.expiresAt).toLocaleDateString()}.`
@@ -1539,20 +1544,20 @@ export function GuestWorkspaceView({
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <DashboardMetricCard
-          label="Shared Projects"
+          label="Shared projects"
           value={s.sharedProjectsCount ?? 0}
           icon={FolderKanban}
           tone="indigo"
         />
         <DashboardMetricCard
-          label="Shared Tasks"
+          label="Shared tasks"
           value={s.sharedTasksCount ?? 0}
           sublabel={`${s.completedSharedTasks ?? 0} completed`}
           icon={CheckSquare}
           tone="sky"
         />
         <DashboardMetricCard
-          label="Remaining Open"
+          label="Remaining open"
           value={s.pendingSharedTasks ?? 0}
           icon={Clock}
           tone="amber"
@@ -1561,20 +1566,20 @@ export function GuestWorkspaceView({
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <DashboardSection
-          title="Shared Projects"
+          title="Shared projects"
           icon={FolderKanban}
           isEmpty={!sec.sharedProjects || sec.sharedProjects.length === 0}
           emptyTitle="No shared projects"
         >
-          <div className="space-y-2">
+          <div className="-mx-1 divide-y divide-border-subtle">
             {(sec.sharedProjects || []).map((p: any) => (
               <Link
                 key={p.id}
                 href={`/projects/${p.id}`}
-                className="flex items-center justify-between p-2.5 rounded-xl border border-border hover:border-primary/40 text-xs"
+                className="flex items-center justify-between px-1 py-2.5 rounded-md hover:bg-surface-hover transition-colors duration-150 text-xs"
               >
-                <span className="font-semibold text-foreground truncate">{p.name}</span>
-                <span className="font-bold text-foreground">{Math.round(p.progress || 0)}%</span>
+                <span className="font-medium text-foreground truncate">{p.name}</span>
+                <span className="font-mono tabular-nums font-medium text-foreground">{Math.round(p.progress || 0)}%</span>
               </Link>
             ))}
           </div>

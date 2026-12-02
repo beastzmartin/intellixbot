@@ -10,7 +10,7 @@ export const GOOGLE_MAPS_SERVICE_OPTIONS = [
 export interface ManagedIntegrationProvider {
   id: string;
   key: string;
-  category: 'STORAGE' | 'MAPS' | string;
+  category: 'STORAGE' | 'MAPS' | 'AUTH' | 'MESSAGING' | string;
   providerType: string;
   name: string;
   isEnabled: boolean;

@@ -1,47 +1,63 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { usePathname } from 'next/navigation';
 import {
   Bell,
-  Briefcase,
+  ChevronDown,
   Layers,
   Menu,
   Moon,
+  PanelLeft,
   Plus,
   Search,
   Sun,
-  UserPlus,
 } from 'lucide-react';
 import { Avatar } from '@/components/ui/Avatar';
-import { Badge } from '@/components/ui/Badge';
+import { Tooltip } from '@/components/ui/Tooltip';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
-import { resolveWorkspaceTypeLabel } from '@/lib/workspace/module-visibility';
 import { useTheme } from '@/components/theme/ThemeProvider';
 import { notificationsApi } from '@/lib/api/notifications.api';
+import { FALLBACK_NAVIGATION_REGISTRY } from '@/lib/navigation/navigation-fallback';
 import { NotificationsPopover } from './NotificationsPopover';
 import { AccountCenterModal } from './AccountCenterModal';
 
 interface HeaderProps {
   sidebarCollapsed: boolean;
   onToggleSidebar: () => void;
+  onOpenMobileNav?: () => void;
   onOpenCommandPalette: () => void;
   onOpenQuickCreate: () => void;
 }
 
+const ROUTE_TITLES: Array<{ prefix: string; label: string }> = [
+  { prefix: '/dashboard', label: 'Dashboard' },
+  { prefix: '/dashboards', label: 'Dashboards' },
+  { prefix: '/reports/analytics', label: 'Live analytics' },
+  { prefix: '/settings/tasks', label: 'Tasks settings' },
+  { prefix: '/settings/notifications', label: 'Notifications settings' },
+  { prefix: '/account', label: 'Account' },
+  { prefix: '/billing', label: 'Billing' },
+  { prefix: '/support', label: 'Support' },
+];
+
 export function Header({
+  sidebarCollapsed,
   onToggleSidebar,
+  onOpenMobileNav,
   onOpenCommandPalette,
   onOpenQuickCreate,
 }: HeaderProps) {
+  const pathname = usePathname() || '';
   const { user } = useAuth();
   const {
     activeWorkspace,
     activeWorkspaceId,
+    navigationItems,
     canUseWorkspaces,
     isExternalClientOnly,
     pendingInvitations,
-    hasPermission,
   } = useWorkspace();
   const { resolvedTheme, setTheme } = useTheme();
 
@@ -89,125 +105,154 @@ export function Header({
     return () => document.removeEventListener('mousedown', handleOutside);
   }, [notificationsOpen]);
 
-  const isPersonal = (activeWorkspace?.type || '').toUpperCase() === 'PERSONAL';
-  const canInviteInActive =
-    !isExternalClientOnly &&
-    Boolean(activeWorkspace) &&
-    !isPersonal &&
-    (activeWorkspace?.isOwner ||
-      hasPermission('invitation.create'));
+  const currentPageLabel = useMemo(() => {
+    const allItems =
+      navigationItems && navigationItems.length > 0
+        ? navigationItems
+        : FALLBACK_NAVIGATION_REGISTRY;
+    const matchNav = [...allItems]
+      .sort((a, b) => b.href.length - a.href.length)
+      .find((item) => pathname === item.href || pathname.startsWith(`${item.href}/`));
+    if (matchNav) return matchNav.label;
+    const matchRoute = ROUTE_TITLES.find(
+      (r) => pathname === r.prefix || pathname.startsWith(`${r.prefix}/`),
+    );
+    return matchRoute?.label || 'Workspace';
+  }, [navigationItems, pathname]);
 
   return (
     <>
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-border bg-surface/90 px-4 backdrop-blur-md md:px-6">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <button
-            type="button"
-            onClick={onToggleSidebar}
-            className="hidden md:inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-            aria-label="Toggle sidebar"
-          >
-            <Menu className="h-4 w-4" />
-          </button>
+      <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-border bg-surface/95 px-4 backdrop-blur-xs md:px-6">
+        <div className="flex items-center gap-2 min-w-0">
+          {onOpenMobileNav && (
+            <button
+              type="button"
+              onClick={onOpenMobileNav}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-foreground transition-colors hover:bg-surface-hover md:hidden"
+              aria-label="Open navigation"
+            >
+              <Menu className="h-4 w-4" strokeWidth={1.5} />
+            </button>
+          )}
 
+          <Tooltip
+            label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            side="bottom"
+          >
+            <button
+              type="button"
+              onClick={onToggleSidebar}
+              aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              aria-expanded={!sidebarCollapsed}
+              className="hidden md:inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors duration-150 hover:bg-surface-hover hover:text-foreground cursor-pointer"
+            >
+              <PanelLeft className="h-4 w-4" strokeWidth={1.5} />
+            </button>
+          </Tooltip>
+
+          {/* Subtle Breadcrumb Context */}
+          <div className="hidden lg:flex items-center gap-1.5 min-w-0 text-xs text-muted-foreground pl-1">
+            {activeWorkspace && (
+              <>
+                <span className="truncate max-w-[140px]">{activeWorkspace.name}</span>
+                <span className="text-border-strong" aria-hidden>/</span>
+              </>
+            )}
+            <span className="truncate font-medium text-foreground">{currentPageLabel}</span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
+          {/* Global Command Search */}
           <button
             type="button"
             onClick={onOpenCommandPalette}
-            className="flex h-9 w-48 sm:w-64 md:w-80 items-center justify-between rounded-xl border border-border bg-background px-3 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+            aria-label="Search workspace (Command K)"
+            className="flex h-8 w-28 sm:w-44 md:w-36 lg:w-56 xl:w-64 items-center justify-between rounded-lg border border-border bg-background px-2.5 text-xs text-muted-foreground transition-colors duration-150 hover:border-border-strong hover:text-foreground cursor-pointer"
           >
             <span className="flex items-center gap-2 truncate">
-              <Search className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">Search tasks and projects...</span>
+              <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} aria-hidden />
+              <span className="truncate">Search</span>
             </span>
-            <kbd className="hidden sm:inline-block rounded bg-surface px-1.5 py-0.5 font-mono text-[10px] border border-border">
+            <kbd className="hidden sm:inline-flex items-center rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground">
               ⌘K
             </kbd>
           </button>
 
-          {activeWorkspace && canUseWorkspaces && !isExternalClientOnly && (
-            <button
-              type="button"
-              onClick={() => {
-                setAccountTab('workspaces');
-                setAccountOpen(true);
-              }}
-              className="hidden lg:inline-flex items-center gap-1.5 rounded-xl border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-surface-hover"
-              title="Open Account Workspace Switcher"
-            >
-              <span
-                className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: activeWorkspace.brandColor || '#4f46e5' }}
-              />
-              <span className="max-w-36 truncate">{activeWorkspace.name}</span>
-              <Badge variant="secondary" className="text-[10px]">
-                {resolveWorkspaceTypeLabel(activeWorkspace.type)}
-              </Badge>
-            </button>
-          )}
-        </div>
-
-        <div className="flex items-center gap-1.5 sm:gap-2">
           {!isExternalClientOnly && canUseWorkspaces && (
-            <button
-              type="button"
-              onClick={() => {
-                setAccountTab('my-work');
-                setAccountOpen(true);
-              }}
-              className="hidden sm:inline-flex h-8 items-center gap-1.5 rounded-xl border border-border bg-background px-2.5 text-xs font-medium text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-              title="Global My Work across all workspaces"
-            >
-              <Layers className="h-3.5 w-3.5 text-primary" />
-              <span className="hidden whitespace-nowrap xl:inline">My Work</span>
-            </button>
-          )}
-
-          {canInviteInActive && (
-            <button
-              type="button"
-              onClick={() => window.dispatchEvent(new CustomEvent('workspace:open-invite'))}
-              className="hidden sm:inline-flex h-8 items-center gap-1.5 rounded-xl border border-primary/30 bg-primary/10 px-2.5 text-xs font-semibold text-primary hover:bg-primary/15"
-            >
-              <UserPlus className="h-3.5 w-3.5" />
-              <span className="whitespace-nowrap">Add Person</span>
-            </button>
+            <Tooltip label="Cross-workspace tasks" side="bottom">
+              <button
+                type="button"
+                onClick={() => {
+                  setAccountTab('my-work');
+                  setAccountOpen(true);
+                }}
+                className="hidden sm:inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-xs font-medium text-muted-foreground transition-colors duration-150 hover:bg-surface-hover hover:text-foreground cursor-pointer"
+              >
+                <Layers className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} aria-hidden />
+                <span className="hidden whitespace-nowrap xl:inline">My work</span>
+              </button>
+            </Tooltip>
           )}
 
           {!isExternalClientOnly && (
             <button
               type="button"
               onClick={onOpenQuickCreate}
-              className="inline-flex h-8 items-center gap-1 rounded-xl bg-primary px-2.5 text-xs font-semibold text-primary-foreground shadow-xs hover:bg-primary-hover"
-              title="Quick Create Task"
+              aria-label="New task"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-2.5 sm:px-3 text-xs font-medium text-primary-foreground shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] transition-colors duration-150 hover:bg-primary-hover active:scale-[0.98] cursor-pointer"
             >
-              <Plus className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Add Task</span>
+              <Plus className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+              <span className="hidden sm:inline whitespace-nowrap">New task</span>
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-border bg-background text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-            aria-label="Toggle theme"
-          >
-            {resolvedTheme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </button>
+          <div className="hidden sm:block h-4 w-px bg-border mx-0.5" aria-hidden="true" />
 
-          <div ref={notifRef} className="relative">
+          <Tooltip
+            label={resolvedTheme === 'dark' ? 'Light mode' : 'Dark mode'}
+            side="bottom"
+          >
             <button
               type="button"
-              onClick={() => setNotificationsOpen((v) => !v)}
-              className="relative inline-flex h-8 w-8 items-center justify-center rounded-xl border border-border bg-background text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-              aria-label="Notifications"
+              onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors duration-150 hover:bg-surface-hover hover:text-foreground cursor-pointer"
+              aria-label={resolvedTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
             >
-              <Bell className="h-4 w-4" />
-              {unreadCount > 0 && (
-                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white">
-                  {unreadCount > 99 ? '99+' : unreadCount}
-                </span>
+              {resolvedTheme === 'dark' ? (
+                <Sun className="h-4 w-4" strokeWidth={1.5} />
+              ) : (
+                <Moon className="h-4 w-4" strokeWidth={1.5} />
               )}
             </button>
+          </Tooltip>
+
+          <div ref={notifRef} className="relative">
+            <Tooltip
+              label="Notifications"
+              meta={unreadCount > 0 ? (unreadCount > 99 ? '99+' : unreadCount) : undefined}
+              side="bottom"
+              disabled={notificationsOpen}
+            >
+              <button
+                type="button"
+                onClick={() => setNotificationsOpen((v) => !v)}
+                aria-expanded={notificationsOpen}
+                aria-haspopup="dialog"
+                className="relative inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors duration-150 hover:bg-surface-hover hover:text-foreground cursor-pointer"
+                aria-label={
+                  unreadCount > 0 ? `Notifications (${unreadCount} unread)` : 'Notifications'
+                }
+              >
+                <Bell className="h-4 w-4" strokeWidth={1.5} />
+                {unreadCount > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-primary ring-2 ring-surface"
+                  />
+                )}
+              </button>
+            </Tooltip>
 
             <NotificationsPopover
               isOpen={notificationsOpen}
@@ -222,22 +267,29 @@ export function Header({
               setAccountTab(pendingInvitations.length > 0 ? 'invitations' : 'profile');
               setAccountOpen(true);
             }}
-            className="relative flex items-center gap-2 rounded-xl border border-border bg-background py-1 pl-1 pr-2 hover:bg-surface-hover"
-            aria-label="Open Account Center"
+            className="relative flex h-8 items-center gap-2 rounded-lg px-1.5 transition-colors duration-150 hover:bg-surface-hover cursor-pointer"
+            aria-label="Open account menu"
           >
             <Avatar
               src={user?.avatarUrl}
               name={user?.displayName || user?.phoneNumber || 'U'}
               size="sm"
+              className="h-6 w-6 text-[11px]"
             />
-            <span className="hidden md:inline max-w-28 truncate text-xs font-semibold text-foreground">
+            <span className="hidden lg:inline max-w-28 truncate text-xs font-medium text-foreground">
               {user?.displayName || 'Account'}
             </span>
-            {pendingInvitations.length > 0 ? (
-              <span className="h-2 w-2 rounded-full bg-amber-500" title="Pending workspace invitations" />
-            ) : (
-              <Briefcase className="hidden md:inline h-3 w-3 text-muted-foreground" />
+            {pendingInvitations.length > 0 && (
+              <span
+                className="h-1.5 w-1.5 rounded-full bg-warning"
+                title="Pending workspace invitations"
+              />
             )}
+            <ChevronDown
+              className="hidden lg:inline h-3.5 w-3.5 text-muted-foreground"
+              strokeWidth={1.5}
+              aria-hidden
+            />
           </button>
         </div>
       </header>

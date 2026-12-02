@@ -2,11 +2,14 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { Session, User } from '@prisma/client';
 import { AuditService } from '../../audit/audit.service';
+import { PlatformSettingsService } from '../../saas/core/platform-settings.service';
 import {
   ChallengeChannel,
   ChallengePurpose,
@@ -22,6 +25,7 @@ import { ChallengeService, maskEmail } from './challenge.service';
 import { GOOGLE, GoogleOAuthService } from './google-oauth.service';
 import { IdentifierService } from './identifier.service';
 import { MfaService } from './mfa.service';
+import { OtpCryptoService } from './otp-crypto.service';
 import { PasswordService } from './password.service';
 import { PhoneService } from './phone.service';
 import { RateLimiterService } from './rate-limiter.service';
@@ -53,18 +57,53 @@ export class AccountSecurityService {
     private readonly events: SecurityEventService,
     private readonly limiter: RateLimiterService,
     private readonly audit: AuditService,
+    @Optional() @Inject(PlatformSettingsService) private readonly settings?: PlatformSettingsService,
+    @Optional() private readonly otpCrypto?: OtpCryptoService,
   ) {}
 
-  /** What this server can actually do, so clients never show a dead login option. */
-  providers() {
-    const whatsapp = this.challenges.isChannelAvailable('WHATSAPP');
-    const email = this.challenges.isChannelAvailable('EMAIL');
+  /** What this server can actually do, combining infrastructure readiness and global admin policy. */
+  async providers() {
+    const [whatsappAvail, emailAvail, googleAvail, all, pwPolicy, otpTimings] = await Promise.all([
+      this.challenges.isChannelAvailableAsync('WHATSAPP'),
+      this.challenges.isChannelAvailableAsync('EMAIL'),
+      this.google.isConfiguredAsync(),
+      this.settings?.all().catch(() => null) ?? null,
+      this.passwords.getPolicy(),
+      this.otpCrypto?.getRuntimeTimings() ?? Promise.resolve({ expirySeconds: 300, resendSeconds: 60 }),
+    ]);
+
+    const passwordAllowed = all ? all['auth.methods.passwordEnabled'] !== false : true;
+    const whatsappAllowed = all ? all['auth.methods.whatsappOtpEnabled'] !== false : true;
+    const emailAllowed = all ? all['auth.methods.emailOtpEnabled'] !== false : true;
+    const googleAllowed = all ? all['auth.methods.googleEnabled'] !== false : true;
+    const regEnabled = all ? all['saas.registrationEnabled'] !== false : true;
+    const whatsapp = whatsappAvail && whatsappAllowed;
+    const email = emailAvail && emailAllowed;
+    const google = googleAvail && googleAllowed;
+
     return {
-      password: true,
+      password: passwordAllowed,
       whatsappOtp: whatsapp,
       emailOtp: email,
-      google: this.google.isConfigured(),
-      registration: whatsapp || email,
+      google,
+      registration: regEnabled && (whatsapp || email || google),
+      registrationEnabled: regEnabled,
+      requirePhoneVerification: all ? all['auth.security.requirePhoneVerification'] !== false : true,
+      requireEmailVerification: all ? all['auth.security.requireEmailVerification'] !== false : true,
+      passwordPolicy: {
+        minLength: pwPolicy.minLength,
+        maxLength: pwPolicy.maxLength,
+        requireUppercase: pwPolicy.requireUppercase,
+        requireNumber: pwPolicy.requireNumber,
+        requireSpecial: pwPolicy.requireSpecial,
+      },
+      otpPolicy: {
+        expirySeconds: otpTimings.expirySeconds,
+        resendCooldownSeconds: otpTimings.resendSeconds,
+        maxAttempts: Number(all?.['auth.otp.maxAttempts'] ?? 5),
+      },
+      termsUrl: String(all?.['legal.termsUrl'] || '') || '/terms',
+      privacyUrl: String(all?.['legal.privacyUrl'] || '') || '/privacy',
       passkeys: false,
     };
   }
@@ -75,18 +114,18 @@ export class AccountSecurityService {
     user: User,
     override: { password?: boolean; google?: boolean } = {},
   ): Promise<MethodState[]> {
-    const [prefs, password, oauth] = await Promise.all([
+    const [prefs, password, oauth, server] = await Promise.all([
       this.repo.listAuthMethods(user.id),
       this.repo.getPassword(user.id),
       this.repo.listOAuth(user.id),
+      this.providers(),
     ]);
-    const server = this.providers();
     const email = Boolean(user.email && user.emailVerifiedAt);
     const phone = Boolean(user.phoneNumber && user.phoneVerifiedAt);
     const table: Record<LoginMethod, { configured: boolean; availableOnServer: boolean }> = {
       PASSWORD: {
         configured: (override.password ?? Boolean(password)) && (email || phone),
-        availableOnServer: true,
+        availableOnServer: server.password,
       },
       WHATSAPP_OTP: { configured: phone, availableOnServer: server.whatsappOtp },
       EMAIL_OTP: { configured: email, availableOnServer: server.emailOtp },
@@ -111,13 +150,16 @@ export class AccountSecurityService {
 
   async overview(user: User, session: Session) {
     const fresh = (await this.repo.findUserById(user.id)) || user;
-    const [methods, password, oauth, mfa, recoveryCodesRemaining] = await Promise.all([
-      this.methodStates(fresh),
-      this.repo.getPassword(user.id),
-      this.repo.listOAuth(user.id),
-      this.repo.getMfa(user.id),
-      this.repo.countRecoveryCodes(user.id),
-    ]);
+    const [methods, password, oauth, mfa, recoveryCodesRemaining, providers, recentAuth] =
+      await Promise.all([
+        this.methodStates(fresh),
+        this.repo.getPassword(user.id),
+        this.repo.listOAuth(user.id),
+        this.repo.getMfa(user.id),
+        this.repo.countRecoveryCodes(user.id),
+        this.providers(),
+        this.recentAuth(fresh, session),
+      ]);
     const g = oauth.find((a) => a.provider === GOOGLE);
     return {
       identities: {
@@ -125,14 +167,17 @@ export class AccountSecurityService {
         phone: {
           value: fresh.phoneNumber,
           verified: Boolean(fresh.phoneNumber && fresh.phoneVerifiedAt),
+          required: providers.requirePhoneVerification,
         },
       },
       methods,
       password: { set: Boolean(password), changedAt: password?.changedAt || null },
       google: {
-        configuredOnServer: this.google.isConfigured(),
+        configuredOnServer: providers.google,
         connected: Boolean(g),
         email: g?.email || null,
+        displayName: (g as any)?.displayName || null,
+        avatarUrl: (g as any)?.avatarUrl || null,
         connectedAt: g?.createdAt || null,
       },
       mfa: {
@@ -141,8 +186,8 @@ export class AccountSecurityService {
         recoveryCodesRemaining: mfa?.confirmedAt ? recoveryCodesRemaining : 0,
       },
       passkeys: { available: false },
-      recentAuth: await this.recentAuth(fresh, session),
-      providers: this.providers(),
+      recentAuth,
+      providers,
     };
   }
 
@@ -150,7 +195,12 @@ export class AccountSecurityService {
 
   async recentAuth(user: User, session: Session) {
     const at = session.lastAuthenticatedAt ? new Date(session.lastAuthenticatedAt).getTime() : 0;
-    const expiresAt = at + RECENT_AUTH_WINDOW_MS;
+    const minsRaw = await this.settings?.get('auth.security.requireRecentAuthMinutes').catch(() => null);
+    const windowMs =
+      typeof minsRaw === 'number' && minsRaw >= 1 && minsRaw <= 60
+        ? minsRaw * 60_000
+        : RECENT_AUTH_WINDOW_MS;
+    const expiresAt = at + windowMs;
     const mfaOn = await this.mfa.isEnabled(user.id);
     // Accounts with MFA must have passed it: an OTP on the primary login channel is not a factor.
     const satisfied = expiresAt > Date.now() && (!mfaOn || Boolean(session.mfaVerifiedAt));
@@ -497,6 +547,16 @@ export class AccountSecurityService {
         ? { ...fresh, email: null, emailVerifiedAt: null }
         : { ...fresh, phoneNumber: null, phoneVerifiedAt: null };
     await this.assertStillReachable(after);
+    if (
+      type === 'PHONE' &&
+      fresh.accountType !== 'EXTERNAL_CLIENT' &&
+      (await this.settings?.get('auth.security.requirePhoneVerification').catch(() => true)) !== false
+    ) {
+      throw new ForbiddenException({
+        code: 'PHONE_VERIFICATION_REQUIRED',
+        message: 'A verified mobile number is required. Change your mobile number instead of removing it.',
+      });
+    }
     const wasVerified = type === 'EMAIL' ? fresh.emailVerifiedAt : fresh.phoneVerifiedAt;
     await this.repo.updateUser(
       user.id,

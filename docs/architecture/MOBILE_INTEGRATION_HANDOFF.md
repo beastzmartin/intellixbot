@@ -160,3 +160,24 @@ The mobile application registers the custom URL scheme:
 - **Executive Dashboard**: `atmp://workspaces/{workspaceId}/dashboards/{dashboardId}`
 
 When a user taps a push notification, the mobile routing engine maps the deep link directly to the target detail screen, falling back to `/approvals` or `/dashboard` if the entity is inaccessible or deleted.
+
+---
+
+## 6. Mobile Push Device Registration & Cross-Device Notification Sync APIs (Live on Backend)
+
+When implementing the mobile app under the official Mobile Master Prompt, use these live centralized endpoints documented in `contracts/api/openapi.json`:
+
+- `GET /api/v1/notifications/push-status` — Inspect whether Web Push and Mobile Push (`FCM` / `APNs`) are enabled on the platform.
+- `POST /api/v1/notifications/devices` — Register `{ platform: 'ANDROID' | 'IOS', providerType: 'FCM' | 'APNS', token, deviceName, deviceModel, osVersion, appVersion }`. Automatically bound to the authenticated session ID and revoked on logout/session revocation.
+- `GET /api/v1/notifications/devices` / `DELETE /api/v1/notifications/devices/:id` — List or deregister push tokens.
+- `GET /api/v1/notifications` / `GET /api/v1/notifications/unread-count` / `GET /api/v1/notifications/unread-by-workspace` — Multi-workspace inbox and badge counters.
+- `GET /api/v1/notifications/preferences` & `PATCH /api/v1/notifications/preferences` — Read/update personal per-event/per-channel preferences with locked mandatory/platform/workspace indicators.
+- `GET /api/v1/notifications/quiet-hours` & `PATCH /api/v1/notifications/quiet-hours` — Configure quiet hours, DND mute, timezone (`Asia/Kolkata`, etc.), and email digest cadence.
+- `GET /api/v1/notifications/consents` & `PUT /api/v1/notifications/consents` — Manage opt-in / opt-out communication consent.
+- **Realtime Sync**: Subscribe to Socket.IO namespace `/realtime` for `notification.created`, `notification.read`, `notification.updated`, and `notification.unread_count.changed` so read/archive state stays synchronized across web and mobile devices.
+
+---
+
+## Onboarding
+
+Native clients call `GET /api/v1/me/onboarding` after sign-in. While `required` is true, show `currentStep` from `steps` and send each step to its endpoint; every answer is the new state. `NOT_APPLICABLE` and `COMPLETED` carry `redirectTo`. Map checklist item keys (`BUSINESS_PROFILE`, `LOGO`, `DEPARTMENT`, `INVITE`, `PROJECT`, `TASK`, `COMPLETE_TASK`, `PHOTO`) to native screens; `href` is for the web. Contract: `docs/architecture/ONBOARDING.md`.

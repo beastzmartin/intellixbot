@@ -186,6 +186,7 @@ export function buildUnifiedTaskPayload(params: {
   description?: string;
   priority: string;
   taskType: string;
+  category?: string;
   statusId?: string;
   projectId?: string;
   taskListId?: string;
@@ -250,6 +251,8 @@ export function buildUnifiedTaskPayload(params: {
   recurrenceEndsAt?: string;
   recurrenceMaxOccurrences?: number;
   customFieldValues: Record<string, string>;
+  /** Answers ready to send; used instead of customFieldValues when given */
+  customFieldAnswers?: Array<{ customFieldId: string; value: string }>;
   labelIds: string[];
   inlineTags: Array<{ name: string; color?: string }>;
   attachments: Array<{ originalFileName: string; mimeType: string; sizeBytes: number; storageKey?: string }>;
@@ -285,7 +288,7 @@ export function buildUnifiedTaskPayload(params: {
       : params.dueDate
     : undefined;
 
-  const cfInputs = Object.entries(params.customFieldValues || {})
+  const cfInputs = params.customFieldAnswers ?? Object.entries(params.customFieldValues || {})
     .filter(([, value]) => value !== '')
     .map(([customFieldId, value]) => ({ customFieldId, value }));
 
@@ -347,6 +350,7 @@ export function buildUnifiedTaskPayload(params: {
       : undefined,
     priority: params.priority || 'MEDIUM',
     taskType: params.taskType || 'TASK',
+    category: params.category?.trim() || null,
     statusId: params.statusId || undefined,
     projectId: params.projectId || undefined,
     taskListId: params.taskListId || undefined,
@@ -475,6 +479,7 @@ export function buildTaskUpdatePayload(params: {
   description?: string;
   priority: string;
   taskType: string;
+  category?: string;
   statusId?: string;
   projectId?: string;
   taskListId?: string;
@@ -538,6 +543,8 @@ export function buildTaskUpdatePayload(params: {
   recurrenceMaxOccurrences?: number;
   editScope?: 'THIS_ONLY' | 'THIS_AND_FOLLOWING' | 'ENTIRE_SERIES';
   customFieldValues: Record<string, string>;
+  /** Answers ready to send; used instead of customFieldValues when given */
+  customFieldAnswers?: Array<{ customFieldId: string; value: string }>;
   labelIds: string[];
   inlineTags: Array<{ name: string; color?: string }>;
   attachments: Array<{ originalFileName: string; mimeType: string; sizeBytes: number; storageKey?: string }>;
@@ -610,7 +617,7 @@ export function buildTaskUpdatePayload(params: {
       ...(s.statusId ? { statusId: s.statusId } : {}),
     }));
 
-  const cfInputs = Object.entries(params.customFieldValues || {}).map(([customFieldId, value]) => ({
+  const cfInputs = params.customFieldAnswers ?? Object.entries(params.customFieldValues || {}).map(([customFieldId, value]) => ({
     customFieldId,
     value: value ?? '',
   }));
@@ -627,6 +634,7 @@ export function buildTaskUpdatePayload(params: {
       : null,
     priority: params.priority || 'MEDIUM',
     taskType: params.taskType || 'TASK',
+    category: params.category?.trim() || null,
     ...(params.statusId ? { statusId: params.statusId } : {}),
     projectId: params.projectId || null,
     ...(params.taskListId ? { taskListId: params.taskListId } : {}),

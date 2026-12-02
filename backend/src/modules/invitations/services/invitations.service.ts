@@ -1976,13 +1976,6 @@ export class InvitationsService {
               }
             }
 
-            if ((invitation as any).kind === 'ACTIVATION') {
-              // The activation screen already collected the essentials
-              await tx.user.updateMany({
-                where: { id: userId, onboardingCompletedAt: null, displayName: { not: null } },
-                data: { onboardingCompletedAt: new Date() },
-              });
-            }
             if (config)
               await this.applyManagedScopes(tx, wsId, userId, invitation!.invitedBy, config);
 

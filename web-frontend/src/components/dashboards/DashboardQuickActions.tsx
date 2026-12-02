@@ -36,7 +36,7 @@ import { hrApi } from '@/lib/api/hr.api';
 interface QuickActionDef {
   id: string;
   label: string;
-  icon: React.ComponentType<{ className?: string }>;
+  icon: React.ComponentType<{ className?: string; strokeWidth?: string | number }>;
   requiredPerm?: string;
   requiredAnyPerms?: string[];
   requiredModule?: string;
@@ -46,10 +46,10 @@ interface QuickActionDef {
 }
 
 const ACTION_DEFINITIONS: Record<string, QuickActionDef> = {
-  create_task: { id: 'create_task', label: 'New Task', icon: Plus, requiredPerm: 'task.create', requiredModule: 'tasks', modal: 'task' },
-  create_project: { id: 'create_project', label: 'New Project', icon: FolderPlus, requiredPerm: 'project.create', requiredModule: 'projects', modal: 'project' },
-  invite_people: { id: 'invite_people', label: 'Add Person', icon: UserPlus, requiredAnyPerms: ['workspace.members.invite', 'invitation.create'], modal: 'invite' },
-  create_department: { id: 'create_department', label: 'New Department', icon: Building2, requiredPerm: 'departments.create', requiredModule: 'departments', modal: 'department' },
+  create_task: { id: 'create_task', label: 'New task', icon: Plus, requiredPerm: 'task.create', requiredModule: 'tasks', modal: 'task' },
+  create_project: { id: 'create_project', label: 'New project', icon: FolderPlus, requiredPerm: 'project.create', requiredModule: 'projects', modal: 'project' },
+  invite_people: { id: 'invite_people', label: 'Add person', icon: UserPlus, requiredAnyPerms: ['workspace.members.invite', 'invitation.create'], modal: 'invite' },
+  create_department: { id: 'create_department', label: 'New department', icon: Building2, requiredPerm: 'departments.create', requiredModule: 'departments', modal: 'department' },
   add_client: { id: 'add_client', label: 'Clients', icon: Briefcase, requiredPerm: 'clients.create', requiredModule: 'clients', href: '/clients' },
   generate_report: { id: 'generate_report', label: 'Reports', icon: BarChart3, requiredModule: 'reports', requiredPerm: 'reports.view', href: '/reports' },
   view_approvals: { id: 'view_approvals', label: 'Approvals', icon: FileCheck2, requiredModule: 'approvals', href: '/approvals' },
@@ -60,16 +60,16 @@ const ACTION_DEFINITIONS: Record<string, QuickActionDef> = {
   manage_roles: { id: 'manage_roles', label: 'Roles', icon: Shield, requiredPerm: 'workspace.roles.read', href: '/people?tab=roles' },
   manage_projects: { id: 'manage_projects', label: 'Projects', icon: FolderPlus, requiredPerm: 'project.read', requiredModule: 'projects', href: '/projects' },
   view_workload: { id: 'view_workload', label: 'Workload', icon: BarChart3, requiredPerm: 'workload.view', href: '/workload' },
-  view_checklists: { id: 'view_checklists', label: 'Proof Queue', icon: CheckCircle2, requiredModule: 'checklists', href: '/checklists' },
-  open_my_tasks: { id: 'open_my_tasks', label: 'My Tasks', icon: CheckSquare, requiredModule: 'tasks', href: '/my-tasks' },
+  view_checklists: { id: 'view_checklists', label: 'Proof queue', icon: CheckCircle2, requiredModule: 'checklists', href: '/checklists' },
+  open_my_tasks: { id: 'open_my_tasks', label: 'My tasks', icon: CheckSquare, requiredModule: 'tasks', href: '/my-tasks' },
   open_checklists: { id: 'open_checklists', label: 'Checklists', icon: CheckCircle2, requiredModule: 'checklists', href: '/checklists' },
-  add_idea: { id: 'add_idea', label: 'Add Idea', icon: Lightbulb, requiredModule: 'ideas', href: '/ideas' },
+  add_idea: { id: 'add_idea', label: 'Add idea', icon: Lightbulb, requiredModule: 'ideas', href: '/ideas' },
   open_calendar: { id: 'open_calendar', label: 'Calendar', icon: CalendarDays, requiredModule: 'calendar', href: '/calendar' },
-  request_leave: { id: 'request_leave', label: 'Request Leave', icon: CalendarOff, requiredModule: 'leave', requiredPerm: 'leave.create', href: '/attendance/leave' },
-  view_projects: { id: 'view_projects', label: 'My Projects', icon: FolderPlus, requiredModule: 'projects', requiredPerm: 'project.read', href: '/projects' },
+  request_leave: { id: 'request_leave', label: 'Request leave', icon: CalendarOff, requiredModule: 'leave', requiredPerm: 'leave.create', href: '/attendance/leave' },
+  view_projects: { id: 'view_projects', label: 'My projects', icon: FolderPlus, requiredModule: 'projects', requiredPerm: 'project.read', href: '/projects' },
   open_attendance: { id: 'open_attendance', label: 'Attendance', icon: Clock, requiredModule: 'attendance', requiredPerm: 'attendance.view', href: '/attendance' },
-  review_leave: { id: 'review_leave', label: 'Leave Approvals', icon: CalendarOff, requiredModule: 'leave', requiredPerm: 'leave.approve', href: '/attendance/leave' },
-  generate_hr_report: { id: 'generate_hr_report', label: 'HR Reports', icon: BarChart3, requiredModule: 'attendance', requiredPerm: 'reports.view', href: '/attendance/reports' },
+  review_leave: { id: 'review_leave', label: 'Leave approvals', icon: CalendarOff, requiredModule: 'leave', requiredPerm: 'leave.approve', href: '/attendance/leave' },
+  generate_hr_report: { id: 'generate_hr_report', label: 'HR reports', icon: BarChart3, requiredModule: 'attendance', requiredPerm: 'reports.view', href: '/attendance/reports' },
   open_employees: { id: 'open_employees', label: 'Employees', icon: Users, requiredModule: 'employees', requiredPerm: 'employees.view', href: '/attendance/employees' },
 };
 
@@ -126,7 +126,7 @@ export function DashboardQuickActions({
       }
       return true;
     })
-    .slice(0, 7);
+    .slice(0, 6);
 
   const handleAttendanceToggle = async () => {
     if (!activeWorkspaceId || attBusy) return;
@@ -135,10 +135,10 @@ export function DashboardQuickActions({
       setActionMsg(null);
       if (!alreadyCheckedIn) {
         await hrApi.checkIn(activeWorkspaceId);
-        setActionMsg({ type: 'ok', text: 'Checked in successfully.' });
+        setActionMsg({ type: 'ok', text: 'Checked in.' });
       } else if (!alreadyCheckedOut) {
         await hrApi.checkOut(activeWorkspaceId);
-        setActionMsg({ type: 'ok', text: 'Checked out successfully.' });
+        setActionMsg({ type: 'ok', text: 'Checked out.' });
       }
       await onMutated?.();
     } catch (err: any) {
@@ -150,7 +150,7 @@ export function DashboardQuickActions({
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-1.5">
         {actionIds.includes('check_in_out') && canCheckInOut && !alreadyCheckedOut && (
           <Button
             size="sm"
@@ -159,8 +159,12 @@ export function DashboardQuickActions({
             onClick={handleAttendanceToggle}
             className="gap-1.5 text-xs"
           >
-            {alreadyCheckedIn ? <LogOut className="h-3.5 w-3.5" /> : <LogIn className="h-3.5 w-3.5" />}
-            <span>{alreadyCheckedIn ? 'Check Out' : 'Check In'}</span>
+            {alreadyCheckedIn ? (
+              <LogOut className="h-3.5 w-3.5" strokeWidth={1.5} />
+            ) : (
+              <LogIn className="h-3.5 w-3.5" strokeWidth={1.5} />
+            )}
+            <span>{alreadyCheckedIn ? 'Check out' : 'Check in'}</span>
           </Button>
         )}
 
@@ -181,7 +185,7 @@ export function DashboardQuickActions({
               }}
               className="gap-1.5 text-xs"
             >
-              <Icon className="h-3.5 w-3.5 shrink-0" />
+              <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
               <span>{act.label}</span>
             </Button>
           );
@@ -191,9 +195,7 @@ export function DashboardQuickActions({
       {actionMsg && (
         <p
           className={`text-xs font-medium ${
-            actionMsg.type === 'ok'
-              ? 'text-emerald-600 dark:text-emerald-400'
-              : 'text-rose-600 dark:text-rose-400'
+            actionMsg.type === 'ok' ? 'text-success' : 'text-destructive'
           }`}
         >
           {actionMsg.text}

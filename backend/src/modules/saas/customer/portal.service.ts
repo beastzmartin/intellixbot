@@ -2,7 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
-import { generateStructuredPdf } from '../../reports/services/report-export.helper';
+import { generateStructuredPdfUnicode } from '../../reports/services/report-export.helper';
 import { BillingService, QuoteLine } from '../billing/billing.service';
 import { BillingCycle, ENTITLEMENT_CATALOG, PlanTerms, parseJson } from '../core/catalog';
 import { EntitlementsService } from '../core/entitlements.service';
@@ -156,7 +156,8 @@ export class PortalService {
       ...parseJson<Array<{ name: string; rateBps: number; amountMinor: number }>>(i.taxDetails, []).map((t) => row(`${t.name} ${t.rateBps / 100}%`, t.amountMinor)),
       row('Total', i.amountCents),
     ];
-    const buffer = generateStructuredPdf(
+    const appName = await this.settings.get('branding.appName').catch(() => 'IntellixBot');
+    const buffer = await generateStructuredPdfUnicode(
       [
         { key: 'description', label: 'Description' },
         { key: 'quantity', label: 'Quantity' },
@@ -167,6 +168,7 @@ export class PortalService {
       {
         reportName: `Invoice ${i.invoiceNumber} (${i.status})`,
         reportType: 'INVOICE',
+        siteName: (typeof appName === 'string' && appName.trim()) || 'IntellixBot',
         workspaceName: seller.name || 'Invoice',
         dateRangeLabel: `${i.periodStart.toISOString().slice(0, 10)} to ${i.periodEnd.toISOString().slice(0, 10)}`,
         appliedFiltersSummary: [

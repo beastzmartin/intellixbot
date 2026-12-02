@@ -1,6 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { forwardRef, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
+import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
 import { CATALOG_BY_KEY, currentPeriod } from './catalog';
 import { EntitlementsService } from './entitlements.service';
 import { PlatformSettingsService } from './platform-settings.service';
@@ -16,6 +17,9 @@ export class MeteringService {
     private readonly entitlements: EntitlementsService,
     private readonly wallets: WalletsService,
     private readonly settings: PlatformSettingsService,
+    @Optional()
+    @Inject(forwardRef(() => NotificationEngineService))
+    private readonly notificationEngine?: NotificationEngineService,
   ) {}
 
   /** Why a metered action may not run now, or null. */
@@ -110,14 +114,57 @@ export class MeteringService {
     title: string,
     body: string,
     dedupe: string,
+    extraVars?: { planName?: string; expiryDate?: string; endsAtIso?: string },
   ): Promise<void> {
     const ws = await this.prisma.workspace.findUnique({
-      where: { id: workspaceId },
-      select: { ownerId: true },
+      where: { id: workspaceId, deletedAt: null },
+      select: { ownerId: true, name: true },
     });
     if (!ws) return;
-    await this.prisma.notification
-      .create({
+
+    if (this.notificationEngine) {
+      const eventKey =
+        type === 'SUBSCRIPTION_ENDING'
+          ? 'subscription.expiring'
+          : title.includes('limit reached')
+          ? 'usage.quota_exceeded'
+          : 'usage.limit_approaching';
+      try {
+        await this.notificationEngine.dispatch({
+          eventKey,
+          workspaceId,
+          targetUserId: ws.ownerId,
+          recipientUserIds: [ws.ownerId],
+          resourceType: 'WORKSPACE',
+          resourceId: workspaceId,
+          occurrenceKey: dedupe,
+          priority: 'HIGH',
+          suppressSelf: false,
+          bypassQuietHours: type === 'SUBSCRIPTION_ENDING',
+          variables: {
+            workspace_name: ws.name,
+            plan_name: extraVars?.planName || 'Subscription',
+            expiry_date: extraVars?.expiryDate || '',
+            action_url: '/billing',
+            alert_title: title,
+            alert_body: body,
+          },
+          metadata: {
+            legacyType: type,
+            expiryDate: extraVars?.expiryDate || null,
+            expectedEndsAt: extraVars?.endsAtIso || null,
+          },
+        });
+      } catch (err) {
+        this.logger.warn(
+          `Billing notification (${type}) dispatch failed for workspace ${workspaceId}: ${(err as Error).message}`,
+        );
+      }
+      return;
+    }
+
+    try {
+      await this.prisma.notification.create({
         data: {
           recipientUserId: ws.ownerId,
           workspaceId,
@@ -129,7 +176,13 @@ export class MeteringService {
           body,
           deduplicationKey: dedupe,
         },
-      })
-      .catch(() => undefined);
+      });
+    } catch (err) {
+      if ((err as Prisma.PrismaClientKnownRequestError).code !== 'P2002') {
+        this.logger.warn(
+          `Billing notification (${type}) persistence failed for workspace ${workspaceId}: ${(err as Error).message}`,
+        );
+      }
+    }
   }
 }

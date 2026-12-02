@@ -272,7 +272,7 @@ export class EnvironmentVariables {
 
   @IsString()
   @IsOptional()
-  AUTH_MFA_ISSUER: string = 'TaskFlow';
+  AUTH_MFA_ISSUER?: string;
 
   @IsString()
   @IsOptional()

@@ -8,7 +8,7 @@ import { PlatformDirectoryService } from './directory.service';
 import { OperationsService } from './operations.service';
 import { Admin, AdminContext, Can, PlatformController, Sensitive } from './platform-admin.guard';
 import {
-  AdminCustomerDto, AdminDto, AdminUpdateDto, AffiliateUpdateDto, AnnouncementDto, AssignPlanDto, CouponDto,
+  AdminCustomerDto, AdminDto, AdminUpdateDto, AffiliateUpdateDto, AnnouncementDto, AssignPlanDto, AuthLogQueryDto, CouponDto,
   CreateCustomerWorkspaceDto, CreateUserDto, ExtendTrialDto, FlagDto, ListQuery, NoteDto, OfflinePaymentDto,
   OverridesDto, PayoutUpdateDto, PlanDto, PlanStatusDto, PlatformRoleDto, ReasonDto, RefundDto, RollbackDto,
   SettingsDto, SupportAccessDto, TicketReplyDto, TicketUpdateDto, TogglePlatformIntegrationDto,
@@ -181,6 +181,9 @@ export class PlatformAdminController {
   @Get('jobs') @Can('jobs.read') jobs(@Query() q: ListQuery) { return this.ops.jobs(q); }
   @Post('jobs/:kind/:id/retry') @Can('jobs.manage') @Sensitive() retry(@Admin() a: AdminContext, @Param('kind') k: string, @Param('id') id: string, @Body() d: ReasonDto) { return this.ops.retryJob(a, k, id, d.reason); }
   @Get('security') @Can('security.read') security() { return this.ops.security(); }
+  @Get('auth-logs') @Can('security.read') authLogs(@Query() q: AuthLogQueryDto) { return this.ops.authLogs(q); }
+  @Get('auth-settings') @Can('settings.read') authSettings() { return this.ops.getAuthSettings(); }
+  @Put('auth-settings') @Can('settings.manage') @Sensitive() setAuthSettings(@Admin() a: AdminContext, @Body() d: SettingsDto) { return this.ops.updateAuthSettings(a, d.values, d.reason); }
   @Get('settings') @Can('settings.read') settings() { return this.ops.getSettings(); }
   @Put('settings') @Can('settings.manage') @Sensitive() setSettings(@Admin() a: AdminContext, @Body() d: SettingsDto) { return this.ops.setSettings(a, d.values, d.reason, 'SETTINGS'); }
   @Put('maintenance') @Can('maintenance.manage') @Sensitive() setMaintenance(@Admin() a: AdminContext, @Body() d: SettingsDto) { return this.ops.setSettings(a, d.values, d.reason, 'MAINTENANCE'); }

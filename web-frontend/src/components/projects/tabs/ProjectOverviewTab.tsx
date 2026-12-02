@@ -55,7 +55,7 @@ export function ProjectOverviewTab({
     return (
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {[1, 2, 3, 4, 5, 6].map((i) => (
-          <div key={i} className="h-32 rounded-2xl bg-muted/40 animate-pulse" />
+          <div key={i} className="h-32 rounded-xl bg-muted/40 animate-pulse" />
         ))}
       </div>
     );
@@ -170,10 +170,10 @@ export function ProjectOverviewTab({
       )}
 
       {/* Project Summary Bar (Description + Owner + Dates) */}
-      <Card className="p-5 flex flex-col lg:flex-row lg:items-start justify-between gap-5">
-        <div className="space-y-2 flex-1">
-          <div className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Project Brief</div>
-          <p className="text-xs text-foreground leading-relaxed whitespace-pre-wrap">
+      <Card className="p-5 bg-surface border border-border rounded-xl flex flex-col lg:flex-row lg:items-start justify-between gap-5">
+        <div className="space-y-1.5 flex-1">
+          <div className="text-xs font-semibold text-foreground">Project brief</div>
+          <p className="text-xs text-muted-foreground leading-relaxed whitespace-pre-wrap">
             {project.description
               ? project.description.replace(/<[^>]+>/g, ' ').trim()
               : 'No project description added yet. Use Edit details or Settings to describe project goals.'}
@@ -181,21 +181,21 @@ export function ProjectOverviewTab({
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 shrink-0 border-t lg:border-t-0 lg:border-l border-border pt-3 lg:pt-0 lg:pl-5 text-xs">
           <div>
-            <span className="text-[10px] font-bold uppercase text-muted-foreground block mb-1">Owner</span>
+            <span className="text-[11px] font-medium text-muted-foreground block mb-1">Owner</span>
             <div className="flex items-center gap-1.5">
               <Avatar name={project.owner?.displayName || 'O'} size="sm" className="h-5 w-5" />
-              <span className="font-semibold">{project.owner?.displayName || 'Owner'}</span>
+              <span className="font-medium text-foreground">{project.owner?.displayName || 'Owner'}</span>
             </div>
           </div>
           <div>
-            <span className="text-[10px] font-bold uppercase text-muted-foreground block mb-1">Start Date</span>
-            <span className="font-mono font-medium">
+            <span className="text-[11px] font-medium text-muted-foreground block mb-1">Start date</span>
+            <span className="font-mono font-medium tabular-nums text-foreground">
               {project.startDate ? new Date(project.startDate).toLocaleDateString() : 'Not set'}
             </span>
           </div>
           <div>
-            <span className="text-[10px] font-bold uppercase text-muted-foreground block mb-1">Due Date</span>
-            <span className="font-mono font-medium">
+            <span className="text-[11px] font-medium text-muted-foreground block mb-1">Due date</span>
+            <span className="font-mono font-medium tabular-nums text-foreground">
               {project.dueDate ? new Date(project.dueDate).toLocaleDateString() : 'Not set'}
             </span>
           </div>
@@ -210,14 +210,14 @@ export function ProjectOverviewTab({
             <Card
               key={card.label}
               onClick={card.onClick}
-              className="p-3.5 cursor-pointer hover:border-primary/50 hover:shadow-xs transition-all"
+              className="p-3.5 bg-surface border border-border rounded-xl cursor-pointer hover:border-primary/50 transition-colors"
             >
               <div className="flex items-center justify-between text-muted-foreground mb-1">
-                <span className="text-[10px] font-bold uppercase tracking-wider truncate">{card.label}</span>
+                <span className="text-[11px] font-medium truncate">{card.label}</span>
                 <Icon className={`w-3.5 h-3.5 shrink-0 ${card.color}`} />
               </div>
-              <p className={`text-lg font-extrabold ${card.color}`}>{card.value}</p>
-              <p className="text-[10px] text-muted-foreground truncate mt-0.5">{card.sub}</p>
+              <p className={`text-lg font-semibold font-mono tabular-nums ${card.color}`}>{card.value}</p>
+              <p className="text-[10.5px] text-muted-foreground truncate mt-0.5">{card.sub}</p>
             </Card>
           );
         })}

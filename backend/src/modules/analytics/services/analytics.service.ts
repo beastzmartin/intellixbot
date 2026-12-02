@@ -123,11 +123,19 @@ export class AnalyticsService {
     const completionRate = totalTasks > 0 ? Math.round((completedCount / totalTasks) * 100) : 0;
     const onTimeRate = completedWithDueCount > 0 ? Math.round((onTimeCount / completedWithDueCount) * 100) : null;
 
-    // Time tracking minutes
+    // Time tracking minutes scoped cleanly to active workspace when selected
     const timeEntries = await this.prisma.timeEntry.findMany({
       where: {
         userId,
-        startedAt: dateFilter.gte ? { gte: dateFilter.gte } : undefined,
+        ...(query.workspaceId ? { workspaceId: query.workspaceId } : {}),
+        ...(dateFilter.gte || dateFilter.lte
+          ? {
+            startedAt: {
+              ...(dateFilter.gte ? { gte: dateFilter.gte } : {}),
+              ...(dateFilter.lte ? { lte: dateFilter.lte } : {}),
+            },
+          }
+          : {}),
       },
       select: { durationSeconds: true },
     });

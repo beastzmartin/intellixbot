@@ -79,6 +79,7 @@ export function buildSignedS3Request(params: {
   accessKeyId: string;
   secretAccessKey: string;
   payload?: Buffer;
+  unsignedPayload?: boolean;
   contentType?: string;
   now?: Date;
 }): SignedS3Request {
@@ -91,7 +92,9 @@ export function buildSignedS3Request(params: {
   const host = baseUrl.host;
 
   const { amzDate, dateStamp } = toAmzDates(params.now);
-  const payloadHash = sha256Hex(params.payload || Buffer.alloc(0));
+  const payloadHash = params.unsignedPayload
+    ? 'UNSIGNED-PAYLOAD'
+    : sha256Hex(params.payload || Buffer.alloc(0));
 
   const headersToSign: Record<string, string> = {
     host,

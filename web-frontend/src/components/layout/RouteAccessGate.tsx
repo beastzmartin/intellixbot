@@ -6,7 +6,7 @@ import { usePathname } from 'next/navigation';
 import { Lock } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Skeleton } from '@/components/ui/Skeleton';
-import { getRoutePermission } from '@/lib/workspace/route-access';
+import { canOpenRoute, getRoutePermission } from '@/lib/workspace/route-access';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 
 export function RouteAccessGate({ children }: { children: React.ReactNode }) {
@@ -17,7 +17,7 @@ export function RouteAccessGate({ children }: { children: React.ReactNode }) {
   if (!rule || (!activeWorkspace && !isLoading)) return <>{children}</>;
   // The page is not mounted until the answer is known, so it never asks the server for denied data
   if (!activeWorkspace) return <Skeleton className="h-40 rounded-2xl" />;
-  if (hasPermission(rule.permission)) return <>{children}</>;
+  if (canOpenRoute(pathname, hasPermission)) return <>{children}</>;
 
   return (
     <div className="mx-auto max-w-md py-20 text-center">

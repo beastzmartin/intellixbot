@@ -1,46 +1,54 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { Sun, CheckCircle2, Circle, AlertTriangle, Calendar, Plus } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Sun, CheckCircle2, Circle, AlertTriangle, Calendar, Plus, RefreshCw } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
+import { Skeleton } from '@/components/ui/Skeleton';
+import { EmptyStatePanel } from '@/components/ui/EmptyIllustration';
 import { tasksApi, TaskItem } from '@/lib/api/tasks.api';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { TaskDetailDrawer } from '@/components/tasks/TaskDetailDrawer';
 import { AdvancedAddTaskModal } from '@/components/tasks/AdvancedAddTaskModal';
 import { useRealtimeChannel } from '@/lib/realtime/useRealtime';
 import { useTaskCompletionAction } from '@/hooks/useTaskCompletionAction';
+import { priorityLabel } from '@/lib/tasks/task-format';
+import { cn } from '@/lib/utils';
 
 export default function TodayPage() {
   const { activeWorkspace: workspace, activeWorkspaceId, workspaceEpoch } = useWorkspace();
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [addTaskOpen, setAddTaskOpen] = useState(false);
 
-  const fetchTasks = async () => {
+  const fetchTasks = useCallback(async () => {
     if (!activeWorkspaceId) {
       setTasks([]);
+      setError(null);
       setIsLoading(false);
       return;
     }
     try {
       setIsLoading(true);
+      setError(null);
       const list = await tasksApi.getMyTasks('today', activeWorkspaceId);
       setTasks(list);
-    } catch {
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Unable to load today’s tasks');
       setTasks([]);
     } finally {
       setIsLoading(false);
     }
-  };
-
-  useEffect(() => {
-    fetchTasks();
   }, [activeWorkspaceId, workspaceEpoch]);
 
   useEffect(() => {
-    const handleChanged = () => fetchTasks();
+    void fetchTasks();
+  }, [fetchTasks]);
+
+  useEffect(() => {
+    const handleChanged = () => void fetchTasks();
     if (typeof window !== 'undefined') {
       window.addEventListener('task:created', handleChanged);
       window.addEventListener('task:updated', handleChanged);
@@ -49,19 +57,19 @@ export default function TodayPage() {
         window.removeEventListener('task:updated', handleChanged);
       };
     }
-  }, [activeWorkspaceId]);
+  }, [fetchTasks]);
 
   useRealtimeChannel(activeWorkspaceId ? `workspace:${activeWorkspaceId}` : null, {
-    'task.created': () => fetchTasks(),
-    'task.updated': () => fetchTasks(),
-    'task.deleted': () => fetchTasks(),
-    'task.status.changed': () => fetchTasks(),
-    'checklist.updated': () => fetchTasks(),
+    'task.created': () => void fetchTasks(),
+    'task.updated': () => void fetchTasks(),
+    'task.deleted': () => void fetchTasks(),
+    'task.status.changed': () => void fetchTasks(),
+    'checklist.updated': () => void fetchTasks(),
   });
 
   const completionGate = useTaskCompletionAction({
-    onCompleted: () => fetchTasks(),
-    onTaskUpdated: () => fetchTasks(),
+    onCompleted: () => void fetchTasks(),
+    onTaskUpdated: () => void fetchTasks(),
     onOpenTaskDetail: (t) => setSelectedTaskId(t.id),
   });
 
@@ -74,92 +82,127 @@ export default function TodayPage() {
     }
   };
 
-  const overdueTasks = tasks.filter((t) => t.status.category !== 'DONE' && t.dueDate && new Date(t.dueDate) < new Date(new Date().setHours(0, 0, 0, 0)));
-  const dueTodayTasks = tasks.filter((t) => t.status.category !== 'DONE' && (!t.dueDate || new Date(t.dueDate) >= new Date(new Date().setHours(0, 0, 0, 0))));
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+
+  const overdueTasks = tasks.filter(
+    (t) => t.status.category !== 'DONE' && t.dueDate && new Date(t.dueDate) < todayStart,
+  );
+  const dueTodayTasks = tasks.filter(
+    (t) => t.status.category !== 'DONE' && (!t.dueDate || new Date(t.dueDate) >= todayStart),
+  );
   const completedTasks = tasks.filter((t) => t.status.category === 'DONE');
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="mx-auto w-full max-w-5xl space-y-6">
+      <header className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-extrabold text-foreground tracking-tight flex items-center space-x-2.5">
-            <Sun className="w-6 h-6 text-amber-500" />
+          <h1 className="flex items-center gap-2 text-xl font-medium tracking-tight text-foreground">
+            <Sun className="h-5 w-5 text-warning" strokeWidth={1.5} aria-hidden />
             <span>Today</span>
           </h1>
-          <p className="text-xs text-muted-foreground mt-1">
-            {new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })} — Stay focused on immediate priorities.
+          <p className="mt-1 text-xs text-muted-foreground">
+            {new Date().toLocaleDateString('en-US', {
+              weekday: 'long',
+              month: 'long',
+              day: 'numeric',
+              year: 'numeric',
+            })}
+            {' · '}
+            Immediate work due today
           </p>
         </div>
 
-        <Button size="sm" onClick={() => setAddTaskOpen(true)} className="gap-1.5 text-xs font-semibold shrink-0">
-          <Plus className="w-4 h-4" />
-          <span>Add Task for Today</span>
+        <Button size="sm" onClick={() => setAddTaskOpen(true)} className="self-start sm:self-auto">
+          <Plus className="h-4 w-4" strokeWidth={1.5} />
+          <span>New task</span>
         </Button>
-      </div>
+      </header>
+
+      {error && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-xs text-destructive"
+        >
+          <span>{error}</span>
+          <Button size="sm" variant="outline" onClick={() => void fetchTasks()}>
+            <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
+            Retry
+          </Button>
+        </div>
+      )}
 
       {isLoading ? (
-        <div className="p-8 text-center text-xs text-muted-foreground">Loading today's schedule...</div>
-      ) : tasks.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-border p-12 text-center bg-card/40">
-          <Sun className="w-10 h-10 text-amber-500 mx-auto mb-2 opacity-60" />
-          <h3 className="text-sm font-semibold text-foreground">You are all caught up for today!</h3>
-          <p className="text-xs text-muted-foreground mt-1">
-            No pending tasks due today. Enjoy your day or check Upcoming tasks.
-          </p>
+        <div className="space-y-2" aria-busy="true" aria-label="Loading tasks">
+          {[1, 2, 3, 4].map((i) => (
+            <Skeleton key={i} className="h-12 w-full rounded-xl" />
+          ))}
         </div>
+      ) : tasks.length === 0 ? (
+        <EmptyStatePanel
+          variant="today"
+          title="Nothing scheduled for today"
+          description="Pending tasks due today appear here. Create a task or check Upcoming to plan ahead"
+          action={
+            <Button size="sm" variant="outline" onClick={() => setAddTaskOpen(true)}>
+              <Plus className="h-4 w-4" strokeWidth={1.5} />
+              Add task for today
+            </Button>
+          }
+        />
       ) : (
         <div className="space-y-6">
-          {/* Overdue Section */}
           {overdueTasks.length > 0 && (
-            <div className="space-y-2">
-              <div className="flex items-center gap-2 text-destructive font-semibold text-xs uppercase tracking-wider">
-                <AlertTriangle className="w-4 h-4" />
-                <span>Overdue ({overdueTasks.length})</span>
-              </div>
-              <div className="rounded-xl border border-destructive/20 bg-destructive/5 divide-y divide-destructive/10 overflow-hidden">
+            <section className="space-y-2">
+              <h2 className="flex items-center gap-2 text-xs font-medium text-destructive">
+                <AlertTriangle className="h-4 w-4" strokeWidth={1.5} aria-hidden />
+                <span>Overdue</span>
+                <span className="font-mono tabular-nums text-destructive/80">{overdueTasks.length}</span>
+              </h2>
+              <div className="overflow-hidden rounded-xl border border-destructive/25 bg-destructive/5 divide-y divide-destructive/15">
                 {overdueTasks.map((t) => renderTaskRow(t))}
               </div>
-            </div>
+            </section>
           )}
 
-          {/* Due Today Section */}
-          <div className="space-y-2">
-            <div className="flex items-center gap-2 text-foreground font-semibold text-xs uppercase tracking-wider">
-              <Calendar className="w-4 h-4 text-primary" />
-              <span>Due Today ({dueTodayTasks.length})</span>
-            </div>
+          <section className="space-y-2">
+            <h2 className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+              <Calendar className="h-4 w-4 text-primary" strokeWidth={1.5} aria-hidden />
+              <span>Due today</span>
+              <span className="font-mono tabular-nums">{dueTodayTasks.length}</span>
+            </h2>
             {dueTodayTasks.length === 0 ? (
-              <p className="text-xs text-muted-foreground italic pl-2">No remaining tasks due today.</p>
+              <p className="rounded-xl border border-border bg-surface px-4 py-3 text-xs text-muted-foreground">
+                No remaining tasks due today
+              </p>
             ) : (
-              <div className="rounded-xl border border-border bg-card divide-y divide-border overflow-hidden">
+              <div className="overflow-hidden rounded-xl border border-border bg-surface divide-y divide-border">
                 {dueTodayTasks.map((t) => renderTaskRow(t))}
               </div>
             )}
-          </div>
+          </section>
 
-          {/* Completed Today Section */}
           {completedTasks.length > 0 && (
-            <div className="space-y-2">
-              <div className="flex items-center gap-2 text-muted-foreground font-semibold text-xs uppercase tracking-wider">
-                <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-                <span>Completed Today ({completedTasks.length})</span>
-              </div>
-              <div className="rounded-xl border border-border bg-card/50 divide-y divide-border overflow-hidden opacity-75">
+            <section className="space-y-2">
+              <h2 className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                <CheckCircle2 className="h-4 w-4 text-success" strokeWidth={1.5} aria-hidden />
+                <span>Completed today</span>
+                <span className="font-mono tabular-nums">{completedTasks.length}</span>
+              </h2>
+              <div className="overflow-hidden rounded-xl border border-border bg-surface/70 divide-y divide-border">
                 {completedTasks.map((t) => renderTaskRow(t))}
               </div>
-            </div>
+            </section>
           )}
         </div>
       )}
 
-      {/* Task Detail Drawer */}
       <TaskDetailDrawer
         taskId={selectedTaskId}
         isOpen={Boolean(selectedTaskId)}
         onClose={() => setSelectedTaskId(null)}
         workspaceId={activeWorkspaceId || workspace?.id || ''}
-        onTaskUpdated={() => fetchTasks()}
+        onTaskUpdated={() => void fetchTasks()}
       />
 
       <AdvancedAddTaskModal
@@ -168,7 +211,7 @@ export default function TodayPage() {
         workspaceId={activeWorkspaceId || undefined}
         defaultDueDate={new Date().toISOString().slice(0, 10)}
         sourceModule="TODAY"
-        onTaskCreated={() => fetchTasks()}
+        onTaskCreated={() => void fetchTasks()}
       />
       {completionGate.renderGateModals()}
     </div>
@@ -180,48 +223,52 @@ export default function TodayPage() {
     return (
       <div
         key={task.id}
-        onClick={() => setSelectedTaskId(task.id)}
-        className="group flex items-center justify-between p-3.5 hover:bg-muted/40 transition-colors cursor-pointer"
+        className="group flex items-center justify-between gap-3 px-4 py-3 transition-colors duration-150 hover:bg-surface-hover"
       >
-        <div className="flex items-center gap-3 flex-1 min-w-0">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
           <button
-            onClick={(e) => {
-              e.stopPropagation();
-              handleToggle(task);
-            }}
-            className="text-muted-foreground hover:text-primary transition-colors shrink-0"
+            type="button"
+            aria-label={isDone ? `Reopen ${task.title}` : `Complete ${task.title}`}
+            aria-pressed={isDone}
+            onClick={() => void handleToggle(task)}
+            className="shrink-0 rounded text-muted-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {isDone ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-500 fill-emerald-500/20" />
+              <CheckCircle2 className="h-4 w-4 text-success" strokeWidth={1.5} />
             ) : (
-              <Circle className="w-4 h-4" />
+              <Circle className="h-4 w-4" strokeWidth={1.5} />
             )}
           </button>
-          <span className="font-mono text-xs font-semibold text-muted-foreground shrink-0">
+          <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
             {task.taskKey}
           </span>
-          <span className={`text-sm font-medium text-foreground truncate ${isDone ? 'line-through text-muted-foreground' : ''}`}>
+          <button
+            type="button"
+            onClick={() => setSelectedTaskId(task.id)}
+            className={cn(
+              'min-w-0 truncate text-left text-sm font-medium transition-colors hover:text-primary focus-visible:outline-none focus-visible:underline',
+              isDone ? 'text-muted-foreground line-through' : 'text-foreground',
+            )}
+          >
             {task.title}
-          </span>
+          </button>
           {task.untilDone && (
-            <Badge variant="outline" className="text-[10px] py-0 px-1.5 border-amber-500/40 text-amber-600 shrink-0">
-              Until Done
+            <Badge variant="warning" className="shrink-0">
+              Until done
             </Badge>
           )}
           {carriedCount > 0 && (
-            <Badge variant="warning" className="text-[10px] py-0 px-1.5 shrink-0">
+            <Badge variant="warning" className="shrink-0 font-mono tabular-nums">
               Carried +{carriedCount}d
             </Badge>
           )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <Badge variant="outline" className="text-[10px] px-2 py-0.5 uppercase">
-            {task.priority}
-          </Badge>
-          <Badge variant="secondary" className="text-[10px] px-2 py-0.5">
-            {task.status.name}
-          </Badge>
+        <div className="flex shrink-0 items-center gap-3">
+          <span className="hidden text-xs text-muted-foreground sm:inline">
+            {priorityLabel(task.priority)}
+          </span>
+          <Badge variant="secondary">{task.status.name}</Badge>
         </div>
       </div>
     );

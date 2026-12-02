@@ -12,6 +12,7 @@ import { IdeaCalendar, IdeaList } from '@/components/ideas/IdeaViews';
 import { PromoteIdea } from '@/components/ideas/PromoteIdea';
 import { StageManagerDialog } from '@/components/ideas/StageManagerDialog';
 import { Button } from '@/components/ui/Button';
+import { EmptyStatePanel } from '@/components/ui/EmptyIllustration';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { Idea, IdeaBoardColumn, IdeaMeta, IdeaQuery, IdeaStats, IdeaVisibility, ideasApi } from '@/lib/api/ideas.api';
 import {
@@ -394,8 +395,8 @@ function IdeasWorkspace({ workspaceId }: { workspaceId: string }) {
   return (
     <div className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="flex items-center gap-2 text-2xl font-extrabold tracking-tight">
-          <Lightbulb className="h-6 w-6 text-amber-500" aria-hidden /> Ideas
+        <h1 className="flex items-center gap-2 text-xl font-medium tracking-tight">
+          <Lightbulb className="h-5 w-5 text-primary-ink" aria-hidden /> Ideas
         </h1>
         <div className="flex gap-2">
           {meta.permissions.manageStages && <Button variant="secondary" onClick={() => setManagingStages(true)}>Columns</Button>}
@@ -406,15 +407,15 @@ function IdeasWorkspace({ workspaceId }: { workspaceId: string }) {
       <div className="grid grid-cols-4 gap-2 xl:grid-cols-8">
         {cards.map(([label, value, target]) => (
           <button key={label} type="button" disabled={!target} onClick={() => target && change(target)}
-            className="min-w-0 rounded-xl border border-border bg-card px-2 py-2 text-left enabled:hover:border-primary/40 sm:px-3">
-            <span className="block text-lg font-bold tabular-nums">{value ?? '–'}</span>
-            <span className="block break-words text-[10px] leading-tight text-muted-foreground sm:text-[11px]">{label}</span>
+            className="min-w-0 rounded-xl border border-border bg-surface px-2 py-2 text-left enabled:hover:border-border-strong sm:px-3">
+            <span className="block text-lg font-semibold tabular-nums">{value ?? '–'}</span>
+            <span className="block break-words text-[11px] leading-tight text-muted-foreground">{label}</span>
           </button>
         ))}
       </div>
 
       {meta.permissions.create && (
-        <form onSubmit={(e) => { e.preventDefault(); submitCapture(); }} className="flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-card p-2">
+        <form onSubmit={(e) => { e.preventDefault(); submitCapture(); }} className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface p-2">
           <input ref={captureRef} value={capture} maxLength={255} aria-label="Quick idea" placeholder="Capture an idea and press Enter"
             onChange={(e) => setCapture(e.target.value)}
             onKeyDown={(e) => {
@@ -516,7 +517,7 @@ function IdeasWorkspace({ workspaceId }: { workspaceId: string }) {
       )}
 
       {selected.size > 0 && (
-        <div role="region" aria-label="Bulk actions" className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-primary bg-card p-2 text-xs shadow-lg">
+        <div role="region" aria-label="Bulk actions" className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-primary bg-surface p-2 text-xs shadow-popover">
           <span className="px-1 font-semibold">{selected.size} selected</span>
           <select aria-label="Move selected to" className={`${fieldClass} !h-8 !w-auto !text-xs`} value=""
             onChange={(e) => e.target.value && bulk('MOVE', { stageId: e.target.value })}>
@@ -546,15 +547,11 @@ function IdeasWorkspace({ workspaceId }: { workspaceId: string }) {
           {Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-80 w-72 shrink-0" />)}
         </div>
       ) : empty ? (
-        <div className="rounded-2xl border border-dashed border-border py-16 text-center">
-          <Lightbulb className="mx-auto h-8 w-8 text-muted-foreground" aria-hidden />
-          <p className="mt-2 text-sm font-semibold">
-            {debounced || filterCount ? 'No ideas match' : view.scope === 'trending' ? 'Nothing is trending this week' : 'No ideas here yet'}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {debounced || filterCount ? 'Change the search or clear the filters.' : view.scope === 'all' ? 'Capture the first one above.' : 'Switch the selection to see other ideas.'}
-          </p>
-        </div>
+        <EmptyStatePanel
+          variant="ideas"
+          title={debounced || filterCount ? 'No ideas match' : view.scope === 'trending' ? 'Nothing is trending this week' : 'No ideas here yet'}
+          description={debounced || filterCount ? 'Change the search or clear the filters.' : view.scope === 'all' ? 'Capture the first idea above.' : 'Switch the selection to see other ideas.'}
+        />
       ) : effectiveView === 'kanban' ? (
         <IdeaBoard columns={columns!} groupBy={view.groupBy} collapsed={view.collapsed}
           onToggleCollapse={(id) => change({ collapsed: view.collapsed.includes(id) ? view.collapsed.filter((x) => x !== id) : [...view.collapsed, id] })}
@@ -600,7 +597,7 @@ function IdeasWorkspace({ workspaceId }: { workspaceId: string }) {
         <StageManagerDialog workspaceId={workspaceId} stages={meta.stages} onClose={() => setManagingStages(false)} onChanged={refresh} />
       )}
       {notice && (
-        <div role="status" className={cn('fixed bottom-4 left-1/2 z-[80] w-max max-w-[90vw] -translate-x-1/2 rounded-xl border bg-card px-4 py-2.5 text-sm shadow-xl',
+        <div role="status" className={cn('fixed bottom-4 left-1/2 z-[80] w-max max-w-[90vw] -translate-x-1/2 rounded-xl border bg-surface px-4 py-2.5 text-sm shadow-popover',
           notice.bad ? 'border-destructive text-destructive' : 'border-border')}>
           {notice.text}
         </div>

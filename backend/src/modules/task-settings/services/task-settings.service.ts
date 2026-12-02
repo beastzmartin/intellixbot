@@ -1,15 +1,11 @@
-import {
-  BadRequestException,
-  ForbiddenException,
-  Injectable,
-  NotFoundException,
-  Optional,
-} from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional, Inject, forwardRef } from '@nestjs/common';
+import { ApprovalRulesService } from '../../approvals/services/approval-rules.service';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import { TaskConfigurationService } from './task-configuration.service';
+import { TaskDeadlineService } from './task-deadline.service';
 import {
   CreateTaskApprovalRuleDto,
   CreateTimeTrackingRuleDto,
@@ -36,12 +32,18 @@ import {
 
 @Injectable()
 export class TaskSettingsService {
+  @Optional() @Inject(forwardRef(() => ApprovalRulesService)) private readonly approvalRules?: ApprovalRulesService;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly authz: AuthorizationService,
     private readonly configService: TaskConfigurationService,
     @Optional() private readonly devStore?: DevFallbackStore,
   ) {}
+
+  private get deadlines() {
+    return new TaskDeadlineService(this.configService);
+  }
 
   private async assertWorkspaceMembership(userId: string, workspaceId: string) {
     try {
@@ -119,7 +121,7 @@ export class TaskSettingsService {
       workspaceId,
       ...resolved,
       personalPreferences: {
-        defaultDueTimeOverride: userPref?.defaultDueTimeOverride ?? null,
+        defaultDueTimeOverride: await this.configService.personalDueTime(userId, workspaceId),
         reminderDefaultModeOverride: userPref?.reminderDefaultModeOverride ?? null,
         defaultSavedViewId: userPref?.defaultSavedViewId ?? null,
       },
@@ -431,6 +433,7 @@ export class TaskSettingsService {
       newValues: created,
     });
 
+    await this.approvalRules?.syncLegacyRule(created.id);
     return this.formatApprovalRule(created);
   }
 
@@ -484,6 +487,7 @@ export class TaskSettingsService {
       newValues: updated,
     });
 
+    await this.approvalRules?.syncLegacyRule(ruleId);
     return this.formatApprovalRule(updated);
   }
 
@@ -537,6 +541,7 @@ export class TaskSettingsService {
       newValues: archived,
     });
 
+    await this.approvalRules?.syncLegacyRule(ruleId);
     return { success: true, rule: this.formatApprovalRule(archived) };
   }
 
@@ -841,11 +846,15 @@ export class TaskSettingsService {
     const resolvedTime =
       dto.defaultDueTime ||
       (preset && DEFAULT_DUE_TIME_PRESETS[preset] ? DEFAULT_DUE_TIME_PRESETS[preset] : undefined);
+    const stamp = resolvedTime
+      ? { defaultDueTimeUpdatedBy: userId, defaultDueTimeUpdatedAt: new Date() }
+      : {};
 
     const updated = await (this.prisma as any).workspaceTaskPolicy.upsert({
       where: { workspaceId },
       create: {
         workspaceId,
+        ...stamp,
         ...(resolvedTime ? { defaultDueTime: resolvedTime } : {}),
         ...(preset ? { defaultDueTimePreset: preset } : {}),
         ...(dto.allowPersonalDueTimeOverride !== undefined
@@ -856,6 +865,7 @@ export class TaskSettingsService {
           : {}),
       },
       update: {
+        ...stamp,
         ...(resolvedTime ? { defaultDueTime: resolvedTime } : {}),
         ...(preset ? { defaultDueTimePreset: preset } : {}),
         ...(dto.allowPersonalDueTimeOverride !== undefined
@@ -902,19 +912,23 @@ export class TaskSettingsService {
       });
     }
 
+    if (dto.defaultDueTimeOverride !== undefined) {
+      const value = { defaultDueTimeOverride: dto.defaultDueTimeOverride ?? null, defaultDueTimeUpdatedAt: new Date() };
+      await this.prisma.userWorkspaceState.upsert({
+        where: { userId_workspaceId: { userId, workspaceId } },
+        create: { userId, workspaceId, ...value },
+        update: value,
+      });
+    }
     const updated = await (this.prisma as any).userWorkspacePreference.upsert({
       where: { userId },
       create: {
         userId,
         lastActiveWorkspaceId: workspaceId,
-        defaultDueTimeOverride: dto.defaultDueTimeOverride ?? null,
         reminderDefaultModeOverride: dto.reminderDefaultModeOverride ?? null,
         defaultSavedViewId: dto.defaultSavedViewId ?? null,
       },
       update: {
-        ...(dto.defaultDueTimeOverride !== undefined
-          ? { defaultDueTimeOverride: dto.defaultDueTimeOverride }
-          : {}),
         ...(dto.reminderDefaultModeOverride !== undefined
           ? { reminderDefaultModeOverride: dto.reminderDefaultModeOverride }
           : {}),
@@ -931,10 +945,116 @@ export class TaskSettingsService {
       scopeType: 'PERSONAL',
       scopeId: userId,
       action: 'task_settings.personal_preferences.updated',
-      newValues: updated,
+      newValues: {
+        ...updated,
+        ...(dto.defaultDueTimeOverride !== undefined ? { defaultDueTimeOverride: dto.defaultDueTimeOverride } : {}),
+      },
     });
 
     return this.getWorkspaceTaskSettingsBundle(userId, workspaceId);
+  }
+
+  // ------------------------------------------------------------------ Default due time
+
+  private presetOf(time: string): string {
+    return Object.entries(DEFAULT_DUE_TIME_PRESETS).find(([, t]) => t === time)?.[0] || 'CUSTOM';
+  }
+
+  /** Workspace time, own time and what a new task of this person gets. */
+  async getDueTimeSettings(userId: string, workspaceId: string) {
+    await this.assertWorkspaceMembership(userId, workspaceId);
+    const [everyone, mine, record] = await Promise.all([
+      this.deadlines.defaultTime(workspaceId, null),
+      this.deadlines.defaultTime(workspaceId, userId),
+      this.configService.ensureWorkspacePolicyRecord(workspaceId),
+    ]);
+    const policy = record.policy;
+    const [personal, canManage, editor] = await Promise.all([
+      this.configService.personalDueTime(userId, workspaceId),
+      this.canManageDueTime(userId, workspaceId),
+      policy?.defaultDueTimeUpdatedBy
+        ? this.prisma.user.findUnique({ where: { id: policy.defaultDueTimeUpdatedBy }, select: { displayName: true } })
+        : null,
+    ]);
+    return {
+      timezone: everyone.timezone,
+      workspace: {
+        time: everyone.time,
+        preset: this.presetOf(everyone.time),
+        allowPersonal: policy?.allowPersonalDueTimeOverride !== false,
+        updatedAt: policy?.defaultDueTimeUpdatedAt ?? null,
+        updatedBy: editor?.displayName ?? null,
+        canManage,
+      },
+      personal: { time: personal, preset: personal ? this.presetOf(personal) : null },
+      effective: { time: mine.time, source: mine.source },
+    };
+  }
+
+  private async canManageDueTime(userId: string, workspaceId: string): Promise<boolean> {
+    const [specific, general] = await Promise.all([
+      this.authz.can(userId, PermissionKey.TASK_SETTINGS_FILTERS_MANAGE, { workspaceId }).catch(() => false),
+      this.authz.can(userId, PermissionKey.SETTINGS_UPDATE, { workspaceId }).catch(() => false),
+    ]);
+    return specific || general;
+  }
+
+  async setWorkspaceDueTime(userId: string, workspaceId: string, dto: { time?: string; allowPersonal?: boolean }) {
+    await this.assertSettingsManagePermission(userId, workspaceId, PermissionKey.TASK_SETTINGS_FILTERS_MANAGE);
+    const { policy } = await this.configService.ensureWorkspacePolicyRecord(workspaceId);
+    const data = {
+      ...(dto.time
+        ? {
+            defaultDueTime: dto.time,
+            defaultDueTimePreset: this.presetOf(dto.time),
+            defaultDueTimeUpdatedBy: userId,
+            defaultDueTimeUpdatedAt: new Date(),
+          }
+        : {}),
+      ...(dto.allowPersonal !== undefined ? { allowPersonalDueTimeOverride: dto.allowPersonal } : {}),
+    };
+    const updated = await this.prisma.workspaceTaskPolicy.upsert({
+      where: { workspaceId },
+      create: { workspaceId, ...data },
+      update: data,
+    });
+    this.configService.invalidateWorkspaceCache(workspaceId);
+    const picked = (p: { defaultDueTime?: string; allowPersonalDueTimeOverride?: boolean } | null) => ({
+      defaultDueTime: p?.defaultDueTime,
+      allowPersonalDueTimeOverride: p?.allowPersonalDueTimeOverride,
+    });
+    await this.configService.logSettingsAudit({
+      workspaceId,
+      actorId: userId,
+      section: 'DUE_TIME',
+      action: 'task_settings.due_time.updated',
+      previousValues: picked(policy),
+      newValues: picked(updated),
+    });
+    return this.getDueTimeSettings(userId, workspaceId);
+  }
+
+  async setPersonalDueTime(userId: string, workspaceId: string, time: string | null) {
+    await this.updatePersonalTaskPreferences(userId, workspaceId, { defaultDueTimeOverride: time });
+    return this.getDueTimeSettings(userId, workspaceId);
+  }
+
+  /** What a date (and time) picked in a form would become. */
+  async previewDeadline(
+    userId: string,
+    workspaceId: string,
+    q: { date: string; time?: string; projectId?: string; departmentId?: string; templateId?: string },
+  ) {
+    await this.assertWorkspaceMembership(userId, workspaceId);
+    return this.deadlines.resolve({
+      workspaceId,
+      creatorId: userId,
+      dueDate: q.time ? `${q.date}T${q.time}` : q.date,
+      hasExplicitTime: Boolean(q.time),
+      projectId: q.projectId,
+      departmentId: q.departmentId,
+      templateId: q.templateId,
+    });
   }
 
   /**

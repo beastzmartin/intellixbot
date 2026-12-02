@@ -38,7 +38,9 @@ async function bootstrap() {
       limit: '50mb',
       // Payment webhooks are verified against the exact bytes the provider signed
       verify: (req: express.Request & { rawBody?: Buffer }, _res, buf) => {
-        if (req.originalUrl?.includes('/payments/webhooks/')) req.rawBody = Buffer.from(buf);
+        if (req.originalUrl?.includes('/payments/webhooks/') || req.originalUrl?.includes('/webhooks/')) {
+          req.rawBody = Buffer.from(buf);
+        }
       },
     }),
   );
@@ -89,7 +91,7 @@ async function bootstrap() {
       'x-request-id',
       'Idempotency-Key',
     ],
-    exposedHeaders: ['x-request-id'],
+    exposedHeaders: ['x-request-id', 'Content-Disposition'],
   });
 
   // Global Routing Prefix: /api/v1

@@ -278,14 +278,14 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
   // Business Operations
   {
     id: 'reports',
-    label: 'Reports',
+    label: 'Reports & Analytics',
     href: '/reports',
     icon: 'BarChart3',
     group: 'operations',
     moduleGroup: 'tasks',
     requiredModule: 'reports',
     excludeForGuest: true,
-    requiredPermissions: ['reports.view'],
+    requiredAnyPermissions: ['reports.view', 'reports.view_own'],
     order: 150,
   },
   {

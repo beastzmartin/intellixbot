@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/Button';
 import { Notice } from '@/components/auth/AuthShell';
+import { saasApi } from '@/lib/api/saas.api';
 import { day, label, num, when } from '@/lib/admin/format';
 import { useAdminAccess, useOpenParam } from '../AdminShell';
 import { ActionDialog, Bars, Check, Choice, DataTable, Drawer, Facts, Field, LoadState, PageHeader, Panel, PlainTable, Row, Status, Tabs, adminSend, useAdmin } from '../kit';
@@ -466,7 +467,7 @@ function SettingsForm({ title, hint, sections, endpoint, permission }: { title: 
           ))}
         </div>
       </LoadState>
-      {saving && <ActionDialog title="Save changes" description={changed.map((d) => d.name).join(', ')} confirm="Save" onClose={() => setSaving(false)} onConfirm={async (reason) => { setData(await adminSend('PUT', endpoint, { reason, values: Object.fromEntries(changed.map((d) => [d.key, parse(d, form[d.key])])) })); setOk(true); }} />}
+      {saving && <ActionDialog title="Save changes" description={changed.map((d) => d.name).join(', ')} confirm="Save" onClose={() => setSaving(false)} onConfirm={async (reason) => { setData(await adminSend('PUT', endpoint, { reason, values: Object.fromEntries(changed.map((d) => [d.key, parse(d, form[d.key])])) })); saasApi.invalidateSiteCache(); setOk(true); }} />}
     </>
   );
 }

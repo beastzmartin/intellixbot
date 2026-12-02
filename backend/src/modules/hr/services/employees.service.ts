@@ -1,6 +1,7 @@
 import { EntitlementsService } from '../../saas/core/entitlements.service';
 import { PlatformStorageService } from '../../integrations/platform-storage.service';
-import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, Optional, forwardRef } from '@nestjs/common';
+import { HierarchyService } from '../../approvals/hierarchy/hierarchy.service';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
@@ -10,6 +11,8 @@ import { CreateEmployeeDto, UpdateEmployeeDto } from '../dto/hr.dto';
 
 @Injectable()
 export class EmployeesService {
+  @Optional() @Inject(forwardRef(() => HierarchyService)) private readonly hierarchy?: HierarchyService;
+
   @Optional() @Inject(EntitlementsService) private readonly entitlements?: EntitlementsService;
   @Optional() @Inject(PlatformStorageService) private readonly platformStorage?: PlatformStorageService;
 
@@ -251,6 +254,7 @@ export class EmployeesService {
     if (visibleUserIds && !visibleUserIds.includes(employee.userId)) {
       throw new ForbiddenException('You do not have scope authority to edit this employee.');
     }
+    await this.hierarchy?.assertNoReportingCycle(employee.workspaceId, employee.userId, dto.reportingManagerId);
 
     const updated = await this.prisma.employee.update({
       where: { id: employeeId },

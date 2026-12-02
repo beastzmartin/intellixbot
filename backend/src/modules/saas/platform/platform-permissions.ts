@@ -40,6 +40,11 @@ export const PLATFORM_PERMISSIONS = {
   'settings.manage': 'Change platform settings, branding, and billing configuration',
   'maintenance.manage': 'Control maintenance, registration, and workspace creation',
   'security.read': 'View the platform security overview',
+  'notifications.read': 'View platform notification analytics, providers, templates, queue, and delivery logs',
+  'notifications.manage': 'Manage global notification channels, emergency kill switches, workspace policies, and limits',
+  'notifications.providers.manage': 'Configure SMTP, WhatsApp IntellixAPI, and Push provider credentials and connection tests',
+  'notifications.templates.manage': 'Create, edit, lock, and version global notification templates',
+  'notifications.retry': 'Retry, bulk-retry, and cancel queued or failed notification deliveries',
 } as const;
 export type PlatformPermission = keyof typeof PLATFORM_PERMISSIONS;
 export const ALL_PLATFORM_PERMISSIONS = Object.keys(PLATFORM_PERMISSIONS) as PlatformPermission[];
@@ -72,7 +77,7 @@ export const SYSTEM_PLATFORM_ROLES: Array<{
     permissions: [
       'users.read', 'users.security', 'workspaces.read', 'customers.read', 'customers.manage',
       'subscriptions.read', 'usage.read', 'support.read', 'support.manage', 'support.access',
-      'announcements.read', 'integrations.read', 'analytics.read',
+      'announcements.read', 'integrations.read', 'analytics.read', 'notifications.read',
     ],
   },
   {
@@ -93,6 +98,7 @@ export const SYSTEM_PLATFORM_ROLES: Array<{
     permissions: [
       'health.read', 'jobs.read', 'jobs.manage', 'flags.read', 'flags.manage', 'integrations.read',
       'integrations.manage', 'usage.read', 'workspaces.read', 'settings.read', 'maintenance.manage', 'security.read',
+      'notifications.read', 'notifications.manage', 'notifications.providers.manage', 'notifications.templates.manage', 'notifications.retry',
       'support.read', 'support.access',
     ],
   },

@@ -1,585 +1,175 @@
-import {
-  Injectable,
-  NotFoundException,
-  ForbiddenException,
-  BadRequestException,
-  Optional,
-  Inject,
-  forwardRef,
-} from '@nestjs/common';
-import { TaskRemindersService } from '../../task-settings/services/task-reminders.service';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional, Inject, forwardRef } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { OutboxService } from '../../events/services/outbox.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { TaskCompletionEngineService } from '../../tasks/services/task-completion-engine.service';
-import { TaskSettingsService } from '../../task-settings/services/task-settings.service';
 import { TaskConfigurationService } from '../../task-settings/services/task-configuration.service';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import {
-  CreateApprovalWorkflowDto,
-  UpdateApprovalWorkflowDto,
-  CreateApprovalRequestDto,
-  SubmitApprovalDecisionDto,
-  ResubmitApprovalRequestDto,
   BulkApprovalActionDto,
   CreateApprovalCommentDto,
   CreateApprovalDelegationDto,
+  CreateApprovalRequestDto,
+  CreateApprovalWorkflowDto,
+  ResubmitApprovalRequestDto,
+  SubmitApprovalDecisionDto,
   UpdateApprovalSettingsDto,
+  UpdateApprovalWorkflowDto,
 } from '../dto/approval.dto';
+import { ApprovalActionsService } from './approval-actions.service';
+import { ApprovalContextService, MATERIAL_PARTS } from './approval-context.service';
+import { ApprovalEngineService } from './approval-engine.service';
+import { ApprovalQueryService, ListQuery } from './approval-query.service';
+import { ApprovalRulesService, legacyDefinition } from './approval-rules.service';
+import { audit, bad, denied, json, notFound } from './approval-support';
 
+/**
+ * Entry point of the approvals module. PostgreSQL work is done by the engine; the branches named "dev" serve the
+ * offline store that local development and unit tests use when no database is connected.
+ */
 @Injectable()
 export class ApprovalsService {
+  @Inject(forwardRef(() => ApprovalEngineService)) readonly engine!: ApprovalEngineService;
+  @Inject(forwardRef(() => ApprovalRulesService)) readonly rules!: ApprovalRulesService;
+  @Inject(forwardRef(() => ApprovalQueryService)) readonly queries!: ApprovalQueryService;
+  @Inject(forwardRef(() => ApprovalContextService)) readonly context!: ApprovalContextService;
+  @Inject(forwardRef(() => ApprovalActionsService)) readonly actions!: ApprovalActionsService;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly authz: AuthorizationService,
     private readonly outboxService: OutboxService,
-    @Optional() private readonly remindersService?: TaskRemindersService,
-    @Optional()
-    @Inject(forwardRef(() => TaskCompletionEngineService))
-    private readonly completionEngine?: TaskCompletionEngineService,
-    @Optional() private readonly taskSettingsService?: TaskSettingsService,
     @Optional() private readonly taskConfigService?: TaskConfigurationService,
     @Optional() private readonly devStore?: DevFallbackStore,
+    @Optional() @Inject(forwardRef(() => TaskCompletionEngineService)) private readonly completionEngine?: TaskCompletionEngineService,
   ) {}
 
-  // ==========================================
-  // WORKFLOWS MANAGEMENT & RESOLUTION
-  // ==========================================
+  private devRequest(id: string): any {
+    return this.devStore?.isDevModeActive() ? this.devStore.approvals.get(id) : undefined;
+  }
 
-  /**
-   * Creates a reusable approval workflow definition.
-   */
+  // ---------------------------------------------------------------- workflows (earlier API, same rules)
+
   async createWorkflow(userId: string, workspaceId: string, dto: CreateApprovalWorkflowDto) {
-    await this.authz.assertPermission(userId, PermissionKey.APPROVAL_MANAGE, { workspaceId });
+    if (!dto.stages?.length) throw bad('STAGES_REQUIRED', 'At least one approval stage is required to create a workflow.');
+    const rule = await this.rules.create(userId, workspaceId, { name: dto.name, description: dto.description, definition: legacyDefinition({ ...dto, autoCompleteAction: dto.autoCompleteAction ?? true }) });
+    return this.workflow(dto.status && dto.status !== 'ACTIVE' ? rule : await this.rules.publish(userId, rule.id), dto.isDefault ? await this.makeDefault(userId, workspaceId, rule.id) : undefined);
+  }
 
-    if (!dto.stages || dto.stages.length === 0) {
-      throw new BadRequestException({
-        code: 'STAGES_REQUIRED',
-        message: 'At least one approval stage is required to create a workflow.',
-      });
-    }
+  private async makeDefault(userId: string, workspaceId: string, workflowId: string) {
+    await this.updateSettings(userId, workspaceId, { defaultWorkflowId: workflowId });
+    return true;
+  }
 
-    // If marked default, unset existing defaults for same module
-    if (dto.isDefault) {
-      await this.prisma.approvalWorkflow.updateMany({
-        where: { workspaceId, module: dto.module || 'TASK', isDefault: true },
-        data: { isDefault: false },
-      });
-    }
-
-    const workflow = await this.prisma.approvalWorkflow.create({
-      data: {
-        workspaceId,
-        name: dto.name,
-        description: dto.description || null,
-        module: dto.module || 'TASK',
-        status: dto.status || 'ACTIVE',
-        version: 1,
-        isDefault: dto.isDefault ?? false,
-        priority: dto.priority ?? 0,
-        triggerEvent: dto.triggerEvent || 'TASK_COMPLETION',
-        scopeDepartmentIds: dto.scopeDepartmentIds
-          ? typeof dto.scopeDepartmentIds === 'string'
-            ? dto.scopeDepartmentIds
-            : JSON.stringify(dto.scopeDepartmentIds)
-          : null,
-        scopeProjectIds: dto.scopeProjectIds
-          ? typeof dto.scopeProjectIds === 'string'
-            ? dto.scopeProjectIds
-            : JSON.stringify(dto.scopeProjectIds)
-          : null,
-        scopeEmployeeIds: dto.scopeEmployeeIds
-          ? typeof dto.scopeEmployeeIds === 'string'
-            ? dto.scopeEmployeeIds
-            : JSON.stringify(dto.scopeEmployeeIds)
-          : null,
-        conditions: dto.conditions ? JSON.stringify(dto.conditions) : null,
-        triggerStatusId: dto.triggerStatusId || null,
-        approvedStatusId: dto.approvedStatusId || null,
-        rejectedStatusId: dto.rejectedStatusId || null,
-        autoCompleteAction: dto.autoCompleteAction ?? true,
-        rejectionAction: dto.rejectionAction || null,
-        resubmissionMode: dto.resubmissionMode || 'CURRENT_STAGE',
-        allowSelfApproval: dto.allowSelfApproval ?? false,
-        deadlineHours: dto.deadlineHours || 48,
-        escalationRules: dto.escalationRules || null,
-        stages: JSON.stringify(dto.stages || []),
-        isActive: dto.status !== 'INACTIVE',
-      },
-    });
-
-    // Record initial version
-    await this.prisma.approvalWorkflowVersion.create({
-      data: {
-        workflowId: workflow.id,
-        version: 1,
-        snapshot: JSON.stringify(workflow),
-        createdBy: userId,
-      },
-    });
-
-    await this.logAudit({
-      workspaceId,
-      action: 'WORKFLOW_CREATED',
-      actorId: userId,
-      notes: `Created approval workflow "${workflow.name}" (v1)`,
-      metadata: { workflowId: workflow.id, module: workflow.module },
-    });
-
-    return this.formatWorkflow(workflow);
+  private workflow(r: any, isDefault?: boolean) {
+    return {
+      id: r.id,
+      workspaceId: r.workspaceId,
+      name: r.name,
+      description: r.description,
+      module: 'TASK',
+      status: r.status === 'PUBLISHED' ? 'ACTIVE' : r.status === 'DISABLED' ? 'INACTIVE' : r.status,
+      isActive: r.isActive,
+      isDefault: isDefault ?? false,
+      version: r.publishedVersion || 0,
+      priority: r.priority,
+      stages: r.definition.levels.map((l: any, i: number) => ({ ...l, stageIndex: i + 1, approverType: l.approvers[0]?.type, policy: l.mode })),
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+    };
   }
 
   async listWorkflows(userId: string, workspaceId: string, query?: { module?: string; status?: string }) {
     await this.authz.assertPermission(userId, PermissionKey.APPROVAL_READ, { workspaceId });
-
-    const where: any = { workspaceId };
-    if (query?.module) where.module = query.module;
-    if (query?.status) where.status = query.status;
-
+    if (query?.module && query.module !== 'TASK') return [];
     try {
-      const workflows = await this.prisma.approvalWorkflow.findMany({
-        where,
-        orderBy: [{ priority: 'desc' }, { createdAt: 'desc' }],
-      });
-
-      return workflows.map((wf) => this.formatWorkflow(wf));
+      const [rows, st] = await Promise.all([
+        this.prisma.approvalWorkflow.findMany({ where: { workspaceId, module: 'TASK', archivedAt: null, ...(query?.status === 'ACTIVE' ? { isActive: true, publishedVersion: { not: null } } : {}) }, orderBy: [{ priority: 'asc' }, { createdAt: 'asc' }] }),
+        this.context.settings(workspaceId),
+      ]);
+      return rows.filter((r) => r.definition).map((r) => this.workflow({ ...r, status: r.publishedVersion ? (r.isActive ? 'PUBLISHED' : 'DISABLED') : 'DRAFT', definition: r.definition }, st.defaultWorkflowId === r.id));
     } catch (err: any) {
-      if (process.env.NODE_ENV !== 'production' && (err?.code === 'P1001' || String(err?.message).includes('ECONNREFUSED') || String(err?.message).includes("Can't reach database"))) {
-        return [];
-      }
+      if (this.devStore?.isDevModeActive()) return [];
       throw err;
     }
   }
 
-  async getWorkflow(userId: string, workflowId: string) {
-    const workflow = await this.prisma.approvalWorkflow.findUnique({
-      where: { id: workflowId },
-      include: {
-        versions: { orderBy: { version: 'desc' }, take: 10 },
-        _count: { select: { requests: true } },
-      },
-    });
-
-    if (!workflow) {
-      throw new NotFoundException({ code: 'WORKFLOW_NOT_FOUND', message: 'Workflow not found.' });
-    }
-
-    await this.authz.assertPermission(userId, PermissionKey.APPROVAL_READ, {
-      workspaceId: workflow.workspaceId,
-    });
-
-    return this.formatWorkflow(workflow);
+  async getWorkflow(userId: string, id: string) {
+    const r = await this.rules.get(userId, id);
+    return { ...this.workflow(r), versions: r.versions };
   }
 
-  async updateWorkflow(userId: string, workflowId: string, dto: UpdateApprovalWorkflowDto) {
-    const existing = await this.prisma.approvalWorkflow.findUnique({
-      where: { id: workflowId },
-    });
-    if (!existing) {
-      throw new NotFoundException({ code: 'WORKFLOW_NOT_FOUND', message: 'Workflow not found.' });
-    }
-
-    await this.authz.assertPermission(userId, PermissionKey.APPROVAL_MANAGE, {
-      workspaceId: existing.workspaceId,
-    });
-
-    const isStagesChanged = dto.stages && JSON.stringify(dto.stages) !== existing.stages;
-    const newVersion = isStagesChanged ? existing.version + 1 : existing.version;
-
-    if (dto.isDefault) {
-      await this.prisma.approvalWorkflow.updateMany({
-        where: {
-          workspaceId: existing.workspaceId,
-          module: dto.module || existing.module,
-          isDefault: true,
-          id: { not: workflowId },
-        },
-        data: { isDefault: false },
-      });
-    }
-
-    const updated = await this.prisma.approvalWorkflow.update({
-      where: { id: workflowId },
-      data: {
-        name: dto.name ?? existing.name,
-        description: dto.description !== undefined ? dto.description : existing.description,
-        module: dto.module ?? existing.module,
-        status: dto.status ?? existing.status,
-        version: newVersion,
-        isDefault: dto.isDefault !== undefined ? dto.isDefault : existing.isDefault,
-        priority: dto.priority !== undefined ? dto.priority : existing.priority,
-        triggerEvent: dto.triggerEvent !== undefined ? dto.triggerEvent : existing.triggerEvent,
-        scopeDepartmentIds:
-          dto.scopeDepartmentIds !== undefined
-            ? typeof dto.scopeDepartmentIds === 'string'
-              ? dto.scopeDepartmentIds
-              : JSON.stringify(dto.scopeDepartmentIds)
-            : existing.scopeDepartmentIds,
-        scopeProjectIds:
-          dto.scopeProjectIds !== undefined
-            ? typeof dto.scopeProjectIds === 'string'
-              ? dto.scopeProjectIds
-              : JSON.stringify(dto.scopeProjectIds)
-            : existing.scopeProjectIds,
-        scopeEmployeeIds:
-          dto.scopeEmployeeIds !== undefined
-            ? typeof dto.scopeEmployeeIds === 'string'
-              ? dto.scopeEmployeeIds
-              : JSON.stringify(dto.scopeEmployeeIds)
-            : existing.scopeEmployeeIds,
-        conditions: dto.conditions !== undefined ? JSON.stringify(dto.conditions) : existing.conditions,
-        triggerStatusId: dto.triggerStatusId !== undefined ? dto.triggerStatusId : existing.triggerStatusId,
-        approvedStatusId: dto.approvedStatusId !== undefined ? dto.approvedStatusId : existing.approvedStatusId,
-        rejectedStatusId: dto.rejectedStatusId !== undefined ? dto.rejectedStatusId : existing.rejectedStatusId,
-        autoCompleteAction: dto.autoCompleteAction !== undefined ? dto.autoCompleteAction : existing.autoCompleteAction,
-        rejectionAction: dto.rejectionAction !== undefined ? dto.rejectionAction : existing.rejectionAction,
-        resubmissionMode: dto.resubmissionMode !== undefined ? dto.resubmissionMode : existing.resubmissionMode,
-        allowSelfApproval: dto.allowSelfApproval !== undefined ? dto.allowSelfApproval : existing.allowSelfApproval,
-        deadlineHours: dto.deadlineHours !== undefined ? dto.deadlineHours : existing.deadlineHours,
-        escalationRules: dto.escalationRules !== undefined ? dto.escalationRules : existing.escalationRules,
-        stages: dto.stages ? JSON.stringify(dto.stages) : existing.stages,
-        isActive: dto.status ? dto.status !== 'INACTIVE' : existing.isActive,
-      },
-    });
-
-    if (isStagesChanged) {
-      await this.prisma.approvalWorkflowVersion.create({
-        data: {
-          workflowId: updated.id,
-          version: newVersion,
-          snapshot: JSON.stringify(updated),
-          createdBy: userId,
-        },
-      });
-    }
-
-    await this.logAudit({
-      workspaceId: existing.workspaceId,
-      action: 'WORKFLOW_UPDATED',
-      actorId: userId,
-      notes: `Updated workflow "${updated.name}" (version ${newVersion})`,
-      metadata: { workflowId, newVersion },
-    });
-
-    return this.formatWorkflow(updated);
+  async updateWorkflow(userId: string, id: string, dto: UpdateApprovalWorkflowDto) {
+    const before = await this.rules.get(userId, id);
+    const definition = dto.stages || dto.conditions || dto.scopeDepartmentIds || dto.scopeProjectIds ? legacyDefinition(dto) : undefined;
+    let r: any = await this.rules.update(userId, id, { name: dto.name, description: dto.description, definition });
+    if (before.publishedVersion && definition) r = await this.rules.publish(userId, id);
+    return this.workflow(r);
   }
 
-  async duplicateWorkflow(userId: string, workflowId: string) {
-    const existing = await this.prisma.approvalWorkflow.findUnique({ where: { id: workflowId } });
-    if (!existing) {
-      throw new NotFoundException({ code: 'WORKFLOW_NOT_FOUND', message: 'Workflow not found.' });
-    }
-
-    await this.authz.assertPermission(userId, PermissionKey.APPROVAL_MANAGE, {
-      workspaceId: existing.workspaceId,
-    });
-
-    const duplicated = await this.prisma.approvalWorkflow.create({
-      data: {
-        workspaceId: existing.workspaceId,
-        name: `${existing.name} (Copy)`,
-        description: existing.description,
-        module: existing.module,
-        status: 'DRAFT',
-        version: 1,
-        isDefault: false,
-        priority: existing.priority,
-        triggerEvent: existing.triggerEvent,
-        scopeDepartmentIds: existing.scopeDepartmentIds,
-        scopeProjectIds: existing.scopeProjectIds,
-        scopeEmployeeIds: existing.scopeEmployeeIds,
-        conditions: existing.conditions,
-        triggerStatusId: existing.triggerStatusId,
-        approvedStatusId: existing.approvedStatusId,
-        rejectedStatusId: existing.rejectedStatusId,
-        autoCompleteAction: existing.autoCompleteAction,
-        rejectionAction: existing.rejectionAction,
-        resubmissionMode: existing.resubmissionMode,
-        allowSelfApproval: existing.allowSelfApproval,
-        deadlineHours: existing.deadlineHours,
-        escalationRules: existing.escalationRules,
-        stages: existing.stages,
-        isActive: false,
-      },
-    });
-
-    return this.formatWorkflow(duplicated);
+  async duplicateWorkflow(userId: string, id: string) {
+    return this.workflow(await this.rules.duplicate(userId, id));
   }
 
-  async setWorkflowStatus(userId: string, workflowId: string, status: 'ACTIVE' | 'INACTIVE' | 'ARCHIVED') {
-    const existing = await this.prisma.approvalWorkflow.findUnique({ where: { id: workflowId } });
-    if (!existing) {
-      throw new NotFoundException({ code: 'WORKFLOW_NOT_FOUND', message: 'Workflow not found.' });
-    }
-
-    await this.authz.assertPermission(userId, PermissionKey.APPROVAL_MANAGE, {
-      workspaceId: existing.workspaceId,
-    });
-
-    const updated = await this.prisma.approvalWorkflow.update({
-      where: { id: workflowId },
-      data: {
-        status,
-        isActive: status === 'ACTIVE',
-      },
-    });
-
-    return this.formatWorkflow(updated);
+  async setWorkflowStatus(userId: string, id: string, status: 'ACTIVE' | 'INACTIVE' | 'ARCHIVED') {
+    return this.workflow(status === 'ARCHIVED' ? await this.rules.archive(userId, id) : await this.rules.setActive(userId, id, status === 'ACTIVE'));
   }
 
-  /**
-   * Tests/simulates a workflow against test input attributes.
-   */
-  async simulateWorkflow(userId: string, workspaceId: string, input: {
-    module: string;
-    departmentId?: string;
-    projectId?: string;
-    employeeId?: string;
-    priority?: string;
-    attributes?: Record<string, any>;
-  }) {
-    await this.authz.assertPermission(userId, PermissionKey.APPROVAL_READ, { workspaceId });
+  async simulateWorkflow(userId: string, workspaceId: string, input: any) {
+    return this.rules.simulate(userId, workspaceId, { values: { ...(input.attributes || {}), department: input.departmentId ? [input.departmentId] : [], project: input.projectId, priority: input.priority, assignee: input.employeeId ? [input.employeeId] : [] } });
+  }
 
-    const workflows = await this.prisma.approvalWorkflow.findMany({
-      where: {
-        workspaceId,
-        module: input.module,
-        isActive: true,
-      },
-      orderBy: [{ priority: 'desc' }, { createdAt: 'desc' }],
+  // ---------------------------------------------------------------- requests
+
+  async createApprovalRequest(userId: string, workspaceId: string, dto: CreateApprovalRequestDto): Promise<any> {
+    if (dto.module === 'IDEA') throw denied('USE_IDEA_REVIEW', 'Open the idea to review it.');
+    const dev = this.devStore?.isDevModeActive() ? this.devStore : null;
+    const devTask = dev && dto.taskId ? dev.tasks.get(dto.taskId) : null;
+    if (dev && (devTask || dev.isDevEntityId(workspaceId))) return this.createInDevStore(userId, workspaceId, dto, devTask);
+
+    const task = dto.taskId ? await this.prisma.task.findUnique({ where: { id: dto.taskId }, select: { workspaceId: true, deletedAt: true } }) : null;
+    if (dto.taskId && (!task || task.deletedAt)) throw notFound('TASK_NOT_FOUND', 'Task not found.');
+    const ws = (workspaceId || '').trim() || task?.workspaceId || '';
+    if (task && task.workspaceId !== ws) throw denied('WORKSPACE_MISMATCH', 'Task does not belong to the selected workspace.');
+    if (dto.projectId && !(await this.prisma.project.count({ where: { id: dto.projectId, workspaceId: ws } }))) throw notFound('PROJECT_NOT_FOUND', 'Project not found.');
+    const r = await this.engine.submit(userId, {
+      workspaceId: ws,
+      taskId: dto.taskId,
+      workflowId: dto.workflowId,
+      title: dto.taskId ? undefined : dto.title,
+      module: dto.module,
+      entityType: dto.entityType,
+      entityId: dto.entityId || dto.projectId,
+      projectId: dto.projectId,
+      departmentId: dto.departmentId,
+      priority: dto.priority,
+      remarks: dto.evidenceDescription || dto.notes,
+      evidenceUrls: dto.evidenceUrls,
+      attachments: dto.attachments,
+      idempotencyKey: dto.idempotencyKey,
     });
-
-    const matches: any[] = [];
-    for (const wf of workflows) {
-      const match = this.evaluateWorkflowMatch(wf, input);
-      if (match.isMatch) {
-        const parsedStages = JSON.parse(wf.stages || '[]');
-        const resolvedStages = await Promise.all(
-          parsedStages.map(async (st: any) => ({
-            ...st,
-            resolvedApprovers: await this.resolveStageApprovers(workspaceId, st, input.employeeId || userId, {
-              projectId: input.projectId,
-              departmentId: input.departmentId,
-            }),
-          })),
-        );
-        matches.push({
-          workflow: this.formatWorkflow(wf),
-          matchReason: match.reason,
-          stages: resolvedStages,
-        });
-      }
-    }
-
-    return {
-      evaluatedCount: workflows.length,
-      matchedCount: matches.length,
-      primaryMatch: matches[0] || null,
-      allMatches: matches,
-    };
+    if (!r) throw bad('APPROVAL_NOT_REQUIRED', 'No approval rule applies. The task can be completed directly.');
+    return this.queries.details(userId, r.id);
   }
 
-  // ==========================================
-  // APPROVAL REQUESTS ENGINE
-  // ==========================================
-
-  /**
-   * Submits a record (Task, Project, TimeEntry, etc.) for formal approval.
-   */
-  /** Idea reviews share these tables, but who may see and decide them is checked by the Ideas module. */
-  private assertNotIdeaReview(request: { module?: string | null } | null) {
-    if (request?.module === 'IDEA') {
-      throw new ForbiddenException({ code: 'USE_IDEA_REVIEW', message: 'Open the idea to review it.' });
-    }
-  }
-
-  async createApprovalRequest(userId: string, workspaceId: string, dto: CreateApprovalRequestDto) {
-    if (dto.module === 'IDEA') this.assertNotIdeaReview(dto);
-    let effectiveWorkspaceId = (workspaceId || '').trim();
-    let task: any = null;
-    let project: any = null;
+  private async createInDevStore(userId: string, workspaceId: string, dto: CreateApprovalRequestDto, devTask: any) {
+    const store = this.devStore!;
+    const task = devTask && !devTask.deletedAt ? devTask : null;
+    const effectiveWorkspaceId = (workspaceId || '').trim() || task?.workspaceId;
+    if (task && task.workspaceId !== effectiveWorkspaceId) throw denied('WORKSPACE_MISMATCH', 'Task does not belong to the selected workspace.');
+    await this.authz.assertPermission(userId, PermissionKey.APPROVAL_SUBMIT, { workspaceId: effectiveWorkspaceId });
+    const projectId = dto.projectId || task?.projectId;
+    const project = projectId ? store.projects.get(projectId) || task?.project || null : null;
     const moduleType = dto.module || (dto.taskId ? 'TASK' : dto.projectId ? 'PROJECT' : 'GENERAL');
-
-    const devTask = dto.taskId ? this.devStore?.tasks.get(dto.taskId) : null;
-    if (devTask && !devTask.deletedAt && this.devStore?.isDevModeActive()) {
-      task = devTask;
-      if (!effectiveWorkspaceId) effectiveWorkspaceId = task.workspaceId;
-    } else if (dto.taskId) {
-      task = await this.prisma.task.findUnique({
-        where: { id: dto.taskId },
-        include: {
-          project: true,
-          department: true,
-          assignments: { select: { userId: true } },
-          departments: { select: { departmentId: true } },
-          labels: { select: { labelId: true } },
-          customValues: true,
-        },
-      });
-      if (!task || task.deletedAt) {
-        throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
-      }
-      if (!effectiveWorkspaceId) effectiveWorkspaceId = task.workspaceId;
-    }
-
-    if (!effectiveWorkspaceId && dto.projectId) {
-      const devProj = this.devStore?.projects.get(dto.projectId);
-      if (devProj && this.devStore?.isDevModeActive()) {
-        project = devProj;
-        effectiveWorkspaceId = devProj.workspaceId;
-      } else {
-        project = await this.prisma.project.findUnique({ where: { id: dto.projectId } }).catch(() => null);
-        if (project?.workspaceId) effectiveWorkspaceId = project.workspaceId;
-      }
-    }
-
-    if (task && effectiveWorkspaceId && task.workspaceId !== effectiveWorkspaceId) {
-      throw new ForbiddenException({
-        code: 'WORKSPACE_MISMATCH',
-        message: 'Task does not belong to the selected workspace.',
-      });
-    }
-
-    await this.authz.assertPermission(userId, PermissionKey.APPROVAL_SUBMIT, {
-      workspaceId: effectiveWorkspaceId,
-    });
-
-    const isDev = Boolean(
-      this.devStore?.isDevModeActive() &&
-        (this.devStore.isDevEntityId(dto.taskId) || this.devStore.isDevEntityId(effectiveWorkspaceId)),
-    );
-
-    if (!project && (dto.projectId || task?.projectId)) {
-      const pId = dto.projectId || task.projectId;
-      project = isDev
-        ? this.devStore?.projects.get(pId) || task?.project || null
-        : await this.prisma.project.findUnique({ where: { id: pId } }).catch(() => null);
-    }
-
-    // Match TaskApprovalRule automatically if no explicit workflow specified
-    let matchedRule: any = null;
-    if (!dto.workflowId && !task?.approvalWorkflowId && task && this.taskSettingsService) {
-      matchedRule = await this.taskSettingsService
-        .findMatchingApprovalRuleForTask(effectiveWorkspaceId, {
-          projectId: dto.projectId || task.projectId,
-          departmentId: dto.departmentId || task.departmentId,
-          departmentIds: (task.departments || []).map((d: any) => d.departmentId).filter(Boolean),
-          assigneeIds: (task.assignments || []).map((a: any) => a.userId),
-          priority: dto.priority || task.priority,
-          taskType: task.taskType,
-          labelIds: (task.labels || []).map((l: any) => l.labelId).filter(Boolean),
-          isRecurring: Boolean(task.isRecurring),
-          parentTaskId: task.parentTaskId || null,
-          statusId: task.statusId || null,
-          customValues: (task.customValues || []).map((cv: any) => ({
-            customFieldId: cv.customFieldId,
-            value: String(cv.value ?? ''),
-          })),
-        })
-        .catch(() => null);
-    }
-
-    // Resolve policy default workflow if still unset
-    let policyDefaultWorkflowId: string | null = null;
-    if (!dto.workflowId && !task?.approvalWorkflowId && !matchedRule?.workflowId && this.taskConfigService) {
-      const cfg = await this.taskConfigService
-        .resolveEffectiveConfiguration({
-          workspaceId: effectiveWorkspaceId,
-          departmentId: dto.departmentId || task?.departmentId,
-          projectId: dto.projectId || task?.projectId,
-          userId,
-        })
-        .catch(() => null);
-      policyDefaultWorkflowId = cfg?.effective?.defaultApprovalWorkflowId || null;
-    }
-
-    // Resolve matching workflow
-    let workflow: any = null;
-    const requestedWorkflowId =
-      dto.workflowId || task?.approvalWorkflowId || matchedRule?.workflowId || policyDefaultWorkflowId;
-
-    if (!isDev) {
-      if (requestedWorkflowId) {
-        workflow = await this.prisma.approvalWorkflow.findUnique({
-          where: { id: requestedWorkflowId },
-        });
-      }
-
-      if (!workflow) {
-        // Find highest priority matching active workflow
-        const candidates = await this.prisma.approvalWorkflow.findMany({
-          where: {
-            workspaceId: effectiveWorkspaceId,
-            module: moduleType,
-            isActive: true,
-          },
-          orderBy: [{ priority: 'desc' }, { createdAt: 'desc' }],
-        });
-
-        for (const cand of candidates) {
-          const evalResult = this.evaluateWorkflowMatch(cand, {
-            departmentId: dto.departmentId || task?.departmentId,
-            projectId: dto.projectId || task?.projectId,
-            employeeId: userId,
-            priority: dto.priority || task?.priority,
-          });
-          if (evalResult.isMatch) {
-            workflow = cand;
-            break;
-          }
-        }
-
-        if (!workflow) {
-          workflow = candidates.find((c) => c.isDefault) || candidates[0];
-        }
-      }
-    }
-
-    let stages = workflow ? JSON.parse(workflow.stages || '[]') : [];
-    if (stages.length === 0 && matchedRule) {
-      const ruleApproverIds = Array.isArray(matchedRule.specificApproverIds)
-        ? matchedRule.specificApproverIds
-        : [];
-      const approverType =
-        matchedRule.approverType ||
-        (ruleApproverIds.length > 0 ? 'SPECIFIC_USER' : 'WORKSPACE_OWNER');
-      stages = [
-        {
-          stageIndex: 1,
-          name: matchedRule.name || 'Approval Review',
-          approverType,
-          approverId: ruleApproverIds[0] || undefined,
-          approverIds: ruleApproverIds,
-          policy: matchedRule.requireAllApprovers ? 'ALL' : 'ANY_ONE',
-        },
-      ];
-      if (!workflow) {
-        workflow = {
-          id: null,
-          version: 1,
-          name: matchedRule.name || 'Task Approval Rule',
-          autoCompleteAction: matchedRule.autoCompleteOnApprove ?? true,
-          allowSelfApproval: matchedRule.allowSelfApproval ?? false,
-          stages: JSON.stringify(stages),
-        };
-      }
-    }
-
-    const totalStages = Math.max(1, stages.length);
-    const deadlineHours = workflow?.deadlineHours || 48;
-    const computedDueAt = dto.dueAt
-      ? new Date(dto.dueAt)
-      : new Date(Date.now() + deadlineHours * 3600 * 1000);
-
-    const title =
-      dto.title ||
-      (task ? `Task Approval: ${task.title}` : project ? `Project Approval: ${project.name}` : `Approval Request`);
-
-    if (isDev && this.devStore) {
+    const workflow: any = null;
+    const matchedRule: any = null;
+    const totalStages = 1;
+    const computedDueAt = dto.dueAt ? new Date(dto.dueAt) : new Date(Date.now() + 48 * 3600 * 1000);
+    const title = dto.title || (task ? `Task Approval: ${task.title}` : project ? `Project Approval: ${project.name}` : 'Approval Request');
       const now = new Date();
-      const requester = this.devStore.findUserSummary(userId);
-      const reqId = this.devStore.nextId('apr');
+      const requester = store.findUserSummary(userId);
+      const reqId = store.nextId('apr');
       const devReq: any = {
         id: reqId,
         workspaceId: effectiveWorkspaceId,
@@ -617,7 +207,7 @@ export class ApprovalsService {
         decisions: [],
         submissions: [
           {
-            id: this.devStore.nextId('asub'),
+            id: store.nextId('asub'),
             requestId: reqId,
             version: 1,
             submittedById: userId,
@@ -631,7 +221,7 @@ export class ApprovalsService {
         comments: [],
         auditLogs: [
           {
-            id: this.devStore.nextId('aaud'),
+            id: store.nextId('aaud'),
             workspaceId: effectiveWorkspaceId,
             requestId: reqId,
             action: 'REQUEST_CREATED',
@@ -655,15 +245,15 @@ export class ApprovalsService {
         createdAt: now,
         updatedAt: now,
       };
-      this.devStore.approvals.set(reqId, devReq);
+      store.approvals.set(reqId, devReq);
       if (task) {
         task.requiresApproval = true;
         task.approvalWorkflowId = workflow?.id || task.approvalWorkflowId || null;
         task.approvalStatus = 'SUBMITTED';
         task.updatedAt = now;
-        const acts = this.devStore.taskActivities.get(task.id) || [];
+        const acts = store.taskActivities.get(task.id) || [];
         acts.unshift({
-          id: this.devStore.nextId('tact'),
+          id: store.nextId('tact'),
           workspaceId: effectiveWorkspaceId,
           taskId: task.id,
           actorId: userId,
@@ -671,7 +261,7 @@ export class ApprovalsService {
           newValue: `Submitted for approval: ${title}`,
           createdAt: now,
         });
-        this.devStore.taskActivities.set(task.id, acts);
+        store.taskActivities.set(task.id, acts);
       }
       await this.outboxService
         .recordEvent({
@@ -693,142 +283,14 @@ export class ApprovalsService {
         })
         .catch(() => null);
       return devReq;
-    }
-
-    // Create request
-    const request = await this.prisma.approvalRequest.create({
-      data: {
-        workspaceId: effectiveWorkspaceId,
-        title,
-        module: moduleType,
-        entityType: dto.entityType || (task ? 'TASK' : project ? 'PROJECT' : 'GENERAL'),
-        entityId: dto.entityId || dto.taskId || dto.projectId || null,
-        taskId: dto.taskId || null,
-        projectId: dto.projectId || task?.projectId || null,
-        departmentId: dto.departmentId || task?.departmentId || null,
-        workflowId: workflow?.id || null,
-        workflowVersion: workflow?.version || 1,
-        requestedById: userId,
-        priority: dto.priority || task?.priority || 'MEDIUM',
-        status: 'PENDING',
-        currentStage: 1,
-        totalStages,
-        submissionVersion: 1,
-        dueAt: computedDueAt,
-        notes: dto.notes || null,
-        evidenceDescription: dto.evidenceDescription || null,
-        evidenceUrls: dto.evidenceUrls ? JSON.stringify(dto.evidenceUrls) : null,
-      },
-      include: {
-        task: {
-          select: {
-            id: true,
-            taskKey: true,
-            title: true,
-            priority: true,
-            status: { select: { id: true, name: true, color: true } },
-            project: { select: { id: true, name: true, identifierPrefix: true } },
-          },
-        },
-        requester: { select: { id: true, displayName: true, avatarUrl: true, email: true, phoneNumber: true } },
-        workflow: { select: { id: true, name: true, module: true, version: true } },
-      },
-    });
-
-    // Create initial submission version 1
-    await this.prisma.approvalSubmission.create({
-      data: {
-        requestId: request.id,
-        version: 1,
-        submittedById: userId,
-        description: dto.evidenceDescription || dto.notes || 'Initial submission for approval.',
-        evidenceUrls: dto.evidenceUrls ? JSON.stringify(dto.evidenceUrls) : null,
-        attachments: dto.attachments ? JSON.stringify(dto.attachments) : null,
-        notes: dto.notes || null,
-      },
-    });
-
-    // Update task approvalStatus if attached
-    if (task) {
-      await this.prisma.task.update({
-        where: { id: task.id },
-        data: {
-          requiresApproval: true,
-          approvalWorkflowId: workflow?.id || null,
-          approvalStatus: 'SUBMITTED',
-        },
-      });
-
-      await this.prisma.taskActivity.create({
-        data: {
-          workspaceId: effectiveWorkspaceId,
-          taskId: task.id,
-          actorId: userId,
-          activityType: 'approval.requested',
-          newValue: `Submitted for approval: ${title}`,
-        },
-      });
-    }
-
-    // Log audit
-    await this.logAudit({
-      workspaceId: effectiveWorkspaceId,
-      requestId: request.id,
-      action: 'REQUEST_CREATED',
-      actorId: userId,
-      stageIndex: 1,
-      toState: 'PENDING',
-      notes: `Submitted approval request "${title}"`,
-      metadata: { workflowId: workflow?.id, ruleId: matchedRule?.id, totalStages },
-    });
-
-    // Publish event
-    await this.outboxService.recordEvent({
-      eventType: 'approval.requested',
-      workspaceId: effectiveWorkspaceId,
-      actorId: userId,
-      resourceType: 'approval',
-      resourceId: request.id,
-      resourceVersion: 1,
-      data: {
-        approvalRequestId: request.id,
-        title: request.title,
-        module: request.module,
-        taskId: request.taskId,
-        requestedById: userId,
-        currentStage: 1,
-        totalStages,
-      },
-    });
-
-    return request;
   }
 
-  /**
-   * Lists approval requests across the workspace with filtering and RBAC isolation.
-   */
-  async listRequests(
-    userId: string,
-    workspaceId: string,
-    query: {
-      tab?: string;
-      module?: string;
-      status?: string;
-      priority?: string;
-      projectId?: string;
-      departmentId?: string;
-      search?: string;
-      page?: number;
-      limit?: number;
-    } = {},
-  ) {
-    await this.authz.assertPermission(userId, PermissionKey.APPROVAL_READ, { workspaceId });
-
-    const page = Math.max(1, Number(query.page || 1));
-    const limit = Math.min(100, Math.max(1, Number(query.limit || 50)));
-    const skip = (page - 1) * limit;
-
+  async listRequests(userId: string, workspaceId: string, query: ListQuery = {}): Promise<any> {
     if (this.devStore?.isDevModeActive() && this.devStore.isDevEntityId(workspaceId)) {
+      await this.authz.assertPermission(userId, PermissionKey.APPROVAL_READ, { workspaceId });
+      const page = Math.max(1, Number(query.page || 1));
+      const limit = Math.min(100, Math.max(1, Number(query.limit || 50)));
+      const skip = (page - 1) * limit;
       let devItems = Array.from(this.devStore.approvals.values()).filter(
         (r) => r.workspaceId === workspaceId,
       );
@@ -871,93 +333,13 @@ export class ApprovalsService {
         meta: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
       };
     }
-
-    const where: any = { workspaceId, module: { not: 'IDEA' } };
-
-    if (query.module && query.module !== 'IDEA') where.module = query.module;
-    if (query.status) where.status = query.status;
-    if (query.priority) where.priority = query.priority;
-    if (query.projectId) where.projectId = query.projectId;
-    if (query.departmentId) where.departmentId = query.departmentId;
-
-    if (query.search?.trim()) {
-      where.OR = [
-        { title: { contains: query.search.trim(), mode: 'insensitive' } },
-        { notes: { contains: query.search.trim(), mode: 'insensitive' } },
-        { task: { title: { contains: query.search.trim(), mode: 'insensitive' } } },
-        { task: { taskKey: { contains: query.search.trim(), mode: 'insensitive' } } },
-      ];
-    }
-
-    const tab = query.tab || 'AWAITING_MY_APPROVAL';
-
-    if (tab === 'AWAITING_MY_APPROVAL') {
-      where.status = { in: ['PENDING', 'IN_REVIEW'] };
-      // User must not have already decided this stage, and user must be an approver or backup
-      where.AND = [
-        { requestedById: { not: userId } }, // prevent self from awaiting inbox
-      ];
-    } else if (tab === 'ASSIGNED_TO_ME') {
-      where.status = { in: ['PENDING', 'IN_REVIEW'] };
-    } else if (tab === 'SUBMITTED_BY_ME') {
-      where.requestedById = userId;
-    } else if (tab === 'APPROVED') {
-      where.status = 'APPROVED';
-    } else if (tab === 'REJECTED') {
-      where.status = 'REJECTED';
-    } else if (tab === 'CHANGES_REQUESTED') {
-      where.status = 'CHANGES_REQUESTED';
-    } else if (tab === 'OVERDUE') {
-      where.status = { in: ['PENDING', 'IN_REVIEW'] };
-      where.dueAt = { lt: new Date() };
-    }
-
-    const [items, total] = await Promise.all([
-      this.prisma.approvalRequest.findMany({
-        where,
-        include: {
-          task: {
-            select: {
-              id: true,
-              taskKey: true,
-              title: true,
-              priority: true,
-              status: { select: { id: true, name: true, color: true } },
-              project: { select: { id: true, name: true, identifierPrefix: true, color: true } },
-              department: { select: { id: true, name: true, color: true } },
-            },
-          },
-          requester: { select: { id: true, displayName: true, avatarUrl: true, email: true, phoneNumber: true } },
-          decisions: {
-            include: { approver: { select: { id: true, displayName: true, avatarUrl: true } } },
-            orderBy: { decidedAt: 'desc' },
-          },
-          workflow: { select: { id: true, name: true, module: true } },
-        },
-        orderBy: [{ isOverdue: 'desc' }, { requestedAt: 'desc' }],
-        skip,
-        take: limit,
-      }),
-      this.prisma.approvalRequest.count({ where }),
-    ]);
-
-    return {
-      items,
-      meta: {
-        page,
-        limit,
-        total,
-        totalPages: Math.ceil(total / limit),
-      },
-    };
+    return this.queries.list(userId, workspaceId, query);
   }
 
-  async getRequestDetails(userId: string, requestId: string) {
-    const devReq = this.devStore?.approvals.get(requestId);
-    if (devReq && this.devStore?.isDevModeActive()) {
-      await this.authz.assertPermission(userId, PermissionKey.APPROVAL_READ, {
-        workspaceId: devReq.workspaceId,
-      });
+  async getRequestDetails(userId: string, requestId: string): Promise<any> {
+    const devReq = this.devRequest(requestId);
+    if (devReq) {
+      await this.authz.assertPermission(userId, PermissionKey.APPROVAL_READ, { workspaceId: devReq.workspaceId });
       const parsedStages = devReq.workflow
         ? JSON.parse(devReq.workflow.stages || '[]')
         : [];
@@ -976,532 +358,28 @@ export class ApprovalsService {
         eligibleApprovers,
       };
     }
-
-    const req = await this.prisma.approvalRequest.findUnique({
-      where: { id: requestId },
-      include: {
-        task: {
-          include: {
-            status: true,
-            project: true,
-            department: true,
-            assignments: { include: { user: { select: { id: true, displayName: true, avatarUrl: true } } } },
-            attachments: true,
-          },
-        },
-        requester: { select: { id: true, displayName: true, avatarUrl: true, phoneNumber: true, email: true } },
-        workflow: true,
-        decisions: {
-          include: { approver: { select: { id: true, displayName: true, avatarUrl: true } } },
-          orderBy: { decidedAt: 'desc' },
-        },
-        submissions: {
-          include: { submittedBy: { select: { id: true, displayName: true, avatarUrl: true } } },
-          orderBy: { version: 'desc' },
-        },
-        comments: {
-          include: { author: { select: { id: true, displayName: true, avatarUrl: true } } },
-          orderBy: { createdAt: 'asc' },
-        },
-        auditLogs: {
-          include: { actor: { select: { id: true, displayName: true, avatarUrl: true } } },
-          orderBy: { createdAt: 'desc' },
-        },
-      },
-    });
-
-    if (!req) {
-      throw new NotFoundException({ code: 'APPROVAL_NOT_FOUND', message: 'Approval request not found.' });
-    }
-    this.assertNotIdeaReview(req);
-
-    await this.authz.assertPermission(userId, PermissionKey.APPROVAL_READ, {
-      workspaceId: req.workspaceId,
-    });
-
-    const parsedStages = req.workflow ? JSON.parse(req.workflow.stages || '[]') : [];
-    const currentStageDef = parsedStages.find((s: any) => s.stageIndex === req.currentStage) || parsedStages[0] || null;
-
-    // Resolve eligible approvers for the current stage
-    const eligibleApprovers = currentStageDef
-      ? await this.resolveStageApprovers(req.workspaceId, currentStageDef, req.requestedById, {
-          projectId: req.projectId || undefined,
-          departmentId: req.departmentId || undefined,
-        })
-      : [];
-
-    return {
-      ...req,
-      workflowStages: parsedStages,
-      currentStageDefinition: currentStageDef,
-      eligibleApprovers,
-    };
+    return this.queries.details(userId, requestId);
   }
 
-  /**
-   * Records an approver's decision on a pending request.
-   */
-  async submitDecision(userId: string, requestId: string, dto: SubmitApprovalDecisionDto) {
-    const devReq = this.devStore?.approvals.get(requestId);
-    if (devReq && this.devStore?.isDevModeActive()) {
-      return this.submitDecisionInDevStore(userId, devReq, dto);
+  async submitDecision(userId: string, requestId: string, dto: SubmitApprovalDecisionDto): Promise<any> {
+    const devReq = this.devRequest(requestId);
+    if (devReq) return this.submitDecisionInDevStore(userId, devReq, dto);
+    await this.queries.assertVisible(userId, requestId);
+    if (dto.decision === 'DELEGATE') {
+      if (!dto.delegatedToId) throw bad('DELEGATE_REQUIRED', 'Choose who decides instead.');
+      await this.engine.handOver(userId, requestId, { stageId: dto.stageId, toUserId: dto.delegatedToId, reason: dto.comment }, 'DELEGATE');
+      return this.queries.details(userId, requestId).catch(() => ({ id: requestId }));
     }
-
-    const request = await this.prisma.approvalRequest.findUnique({
-      where: { id: requestId },
-      include: {
-        task: { include: { project: true, department: true } },
-        workflow: true,
-        decisions: true,
-      },
+    await this.engine.decide(userId, requestId, {
+      decision: dto.decision,
+      comment: dto.comment || dto.rejectionReason || dto.revisionInstructions,
+      stageId: dto.stageId,
+      submissionVersion: dto.submissionVersion,
+      checklist: dto.checklist,
+      attachments: dto.attachments,
+      idempotencyKey: dto.idempotencyKey,
     });
-
-    if (!request) {
-      throw new NotFoundException({ code: 'APPROVAL_NOT_FOUND', message: 'Approval request not found.' });
-    }
-    this.assertNotIdeaReview(request);
-
-    if (request.status !== 'PENDING' && request.status !== 'IN_REVIEW') {
-      throw new BadRequestException({
-        code: 'APPROVAL_ALREADY_RESOLVED',
-        message: `Approval request is already in ${request.status} status.`,
-      });
-    }
-
-    await this.authz.assertPermission(userId, PermissionKey.APPROVAL_DECIDE, {
-      workspaceId: request.workspaceId,
-    });
-
-    // Self-approval restriction check
-    if (request.requestedById === userId && dto.decision === 'APPROVE') {
-      const settings = await this.getSettings(userId, request.workspaceId);
-      const allowSelf = request.workflow?.allowSelfApproval ?? settings.allowSelfApproval;
-
-      if (!allowSelf) {
-        const isOwner = await this.isWorkspaceOwner(userId, request.workspaceId);
-        if (!isOwner) {
-          throw new ForbiddenException({
-            code: 'SELF_APPROVAL_DISALLOWED',
-            message: 'Requester cannot self-approve their own submission without explicit permission.',
-          });
-        }
-      }
-    }
-
-    // Check explicit stage approver eligibility when stage targets specific approvers
-    const parsedStagesForAuth = request.workflow ? JSON.parse(request.workflow.stages || '[]') : [];
-    const currentStageDefForAuth =
-      parsedStagesForAuth.find((s: any) => s.stageIndex === request.currentStage) || null;
-    if (
-      currentStageDefForAuth &&
-      (currentStageDefForAuth.approverType ||
-        currentStageDefForAuth.approverId ||
-        (Array.isArray(currentStageDefForAuth.approverIds) && currentStageDefForAuth.approverIds.length > 0))
-    ) {
-      const eligible = await this.resolveStageApprovers(
-        request.workspaceId,
-        currentStageDefForAuth,
-        request.requestedById,
-        { projectId: request.projectId || undefined, departmentId: request.departmentId || undefined },
-      ).catch(() => []);
-      if (eligible.length > 0 && !eligible.some((a) => a.id === userId)) {
-        const isOwner = await this.isWorkspaceOwner(userId, request.workspaceId).catch(() => false);
-        let hasDelegation = false;
-        if (!isOwner && typeof this.prisma.approvalDelegation?.findMany === 'function') {
-          const delegations = await Promise.resolve(
-            this.prisma.approvalDelegation.findMany({
-              where: {
-                workspaceId: request.workspaceId,
-                backupUserId: userId,
-                isActive: true,
-              },
-            }),
-          ).catch(() => []);
-          const nowTs = Date.now();
-          hasDelegation = (delegations || []).some(
-            (d: any) =>
-              eligible.some((e) => e.id === d.primaryUserId) &&
-              (!d.startDate || new Date(d.startDate).getTime() <= nowTs) &&
-              (!d.endDate || new Date(d.endDate).getTime() >= nowTs),
-          );
-        }
-        if (!isOwner && !hasDelegation) {
-          throw new ForbiddenException({
-            code: 'APPROVER_NOT_ELIGIBLE',
-            message: 'You are not an assigned or delegated approver for this workflow stage.',
-          });
-        }
-      }
-    }
-
-    // Mandatory comment on approve if workspace task policy enables it
-    if (dto.decision === 'APPROVE' && !dto.comment?.trim() && typeof this.taskConfigService?.resolveEffectiveConfiguration === 'function') {
-      const cfg = await Promise.resolve(
-        this.taskConfigService.resolveEffectiveConfiguration({
-          workspaceId: request.workspaceId,
-          departmentId: request.departmentId || request.task?.departmentId,
-          projectId: request.projectId || request.task?.projectId,
-          userId,
-        }),
-      ).catch(() => null);
-      if (cfg?.effective?.requireCommentOnApprove) {
-        throw new BadRequestException({
-          code: 'APPROVAL_COMMENT_REQUIRED',
-          message: 'A review comment is required when approving this request.',
-        });
-      }
-    }
-
-    // Mandatory comment check if rejected or changes requested
-    if (dto.decision === 'REJECT' && !dto.rejectionReason && !dto.comment) {
-      throw new BadRequestException({
-        code: 'REJECTION_REASON_REQUIRED',
-        message: 'A rejection reason is mandatory when rejecting an approval request.',
-      });
-    }
-
-    if (dto.decision === 'REQUEST_CHANGES' && !dto.revisionInstructions && !dto.comment) {
-      throw new BadRequestException({
-        code: 'REVISION_INSTRUCTIONS_REQUIRED',
-        message: 'Revision instructions are mandatory when requesting changes.',
-      });
-    }
-
-    // Record or update decision
-    const decisionRecord = await this.prisma.approvalDecision.upsert({
-      where: {
-        requestId_stageIndex_approverId_submissionVersion: {
-          requestId,
-          stageIndex: request.currentStage,
-          approverId: userId,
-          submissionVersion: request.submissionVersion,
-        },
-      },
-      create: {
-        requestId,
-        stageIndex: request.currentStage,
-        approverId: userId,
-        decision: dto.decision,
-        comment: dto.comment || null,
-        rejectionReason: dto.rejectionReason || null,
-        revisionInstructions: dto.revisionInstructions || null,
-        delegatedToId: dto.delegatedToId || null,
-        submissionVersion: request.submissionVersion,
-      },
-      update: {
-        decision: dto.decision,
-        comment: dto.comment || null,
-        rejectionReason: dto.rejectionReason || null,
-        revisionInstructions: dto.revisionInstructions || null,
-        delegatedToId: dto.delegatedToId || null,
-        decidedAt: new Date(),
-      },
-    });
-
-    let nextStatus = request.status;
-    let nextStage = request.currentStage;
-    let resolvedAt: Date | null = null;
-    let resolvedById: string | null = null;
-
-    if (dto.decision === 'REJECT') {
-      nextStatus = 'REJECTED';
-      resolvedAt = new Date();
-      resolvedById = userId;
-
-      // Update attached task
-      if (request.taskId) {
-        const rejectedStatusId = request.workflow?.rejectedStatusId || null;
-        await this.prisma.task.update({
-          where: { id: request.taskId },
-          data: {
-            approvalStatus: 'REJECTED',
-            ...(rejectedStatusId ? { statusId: rejectedStatusId } : {}),
-          },
-        });
-      }
-    } else if (dto.decision === 'REQUEST_CHANGES') {
-      nextStatus = 'CHANGES_REQUESTED';
-      resolvedAt = new Date();
-      resolvedById = userId;
-
-      if (request.taskId) {
-        await this.prisma.task.update({
-          where: { id: request.taskId },
-          data: { approvalStatus: 'CHANGES_REQUESTED', version: { increment: 1 } },
-        });
-        await this.outboxService
-          ?.recordEvent({
-            eventType: 'task.updated',
-            workspaceId: request.workspaceId,
-            actorId: userId,
-            resourceType: 'task',
-            resourceId: request.taskId,
-            resourceVersion: 1,
-            data: { taskId: request.taskId, approvalStatus: 'CHANGES_REQUESTED' },
-          })
-          .catch(() => null);
-      }
-    } else if (dto.decision === 'APPROVE') {
-      const parsedStages = request.workflow ? JSON.parse(request.workflow.stages || '[]') : [];
-      const currentStageDef = parsedStages.find((s: any) => s.stageIndex === request.currentStage) || {};
-      const policy = currentStageDef.policy || 'ANY_ONE';
-
-      const stageDecisions =
-        typeof this.prisma.approvalDecision?.findMany === 'function'
-          ? (await Promise.resolve(
-              this.prisma.approvalDecision.findMany({
-                where: {
-                  requestId,
-                  stageIndex: request.currentStage,
-                  submissionVersion: request.submissionVersion,
-                },
-              }),
-            ).catch(() => [])) || []
-          : [];
-      const approvedIds = new Set<string>(
-        stageDecisions
-          .filter((d: any) => d.decision === 'APPROVE')
-          .map((d: any) => d.approverId),
-      );
-      approvedIds.add(userId);
-
-      let isStageSatisfied = true;
-      if (policy === 'ALL' || policy === 'UNANIMOUS') {
-        const eligible = await this.resolveStageApprovers(
-          request.workspaceId,
-          currentStageDef,
-          request.requestedById,
-          { projectId: request.projectId || undefined, departmentId: request.departmentId || undefined },
-        ).catch(() => []);
-        if (eligible.length > 0) {
-          isStageSatisfied = eligible.every((e) => approvedIds.has(e.id));
-        }
-      } else if (policy === 'MINIMUM_COUNT' || policy === 'QUORUM') {
-        const minCount = Math.max(1, Number(currentStageDef.minApprovals || currentStageDef.quorumCount || 1));
-        isStageSatisfied = approvedIds.size >= minCount;
-      }
-
-      if (!isStageSatisfied) {
-        nextStatus = 'IN_REVIEW';
-      } else {
-        if (request.currentStage >= request.totalStages) {
-          nextStatus = 'APPROVED';
-          resolvedAt = new Date();
-          resolvedById = userId;
-
-          // Execute final approval actions while respecting mandatory completion gates
-          if (request.taskId) {
-            const approvedStatusId = request.workflow?.approvedStatusId;
-            let statusIdToSet = approvedStatusId;
-
-            if (!statusIdToSet && request.workflow?.autoCompleteAction !== false) {
-              const doneStatus = await this.prisma.taskStatus.findFirst({
-                where: { workspaceId: request.workspaceId, category: 'DONE' },
-                orderBy: { sortOrder: 'asc' },
-              });
-              if (doneStatus) statusIdToSet = doneStatus.id;
-            }
-
-            if (this.completionEngine && statusIdToSet && request.workflow?.autoCompleteAction !== false) {
-              await this.prisma.task.update({
-                where: { id: request.taskId },
-                data: { approvalStatus: 'APPROVED', version: { increment: 1 } },
-              });
-
-              const readiness = await this.completionEngine
-                .evaluateCompletionReadiness(userId, request.taskId, {
-                  skipPermissionCheck: true,
-                  bypassWholeTaskApprovalCheck: true,
-                })
-                .catch(() => null);
-
-              if (readiness?.canComplete) {
-                await this.completionEngine.completeTaskAuthoritatively(userId, request.taskId, {
-                  skipPermissionCheck: true,
-                  bypassWholeTaskApprovalCheck: true,
-                  targetDoneStatusId: statusIdToSet,
-                  source: 'APPROVAL_FINAL',
-                });
-              } else {
-                const blockerNames = (readiness?.blockers || []).map((b) => b.title).join(', ');
-                await this.prisma.taskActivity.create({
-                  data: {
-                    workspaceId: request.workspaceId,
-                    taskId: request.taskId,
-                    actorId: userId,
-                    activityType: 'approval.approved',
-                    newValue: blockerNames
-                      ? `Task approved (awaiting remaining gates: ${blockerNames}).`
-                      : 'Task approved.',
-                  },
-                });
-                await this.outboxService
-                  ?.recordEvent({
-                    eventType: 'task.updated',
-                    workspaceId: request.workspaceId,
-                    actorId: userId,
-                    resourceType: 'task',
-                    resourceId: request.taskId,
-                    resourceVersion: 1,
-                    data: { taskId: request.taskId, approvalStatus: 'APPROVED', autoCompleted: false },
-                  })
-                  .catch(() => null);
-              }
-            } else {
-              const existingTask: any = await this.prisma.task.findUnique({
-                where: { id: request.taskId },
-                include: {
-                  checklists: {
-                    include: {
-                      items: {
-                        where: { isArchived: false },
-                        select: {
-                          id: true,
-                          isRequired: true,
-                          isCompleted: true,
-                          approvalRequired: true,
-                          approvalStatus: true,
-                        },
-                      },
-                    },
-                  },
-                },
-              });
-
-              const hasIncompleteChecklist = (existingTask?.checklists || []).some((cl: any) =>
-                (cl.items || []).some(
-                  (it: any) =>
-                    (it.isRequired !== false && !it.isCompleted) ||
-                    (it.approvalRequired && it.approvalStatus !== 'APPROVED'),
-                ),
-              );
-              const missingProof = Boolean(
-                existingTask?.requiresCompletionProof && !existingTask?.completionProofSubmittedAt,
-              );
-              const missingClientApproval = Boolean(
-                existingTask?.requiresClientApproval && existingTask?.clientApprovalStatus !== 'APPROVED',
-              );
-
-              const canAutoComplete = Boolean(
-                statusIdToSet && !hasIncompleteChecklist && !missingProof && !missingClientApproval,
-              );
-
-              await this.prisma.task.update({
-                where: { id: request.taskId },
-                data: {
-                  approvalStatus: 'APPROVED',
-                  ...(canAutoComplete && statusIdToSet
-                    ? {
-                        statusId: statusIdToSet,
-                        completedAt: new Date(),
-                        progress: 100,
-                      }
-                    : {}),
-                  version: { increment: 1 },
-                },
-              });
-
-              await this.prisma.taskActivity.create({
-                data: {
-                  workspaceId: request.workspaceId,
-                  taskId: request.taskId,
-                  actorId: userId,
-                  activityType: 'approval.approved',
-                  newValue: canAutoComplete
-                    ? 'Task approved and marked complete.'
-                    : 'Task approved (awaiting remaining checklists/proof/client sign-off to complete).',
-                },
-              });
-
-              await this.outboxService
-                ?.recordEvent({
-                  eventType: 'task.updated',
-                  workspaceId: request.workspaceId,
-                  actorId: userId,
-                  resourceType: 'task',
-                  resourceId: request.taskId,
-                  resourceVersion: (existingTask?.version || 1) + 1,
-                  data: {
-                    taskId: request.taskId,
-                    approvalStatus: 'APPROVED',
-                    autoCompleted: canAutoComplete,
-                  },
-                })
-                .catch(() => null);
-
-              if (canAutoComplete && this.remindersService) {
-                await this.remindersService.cancelTaskReminders(request.taskId, 'Task completed upon approval');
-              }
-            }
-          }
-        } else {
-          nextStage = request.currentStage + 1;
-          nextStatus = 'IN_REVIEW';
-          if (request.taskId) {
-            await this.prisma.task.update({
-              where: { id: request.taskId },
-              data: { approvalStatus: 'IN_REVIEW' },
-            });
-          }
-        }
-      }
-    }
-
-    const updated = await this.prisma.approvalRequest.update({
-      where: { id: requestId },
-      data: {
-        status: nextStatus,
-        currentStage: nextStage,
-        resolvedAt,
-        resolvedById,
-        rejectionReason: dto.rejectionReason || request.rejectionReason,
-        revisionNotes: dto.revisionInstructions || request.revisionNotes,
-      },
-      include: {
-        task: { select: { id: true, taskKey: true, title: true } },
-        requester: { select: { id: true, displayName: true } },
-        decisions: {
-          include: { approver: { select: { id: true, displayName: true, avatarUrl: true } } },
-        },
-      },
-    });
-
-    await this.logAudit({
-      workspaceId: request.workspaceId,
-      requestId,
-      action: `DECISION_${dto.decision}`,
-      actorId: userId,
-      stageIndex: request.currentStage,
-      fromState: request.status,
-      toState: nextStatus,
-      notes: dto.comment || dto.rejectionReason || dto.revisionInstructions || null,
-      metadata: { decision: dto.decision, nextStage },
-    });
-
-    await this.outboxService.recordEvent({
-      eventType:
-        dto.decision === 'APPROVE'
-          ? 'approval.approved'
-          : dto.decision === 'REJECT'
-          ? 'approval.rejected'
-          : 'approval.changes_requested',
-      workspaceId: request.workspaceId,
-      actorId: userId,
-      resourceType: 'approval',
-      resourceId: request.id,
-      resourceVersion: request.submissionVersion,
-      data: {
-        approvalRequestId: request.id,
-        taskId: request.taskId,
-        requestedById: request.requestedById,
-        title: request.title,
-        status: nextStatus,
-        stage: nextStage,
-        decision: dto.decision,
-      },
-    });
-
-    return updated;
+    return this.queries.details(userId, requestId);
   }
 
   private async submitDecisionInDevStore(
@@ -1526,7 +404,7 @@ export class ApprovalsService {
     if (devReq.requestedById === userId && dto.decision === 'APPROVE') {
       const allowSelf = Boolean(devReq.workflow?.allowSelfApproval);
       if (!allowSelf) {
-        const isOwner = await this.isWorkspaceOwner(userId, devReq.workspaceId);
+        const isOwner = await this.devOwner(userId, devReq.workspaceId);
         if (!isOwner) {
           throw new ForbiddenException({
             code: 'SELF_APPROVAL_DISALLOWED',
@@ -1583,7 +461,7 @@ export class ApprovalsService {
         { projectId: devReq.projectId || undefined, departmentId: devReq.departmentId || undefined },
       ).catch(() => []);
       if (eligible.length > 0 && !eligible.some((a) => a.id === userId)) {
-        const isOwner = await this.isWorkspaceOwner(userId, devReq.workspaceId).catch(() => false);
+        const isOwner = await this.devOwner(userId, devReq.workspaceId).catch(() => false);
         if (!isOwner) {
           throw new ForbiddenException({
             code: 'APPROVER_NOT_ELIGIBLE',
@@ -1757,12 +635,9 @@ export class ApprovalsService {
     return devReq;
   }
 
-  /**
-   * Resubmits a request after changes were requested.
-   */
-  async resubmitRequest(userId: string, requestId: string, dto: ResubmitApprovalRequestDto) {
-    const devReq = this.devStore?.approvals.get(requestId);
-    if (devReq && this.devStore?.isDevModeActive()) {
+  async resubmitRequest(userId: string, requestId: string, dto: ResubmitApprovalRequestDto): Promise<any> {
+    const devReq = this.devRequest(requestId);
+    if (devReq && this.devStore) {
       if (devReq.status !== 'CHANGES_REQUESTED') {
         throw new BadRequestException({
           code: 'INVALID_RESUBMIT_STATE',
@@ -1799,102 +674,14 @@ export class ApprovalsService {
       if (devTask) devTask.approvalStatus = 'IN_REVIEW';
       return devReq;
     }
-
-    const request = await this.prisma.approvalRequest.findUnique({
-      where: { id: requestId },
-      include: { workflow: true },
-    });
-
-    if (!request) {
-      throw new NotFoundException({ code: 'APPROVAL_NOT_FOUND', message: 'Approval request not found.' });
-    }
-    this.assertNotIdeaReview(request);
-
-    if (request.status !== 'CHANGES_REQUESTED') {
-      throw new BadRequestException({
-        code: 'INVALID_RESUBMIT_STATE',
-        message: 'Only requests in CHANGES_REQUESTED status can be resubmitted.',
-      });
-    }
-
-    if (request.requestedById !== userId) {
-      throw new ForbiddenException({
-        code: 'ONLY_REQUESTER_CAN_RESUBMIT',
-        message: 'Only the original requester can resubmit this approval request.',
-      });
-    }
-
-    const nextSubmissionVersion = request.submissionVersion + 1;
-    const resubmitStage = request.workflow?.resubmissionMode === 'FIRST_STAGE' ? 1 : request.currentStage;
-
-    // Create new submission version
-    await this.prisma.approvalSubmission.create({
-      data: {
-        requestId,
-        version: nextSubmissionVersion,
-        submittedById: userId,
-        description: dto.evidenceDescription || 'Resubmission with requested corrections.',
-        evidenceUrls: dto.evidenceUrls ? JSON.stringify(dto.evidenceUrls) : null,
-        attachments: dto.attachments ? JSON.stringify(dto.attachments) : null,
-        notes: dto.notes || null,
-      },
-    });
-
-    const updated = await this.prisma.approvalRequest.update({
-      where: { id: requestId },
-      data: {
-        status: 'IN_REVIEW',
-        currentStage: resubmitStage,
-        submissionVersion: nextSubmissionVersion,
-        notes: dto.notes || request.notes,
-        evidenceDescription: dto.evidenceDescription || request.evidenceDescription,
-        evidenceUrls: dto.evidenceUrls ? JSON.stringify(dto.evidenceUrls) : request.evidenceUrls,
-        resolvedAt: null,
-        resolvedById: null,
-      },
-    });
-
-    if (request.taskId) {
-      await this.prisma.task.update({
-        where: { id: request.taskId },
-        data: { approvalStatus: 'IN_REVIEW' },
-      });
-    }
-
-    await this.logAudit({
-      workspaceId: request.workspaceId,
-      requestId,
-      action: 'RESUBMITTED',
-      actorId: userId,
-      stageIndex: resubmitStage,
-      fromState: 'CHANGES_REQUESTED',
-      toState: 'IN_REVIEW',
-      notes: `Resubmitted version ${nextSubmissionVersion}`,
-      metadata: { submissionVersion: nextSubmissionVersion, resubmitStage },
-    });
-
-    await this.outboxService.recordEvent({
-      eventType: 'approval.resubmitted',
-      workspaceId: request.workspaceId,
-      actorId: userId,
-      resourceType: 'approval',
-      resourceId: request.id,
-      resourceVersion: nextSubmissionVersion,
-      data: {
-        approvalRequestId: request.id,
-        submissionVersion: nextSubmissionVersion,
-      },
-    });
-
-    return updated;
+    await this.queries.assertVisible(userId, requestId);
+    await this.engine.resubmit(userId, requestId, { remarks: dto.evidenceDescription || dto.notes, evidenceUrls: dto.evidenceUrls, attachments: dto.attachments });
+    return this.queries.details(userId, requestId);
   }
 
-  /**
-   * Withdraws a pending approval request.
-   */
-  async withdrawRequest(userId: string, requestId: string, reason?: string) {
-    const devReq = this.devStore?.approvals.get(requestId);
-    if (devReq && this.devStore?.isDevModeActive()) {
+  async withdrawRequest(userId: string, requestId: string, reason?: string): Promise<any> {
+    const devReq = this.devRequest(requestId);
+    if (devReq && this.devStore) {
       if (devReq.status !== 'PENDING' && devReq.status !== 'IN_REVIEW') {
         throw new BadRequestException({
           code: 'CANNOT_WITHDRAW',
@@ -1914,473 +701,186 @@ export class ApprovalsService {
       if (devTask) devTask.approvalStatus = 'NONE';
       return devReq;
     }
-
-    const request = await this.prisma.approvalRequest.findUnique({ where: { id: requestId } });
-    if (!request) {
-      throw new NotFoundException({ code: 'APPROVAL_NOT_FOUND', message: 'Approval request not found.' });
-    }
-    this.assertNotIdeaReview(request);
-
-    if (request.status !== 'PENDING' && request.status !== 'IN_REVIEW') {
-      throw new BadRequestException({
-        code: 'CANNOT_WITHDRAW',
-        message: `Cannot withdraw request currently in ${request.status} status.`,
-      });
-    }
-
-    if (request.requestedById !== userId) {
-      throw new ForbiddenException({
-        code: 'ONLY_REQUESTER_CAN_WITHDRAW',
-        message: 'Only the original requester can withdraw an approval request.',
-      });
-    }
-
-    const updated = await this.prisma.approvalRequest.update({
-      where: { id: requestId },
-      data: {
-        status: 'WITHDRAWN',
-        cancelledAt: new Date(),
-        cancelledReason: reason || 'Withdrawn by requester.',
-      },
-    });
-
-    if (request.taskId) {
-      await this.prisma.task.update({
-        where: { id: request.taskId },
-        data: { approvalStatus: 'NONE' },
-      });
-    }
-
-    await this.logAudit({
-      workspaceId: request.workspaceId,
-      requestId,
-      action: 'WITHDRAWN',
-      actorId: userId,
-      notes: reason || 'Withdrawn by requester',
-    });
-
-    return updated;
+    await this.queries.assertVisible(userId, requestId);
+    await this.engine.withdraw(userId, requestId, reason);
+    return this.queries.details(userId, requestId);
   }
 
-  /**
-   * Cancels an approval request (admin or manager action).
-   */
   async cancelRequest(userId: string, requestId: string, reason: string) {
-    const request = await this.prisma.approvalRequest.findUnique({ where: { id: requestId } });
-    if (!request) {
-      throw new NotFoundException({ code: 'APPROVAL_NOT_FOUND', message: 'Approval request not found.' });
-    }
-    this.assertNotIdeaReview(request);
-
-    await this.authz.assertPermission(userId, PermissionKey.APPROVAL_MANAGE, {
-      workspaceId: request.workspaceId,
-    });
-
-    const updated = await this.prisma.approvalRequest.update({
-      where: { id: requestId },
-      data: {
-        status: 'CANCELLED',
-        cancelledAt: new Date(),
-        cancelledReason: reason,
-      },
-    });
-
-    if (request.taskId) {
-      await this.prisma.task.update({
-        where: { id: request.taskId },
-        data: { approvalStatus: 'NONE' },
-      });
-    }
-
-    await this.logAudit({
-      workspaceId: request.workspaceId,
-      requestId,
-      action: 'CANCELLED',
-      actorId: userId,
-      notes: reason,
-    });
-
-    return updated;
+    await this.queries.assertVisible(userId, requestId);
+    await this.engine.cancel(userId, requestId, reason);
+    return this.queries.details(userId, requestId);
   }
 
-  // ==========================================
-  // BULK APPROVAL ACTIONS
-  // ==========================================
+  async handOver(userId: string, requestId: string, kind: 'REASSIGN' | 'DELEGATE', d: { stageId?: string; fromUserId?: string; toUserId: string; reason?: string }) {
+    await this.queries.assertVisible(userId, requestId);
+    const r = await this.engine.handOver(userId, requestId, d, kind);
+    return this.queries.details(userId, requestId).catch(() => ({ id: r.id, status: r.status }));
+  }
+
+  async escalate(userId: string, requestId: string, d: { stageId?: string; reason: string }) {
+    await this.queries.assertVisible(userId, requestId);
+    await this.engine.escalateNow(userId, requestId, d);
+    return this.queries.details(userId, requestId);
+  }
+
+  async override(userId: string, requestId: string, d: { decision: 'APPROVE' | 'REJECT'; stageId?: string; reason: string }) {
+    await this.queries.assertVisible(userId, requestId);
+    await this.engine.override(userId, requestId, d);
+    return this.queries.details(userId, requestId);
+  }
+
+  async retryBlocked(userId: string, requestId: string) {
+    await this.queries.assertVisible(userId, requestId);
+    await this.engine.retryBlocked(userId, requestId);
+    return this.queries.details(userId, requestId);
+  }
+
+  async retryActions(userId: string, requestId: string) {
+    const peek = await this.queries.assertVisible(userId, requestId);
+    await this.authz.assertPermission(userId, PermissionKey.APPROVAL_MANAGE, { workspaceId: peek.workspaceId });
+    await this.prisma.$transaction((tx) => audit(tx, { workspaceId: peek.workspaceId, requestId, action: 'ACTIONS_RETRIED', actorId: userId }));
+    await this.actions.retry(requestId);
+    return this.queries.details(userId, requestId);
+  }
 
   async bulkAction(userId: string, workspaceId: string, dto: BulkApprovalActionDto) {
-    await this.authz.assertPermission(userId, PermissionKey.APPROVAL_DECIDE, { workspaceId });
-
-    const results = {
-      successful: [] as string[],
-      failed: [] as Array<{ id: string; error: string }>,
-    };
-
-    for (const reqId of dto.requestIds) {
+    await this.authz.assertPermission(userId, PermissionKey.APPROVAL_BULK, { workspaceId });
+    if (dto.requestIds.length > 50) throw bad('TOO_MANY', 'Decide at most 50 requests at once.');
+    if (!['APPROVE', 'REJECT'].includes(dto.action)) throw bad('INVALID_ACTION', 'Only approving and rejecting are possible in bulk.');
+    const results = { successful: [] as string[], failed: [] as Array<{ id: string; code?: string; error: string }> };
+    for (const id of [...new Set(dto.requestIds)]) {
       try {
-        if (dto.action === 'APPROVE') {
-          await this.submitDecision(userId, reqId, { decision: 'APPROVE', comment: dto.comment });
-        } else if (dto.action === 'REJECT') {
-          await this.submitDecision(userId, reqId, {
-            decision: 'REJECT',
-            rejectionReason: dto.comment || 'Bulk rejection',
-          });
-        }
-        results.successful.push(reqId);
+        const peek = await this.queries.assertVisible(userId, id);
+        if (peek.workspaceId !== workspaceId) throw notFound();
+        await this.engine.decide(userId, id, { decision: dto.action as 'APPROVE' | 'REJECT', comment: dto.comment, bulk: true });
+        results.successful.push(id);
       } catch (err: any) {
-        results.failed.push({ id: reqId, error: err.message || 'Action failed' });
+        results.failed.push({ id, code: err?.response?.code, error: err?.response?.message || 'Action failed' });
       }
     }
-
     return results;
   }
 
-  // ==========================================
-  // COMMENTS & DISCUSSIONS
-  // ==========================================
-
   async addComment(userId: string, requestId: string, dto: CreateApprovalCommentDto) {
-    const request = await this.prisma.approvalRequest.findUnique({ where: { id: requestId } });
-    if (!request) {
-      throw new NotFoundException({ code: 'APPROVAL_NOT_FOUND', message: 'Approval request not found.' });
-    }
-    this.assertNotIdeaReview(request);
-
-    await this.authz.assertPermission(userId, PermissionKey.APPROVAL_READ, {
-      workspaceId: request.workspaceId,
-    });
-
-    return this.prisma.approvalComment.create({
-      data: {
-        requestId,
-        authorId: userId,
-        content: dto.content,
-        isInternalOnly: dto.isInternalOnly ?? false,
-      },
-      include: {
-        author: { select: { id: true, displayName: true, avatarUrl: true } },
-      },
+    const peek = await this.queries.assertVisible(userId, requestId);
+    return this.prisma.$transaction(async (tx) => {
+      const c = await tx.approvalComment.create({
+        data: { requestId, authorId: userId, content: dto.content, isInternalOnly: dto.isInternalOnly ?? false, ...(dto.attachments?.length ? { attachments: json(dto.attachments) } : {}) },
+        include: { author: { select: { id: true, displayName: true, avatarUrl: true } } },
+      });
+      await audit(tx, { workspaceId: peek.workspaceId, requestId, action: 'COMMENTED', actorId: userId, notes: dto.content.slice(0, 300) });
+      return c;
     });
   }
 
-  // ==========================================
-  // DELEGATIONS & BACKUP APPROVERS
-  // ==========================================
+  // ---------------------------------------------------------------- delegation
 
   async createDelegation(userId: string, workspaceId: string, dto: CreateApprovalDelegationDto) {
-    await this.authz.assertPermission(userId, PermissionKey.APPROVAL_READ, { workspaceId });
-
-    const start = new Date(dto.startDate);
-    const end = new Date(dto.endDate);
-    if (end <= start) {
-      throw new BadRequestException({
-        code: 'INVALID_DATES',
-        message: 'End date must be after start date.',
-      });
+    const settings = await this.context.settings(workspaceId);
+    if (!settings.allowDelegation) throw denied('DELEGATION_NOT_ALLOWED', 'Delegation is turned off in this workspace.');
+    const primaryUserId = dto.primaryUserId || userId;
+    await this.authz.assertPermission(userId, primaryUserId === userId ? PermissionKey.APPROVAL_DELEGATE : PermissionKey.APPROVAL_REASSIGN, { workspaceId });
+    const startDate = new Date(dto.startDate);
+    const endDate = new Date(dto.endDate);
+    if (!(endDate > startDate)) throw bad('INVALID_DATES', 'End date must be after start date.');
+    if (endDate <= new Date()) throw bad('INVALID_DATES', 'The delegation has already ended.');
+    if (dto.backupUserId === primaryUserId) throw bad('SELF_DELEGATION', 'Choose somebody else.');
+    for (const id of [primaryUserId, dto.backupUserId]) {
+      const m = await this.prisma.workspaceMembership.findUnique({ where: { workspaceId_userId: { workspaceId, userId: id } }, select: { status: true, memberType: true } });
+      if (m?.status !== 'ACTIVE' || ['GUEST', 'EXTERNAL_CLIENT'].includes(m.memberType)) throw bad('DELEGATE_NOT_ELIGIBLE', 'Both people must be active members of this workspace.');
     }
-
-    return this.prisma.approvalDelegation.create({
-      data: {
-        workspaceId,
-        primaryUserId: userId,
-        backupUserId: dto.backupUserId,
-        startDate: start,
-        endDate: end,
-        reason: dto.reason || null,
-        isActive: true,
-      },
-      include: {
-        primaryUser: { select: { id: true, displayName: true } },
-        backupUser: { select: { id: true, displayName: true } },
-      },
+    if (!(await this.authz.can(dto.backupUserId, PermissionKey.APPROVAL_DECIDE, { workspaceId }))) throw bad('DELEGATE_NOT_ELIGIBLE', 'That person may not decide approvals.');
+    const [deps, projects] = await Promise.all([
+      this.prisma.department.count({ where: { workspaceId, id: { in: dto.departmentIds || [] } } }),
+      this.prisma.project.count({ where: { workspaceId, id: { in: dto.projectIds || [] } } }),
+    ]);
+    if (deps !== new Set(dto.departmentIds || []).size || projects !== new Set(dto.projectIds || []).size) throw bad('INVALID_SCOPE', 'A chosen department or project does not exist.');
+    const d = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`delegation:${workspaceId}`}))`;
+      // A chain of overlapping delegations must not come back to its start
+      let next = [dto.backupUserId];
+      const seen = new Set<string>(next);
+      while (next.length) {
+        const rows = await tx.approvalDelegation.findMany({ where: { workspaceId, primaryUserId: { in: next }, isActive: true, startDate: { lt: endDate }, endDate: { gt: startDate } }, select: { backupUserId: true } });
+        if (rows.some((r) => r.backupUserId === primaryUserId)) throw bad('CIRCULAR_DELEGATION', 'This would form a circle of delegations.');
+        next = rows.map((r) => r.backupUserId).filter((id) => !seen.has(id));
+        next.forEach((id) => seen.add(id));
+      }
+      const created = await tx.approvalDelegation.create({
+        data: { workspaceId, primaryUserId, backupUserId: dto.backupUserId, startDate, endDate, reason: dto.reason || null, departmentIds: dto.departmentIds || [], projectIds: dto.projectIds || [], approvalTypes: dto.approvalTypes || [], applyToExisting: dto.applyToExisting ?? false, createdById: userId },
+        include: { primaryUser: { select: { id: true, displayName: true } }, backupUser: { select: { id: true, displayName: true } } },
+      });
+      await audit(tx, { workspaceId, action: 'DELEGATION_CREATED', actorId: userId, notes: `${created.primaryUser.displayName} to ${created.backupUser.displayName}`, metadata: { delegationId: created.id, startDate, endDate } });
+      return created;
     });
+    const moved = d.applyToExisting && startDate <= new Date() ? await this.engine.applyDelegation(d.id) : 0;
+    return { ...d, movedRequests: moved };
   }
 
   async listDelegations(userId: string, workspaceId: string) {
     await this.authz.assertPermission(userId, PermissionKey.APPROVAL_READ, { workspaceId });
-
-    return this.prisma.approvalDelegation.findMany({
-      where: { workspaceId },
-      include: {
-        primaryUser: { select: { id: true, displayName: true, avatarUrl: true } },
-        backupUser: { select: { id: true, displayName: true, avatarUrl: true } },
-      },
+    const all = await this.queries.seesAll(userId, workspaceId);
+    const rows = await this.prisma.approvalDelegation.findMany({
+      where: { workspaceId, ...(all ? {} : { OR: [{ primaryUserId: userId }, { backupUserId: userId }] }) },
+      include: { primaryUser: { select: { id: true, displayName: true, avatarUrl: true } }, backupUser: { select: { id: true, displayName: true, avatarUrl: true } } },
       orderBy: { createdAt: 'desc' },
+      take: 200,
     });
+    const now = new Date();
+    return rows.map((r) => ({ ...r, state: r.revokedAt ? 'ENDED' : r.endDate <= now ? 'EXPIRED' : !r.isActive ? 'ENDED' : r.startDate > now ? 'SCHEDULED' : 'ACTIVE' }));
   }
 
   async revokeDelegation(userId: string, delegationId: string) {
     const del = await this.prisma.approvalDelegation.findUnique({ where: { id: delegationId } });
-    if (!del) {
-      throw new NotFoundException({ code: 'DELEGATION_NOT_FOUND', message: 'Delegation not found.' });
-    }
-
-    if (del.primaryUserId !== userId) {
-      await this.authz.assertPermission(userId, PermissionKey.APPROVAL_MANAGE, {
-        workspaceId: del.workspaceId,
-      });
-    }
-
-    return this.prisma.approvalDelegation.update({
-      where: { id: delegationId },
-      data: { isActive: false },
+    if (!del) throw notFound('DELEGATION_NOT_FOUND', 'Delegation not found.');
+    if (del.primaryUserId !== userId) await this.authz.assertPermission(userId, PermissionKey.APPROVAL_REASSIGN, { workspaceId: del.workspaceId });
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const d = await tx.approvalDelegation.update({ where: { id: delegationId }, data: { isActive: false, revokedAt: new Date() } });
+      await audit(tx, { workspaceId: del.workspaceId, action: 'DELEGATION_REVOKED', actorId: userId, metadata: { delegationId } });
+      return d;
     });
+    // What the delegate has not decided goes back at once
+    const seats = await this.prisma.approvalStageApprover.findMany({ where: { delegationId, status: 'PENDING' }, select: { id: true } });
+    for (const s of seats) await this.engine.repairSeat(s.id);
+    return updated;
   }
 
-  // ==========================================
-  // SETTINGS & DASHBOARD ANALYTICS
-  // ==========================================
+  // ---------------------------------------------------------------- settings and summary
 
   async getSettings(userId: string, workspaceId: string) {
     await this.authz.assertPermission(userId, PermissionKey.APPROVAL_READ, { workspaceId });
+    return this.context.settings(workspaceId);
+  }
 
-    let settings = await this.prisma.approvalSettings.findUnique({
-      where: { workspaceId },
-    });
-
-    if (!settings) {
-      settings = await this.prisma.approvalSettings.create({
-        data: { workspaceId },
+  async updateSettings(userId: string, workspaceId: string, dto: UpdateApprovalSettingsDto & { defaultWorkflowId?: string | null }) {
+    if (!(await this.authz.can(userId, PermissionKey.APPROVAL_MANAGE, { workspaceId }))) await this.authz.assertPermission(userId, PermissionKey.TASK_SETTINGS_APPROVALS_MANAGE, { workspaceId });
+    if (dto.defaultWorkflowId && !(await this.prisma.approvalWorkflow.count({ where: { id: dto.defaultWorkflowId, workspaceId, archivedAt: null, publishedVersion: { not: null } } })))
+      throw bad('RULE_NOT_PUBLISHED', 'The default policy must be a published rule.');
+    for (const list of [dto.materialFields, dto.criticalFields]) if (list?.some((f) => !MATERIAL_PARTS.includes(f))) throw bad('INVALID_FIELD', 'Unknown task field.');
+    if (dto.businessStart && dto.businessEnd && dto.businessStart >= dto.businessEnd) throw bad('INVALID_HOURS', 'Business hours end after they start.');
+    const before = await this.context.settings(workspaceId);
+    return this.prisma.$transaction(async (tx) => {
+      const after = await tx.approvalSettings.update({
+        where: { workspaceId },
+        data: { ...dto, updatedById: userId, ...(dto.enabled === false && before.enabled ? { disabledAt: new Date() } : dto.enabled ? { disabledAt: null } : {}) },
       });
-    }
-
-    return settings;
-  }
-
-  async updateSettings(userId: string, workspaceId: string, dto: UpdateApprovalSettingsDto) {
-    await this.authz.assertPermission(userId, PermissionKey.APPROVAL_MANAGE, { workspaceId });
-
-    return this.prisma.approvalSettings.upsert({
-      where: { workspaceId },
-      create: {
-        workspaceId,
-        ...dto,
-      },
-      update: {
-        ...dto,
-      },
+      const changed = Object.keys(dto).filter((k) => JSON.stringify((before as any)[k]) !== JSON.stringify((after as any)[k]));
+      if (changed.length) await audit(tx, { workspaceId, action: 'SETTINGS_UPDATED', actorId: userId, notes: changed.join(', '), metadata: { before: Object.fromEntries(changed.map((k) => [k, (before as any)[k]])), after: Object.fromEntries(changed.map((k) => [k, (after as any)[k]])) } });
+      return after;
     });
   }
 
-  /**
-   * Computes real-time dashboard analytics for approval queues.
-   */
   async getDashboardSummary(userId: string, workspaceId: string) {
-    await this.authz.assertPermission(userId, PermissionKey.APPROVAL_READ, { workspaceId });
-
-    const now = new Date();
-
-    const [
-      totalRequests,
-      pendingRequests,
-      awaitingMyApproval,
-      approvedRequests,
-      rejectedRequests,
-      changesRequested,
-      overdueApprovals,
-      recentRequests,
-      upcomingDeadlines,
-      departments,
-    ] = await Promise.all([
-      this.prisma.approvalRequest.count({ where: { workspaceId, module: { not: 'IDEA' } } }),
-      this.prisma.approvalRequest.count({ where: { workspaceId, module: { not: 'IDEA' }, status: { in: ['PENDING', 'IN_REVIEW'] } } }),
-      this.prisma.approvalRequest.count({
-        where: {
-          workspaceId, module: { not: 'IDEA' },
-          status: { in: ['PENDING', 'IN_REVIEW'] },
-          requestedById: { not: userId },
-        },
-      }),
-      this.prisma.approvalRequest.count({ where: { workspaceId, module: { not: 'IDEA' }, status: 'APPROVED' } }),
-      this.prisma.approvalRequest.count({ where: { workspaceId, module: { not: 'IDEA' }, status: 'REJECTED' } }),
-      this.prisma.approvalRequest.count({ where: { workspaceId, module: { not: 'IDEA' }, status: 'CHANGES_REQUESTED' } }),
-      this.prisma.approvalRequest.count({
-        where: {
-          workspaceId, module: { not: 'IDEA' },
-          status: { in: ['PENDING', 'IN_REVIEW'] },
-          dueAt: { lt: now },
-        },
-      }),
-      this.prisma.approvalRequest.findMany({
-        where: { workspaceId, module: { not: 'IDEA' } },
-        include: {
-          task: { select: { id: true, taskKey: true, title: true } },
-          requester: { select: { id: true, displayName: true, avatarUrl: true } },
-        },
-        orderBy: { requestedAt: 'desc' },
-        take: 6,
-      }),
-      this.prisma.approvalRequest.findMany({
-        where: {
-          workspaceId, module: { not: 'IDEA' },
-          status: { in: ['PENDING', 'IN_REVIEW'] },
-          dueAt: { gte: now },
-        },
-        include: {
-          task: { select: { id: true, taskKey: true, title: true } },
-          requester: { select: { id: true, displayName: true } },
-        },
-        orderBy: { dueAt: 'asc' },
-        take: 5,
-      }),
-      this.prisma.department.findMany({
-        where: { workspaceId, status: 'ACTIVE' },
-        select: { id: true, name: true, color: true },
-        take: 8,
-      }),
-    ]);
-
-    // Average turnaround time calculation
-    const resolvedSamples = await this.prisma.approvalRequest.findMany({
-      where: {
-        workspaceId, module: { not: 'IDEA' },
-        resolvedAt: { not: null },
-      },
-      select: { requestedAt: true, resolvedAt: true },
-      take: 100,
-    });
-
-    let averageTurnaroundHours = 0;
-    if (resolvedSamples.length > 0) {
-      const totalHours = resolvedSamples.reduce((acc, r) => {
-        if (!r.resolvedAt) return acc;
-        return acc + (r.resolvedAt.getTime() - r.requestedAt.getTime()) / (3600 * 1000);
-      }, 0);
-      averageTurnaroundHours = Math.round((totalHours / resolvedSamples.length) * 10) / 10;
-    }
-
-    return {
-      metrics: {
-        totalRequests,
-        pendingRequests,
-        awaitingMyApproval,
-        approvedRequests,
-        rejectedRequests,
-        changesRequested,
-        overdueApprovals,
-        averageTurnaroundHours,
-      },
-      recentRequests,
-      upcomingDeadlines,
-      departmentWisePending: departments.map((d) => ({
-        id: d.id,
-        name: d.name,
-        color: d.color,
-        pendingCount: Math.max(0, Math.floor(pendingRequests / (departments.length || 1))),
-      })),
-    };
+    return this.queries.summary(userId, workspaceId);
   }
 
-  // ==========================================
-  // HELPER METHODS
-  // ==========================================
+  // ---------------------------------------------------------------- offline store
 
-  private formatWorkflow(wf: any) {
-    return {
-      ...wf,
-      stages: typeof wf.stages === 'string' ? JSON.parse(wf.stages || '[]') : wf.stages,
-      conditions: typeof wf.conditions === 'string' ? JSON.parse(wf.conditions || '[]') : wf.conditions,
-      scopeDepartmentIds:
-        typeof wf.scopeDepartmentIds === 'string' ? JSON.parse(wf.scopeDepartmentIds || '[]') : wf.scopeDepartmentIds,
-      scopeProjectIds:
-        typeof wf.scopeProjectIds === 'string' ? JSON.parse(wf.scopeProjectIds || '[]') : wf.scopeProjectIds,
-      scopeEmployeeIds:
-        typeof wf.scopeEmployeeIds === 'string' ? JSON.parse(wf.scopeEmployeeIds || '[]') : wf.scopeEmployeeIds,
-    };
-  }
-
-  private evaluateWorkflowMatch(workflow: any, input: {
-    departmentId?: string;
-    projectId?: string;
-    employeeId?: string;
-    priority?: string;
-    attributes?: Record<string, any>;
-  }): { isMatch: boolean; reason?: string } {
-    // 1. Department scope
-    if (workflow.scopeDepartmentIds) {
-      const depts = JSON.parse(workflow.scopeDepartmentIds || '[]');
-      if (depts.length > 0 && input.departmentId && !depts.includes(input.departmentId)) {
-        return { isMatch: false, reason: 'Department outside workflow scope.' };
-      }
-    }
-
-    // 2. Project scope
-    if (workflow.scopeProjectIds) {
-      const prjs = JSON.parse(workflow.scopeProjectIds || '[]');
-      if (prjs.length > 0 && input.projectId && !prjs.includes(input.projectId)) {
-        return { isMatch: false, reason: 'Project outside workflow scope.' };
-      }
-    }
-
-    // 3. Employee scope
-    if (workflow.scopeEmployeeIds) {
-      const emps = JSON.parse(workflow.scopeEmployeeIds || '[]');
-      if (emps.length > 0 && input.employeeId && !emps.includes(input.employeeId)) {
-        return { isMatch: false, reason: 'Employee outside workflow scope.' };
-      }
-    }
-
-    // 4. Conditions check
-    if (workflow.conditions) {
-      const conditions: any[] = JSON.parse(workflow.conditions || '[]');
-      for (const cond of conditions) {
-        let actualValue = (input as any)[cond.field];
-        if (actualValue === undefined && input.attributes) {
-          actualValue = input.attributes[cond.field];
-        }
-
-        const isMet = this.evaluateCondition(actualValue, cond.operator, cond.value);
-        if (!isMet) {
-          return { isMatch: false, reason: `Condition failed: ${cond.field} ${cond.operator} ${cond.value}` };
-        }
-      }
-    }
-
-    return { isMatch: true };
-  }
-
-  private evaluateCondition(actual: any, operator: string, target: any): boolean {
-    switch (operator) {
-      case 'EQUALS':
-        return String(actual).toLowerCase() === String(target).toLowerCase();
-      case 'NOT_EQUALS':
-        return String(actual).toLowerCase() !== String(target).toLowerCase();
-      case 'CONTAINS':
-        return String(actual).toLowerCase().includes(String(target).toLowerCase());
-      case 'NOT_CONTAINS':
-        return !String(actual).toLowerCase().includes(String(target).toLowerCase());
-      case 'GREATER_THAN':
-        return Number(actual) > Number(target);
-      case 'LESS_THAN':
-        return Number(actual) < Number(target);
-      case 'IS_EMPTY':
-        return actual === null || actual === undefined || actual === '' || (Array.isArray(actual) && actual.length === 0);
-      case 'IS_NOT_EMPTY':
-        return actual !== null && actual !== undefined && actual !== '' && (!Array.isArray(actual) || actual.length > 0);
-      case 'IN':
-        return Array.isArray(target) && target.includes(actual);
-      case 'NOT_IN':
-        return Array.isArray(target) && !target.includes(actual);
-      default:
-        return true;
-    }
-  }
-
-  /**
-   * Resolves actual eligible approvers for a given workflow stage.
-   */
-  async resolveStageApprovers(
-    workspaceId: string,
-    stageDef: any,
-    requesterId: string,
-    context: { projectId?: string; departmentId?: string },
-  ): Promise<Array<{ id: string; displayName: string; role?: string; avatarUrl?: string | null }>> {
+  async resolveStageApprovers(workspaceId: string, stageDef: any, requesterId: string, context: { projectId?: string; departmentId?: string }): Promise<Array<{ id: string; displayName: string; role?: string; avatarUrl?: string | null }>> {
+    if (!this.devStore?.isDevModeActive()) return [];
     const approverType = stageDef.approverType;
-    const explicitIds = [
-      ...(stageDef.approverId ? [stageDef.approverId] : []),
-      ...(Array.isArray(stageDef.approverIds) ? stageDef.approverIds : []),
-    ].filter(Boolean);
-
-    if (this.devStore?.isDevModeActive() && this.devStore.isDevEntityId(workspaceId)) {
+    const explicitIds = [...(stageDef.approverId ? [stageDef.approverId] : []), ...(Array.isArray(stageDef.approverIds) ? stageDef.approverIds : [])].filter(Boolean);
       const toInfo = (uid: string, fallbackName = 'Approver') => {
         const u = this.devStore!.findUserSummary(uid);
         return u
@@ -2421,130 +921,11 @@ export class ApprovalsService {
         if (own) return [own];
       }
       return [];
-    }
-
-    if ((approverType === 'SPECIFIC_USER' || explicitIds.length > 0) && explicitIds.length > 0) {
-      const users =
-        typeof this.prisma.user?.findMany === 'function'
-          ? await this.prisma.user
-              .findMany({
-                where: { id: { in: explicitIds } },
-                select: { id: true, displayName: true, avatarUrl: true },
-              })
-              .catch(() => [])
-          : [];
-      if (users.length > 0) {
-        return users.map((u) => ({ ...u, displayName: u.displayName || 'Approver' }));
-      }
-      if (stageDef.approverId) {
-        const user = await this.prisma.user.findUnique({
-          where: { id: stageDef.approverId },
-          select: { id: true, displayName: true, avatarUrl: true },
-        });
-        return user ? [{ ...user, displayName: user.displayName || 'Approver' }] : [];
-      }
-    }
-
-    if (approverType === 'REPORTING_MANAGER') {
-      const membership = await this.prisma.workspaceMembership.findUnique({
-        where: { workspaceId_userId: { workspaceId, userId: requesterId } },
-      });
-      if (membership?.reportingManagerId) {
-        const mgr = await this.prisma.user.findUnique({
-          where: { id: membership.reportingManagerId },
-          select: { id: true, displayName: true, avatarUrl: true },
-        });
-        if (mgr) return [{ ...mgr, displayName: mgr.displayName || 'Reporting Manager' }];
-      }
-    }
-
-    if (approverType === 'DEPARTMENT_HEAD' || approverType === 'DEPARTMENT_MANAGER') {
-      if (context.departmentId) {
-        const dept = await this.prisma.department.findUnique({
-          where: { id: context.departmentId },
-          include: { manager: { select: { id: true, displayName: true, avatarUrl: true } } },
-        });
-        if (dept?.manager) {
-          return [{ ...dept.manager, displayName: dept.manager.displayName || `${dept.name} Head` }];
-        }
-      }
-    }
-
-    if (approverType === 'PROJECT_OWNER' || approverType === 'PROJECT_MANAGER') {
-      if (context.projectId) {
-        const prj = await this.prisma.project.findUnique({
-          where: { id: context.projectId },
-          include: { owner: { select: { id: true, displayName: true, avatarUrl: true } } },
-        });
-        if (prj?.owner) {
-          return [{ ...prj.owner, displayName: prj.owner.displayName || 'Project Owner' }];
-        }
-      }
-    }
-
-    if (approverType === 'WORKSPACE_OWNER') {
-      const ws = await this.prisma.workspace.findUnique({
-        where: { id: workspaceId },
-        include: { owner: { select: { id: true, displayName: true, avatarUrl: true } } },
-      });
-      if (ws?.owner) {
-        return [{ ...ws.owner, displayName: ws.owner.displayName || 'Workspace Owner' }];
-      }
-    }
-
-    // Fallback: workspace owner or admin
-    const owner = await this.prisma.workspace.findUnique({
-      where: { id: workspaceId },
-      include: { owner: { select: { id: true, displayName: true, avatarUrl: true } } },
-    });
-    return owner?.owner ? [{ ...owner.owner, displayName: owner.owner.displayName || 'Workspace Admin' }] : [];
   }
 
-  private async isWorkspaceOwner(userId: string, workspaceId: string): Promise<boolean> {
-    if (this.devStore?.isDevModeActive() && this.devStore.isDevEntityId(workspaceId)) {
-      const ws = this.devStore.workspaces.get(workspaceId);
-      if (ws?.ownerId === userId) return true;
-      const mem = Array.from(this.devStore.memberships.values()).find(
-        (m: any) => m.workspaceId === workspaceId && m.userId === userId,
-      );
-      return mem?.role?.key === 'OWNER';
-    }
-    const ws = await this.prisma.workspace.findUnique({ where: { id: workspaceId } });
+  private async devOwner(userId: string, workspaceId: string): Promise<boolean> {
+    const ws = this.devStore?.workspaces.get(workspaceId);
     if (ws?.ownerId === userId) return true;
-    const membership = await this.prisma.workspaceMembership.findUnique({
-      where: { workspaceId_userId: { workspaceId, userId } },
-      include: { role: true },
-    });
-    return membership?.role.key === 'OWNER';
-  }
-
-  private async logAudit(entry: {
-    workspaceId: string;
-    requestId?: string;
-    action: string;
-    actorId: string;
-    stageIndex?: number;
-    fromState?: string;
-    toState?: string;
-    notes?: string | null;
-    metadata?: any;
-  }) {
-    try {
-      await this.prisma.approvalAuditLog.create({
-        data: {
-          workspaceId: entry.workspaceId,
-          requestId: entry.requestId || null,
-          action: entry.action,
-          actorId: entry.actorId,
-          stageIndex: entry.stageIndex || null,
-          fromState: entry.fromState || null,
-          toState: entry.toState || null,
-          notes: entry.notes || null,
-          metadata: entry.metadata ? JSON.stringify(entry.metadata) : null,
-        },
-      });
-    } catch {
-      // Non-blocking audit logger
-    }
+    return Array.from(this.devStore?.memberships.values() || []).some((m: any) => m.workspaceId === workspaceId && m.userId === userId && m.role?.key === 'OWNER');
   }
 }

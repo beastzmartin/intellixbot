@@ -146,7 +146,8 @@ describe('Team access (PostgreSQL)', () => {
 
   it.each(['EMPLOYEE', 'VIEWER', 'GUEST'])('%s gets none of the sections, by menu or by link', async (type) => {
     as(type);
-    expect(await nav()).toEqual([]);
+    // Personal reports only; workspace reporting stays closed below
+    expect(await nav()).toEqual(type === 'GUEST' ? [] : ['reports']);
     for (const e of endpoints()) expect([e, await status(e)]).toEqual([e, 403]);
   });
 
@@ -232,7 +233,7 @@ describe('Team access (PostgreSQL)', () => {
     expect((await ok('get', `/workspaces/${ws}/team-access`)).projects.team).toBe('WORKSPACE');
     await ok('put', `/workspaces/${ws}/team-access`, { sections: [{ key: 'reports', team: false }, { key: 'activity', leads: false }, { key: 'workload', leads: true }], projects: { team: 'ASSIGNED' } });
     as('EMPLOYEE');
-    expect(await nav()).toEqual([]);
+    expect(await nav()).toEqual(['reports']); // Personal reports
     expect(await projects()).toEqual(['Has Work', 'Mine']);
     expect(await prisma.auditLog.count({ where: { workspaceId: ws, action: 'workspace.team_access_updated' } })).toBe(2);
   });
@@ -240,7 +241,7 @@ describe('Team access (PostgreSQL)', () => {
   it('previews one person and follows project membership', async () => {
     const before = await ok('get', `/workspaces/${ws}/team-access/members/${u.EMPLOYEE.memberId}`);
     expect(before).toMatchObject({ tier: 'team' });
-    expect(before.sections.every((s: any) => !s.allowed)).toBe(true);
+    expect(before.sections.filter((s: any) => s.allowed).map((s: any) => s.key)).toEqual(['my_reports']);
     expect(before.projects.filter((x: any) => x.allowed).map((x: any) => x.name)).toEqual(['Has Work', 'Mine']);
     await ok('post', `/projects/${p.open}/members`, { members: [{ userId: u.EMPLOYEE.id, role: 'MEMBER' }] });
     as('EMPLOYEE');

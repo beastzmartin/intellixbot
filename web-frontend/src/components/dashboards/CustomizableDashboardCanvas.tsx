@@ -15,6 +15,7 @@ import {
   Clock,
   CreditCard,
   FileCheck2,
+  Flag,
   FolderKanban,
   Globe,
   GripVertical,
@@ -24,8 +25,8 @@ import {
   Mail,
   ShieldAlert,
   Sliders,
-  Sparkles,
   Square,
+  Target,
   Timer,
   Trash2,
   TrendingUp,
@@ -37,6 +38,7 @@ import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Avatar } from '@/components/ui/Avatar';
+import { formatDue } from '@/lib/tasks/task-format';
 import { cn } from '@/lib/utils';
 import type {
   DashboardOverviewQuery,
@@ -64,12 +66,18 @@ import { SmartActionCenterWidget } from './SmartActionCenterWidget';
 import { useTaskCompletionAction } from '@/hooks/useTaskCompletionAction';
 
 const PRIO_COLOR: Record<string, string> = {
-  URGENT: 'text-rose-600 dark:text-rose-400 border-rose-500/30 bg-rose-500/10',
-  HIGH: 'text-amber-600 dark:text-amber-400 border-amber-500/30 bg-amber-500/10',
-  MEDIUM: 'text-sky-600 dark:text-sky-400 border-sky-500/30 bg-sky-500/10',
-  LOW: 'text-emerald-600 dark:text-emerald-400 border-emerald-500/30 bg-emerald-500/10',
-  NONE: 'text-muted-foreground border-border bg-surface-hover',
-};
+  // Priority reads as text; only the two that ask for attention get a colour
+  URGENT: 'border-transparent px-0 text-destructive',
+  HIGH: 'border-transparent px-0 text-amber-700 dark:text-amber-400',
+  MEDIUM: 'border-transparent px-0 text-muted-foreground',
+  LOW: 'border-transparent px-0 text-muted-foreground',
+  NONE: 'border-transparent px-0 text-muted-foreground',
+}
+
+function formatPriorityLabel(priority: string): string {
+  if (!priority || priority === 'NONE') return 'None';
+  return priority.charAt(0) + priority.slice(1).toLowerCase();
+}
 
 function formatDurationSeconds(sec: number): string {
   const s = Math.max(0, Math.round(sec || 0));
@@ -101,19 +109,19 @@ function WidgetTaskRow({
   const isOverdue = !isDone && task.dueDate && new Date(task.dueDate).getTime() < Date.now();
 
   return (
-    <div className="flex items-center justify-between gap-2.5 p-2.5 rounded-xl border border-border/70 bg-background/60 hover:bg-surface-hover/50 transition-colors">
+    <div className="flex items-center justify-between gap-2.5 px-1 py-2.5 rounded-md hover:bg-surface-hover transition-colors duration-150">
       <div className="flex items-center gap-2.5 min-w-0 flex-1">
         {onToggleComplete && (
           <button
             type="button"
             onClick={() => onToggleComplete(task)}
             aria-label={isDone ? `Reopen ${task.title}` : `Complete ${task.title}`}
-            className="text-muted-foreground hover:text-primary shrink-0 cursor-pointer"
+            className="text-muted-foreground hover:text-primary-ink shrink-0 cursor-pointer"
           >
             {isDone ? (
-              <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+              <CheckCircle2 className="h-4 w-4 text-success" strokeWidth={1.5} />
             ) : (
-              <CheckSquare className="h-4 w-4" />
+              <CheckSquare className="h-4 w-4" strokeWidth={1.5} />
             )}
           </button>
         )}
@@ -124,22 +132,22 @@ function WidgetTaskRow({
         >
           <div className="flex items-center gap-1.5 flex-wrap">
             {task.taskKey && (
-              <span className="text-[10px] font-mono text-muted-foreground shrink-0">
+              <span className="text-[11px] font-mono tabular-nums text-muted-foreground shrink-0">
                 {task.taskKey}
               </span>
             )}
             <span
               className={cn(
-                'text-xs font-semibold truncate group-hover:text-primary transition-colors',
+                'text-xs font-medium truncate group-hover:text-primary-ink transition-colors duration-150',
                 isDone ? 'line-through text-muted-foreground' : 'text-foreground',
               )}
             >
               {task.title}
             </span>
           </div>
-          <div className="flex items-center gap-2 mt-0.5 text-[10px] text-muted-foreground flex-wrap">
+          <div className="flex items-center gap-2 mt-0.5 text-[11px] text-muted-foreground flex-wrap">
             {task.project?.name && <span className="truncate max-w-[140px]">{task.project.name}</span>}
-            {reasonLabel && <span className="font-semibold text-primary">{reasonLabel}</span>}
+            {reasonLabel && <span className="font-medium text-primary-ink">{reasonLabel}</span>}
           </div>
         </button>
       </div>
@@ -147,17 +155,15 @@ function WidgetTaskRow({
         {task.dueDate && (
           <span
             className={cn(
-              'text-[10px] font-medium px-1.5 py-0.5 rounded-md border',
-              isOverdue
-                ? 'border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400'
-                : 'border-border text-muted-foreground',
+              'text-[11px] font-mono tabular-nums font-medium px-1.5 py-0.5 rounded-md border',
+              isOverdue ? 'border-transparent px-0 text-destructive' : 'border-transparent px-0 text-muted-foreground',
             )}
           >
-            {new Date(task.dueDate).toLocaleDateString()}
+            {formatDue(task.dueDate, task.dueTimezone)}
           </span>
         )}
-        <span className={cn('text-[10px] font-bold px-1.5 py-0.5 rounded-md border', PRIO_COLOR[prio] || PRIO_COLOR.NONE)}>
-          {prio}
+        <span className={cn('text-[11px] font-medium px-1.5 py-0.5 rounded-md border', PRIO_COLOR[prio] || PRIO_COLOR.NONE)}>
+          {formatPriorityLabel(prio)}
         </span>
       </div>
     </div>
@@ -209,8 +215,8 @@ export function CustomizableDashboardCanvas({
   return (
     <div
       className={cn(
-        'grid grid-cols-12 gap-4 transition-all',
-        editMode && 'rounded-2xl border-2 border-dashed border-primary/40 bg-primary/[0.02] p-3',
+        'grid grid-cols-12 gap-4',
+        editMode && 'rounded-xl border border-dashed border-border-strong bg-muted/20 p-3',
       )}
     >
       {layout.map((placement, idx) => {
@@ -258,16 +264,16 @@ export function CustomizableDashboardCanvas({
             }}
             className={cn(
               COLSPAN_CLASS[placement.colSpan] || 'col-span-12',
-              'relative flex flex-col transition-all',
-              editMode && 'rounded-2xl ring-1 ring-border bg-card/50 p-1.5',
+              'relative flex flex-col',
+              editMode && 'rounded-xl border border-border bg-surface p-1.5',
               editMode && dragOverIndex === idx && 'ring-2 ring-primary bg-primary/5',
             )}
           >
             {editMode && (
-              <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-1.5 mb-1.5 rounded-xl bg-surface-hover border border-border text-[11px]">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 mb-1.5 rounded-lg bg-muted/70 border border-border text-xs">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <GripVertical className="h-3.5 w-3.5 text-muted-foreground cursor-grab shrink-0" />
-                  <span className="font-bold text-foreground truncate">
+                  <GripVertical className="h-3.5 w-3.5 text-muted-foreground cursor-grab shrink-0" strokeWidth={1.5} />
+                  <span className="font-medium text-foreground truncate">
                     {placement.title || descriptor?.title || placement.widgetId}
                   </span>
                 </div>
@@ -278,33 +284,33 @@ export function CustomizableDashboardCanvas({
                     disabled={idx === 0}
                     onClick={() => onReorder(idx, idx - 1)}
                     aria-label={`Move ${placement.title || placement.widgetId} earlier`}
-                    className="p-1 rounded-md hover:bg-background disabled:opacity-40 cursor-pointer"
-                    title="Move Left / Up"
+                    className="p-1 rounded-md hover:bg-surface disabled:opacity-40 cursor-pointer text-muted-foreground hover:text-foreground"
+                    title="Move left / up"
                   >
-                    <ArrowLeft className="h-3 w-3" />
+                    <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.5} />
                   </button>
                   <button
                     type="button"
                     disabled={idx === layout.length - 1}
                     onClick={() => onReorder(idx, idx + 1)}
                     aria-label={`Move ${placement.title || placement.widgetId} later`}
-                    className="p-1 rounded-md hover:bg-background disabled:opacity-40 cursor-pointer"
-                    title="Move Right / Down"
+                    className="p-1 rounded-md hover:bg-surface disabled:opacity-40 cursor-pointer text-muted-foreground hover:text-foreground"
+                    title="Move right / down"
                   >
-                    <ArrowRight className="h-3 w-3" />
+                    <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.5} />
                   </button>
 
                   {allowedSpans.length > 1 && (
-                    <div className="inline-flex items-center rounded-lg border border-border bg-background p-0.5 ml-1">
+                    <div className="inline-flex items-center rounded-md border border-border bg-background p-0.5 ml-1">
                       {allowedSpans.map((sp) => (
                         <button
                           key={sp}
                           type="button"
                           onClick={() => onResize(placement.instanceId, sp)}
                           className={cn(
-                            'px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer',
+                            'px-1.5 py-0.5 rounded text-[11px] font-medium cursor-pointer transition-colors duration-150',
                             placement.colSpan === sp
-                              ? 'bg-primary text-primary-foreground'
+                              ? 'bg-surface-active text-foreground'
                               : 'text-muted-foreground hover:text-foreground',
                           )}
                           title={`Width ${sp}/12`}
@@ -319,20 +325,20 @@ export function CustomizableDashboardCanvas({
                     type="button"
                     onClick={() => onConfigure(placement)}
                     aria-label={`Configure ${placement.title || placement.widgetId}`}
-                    className="p-1 rounded-md hover:bg-background text-muted-foreground hover:text-foreground cursor-pointer ml-1"
-                    title="Configure Widget"
+                    className="p-1 rounded-md hover:bg-surface text-muted-foreground hover:text-foreground cursor-pointer ml-1"
+                    title="Configure widget"
                   >
-                    <Sliders className="h-3.5 w-3.5" />
+                    <Sliders className="h-3.5 w-3.5" strokeWidth={1.5} />
                   </button>
 
                   <button
                     type="button"
                     onClick={() => onRemove(placement.instanceId)}
                     aria-label={`Remove ${placement.title || placement.widgetId}`}
-                    className="p-1 rounded-md hover:bg-rose-500/10 text-muted-foreground hover:text-rose-500 cursor-pointer"
-                    title="Remove Widget"
+                    className="p-1 rounded-md hover:bg-destructive/10 text-muted-foreground hover:text-destructive cursor-pointer"
+                    title="Remove widget"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
                   </button>
                 </div>
               </div>
@@ -399,9 +405,9 @@ function RenderedDashboardWidget({
       return (
         <DashboardSection
           widgetId="smart_action_center"
-          title={customTitle || 'Smart Action Center'}
-          description="Deterministic prioritized actions requiring your attention across workspace modules"
-          icon={Sparkles}
+          title={customTitle || 'Action center'}
+          description="Priority actions across workspace modules"
+          icon={Zap}
           badgeText={sec.actionCenter?.totalCount ?? 0}
         >
           <SmartActionCenterWidget
@@ -428,9 +434,9 @@ function RenderedDashboardWidget({
             href="/my-tasks"
           />
           <DashboardMetricCard
-            label="Overdue Tasks"
+            label="Overdue tasks"
             value={s.overdueTasks ?? 0}
-            sublabel={`${s.dueTodayTasks ?? 0} due today`}
+            sublabel={`${s.dueTodayTasks ?? 0} due today · all dates`}
             icon={AlertTriangle}
             tone={s.overdueTasks > 0 ? 'rose' : 'emerald'}
             href="/overdue"
@@ -444,9 +450,9 @@ function RenderedDashboardWidget({
             href="/projects"
           />
           <DashboardMetricCard
-            label="Completion Rate"
+            label="Completion rate"
             value={s.completionRate !== null && s.completionRate !== undefined ? `${s.completionRate}%` : null}
-            unavailableLabel="N/A (No tasks)"
+            unavailableLabel="—"
             sublabel={
               s.onTimeCompletionRate !== null && s.onTimeCompletionRate !== undefined
                 ? `${s.onTimeCompletionRate}% on-time`
@@ -541,10 +547,10 @@ function RenderedDashboardWidget({
             tone={s.overdueTasks > 0 ? 'rose' : 'emerald'}
           />
           <DashboardMetricCard
-            label="Upcoming Milestones"
+            label="Upcoming milestones"
             value={s.upcomingMilestones ?? 0}
             sublabel={`${s.pendingClientApprovals ?? 0} client deliverables`}
-            icon={Sparkles}
+            icon={Flag}
             tone="amber"
           />
           <DashboardMetricCard
@@ -714,7 +720,7 @@ function RenderedDashboardWidget({
               value: b.count,
               max: Math.max(1, s.pendingTasks || 5),
               sublabel: `${b.count} task(s)`,
-              color: b.bucket === 'OVERDUE' ? '#ef4444' : '#6366f1',
+              color: b.bucket === 'OVERDUE' ? 'var(--destructive)' : 'var(--primary)',
             }))}
           />
         </DashboardSection>
@@ -724,7 +730,7 @@ function RenderedDashboardWidget({
       return (
         <DashboardSection
           widgetId="department_performance"
-          title={customTitle || 'Department Overview'}
+          title={customTitle || 'Department overview'}
           description="Authorized departments, headcounts, and completion progress"
           icon={Building2}
           badgeText={(sec.departments || sec.managedDepartments || []).length}
@@ -732,22 +738,22 @@ function RenderedDashboardWidget({
           isEmpty={!(sec.departments || sec.managedDepartments)?.length}
           emptyTitle="No departments configured"
         >
-          <div className="space-y-2.5">
+          <div className="-mx-1 divide-y divide-border-subtle">
             {(sec.departments || sec.managedDepartments || []).slice(0, Number(cfg.maxItems || 6)).map((dept: any) => (
               <Link
                 key={dept.id}
                 href={`/departments/${dept.id}`}
-                className="flex items-center justify-between gap-3 p-2.5 rounded-xl border border-border/70 hover:border-primary/40 hover:bg-surface-hover/40 transition-colors"
+                className="flex items-center justify-between gap-3 px-1 py-2.5 rounded-md hover:bg-surface-hover transition-colors duration-150"
               >
                 <div className="min-w-0">
-                  <p className="text-xs font-bold text-foreground truncate">{dept.name}</p>
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs font-medium text-foreground truncate">{dept.name}</p>
+                  <p className="text-[11px] text-muted-foreground tabular-nums">
                     {dept.headName ? `Head: ${dept.headName} · ` : ''}
                     {dept.activeMembers} member{dept.activeMembers === 1 ? '' : 's'} · {dept.assignedTasks} tasks
                   </p>
                 </div>
-                <span className="text-xs font-bold text-foreground">
-                  {dept.completionRate !== null ? `${dept.completionRate}%` : 'N/A'}
+                <span className="text-xs font-mono tabular-nums font-medium text-foreground">
+                  {dept.completionRate !== null ? `${dept.completionRate}%` : '—'}
                 </span>
               </Link>
             ))}
@@ -760,30 +766,30 @@ function RenderedDashboardWidget({
       return (
         <DashboardSection
           widgetId="project_health_list"
-          title={customTitle || 'Active Projects & Health'}
-          description="Progress & deadline status across projects"
+          title={customTitle || 'Active projects & health'}
+          description="Progress and deadline status across projects"
           icon={FolderKanban}
           badgeText={list.length}
           actionHref="/projects"
           isEmpty={list.length === 0}
           emptyTitle="No active projects"
         >
-          <div className="space-y-2.5">
+          <div className="-mx-1 divide-y divide-border-subtle">
             {list.slice(0, Number(cfg.maxItems || 6)).map((proj: any) => (
               <Link
                 key={proj.id}
                 href={`/projects/${proj.id}`}
-                className="block p-2.5 rounded-xl border border-border/70 hover:border-primary/40 hover:bg-surface-hover/40 transition-colors space-y-1.5"
+                className="block px-1 py-2.5 rounded-md hover:bg-surface-hover transition-colors duration-150 space-y-1.5"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-foreground truncate">{proj.name}</span>
+                  <span className="text-xs font-medium text-foreground truncate">{proj.name}</span>
                   <ProjectHealthPill health={proj.health} />
                 </div>
-                <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                <div className="flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
                   <span>{proj.completedTasks}/{proj.totalTasks} tasks</span>
-                  <span className="font-semibold text-foreground">{proj.progress}%</span>
+                  <span className="font-mono font-medium text-foreground">{proj.progress}%</span>
                 </div>
-                <div className="h-1.5 rounded-full bg-surface-hover overflow-hidden">
+                <div className="h-1 rounded-full bg-muted overflow-hidden">
                   <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(100, Math.max(0, proj.progress || 0))}%` }} />
                 </div>
               </Link>
@@ -850,7 +856,7 @@ function RenderedDashboardWidget({
               value: d.completed,
               max: Math.max(1, d.total),
               sublabel: `${d.completed}/${d.total} done`,
-              color: '#10b981',
+              color: 'var(--success)',
             }))}
           />
         </DashboardSection>
@@ -861,27 +867,27 @@ function RenderedDashboardWidget({
       return (
         <DashboardSection
           widgetId="team_workload_table"
-          title={customTitle || 'Team Member Workload'}
+          title={customTitle || 'Team member workload'}
           description="Active assigned workload and due commitments"
           icon={Users}
           actionHref="/workload"
           isEmpty={rows.length === 0}
           emptyTitle="No workload records in scope"
         >
-          <div className="space-y-2">
+          <div className="-mx-1 divide-y divide-border-subtle">
             {rows.slice(0, Number(cfg.maxItems || 8)).map((m: any) => (
-              <div key={m.userId} className="flex items-center justify-between gap-2.5 p-2.5 rounded-xl border border-border/70">
+              <div key={m.userId} className="flex items-center justify-between gap-2.5 px-1 py-2.5 rounded-md hover:bg-surface-hover">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <Avatar name={m.name} src={m.avatarUrl} size="sm" />
                   <div className="min-w-0">
-                    <p className="text-xs font-bold text-foreground truncate">{m.name}</p>
-                    <p className="text-[10px] text-muted-foreground truncate">{m.designation}</p>
+                    <p className="text-xs font-medium text-foreground truncate">{m.name}</p>
+                    <p className="text-[11px] text-muted-foreground truncate">{m.designation}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0 text-[11px]">
-                  <span className="font-semibold text-foreground">{m.activeTasks} active</span>
-                  <Badge variant={m.loadBand === 'HIGH' ? 'destructive' : m.loadBand === 'BUSY' ? 'warning' : 'default'} className="text-[10px]">
-                    {m.loadBand}
+                  <span className="font-mono tabular-nums font-medium text-foreground">{m.activeTasks} active</span>
+                  <Badge variant={m.loadBand === 'HIGH' ? 'destructive' : m.loadBand === 'BUSY' ? 'warning' : 'default'}>
+                    {m.loadBand ? m.loadBand.charAt(0) + m.loadBand.slice(1).toLowerCase() : 'Normal'}
                   </Badge>
                 </div>
               </div>
@@ -897,10 +903,10 @@ function RenderedDashboardWidget({
       return (
         <DashboardSection
           widgetId="team_task_queues"
-          title={customTitle || 'Team Task Queues'}
+          title={customTitle || 'Team task queues'}
           icon={CheckSquare}
           headerRight={
-            <div className="flex flex-wrap gap-1">
+            <div className="inline-flex flex-wrap gap-0.5 rounded-lg border border-border bg-muted/70 p-0.5">
               {(
                 [
                   ['assignedToTeam', 'Team'],
@@ -915,8 +921,8 @@ function RenderedDashboardWidget({
                   type="button"
                   onClick={() => setTeamTab(k)}
                   className={cn(
-                    'px-2 py-1 rounded-lg text-[10px] font-semibold cursor-pointer',
-                    teamTab === k ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-surface-hover',
+                    'px-2 py-0.5 rounded-md text-[11px] font-medium cursor-pointer tabular-nums transition-colors duration-150',
+                    teamTab === k ? 'bg-surface text-foreground shadow-card' : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
                   {lbl} ({(queues[k] || []).length})
@@ -927,7 +933,7 @@ function RenderedDashboardWidget({
           isEmpty={activeQ.length === 0}
           emptyTitle="Clean queue"
         >
-          <div className="space-y-2">
+          <div className="-mx-1 divide-y divide-border-subtle">
             {activeQ.slice(0, Number(cfg.maxItems || 8)).map((t: any) => (
               <WidgetTaskRow key={t.id} task={t} onOpenTask={onOpenTask} />
             ))}
@@ -976,12 +982,12 @@ function RenderedDashboardWidget({
         >
           <div className="space-y-3 text-xs">
             <div className="grid grid-cols-2 gap-2.5">
-              <div className="p-3 rounded-xl border border-border bg-surface-hover/40">
-                <p className="text-[11px] text-muted-foreground font-semibold">Automations</p>
+              <div className="p-3 rounded-lg border border-border bg-background/50">
+                <p className="text-[11px] text-muted-foreground font-medium">Automations</p>
                 {sec.operationsHealth?.automations?.available ? (
-                  <p className="font-bold text-foreground mt-1">
+                  <p className="font-medium text-foreground mt-1 font-mono tabular-nums">
                     {sec.operationsHealth.automations.activeRules} active ·{' '}
-                    <span className={sec.operationsHealth.automations.failedExecutionsRecent > 0 ? 'text-rose-500' : 'text-emerald-500'}>
+                    <span className={sec.operationsHealth.automations.failedExecutionsRecent > 0 ? 'text-destructive' : 'text-success'}>
                       {sec.operationsHealth.automations.failedExecutionsRecent} failed
                     </span>
                   </p>
@@ -989,33 +995,33 @@ function RenderedDashboardWidget({
                   <p className="text-muted-foreground mt-1">Disabled</p>
                 )}
               </div>
-              <div className="p-3 rounded-xl border border-border bg-surface-hover/40">
-                <p className="text-[11px] text-muted-foreground font-semibold">WhatsApp / Email</p>
-                <p className="font-bold text-foreground mt-1">
+              <div className="p-3 rounded-lg border border-border bg-background/50">
+                <p className="text-[11px] text-muted-foreground font-medium">WhatsApp / Email</p>
+                <p className="font-medium text-foreground mt-1 font-mono">
                   WA: {sec.operationsHealth?.integrations?.whatsappOtp?.status || 'UNKNOWN'}
                 </p>
-                <p className="text-[10px] text-muted-foreground">
+                <p className="text-[11px] text-muted-foreground font-mono">
                   Email: {sec.operationsHealth?.integrations?.email?.status || 'NOT_CONFIGURED'}
                 </p>
               </div>
             </div>
             {sec.billingSummary?.available && (
-              <div className="p-3 rounded-xl border border-indigo-500/20 bg-indigo-500/5 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <CreditCard className="h-4 w-4 text-indigo-500 shrink-0" />
+              <div className="p-3 rounded-lg border border-border bg-background/50 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <CreditCard className="h-4 w-4 text-muted-foreground shrink-0" strokeWidth={1.5} />
                   <div>
-                    <p className="font-bold text-foreground">{sec.billingSummary.planName} ({sec.billingSummary.status})</p>
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="font-medium text-foreground">{sec.billingSummary.planName} ({sec.billingSummary.status})</p>
+                    <p className="text-[11px] text-muted-foreground font-mono tabular-nums">
                       {sec.billingSummary.activeMembers}/{sec.billingSummary.memberLimit} seats · Wallet {(sec.billingSummary.walletBalanceCents / 100).toFixed(2)} {sec.billingSummary.walletCurrency}
                     </p>
                   </div>
                 </div>
-                <Link href="/settings?tab=billing" className="text-xs font-semibold text-primary hover:underline">Manage</Link>
+                <Link href="/settings?tab=billing" className="text-xs font-medium text-primary-ink hover:underline">Manage</Link>
               </div>
             )}
             {sec.restrictions && !sec.restrictions.canManageBilling && (
               <p className="text-[11px] text-muted-foreground flex items-center gap-1.5">
-                <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                <ShieldAlert className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
                 Owner-only billing and ownership transfer controls are restricted.
               </p>
             )}
@@ -1025,14 +1031,14 @@ function RenderedDashboardWidget({
 
     case 'subscription_usage_card':
       return sec.billingSummary?.available ? (
-        <DashboardSection widgetId="subscription_usage_card" title={customTitle || 'Plan, Seats & Wallet'} icon={CreditCard} actionHref="/settings?tab=billing">
+        <DashboardSection widgetId="subscription_usage_card" title={customTitle || 'Plan, seats & wallet'} icon={CreditCard} actionHref="/settings?tab=billing">
           <div className="space-y-2 text-xs">
-            <p className="font-bold text-foreground text-sm">{sec.billingSummary.planName}</p>
-            <p className="text-muted-foreground">
+            <p className="font-medium text-foreground text-sm">{sec.billingSummary.planName}</p>
+            <p className="text-muted-foreground tabular-nums">
               {sec.billingSummary.activeMembers}/{sec.billingSummary.memberLimit} active seats · Status: {sec.billingSummary.status}
             </p>
-            <p className="font-semibold text-foreground">
-              Wallet Balance: {(sec.billingSummary.walletBalanceCents / 100).toFixed(2)} {sec.billingSummary.walletCurrency}
+            <p className="font-medium text-foreground font-mono tabular-nums">
+              Wallet balance: {(sec.billingSummary.walletBalanceCents / 100).toFixed(2)} {sec.billingSummary.walletCurrency}
             </p>
           </div>
         </DashboardSection>
@@ -1070,13 +1076,13 @@ function RenderedDashboardWidget({
       return (
         <DashboardSection
           widgetId="todays_focus"
-          title={customTitle || "Today's Focus"}
-          description="Deterministic daily priority ordering"
-          icon={Sparkles}
+          title={customTitle || "Today's focus"}
+          description="Prioritized by deadline and urgency"
+          icon={Target}
           isEmpty={!sec.todaysFocus || sec.todaysFocus.length === 0}
-          emptyTitle="You're all caught up!"
+          emptyTitle="All caught up"
         >
-          <div className="space-y-2">
+          <div className="-mx-1 divide-y divide-border-subtle">
             {(sec.todaysFocus || []).slice(0, Number(cfg.maxItems || 6)).map((t: any) => (
               <WidgetTaskRow key={t.id} task={t} reasonLabel={t.reason} onOpenTask={onOpenTask} onToggleComplete={handleToggleTask} />
             ))}
@@ -1090,12 +1096,12 @@ function RenderedDashboardWidget({
       return (
         <DashboardSection
           widgetId="my_work_queues"
-          title={customTitle || 'My Work Queues'}
+          title={customTitle || 'My work queues'}
           icon={CheckSquare}
           actionHref="/my-tasks"
           headerRight={
             sec.workQueues ? (
-              <div className="flex flex-wrap gap-1">
+              <div className="inline-flex flex-wrap gap-0.5 rounded-lg border border-border bg-muted/70 p-0.5">
                 {(
                   [
                     ['assigned', 'Open'],
@@ -1111,8 +1117,8 @@ function RenderedDashboardWidget({
                     type="button"
                     onClick={() => setQueueTab(k)}
                     className={cn(
-                      'px-2 py-0.5 rounded-lg text-[10px] font-semibold cursor-pointer',
-                      queueTab === k ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-surface-hover',
+                      'px-2 py-0.5 rounded-md text-[11px] font-medium cursor-pointer tabular-nums transition-colors duration-150',
+                      queueTab === k ? 'bg-surface text-foreground shadow-card' : 'text-muted-foreground hover:text-foreground',
                     )}
                   >
                     {lbl} ({(workQueues[k] || []).length})
@@ -1124,7 +1130,7 @@ function RenderedDashboardWidget({
           isEmpty={q.length === 0}
           emptyTitle="Nothing in this view"
         >
-          <div className="space-y-2">
+          <div className="-mx-1 divide-y divide-border-subtle">
             {q.slice(0, Number(cfg.maxItems || 8)).map((t: any) => (
               <WidgetTaskRow key={t.id} task={t} onOpenTask={onOpenTask} onToggleComplete={handleToggleTask} />
             ))}
@@ -1136,15 +1142,15 @@ function RenderedDashboardWidget({
     case 'my_time_tracker': {
       const myTime = sec.myTime || sec.personalTime || {};
       if (!myTime.available) {
-        return <DashboardUnavailableBanner title="Time Tracking Disabled" message="Time tracking module is disabled in this workspace." />;
+        return <DashboardUnavailableBanner title="Time tracking disabled" message="Time tracking module is disabled in this workspace." />;
       }
       return (
-        <DashboardSection widgetId="my_time_tracker" title={customTitle || 'My Time Tracking'} icon={Timer} actionHref="/my-tasks">
+        <DashboardSection widgetId="my_time_tracker" title={customTitle || 'My time tracking'} icon={Timer} actionHref="/my-tasks">
           <div className="space-y-3 text-xs">
             {myTime.activeTimer ? (
-              <div className="p-2.5 rounded-xl border border-indigo-500/30 bg-indigo-500/10 flex items-center justify-between gap-2">
+              <div className="p-2.5 rounded-lg border border-primary/30 bg-primary/10 flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="font-bold text-indigo-600 dark:text-indigo-400">Active Timer</p>
+                  <p className="font-medium text-primary-ink">Active timer</p>
                   <p className="truncate font-medium text-foreground">{myTime.activeTimer.task?.title}</p>
                 </div>
                 <Button
@@ -1158,20 +1164,20 @@ function RenderedDashboardWidget({
                   }}
                   className="h-7 px-2 text-xs gap-1"
                 >
-                  <Square className="h-3 w-3" /> Stop
+                  <Square className="h-3 w-3" strokeWidth={1.5} /> Stop
                 </Button>
               </div>
             ) : (
-              <p className="text-[11px] text-muted-foreground">No active timer running.</p>
+              <p className="text-xs text-muted-foreground">No active timer running.</p>
             )}
             <div className="grid grid-cols-2 gap-2">
-              <div className="p-2.5 rounded-xl border border-border bg-surface-hover/40">
-                <p className="text-[10px] text-muted-foreground">Today</p>
-                <p className="text-sm font-bold text-foreground">{formatDurationSeconds(myTime.todaySeconds)}</p>
+              <div className="p-2.5 rounded-lg border border-border bg-background/50">
+                <p className="text-[11px] text-muted-foreground">Today</p>
+                <p className="text-sm font-medium font-mono tabular-nums text-foreground">{formatDurationSeconds(myTime.todaySeconds)}</p>
               </div>
-              <div className="p-2.5 rounded-xl border border-border bg-surface-hover/40">
-                <p className="text-[10px] text-muted-foreground">This Week</p>
-                <p className="text-sm font-bold text-foreground">{formatDurationSeconds(myTime.weekSeconds)}</p>
+              <div className="p-2.5 rounded-lg border border-border bg-background/50">
+                <p className="text-[11px] text-muted-foreground">This week</p>
+                <p className="text-sm font-medium font-mono tabular-nums text-foreground">{formatDurationSeconds(myTime.weekSeconds)}</p>
               </div>
             </div>
           </div>
@@ -1183,7 +1189,7 @@ function RenderedDashboardWidget({
       const myAtt = sec.myAttendance || {};
       if (!myAtt.available) return null;
       return (
-        <DashboardSection widgetId="my_attendance_card" title={customTitle || 'My Attendance Today'} icon={Clock} actionHref="/attendance">
+        <DashboardSection widgetId="my_attendance_card" title={customTitle || 'My attendance today'} icon={Clock} actionHref="/attendance">
           <div className="space-y-3 text-xs">
             <div className="flex items-center justify-between">
               <span className="text-muted-foreground">Status</span>
@@ -1193,7 +1199,7 @@ function RenderedDashboardWidget({
             </div>
             <div className="flex items-center justify-between">
               <span className="text-muted-foreground">Worked</span>
-              <span className="font-bold text-foreground">
+              <span className="font-mono tabular-nums font-medium text-foreground">
                 {Math.floor((myAtt.workMinutes || 0) / 60)}h {(myAtt.workMinutes || 0) % 60}m
               </span>
             </div>
@@ -1214,8 +1220,8 @@ function RenderedDashboardWidget({
                 }}
                 className="w-full gap-1.5 text-xs"
               >
-                {myAtt.checkedIn ? <LogOut className="h-3.5 w-3.5" /> : <LogIn className="h-3.5 w-3.5" />}
-                {myAtt.checkedIn ? 'Check Out' : 'Check In'}
+                {myAtt.checkedIn ? <LogOut className="h-3.5 w-3.5" strokeWidth={1.5} /> : <LogIn className="h-3.5 w-3.5" strokeWidth={1.5} />}
+                {myAtt.checkedIn ? 'Check out' : 'Check in'}
               </Button>
             )}
           </div>
@@ -1228,23 +1234,23 @@ function RenderedDashboardWidget({
       return (
         <DashboardSection
           widgetId="my_checklists"
-          title={customTitle || 'My Checklists & Proof'}
+          title={customTitle || 'My checklists & proof'}
           icon={CheckCircle2}
           actionHref="/checklists"
           isEmpty={cl.length === 0}
           emptyTitle="No checklist items"
         >
-          <div className="space-y-2">
+          <div className="-mx-1 divide-y divide-border-subtle">
             {cl.slice(0, Number(cfg.maxItems || 8)).map((item: any) => (
               <Link
                 key={item.id}
                 href={item.checklist?.task?.id ? `/tasks/${item.checklist.task.id}` : '/checklists'}
-                className="flex items-center justify-between p-2 rounded-xl border border-border/70 text-xs hover:border-primary/40"
+                className="flex items-center justify-between px-1 py-2.5 rounded-md hover:bg-surface-hover text-xs hover:border-border-strong transition-colors duration-150"
               >
                 <span className={cn('truncate font-medium', item.isCompleted && 'line-through text-muted-foreground')}>
                   {item.title}
                 </span>
-                <Badge variant={item.isCompleted ? 'success' : 'secondary'} className="text-[10px]">
+                <Badge variant={item.isCompleted ? 'success' : 'secondary'}>
                   {item.approvalStatus || (item.isCompleted ? 'Done' : 'Pending')}
                 </Badge>
               </Link>
@@ -1258,20 +1264,20 @@ function RenderedDashboardWidget({
       return (
         <DashboardSection
           widgetId="my_projects"
-          title={customTitle || 'My Projects'}
+          title={customTitle || 'My projects'}
           icon={FolderKanban}
           actionHref="/projects"
           isEmpty={!sec.myProjects || sec.myProjects.length === 0}
           emptyTitle="No assigned project tasks"
         >
-          <div className="space-y-2">
+          <div className="-mx-1 divide-y divide-border-subtle">
             {(sec.myProjects || []).slice(0, Number(cfg.maxItems || 6)).map((p: any) => (
-              <Link key={p.id} href={`/projects/${p.id}`} className="flex items-center justify-between p-2.5 rounded-xl border border-border hover:border-primary/40 text-xs">
+              <Link key={p.id} href={`/projects/${p.id}`} className="flex items-center justify-between px-1 py-2.5 rounded-md hover:bg-surface-hover transition-colors duration-150 text-xs">
                 <div className="min-w-0">
-                  <p className="font-semibold text-foreground truncate">{p.name}</p>
-                  <p className="text-[10px] text-muted-foreground">{p.myTaskCount} assigned tasks</p>
+                  <p className="font-medium text-foreground truncate">{p.name}</p>
+                  <p className="text-[11px] text-muted-foreground tabular-nums">{p.myTaskCount} assigned tasks</p>
                 </div>
-                <span className="font-bold text-foreground">{Math.round(p.progress || 0)}%</span>
+                <span className="font-mono tabular-nums font-medium text-foreground">{Math.round(p.progress || 0)}%</span>
               </Link>
             ))}
           </div>
@@ -1359,12 +1365,12 @@ function RenderedDashboardWidget({
           isEmpty={!sec.pendingLeaveRequests || sec.pendingLeaveRequests.length === 0}
           emptyTitle="No pending leave requests"
         >
-          <div className="space-y-2">
+          <div className="-mx-1 divide-y divide-border-subtle">
             {(sec.pendingLeaveRequests || []).slice(0, 6).map((lv: any) => (
-              <div key={lv.id} className="p-2.5 rounded-xl border border-border flex items-center justify-between gap-2 text-xs">
+              <div key={lv.id} className="px-1 py-2.5 rounded-md hover:bg-surface-hover flex items-center justify-between gap-2 text-xs">
                 <div className="min-w-0">
-                  <p className="font-bold text-foreground truncate">{lv.employee?.fullName || 'Employee'} · {lv.leaveType}</p>
-                  <p className="text-[10px] text-muted-foreground">{lv.totalDays}d</p>
+                  <p className="font-medium text-foreground truncate">{lv.employee?.fullName || 'Employee'} · {lv.leaveType}</p>
+                  <p className="text-[11px] font-mono tabular-nums text-muted-foreground">{lv.totalDays}d</p>
                 </div>
                 <div className="flex gap-1">
                   <Button
@@ -1376,7 +1382,7 @@ function RenderedDashboardWidget({
                       await hrApi.approveLeaveRequest(workspaceId, lv.id).finally(() => setBusyId(null));
                       await onRefresh();
                     }}
-                    className="h-7 px-2 text-[10px]"
+                    className="h-7 px-2.5 text-xs"
                   >
                     Approve
                   </Button>
@@ -1392,7 +1398,7 @@ function RenderedDashboardWidget({
       return (
         <DashboardSection
           widgetId="employee_attendance_today"
-          title={customTitle || "Today's Attendance Roster"}
+          title={customTitle || "Today's attendance roster"}
           icon={Users}
           actionHref="/attendance"
           isEmpty={rows.length === 0}
@@ -1401,26 +1407,26 @@ function RenderedDashboardWidget({
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
-                <tr className="border-b border-border text-[10px] uppercase text-muted-foreground">
-                  <th className="py-2 pr-3">Employee</th>
-                  <th className="py-2 pr-3">Status</th>
-                  <th className="py-2 pr-3">Check In</th>
-                  <th className="py-2">Worked</th>
+                <tr className="border-b border-border text-xs font-medium text-muted-foreground">
+                  <th className="py-2 pr-3 font-medium">Employee</th>
+                  <th className="py-2 pr-3 font-medium">Status</th>
+                  <th className="py-2 pr-3 font-medium">Check in</th>
+                  <th className="py-2 font-medium">Worked</th>
                 </tr>
               </thead>
               <tbody>
                 {rows.slice(0, 12).map((row: any) => (
                   <tr key={row.employeeId} className="border-b border-border/50 last:border-0">
-                    <td className="py-2 pr-3 font-semibold text-foreground">{row.fullName}</td>
+                    <td className="py-2 pr-3 font-medium text-foreground">{row.fullName}</td>
                     <td className="py-2 pr-3">
-                      <Badge variant={row.todayStatus === 'LATE' || row.todayStatus === 'ABSENT' ? 'destructive' : row.todayStatus === 'PRESENT' ? 'success' : 'default'} className="text-[10px]">
+                      <Badge variant={row.todayStatus === 'LATE' || row.todayStatus === 'ABSENT' ? 'destructive' : row.todayStatus === 'PRESENT' ? 'success' : 'default'}>
                         {row.todayStatus.replace(/_/g, ' ')}
                       </Badge>
                     </td>
-                    <td className="py-2 pr-3 text-muted-foreground">
+                    <td className="py-2 pr-3 font-mono tabular-nums text-muted-foreground">
                       {row.checkInAt ? new Date(row.checkInAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
                     </td>
-                    <td className="py-2 font-medium text-foreground">
+                    <td className="py-2 font-mono tabular-nums font-medium text-foreground">
                       {Math.floor((row.workMinutes || 0) / 60)}h {(row.workMinutes || 0) % 60}m
                     </td>
                   </tr>
@@ -1436,14 +1442,14 @@ function RenderedDashboardWidget({
       return (
         <DashboardSection
           widgetId="client_portal_summary"
-          title={customTitle || 'Client Collaboration Portal'}
+          title={customTitle || 'Client collaboration portal'}
           icon={Globe}
           actionHref="/client-portal"
-          actionLabel="Open Portal"
+          actionLabel="Open portal"
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
             <div className="space-y-1">
-              <p className="font-bold text-foreground">
+              <p className="font-medium text-foreground tabular-nums">
                 {s.sharedProjects ?? 0} shared project(s) · {s.pendingApprovals ?? 0} pending client sign-off(s)
               </p>
               <p className="text-muted-foreground">
@@ -1452,7 +1458,7 @@ function RenderedDashboardWidget({
             </div>
             <Link href="/client-portal">
               <Button size="sm" variant="primary" className="gap-1.5">
-                <Globe className="h-3.5 w-3.5" /> Launch Portal
+                <Globe className="h-3.5 w-3.5" strokeWidth={1.5} /> Open portal
               </Button>
             </Link>
           </div>
@@ -1463,16 +1469,16 @@ function RenderedDashboardWidget({
       return (
         <DashboardSection
           widgetId="guest_shared_scope"
-          title={customTitle || 'Shared Guest Workspace'}
+          title={customTitle || 'Shared guest workspace'}
           icon={FolderKanban}
           isEmpty={!sec.sharedTasks?.length && !sec.sharedProjects?.length}
           emptyTitle="No shared resources"
         >
-          <div className="space-y-2">
+          <div className="-mx-1 divide-y divide-border-subtle">
             {(sec.sharedProjects || []).map((p: any) => (
-              <Link key={p.id} href={`/projects/${p.id}`} className="flex items-center justify-between p-2.5 rounded-xl border border-border text-xs">
-                <span className="font-semibold text-foreground">{p.name}</span>
-                <span className="font-bold text-foreground">{Math.round(p.progress || 0)}%</span>
+              <Link key={p.id} href={`/projects/${p.id}`} className="flex items-center justify-between px-1 py-2.5 rounded-md hover:bg-surface-hover transition-colors duration-150 text-xs">
+                <span className="font-medium text-foreground">{p.name}</span>
+                <span className="font-mono tabular-nums font-medium text-foreground">{Math.round(p.progress || 0)}%</span>
               </Link>
             ))}
             {(sec.sharedTasks || []).map((t: any) => (

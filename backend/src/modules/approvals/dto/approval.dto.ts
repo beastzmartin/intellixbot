@@ -1,15 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import {
-  IsString,
-  IsNotEmpty,
-  IsOptional,
-  IsIn,
-  IsArray,
-  IsInt,
-  IsBoolean,
-  Min,
-  ValidateNested,
-} from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, IsIn, IsArray, IsInt, IsBoolean, Min, ValidateNested, IsObject, MaxLength, Max, Matches } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class ApprovalRuleConditionDto {
@@ -437,15 +427,21 @@ export class CreateApprovalRequestDto {
   @IsOptional()
   @IsString()
   dueAt?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  idempotencyKey?: string;
 }
 
 export class SubmitApprovalDecisionDto {
   @ApiProperty({
     description: 'Approval decision',
-    enum: ['APPROVE', 'REJECT', 'REQUEST_CHANGES', 'DELEGATE'],
+    enum: ['APPROVE', 'REJECT', 'REQUEST_CHANGES', 'REQUEST_PROOF', 'DELEGATE'],
   })
-  @IsIn(['APPROVE', 'REJECT', 'REQUEST_CHANGES', 'DELEGATE'])
-  decision!: 'APPROVE' | 'REJECT' | 'REQUEST_CHANGES' | 'DELEGATE';
+  @IsIn(['APPROVE', 'REJECT', 'REQUEST_CHANGES', 'REQUEST_PROOF', 'DELEGATE'])
+  decision!: 'APPROVE' | 'REJECT' | 'REQUEST_CHANGES' | 'REQUEST_PROOF' | 'DELEGATE';
 
   @ApiPropertyOptional({ description: 'Review comment or feedback' })
   @IsOptional()
@@ -466,6 +462,33 @@ export class SubmitApprovalDecisionDto {
   @IsOptional()
   @IsString()
   delegatedToId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  stageId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  submissionVersion?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  checklist?: string[];
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsArray()
+  attachments?: any[];
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  idempotencyKey?: string;
 }
 
 export class ResubmitApprovalRequestDto {
@@ -519,6 +542,11 @@ export class CreateApprovalCommentDto {
   @IsOptional()
   @IsBoolean()
   isInternalOnly?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsArray()
+  attachments?: any[];
 }
 
 export class CreateApprovalDelegationDto {
@@ -541,6 +569,34 @@ export class CreateApprovalDelegationDto {
   @IsOptional()
   @IsString()
   reason?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  primaryUserId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  departmentIds?: string[];
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  projectIds?: string[];
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  approvalTypes?: string[];
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  applyToExisting?: boolean;
 }
 
 export class UpdateApprovalSettingsDto {
@@ -596,4 +652,179 @@ export class UpdateApprovalSettingsDto {
   @IsInt()
   @Min(1)
   escalationHours?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsIn(['FIRST_MATCH', 'CUMULATIVE'])
+  evaluationMode?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  defaultWorkflowId?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  independentReview?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  approveCommentRequired?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  businessHours?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  showApprovers?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  allowExternalClient?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsIn(['REQUIRE_EACH', 'COUNT_ONCE', 'EXCLUDE_LATER'])
+  samePersonPolicy?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsIn(['RESTART', 'FROM_LEVEL', 'AFFECTED'])
+  resubmissionMode?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  materialFields?: string[];
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  criticalFields?: string[];
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  maxRevisions?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
+  businessStart?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
+  businessEnd?: string;
+}
+
+export class ApprovalRuleDto {
+  @ApiProperty() @IsString() @IsNotEmpty() @MaxLength(120)
+  name!: string;
+
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(1000)
+  description?: string;
+
+  @ApiPropertyOptional({ description: 'Rule definition; checked in full when the rule is published' }) @IsOptional() @IsObject()
+  definition?: Record<string, any>;
+
+  @ApiPropertyOptional() @IsOptional() @IsString()
+  templateKey?: string;
+}
+export class UpdateApprovalRuleDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() @IsNotEmpty() @MaxLength(120)
+  name?: string;
+
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(1000)
+  description?: string;
+
+  @ApiPropertyOptional() @IsOptional() @IsObject()
+  definition?: Record<string, any>;
+
+  @ApiPropertyOptional() @IsOptional() @IsString()
+  expectedUpdatedAt?: string;
+}
+export class PublishApprovalRuleDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500)
+  notes?: string;
+}
+export class ReorderApprovalRuleDto {
+  @ApiProperty() @IsArray() @IsString({ each: true })
+  ids!: string[];
+}
+export class SimulateApprovalDto {
+  @ApiPropertyOptional() @IsOptional() @IsString()
+  taskId?: string;
+
+  @ApiPropertyOptional() @IsOptional() @IsObject()
+  values?: Record<string, any>;
+
+  @ApiPropertyOptional() @IsOptional() @IsIn(['COMPLETION', 'CREATION', 'ASSIGNMENT', 'START', 'STATUS', 'MILESTONE', 'REOPEN'])
+  checkpoint?: any;
+
+  @ApiPropertyOptional() @IsOptional() @IsString()
+  key?: string;
+
+  @ApiPropertyOptional() @IsOptional() @IsString()
+  workflowId?: string;
+
+  @ApiPropertyOptional() @IsOptional() @IsObject()
+  definition?: Record<string, any>;
+
+  @ApiPropertyOptional() @IsOptional() @IsString()
+  submitterId?: string;
+}
+export class ValidateApprovalDto {
+  @ApiProperty() @IsObject()
+  definition!: Record<string, any>;
+}
+export class HandOverApprovalDto {
+  @ApiPropertyOptional() @IsOptional() @IsString()
+  stageId?: string;
+
+  @ApiPropertyOptional() @IsOptional() @IsString()
+  fromUserId?: string;
+
+  @ApiProperty() @IsString() @IsNotEmpty()
+  toUserId!: string;
+
+  @ApiProperty() @IsString() @IsNotEmpty() @MaxLength(1000)
+  reason!: string;
+}
+export class EscalateApprovalDto {
+  @ApiPropertyOptional() @IsOptional() @IsString()
+  stageId?: string;
+
+  @ApiProperty() @IsString() @IsNotEmpty() @MaxLength(1000)
+  reason!: string;
+}
+export class OverrideApprovalDto {
+  @ApiProperty() @IsIn(['APPROVE', 'REJECT'])
+  decision!: 'APPROVE' | 'REJECT';
+
+  @ApiPropertyOptional() @IsOptional() @IsString()
+  stageId?: string;
+
+  @ApiProperty() @IsString() @IsNotEmpty() @MaxLength(1000)
+  reason!: string;
+}
+export class SubmitTaskApprovalDto {
+  @ApiPropertyOptional({ description: 'Completion remarks' }) @IsOptional() @IsString() @MaxLength(5000)
+  remarks?: string;
+
+  @ApiPropertyOptional() @IsOptional() @IsArray() @IsString({ each: true })
+  evidenceUrls?: string[];
+
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(120)
+  idempotencyKey?: string;
 }

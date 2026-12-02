@@ -18,9 +18,18 @@ export interface StorageHeadResult {
   contentType?: string;
 }
 
+export interface StorageFileInput {
+  key: string;
+  filePath: string;
+  contentType: string;
+}
+
 export interface StorageDriver {
   readonly providerKey: string;
   putObject(input: StorageUploadInput): Promise<StorageUploadResult>;
+  /** Stores a file from local disk without holding it in memory where the provider allows it. */
+  putFile(input: StorageFileInput): Promise<StorageUploadResult>;
+  getStream(key: string, bucketName?: string | null): Promise<NodeJS.ReadableStream>;
   getObject(key: string, bucketName?: string | null): Promise<Buffer>;
   headObject(key: string, bucketName?: string | null): Promise<StorageHeadResult>;
   deleteObject(key: string, bucketName?: string | null): Promise<void>;

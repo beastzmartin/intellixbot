@@ -1,5 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsObject,
+  ValidateNested,
   IsString,
   IsNotEmpty,
   IsOptional,
@@ -39,6 +43,30 @@ export const VALID_FIELD_TYPES = [
 
 export type CustomFieldType = (typeof VALID_FIELD_TYPES)[number];
 
+export class CustomFieldOptionDto {
+  @ApiPropertyOptional({ description: 'Stable key stored on tasks; generated when missing' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  key?: string;
+
+  @ApiProperty()
+  @IsString()
+  @MaxLength(80)
+  label!: string;
+
+  @ApiPropertyOptional({ example: '#2563eb' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(7)
+  color?: string;
+
+  @ApiPropertyOptional({ description: 'false archives the option: tasks keep it, new answers cannot use it' })
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+}
+
 export class CreateCustomFieldDto {
   @ApiProperty({ description: 'Custom field name', example: 'Estimated Sprint Points' })
   @IsString()
@@ -66,7 +94,26 @@ export class CreateCustomFieldDto {
   @IsEntityId()
   projectId?: string;
 
-  @ApiPropertyOptional({ description: 'JSON configuration string (options, min, max, symbol)' })
+  @ApiPropertyOptional({ description: 'Example shown in the empty input' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  placeholder?: string;
+
+  @ApiPropertyOptional({ description: 'Type rules: min, max, precision, currency, minLength, maxLength, format, mask, minDate, maxDate, requiredRule' })
+  @IsOptional()
+  @IsObject()
+  config?: Record<string, unknown>;
+
+  @ApiPropertyOptional({ type: [CustomFieldOptionDto], description: 'Dropdown choices in order' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => CustomFieldOptionDto)
+  options?: CustomFieldOptionDto[];
+
+  @ApiPropertyOptional({ description: 'JSON configuration string (older form of config and options)' })
   @IsOptional()
   @IsString()
   configuration?: string;
@@ -74,6 +121,7 @@ export class CreateCustomFieldDto {
   @ApiPropertyOptional({ description: 'Default value for this field' })
   @IsOptional()
   @IsString()
+  @MaxLength(10000)
   defaultValue?: string;
 
   @ApiPropertyOptional({ description: 'Whether this field is mandatory' })
@@ -94,6 +142,7 @@ export class CreateCustomFieldDto {
   @ApiPropertyOptional({ type: [String], description: 'Target IDs or task type keys when scoped' })
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(200)
   @IsString({ each: true })
   scopeIds?: string[];
 
@@ -154,12 +203,31 @@ export class UpdateCustomFieldDto {
   @IsIn(VALID_FIELD_TYPES as unknown as string[])
   fieldType?: CustomFieldType;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ deprecated: true, description: 'Ignored: a type change that would break stored answers is always refused' })
   @IsOptional()
   @IsBoolean()
   forceTypeChange?: boolean;
 
-  @ApiPropertyOptional({ description: 'JSON configuration string' })
+  @ApiPropertyOptional({ description: 'Example shown in the empty input' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  placeholder?: string;
+
+  @ApiPropertyOptional({ description: 'Type rules: min, max, precision, currency, minLength, maxLength, format, mask, minDate, maxDate, requiredRule' })
+  @IsOptional()
+  @IsObject()
+  config?: Record<string, unknown>;
+
+  @ApiPropertyOptional({ type: [CustomFieldOptionDto], description: 'Dropdown choices in order' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => CustomFieldOptionDto)
+  options?: CustomFieldOptionDto[];
+
+  @ApiPropertyOptional({ description: 'JSON configuration string (older form of config and options)' })
   @IsOptional()
   @IsString()
   configuration?: string;
@@ -167,6 +235,7 @@ export class UpdateCustomFieldDto {
   @ApiPropertyOptional({ description: 'Default value' })
   @IsOptional()
   @IsString()
+  @MaxLength(10000)
   defaultValue?: string;
 
   @ApiPropertyOptional({ description: 'Mandatory toggle' })
@@ -187,6 +256,7 @@ export class UpdateCustomFieldDto {
   @ApiPropertyOptional({ type: [String] })
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(200)
   @IsString({ each: true })
   scopeIds?: string[];
 
@@ -229,7 +299,31 @@ export class UpdateCustomFieldDto {
 }
 
 export class SetCustomFieldValueDto {
-  @ApiProperty({ description: 'Custom field value (JSON or primitive string)' })
+  @ApiProperty({ description: 'Answer as text. Empty clears it. Multi-select: JSON array of option keys' })
   @IsString()
+  @MaxLength(20000)
   value!: string;
+}
+
+export class TaskFieldValueDto extends SetCustomFieldValueDto {
+  @ApiProperty()
+  @IsEntityId()
+  customFieldId!: string;
+}
+
+export class SetTaskFieldValuesDto {
+  @ApiProperty({ type: [TaskFieldValueDto] })
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => TaskFieldValueDto)
+  values!: TaskFieldValueDto[];
+}
+
+export class ReorderCustomFieldsDto {
+  @ApiProperty({ type: [String], description: 'Field IDs in their new order' })
+  @IsArray()
+  @ArrayMaxSize(1000)
+  @IsEntityId({ each: true })
+  fieldIds!: string[];
 }

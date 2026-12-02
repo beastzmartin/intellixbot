@@ -342,7 +342,7 @@ export function ProjectCommentsTab({
       {loading ? (
         <div className="p-8 text-center text-xs text-muted-foreground">Loading project comments...</div>
       ) : comments.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-border p-10 text-center bg-card/40">
+        <div className="rounded-xl border border-dashed border-border p-10 text-center bg-surface">
           <MessageSquare className="w-8 h-8 text-muted-foreground mx-auto mb-2 opacity-50" />
           <p className="text-xs text-muted-foreground">
             No project discussions yet. Start an internal conversation or post a client-visible update above.

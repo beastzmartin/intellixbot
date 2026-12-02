@@ -1861,6 +1861,8 @@ export class ChecklistsService {
           recipientUserId: submitterId,
           actorId: userId,
           type: isApproved ? 'CHECKLIST_APPROVED' : 'CHECKLIST_CHANGES_REQUESTED',
+          eventKey: isApproved ? 'task.checklist_completed' : 'approval.changes_requested',
+          sourceModule: 'TASKS',
           category: 'TASK_UPDATES',
           resourceType: 'TASK',
           resourceId: item.checklist.taskId,

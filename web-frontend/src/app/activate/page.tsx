@@ -73,7 +73,7 @@ function Activate() {
     try {
       const res = await invitationsApi.acceptInvitation(preview.invitationId, token);
       if (res.workspaceId) await switchWorkspace(res.workspaceId).catch(() => undefined);
-      await complete({ onboardingRequired: false } as Pick<LoginSuccess, 'onboardingRequired'>);
+      await complete(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Your contact is verified, but joining the workspace failed.');
     }

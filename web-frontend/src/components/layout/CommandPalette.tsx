@@ -24,9 +24,9 @@ import {
   CalendarOff,
   Briefcase,
   Globe,
+  Lightbulb,
 } from 'lucide-react';
 import { useTheme } from '@/components/theme/ThemeProvider';
-import { canOpenRoute } from '@/lib/workspace/route-access';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { apiClient } from '@/lib/api/client';
 import type { WorkspaceModuleKey } from '@/lib/workspace/module-visibility';
@@ -40,7 +40,7 @@ interface CommandPaletteProps {
 interface CommandItem {
   id: string;
   label: string;
-  icon: React.ComponentType<{ className?: string }>;
+  icon: React.ComponentType<{ className?: string; strokeWidth?: string | number }>;
   action?: () => void;
   path?: string;
   module?: WorkspaceModuleKey;
@@ -75,6 +75,14 @@ export function CommandPalette({ isOpen, onClose, onOpenQuickTask }: CommandPale
   const isPersonal = (activeWorkspace?.type || '').toUpperCase() === 'PERSONAL';
 
   useEffect(() => {
+    if (!isOpen) {
+      setQuery('');
+      setSearchResults(null);
+      setSearching(false);
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
     if (!isOpen || !activeWorkspaceId || query.trim().length < 2) {
       setSearchResults(null);
       setSearching(false);
@@ -86,7 +94,7 @@ export function CommandPalette({ isOpen, onClose, onOpenQuickTask }: CommandPale
     const timer = setTimeout(async () => {
       try {
         const res = await apiClient<SearchResults>(
-          `/search?workspaceId=${encodeURIComponent(activeWorkspaceId)}&q=${encodeURIComponent(query.trim())}`
+          `/search?workspaceId=${encodeURIComponent(activeWorkspaceId)}&q=${encodeURIComponent(query.trim())}`,
         );
         if (!cancelled) setSearchResults(res || null);
       } catch {
@@ -104,10 +112,6 @@ export function CommandPalette({ isOpen, onClose, onOpenQuickTask }: CommandPale
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
-        e.preventDefault();
-        isOpen ? onClose() : null; // Handled in parent
-      }
       if (e.key === 'Escape' && isOpen) {
         onClose();
       }
@@ -120,7 +124,7 @@ export function CommandPalette({ isOpen, onClose, onOpenQuickTask }: CommandPale
 
   const actions: CommandGroup[] = [
     {
-      group: 'Quick Actions',
+      group: 'Quick actions',
       items: [
         {
           id: 'new-task',
@@ -133,7 +137,7 @@ export function CommandPalette({ isOpen, onClose, onOpenQuickTask }: CommandPale
         },
         {
           id: 'toggle-theme',
-          label: `Switch to ${resolvedTheme === 'dark' ? 'Light' : 'Dark'} mode`,
+          label: `Switch to ${resolvedTheme === 'dark' ? 'light' : 'dark'} mode`,
           icon: resolvedTheme === 'dark' ? Sun : Moon,
           action: () => {
             setTheme(resolvedTheme === 'dark' ? 'light' : 'dark');
@@ -145,24 +149,24 @@ export function CommandPalette({ isOpen, onClose, onOpenQuickTask }: CommandPale
     {
       group: 'Navigation',
       items: [
-        { id: 'nav-dashboard', label: 'Go to Dashboard', icon: LayoutDashboard, path: '/dashboard' },
-        { id: 'nav-tasks', label: 'Go to My Tasks', icon: CheckSquare, path: '/my-tasks', module: 'tasks' },
-        { id: 'nav-inbox', label: 'Go to Inbox', icon: Inbox, path: '/inbox', module: 'tasks' },
-        { id: 'nav-today', label: 'Go to Today', icon: Sun, path: '/today', module: 'tasks' },
-        { id: 'nav-upcoming', label: 'Go to Upcoming', icon: CalendarRange, path: '/upcoming', module: 'tasks' },
-        { id: 'nav-overdue', label: 'Go to Overdue Tasks', icon: AlertTriangle, path: '/overdue', module: 'tasks' },
-        { id: 'nav-projects', label: 'Go to Projects', icon: FolderKanban, path: '/projects', module: 'projects', permission: 'project.read' },
-        { id: 'nav-clients', label: 'Go to Clients Directory', icon: Briefcase, path: '/clients', module: 'clients', permission: 'clients.read', hideInPersonal: true },
-        { id: 'nav-client-portal', label: 'Open Client Portal', icon: Globe, path: '/client-portal' },
-        { id: 'nav-depts', label: 'Go to Departments', icon: Building2, path: '/departments', module: 'departments', permission: 'departments.view', hideInPersonal: true },
-        { id: 'nav-templates', label: 'Go to Templates', icon: LayoutTemplate, path: '/templates', module: 'tasks' },
-        { id: 'nav-people', label: 'Go to Members & Permissions', icon: Users, path: '/people', permission: 'workspace.members.read', hideInPersonal: true },
-        { id: 'nav-attendance', label: 'Go to Attendance', icon: Clock, path: '/attendance', module: 'attendance', hideInPersonal: true },
-        { id: 'nav-leave', label: 'Go to Leave Management', icon: CalendarOff, path: '/leave', module: 'attendance', hideInPersonal: true },
-        { id: 'nav-workspaces', label: 'Manage Workspaces', icon: Layers, path: '/workspaces' },
-        { id: 'nav-archive', label: 'Go to Archive', icon: Archive, path: '/archive', module: 'tasks' },
-        { id: 'nav-trash', label: 'Go to Trash', icon: Trash2, path: '/trash', module: 'tasks' },
-        { id: 'nav-settings', label: 'Go to Workspace Settings', icon: Settings, path: '/settings' },
+        { id: 'nav-dashboard', label: 'Dashboard', icon: LayoutDashboard, path: '/dashboard' },
+        { id: 'nav-tasks', label: 'My tasks', icon: CheckSquare, path: '/my-tasks', module: 'tasks' },
+        { id: 'nav-inbox', label: 'Inbox', icon: Inbox, path: '/inbox', module: 'tasks' },
+        { id: 'nav-today', label: 'Today', icon: Sun, path: '/today', module: 'tasks' },
+        { id: 'nav-upcoming', label: 'Upcoming', icon: CalendarRange, path: '/upcoming', module: 'tasks' },
+        { id: 'nav-overdue', label: 'Overdue tasks', icon: AlertTriangle, path: '/overdue', module: 'tasks' },
+        { id: 'nav-projects', label: 'Projects', icon: FolderKanban, path: '/projects', module: 'projects', permission: 'project.read' },
+        { id: 'nav-clients', label: 'Clients', icon: Briefcase, path: '/clients', module: 'clients', permission: 'clients.read', hideInPersonal: true },
+        { id: 'nav-client-portal', label: 'Client portal', icon: Globe, path: '/client-portal' },
+        { id: 'nav-depts', label: 'Departments', icon: Building2, path: '/departments', module: 'departments', permission: 'departments.view', hideInPersonal: true },
+        { id: 'nav-templates', label: 'Templates', icon: LayoutTemplate, path: '/templates', module: 'tasks' },
+        { id: 'nav-people', label: 'Members & roles', icon: Users, path: '/people', permission: 'workspace.members.read', hideInPersonal: true },
+        { id: 'nav-attendance', label: 'Attendance', icon: Clock, path: '/attendance', module: 'attendance', hideInPersonal: true },
+        { id: 'nav-leave', label: 'Leave management', icon: CalendarOff, path: '/leave', module: 'attendance', hideInPersonal: true },
+        { id: 'nav-workspaces', label: 'Workspaces', icon: Layers, path: '/workspaces' },
+        { id: 'nav-archive', label: 'Archive', icon: Archive, path: '/archive', module: 'tasks' },
+        { id: 'nav-trash', label: 'Trash', icon: Trash2, path: '/trash', module: 'tasks' },
+        { id: 'nav-settings', label: 'Workspace settings', icon: Settings, path: '/settings' },
       ],
     },
   ];
@@ -175,123 +179,159 @@ export function CommandPalette({ isOpen, onClose, onOpenQuickTask }: CommandPale
         if (i.hideInPersonal && isPersonal) return false;
         if (i.module && !isModuleEnabled(i.module)) return false;
         if (i.permission && !hasPermission(i.permission)) return false;
-        if (!canOpenRoute(i.path, hasPermission)) return false;
         return i.label.toLowerCase().includes(query.toLowerCase());
       }),
     }))
     .filter((g) => g.items.length > 0);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-24 p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="bg-surface border border-border rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden text-foreground">
-        {/* Search Input */}
-        <div className="flex items-center px-4 py-3 border-b border-border">
-          <Search className="w-4 h-4 text-muted-foreground mr-3 shrink-0" />
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center pt-20 sm:pt-24 p-4 bg-black/50"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Command search"
+        className="bg-surface-elevated border border-border rounded-xl shadow-popover max-w-lg w-full overflow-hidden text-foreground"
+      >
+        <div className="flex items-center px-3.5 py-2.5 border-b border-border gap-2.5">
+          <Search className="w-4 h-4 text-muted-foreground shrink-0" strokeWidth={1.5} aria-hidden />
           <input
             autoFocus
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={`Search ${activeWorkspace?.name || 'workspace'} or type a command...`}
-            className="w-full bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-hidden"
+            placeholder={`Search ${activeWorkspace?.name || 'workspace'} or run a command`}
+            aria-label="Search commands and workspace records"
+            className="w-full bg-transparent text-[13px] text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
-          <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-muted text-muted-foreground">
-            ESC
+          <kbd className="text-[11px] font-mono px-1.5 py-0.5 rounded border border-border bg-muted text-muted-foreground shrink-0">
+            Esc
           </kbd>
         </div>
 
-        {/* Results List */}
-        <div className="max-h-80 overflow-y-auto p-2 space-y-3">
+        <div className="max-h-80 overflow-y-auto p-2 space-y-4">
           {query.trim().length >= 2 && (
-            <div className="space-y-1.5">
-              <div className="px-2 py-1 text-[10px] font-bold text-primary uppercase tracking-wider flex items-center justify-between">
-                <span>Workspace Results ({activeWorkspace?.name || 'Active'})</span>
-                {searching && <span className="text-[10px] font-normal text-muted-foreground">Searching…</span>}
+            <div className="space-y-1">
+              <div className="px-2 py-1 text-xs font-medium text-muted-foreground flex items-center justify-between">
+                <span>Results in {activeWorkspace?.name || 'workspace'}</span>
+                {searching && <span className="text-[11px]">Searching</span>}
               </div>
               {searchResults && (
                 <>
                   {(searchResults.tasks || []).map((t) => (
                     <button
                       key={`t-${t.id}`}
-                      onClick={() => { router.push(`/tasks/${t.id}`); onClose(); }}
-                      className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-xl text-xs hover:bg-surface-hover text-left"
+                      type="button"
+                      onClick={() => {
+                        router.push(`/tasks/${t.id}`);
+                        onClose();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] hover:bg-surface-hover text-left transition-colors"
                     >
-                      <CheckSquare className="w-3.5 h-3.5 text-primary shrink-0" />
-                      <span className="font-mono text-[10px] text-muted-foreground">{t.taskKey}</span>
+                      <CheckSquare className="w-4 h-4 text-muted-foreground shrink-0" strokeWidth={1.5} />
+                      {t.taskKey && (
+                        <span className="font-mono text-xs text-muted-foreground shrink-0">{t.taskKey}</span>
+                      )}
                       <span className="truncate flex-1 font-medium">{t.title}</span>
                     </button>
                   ))}
                   {(searchResults.projects || []).map((p) => (
                     <button
                       key={`p-${p.id}`}
-                      onClick={() => { router.push(`/projects/${p.id}`); onClose(); }}
-                      className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-xl text-xs hover:bg-surface-hover text-left"
+                      type="button"
+                      onClick={() => {
+                        router.push(`/projects/${p.id}`);
+                        onClose();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] hover:bg-surface-hover text-left transition-colors"
                     >
-                      <FolderKanban className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                      <FolderKanban className="w-4 h-4 text-muted-foreground shrink-0" strokeWidth={1.5} />
                       <span className="truncate flex-1 font-medium">{p.name}</span>
-                      <span className="text-[10px] text-muted-foreground">Project</span>
+                      <span className="text-xs text-muted-foreground">Project</span>
                     </button>
                   ))}
                   {(searchResults.ideas || []).map((idea) => (
                     <button
                       key={`i-${idea.id}`}
-                      onClick={() => { router.push('/ideas'); onClose(); }}
-                      className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-xl text-xs hover:bg-surface-hover text-left"
+                      type="button"
+                      onClick={() => {
+                        router.push('/ideas');
+                        onClose();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] hover:bg-surface-hover text-left transition-colors"
                     >
-                      <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                      <Lightbulb className="w-4 h-4 text-muted-foreground shrink-0" strokeWidth={1.5} />
                       <span className="truncate flex-1 font-medium">{idea.title}</span>
-                      <span className="text-[10px] text-muted-foreground">Idea</span>
+                      <span className="text-xs text-muted-foreground">Idea</span>
                     </button>
                   ))}
                   {(searchResults.employees || []).map((emp) => (
                     <button
                       key={`e-${emp.id}`}
-                      onClick={() => { router.push('/people'); onClose(); }}
-                      className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-xl text-xs hover:bg-surface-hover text-left"
+                      type="button"
+                      onClick={() => {
+                        router.push('/people');
+                        onClose();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] hover:bg-surface-hover text-left transition-colors"
                     >
-                      <Users className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                      <Users className="w-4 h-4 text-muted-foreground shrink-0" strokeWidth={1.5} />
                       <span className="truncate flex-1 font-medium">{emp.fullName}</span>
-                      <span className="text-[10px] text-muted-foreground">{emp.designation || 'Employee'}</span>
+                      <span className="text-xs text-muted-foreground">{emp.designation || 'Employee'}</span>
                     </button>
                   ))}
                   {(searchResults.departments || []).map((dept) => (
                     <button
                       key={`d-${dept.id}`}
-                      onClick={() => { router.push(`/departments/${dept.id}`); onClose(); }}
-                      className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-xl text-xs hover:bg-surface-hover text-left"
+                      type="button"
+                      onClick={() => {
+                        router.push(`/departments/${dept.id}`);
+                        onClose();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] hover:bg-surface-hover text-left transition-colors"
                     >
-                      <Building2 className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                      <Building2 className="w-4 h-4 text-muted-foreground shrink-0" strokeWidth={1.5} />
                       <span className="truncate flex-1 font-medium">{dept.name}</span>
-                      <span className="text-[10px] text-muted-foreground">Department</span>
+                      <span className="text-xs text-muted-foreground">Department</span>
                     </button>
                   ))}
                   {(searchResults.clients || []).map((c) => (
                     <button
                       key={`c-${c.id}`}
-                      onClick={() => { router.push('/clients'); onClose(); }}
-                      className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-xl text-xs hover:bg-surface-hover text-left"
+                      type="button"
+                      onClick={() => {
+                        router.push('/clients');
+                        onClose();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] hover:bg-surface-hover text-left transition-colors"
                     >
-                      <Briefcase className="w-3.5 h-3.5 text-purple-500 shrink-0" />
+                      <Briefcase className="w-4 h-4 text-muted-foreground shrink-0" strokeWidth={1.5} />
                       <span className="truncate flex-1 font-medium">{c.name}</span>
-                      <span className="text-[10px] text-muted-foreground">{c.companyName || 'Client'}</span>
+                      <span className="text-xs text-muted-foreground">{c.companyName || 'Client'}</span>
                     </button>
                   ))}
                 </>
               )}
             </div>
           )}
+
           {filtered.length > 0 ? (
             filtered.map((g) => (
               <div key={g.group}>
-                <div className="px-2 py-1 text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
+                <div className="px-2 pb-1 text-xs font-medium text-muted-foreground">
                   {g.group}
                 </div>
-                <div className="space-y-0.5 mt-1">
+                <div className="space-y-0.5">
                   {g.items.map((item) => {
                     const Icon = item.icon;
                     return (
                       <button
                         key={item.id}
+                        type="button"
                         onClick={() => {
                           if (item.action) {
                             item.action();
@@ -300,10 +340,10 @@ export function CommandPalette({ isOpen, onClose, onOpenQuickTask }: CommandPale
                             onClose();
                           }
                         }}
-                        className="w-full flex items-center space-x-3 px-3 py-2 rounded-xl text-xs font-medium text-foreground hover:bg-surface-hover text-left transition-colors cursor-pointer"
+                        className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] font-normal text-foreground hover:bg-surface-hover text-left transition-colors duration-150 cursor-pointer"
                       >
-                        <Icon className="w-4 h-4 text-muted-foreground" />
-                        <span className="flex-1">{item.label}</span>
+                        <Icon className="w-4 h-4 text-muted-foreground shrink-0" strokeWidth={1.5} />
+                        <span className="flex-1 truncate">{item.label}</span>
                       </button>
                     );
                   })}
@@ -312,7 +352,7 @@ export function CommandPalette({ isOpen, onClose, onOpenQuickTask }: CommandPale
             ))
           ) : (
             <div className="text-center py-6 text-xs text-muted-foreground">
-              No matching commands found.
+              No matching commands found
             </div>
           )}
         </div>

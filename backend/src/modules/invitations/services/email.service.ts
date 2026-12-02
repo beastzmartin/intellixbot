@@ -1,6 +1,9 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { forwardRef, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { MessageLogService } from '../../saas/core/message-log.service';
+import { PlatformIntegrationsService } from '../../integrations/platform-integrations.service';
+import { NotificationProviderService } from '../../notifications/services/notification-provider.service';
+import { SmtpEncryptionMode, SmtpTransportService } from '../../notifications/services/smtp-transport.service';
 
 export interface EmailSendResult {
   success: boolean;
@@ -15,10 +18,17 @@ export class EmailService {
   private readonly apiUrl: string;
   private readonly apiKey: string;
   private readonly fromAddress: string;
+  private readonly smtpTransport = new SmtpTransportService();
 
   constructor(
     @Optional() private readonly configService?: ConfigService,
     @Optional() private readonly messageLog?: MessageLogService,
+    @Optional()
+    @Inject(forwardRef(() => NotificationProviderService))
+    private readonly notificationProviders?: NotificationProviderService,
+    @Optional()
+    @Inject(forwardRef(() => PlatformIntegrationsService))
+    private readonly platformIntegrations?: PlatformIntegrationsService,
   ) {
     this.apiUrl =
       this.configService?.get<string>('intellix.emailApiUrl') || process.env.EMAIL_API_URL || '';
@@ -30,9 +40,88 @@ export class EmailService {
       'noreply@taskflow.local';
   }
 
-  /** True when live e-mail delivery is possible. */
+  /** True when live .env email delivery is possible. */
   isConfigured(): boolean {
     return Boolean(this.apiUrl && this.apiKey);
+  }
+
+  /** Checks platform runtime email/SMTP integration, notification providers, and .env configuration. */
+  async isConfiguredAsync(): Promise<boolean> {
+    if (this.isConfigured()) return true;
+    const plat = await this.platformIntegrations
+      ?.getInternalProvider('TRANSACTIONAL_EMAIL_SMTP')
+      .catch(() => null);
+    if (plat?.isEnabled && plat?.isConfigured) return true;
+    if (this.notificationProviders) {
+      const list = await this.notificationProviders.listProviders?.().catch(() => null);
+      if (Array.isArray(list) && list.some((p: any) => p.channel === 'EMAIL' && p.isEnabled && p.isConfigured)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private async trySendViaPlatformIntegration(params: {
+    to: string;
+    subject: string;
+    html: string;
+    text: string;
+  }): Promise<EmailSendResult | null> {
+    const plat = await this.platformIntegrations
+      ?.getInternalProvider('TRANSACTIONAL_EMAIL_SMTP')
+      .catch(() => null);
+    if (!plat?.isEnabled || !plat?.isConfigured) return null;
+
+    const cfg = plat.config || {};
+    const creds = plat.credentials || {};
+    const mode = String(cfg.transportMode || 'SMTP').toUpperCase();
+    if (mode === 'HTTP_API') {
+      const url = String(cfg.apiUrl || '').trim();
+      const key = String(creds.apiKey || '').trim();
+      const from = String(cfg.senderEmail || this.fromAddress).trim();
+      if (!url || !key) return null;
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(10_000),
+          body: JSON.stringify({
+            from: cfg.senderName ? `${cfg.senderName} <${from}>` : from,
+            to: params.to,
+            subject: params.subject,
+            html: params.html,
+            text: params.text,
+          }),
+        });
+        const body = await res.json().catch(() => null);
+        return res.ok
+          ? { success: true, status: 'SENT', providerMessageId: body?.id || body?.messageId || `email_${Date.now()}` }
+          : { success: false, status: 'FAILED', errorMessage: body?.message || body?.error?.message || res.statusText };
+      } catch (err) {
+        return { success: false, status: 'FAILED', errorMessage: (err as Error).message };
+      }
+    }
+
+    const smtpRes = await this.smtpTransport.sendEmail(
+      {
+        host: String(cfg.smtpHost || ''),
+        port: Number(cfg.smtpPort || 587),
+        username: String(cfg.username || '') || undefined,
+        password: creds.smtpPassword || undefined,
+        encryptionMode: (cfg.encryptionMode || 'STARTTLS') as SmtpEncryptionMode,
+        senderEmail: String(cfg.senderEmail || this.fromAddress),
+        senderName: String(cfg.senderName || '') || undefined,
+        replyToEmail: String(cfg.replyToEmail || '') || undefined,
+        rejectUnauthorized: cfg.rejectUnauthorized !== false,
+      },
+      { to: params.to, subject: params.subject, html: params.html, text: params.text },
+    );
+    return {
+      success: smtpRes.success,
+      status: smtpRes.success ? 'SENT' : smtpRes.status === 'CONFIGURATION_ERROR' ? 'CONFIGURATION_ERROR' : 'FAILED',
+      providerMessageId: smtpRes.providerMessageId,
+      errorMessage: smtpRes.errorMessage,
+    };
   }
 
   private escapeHtml(str: string): string {
@@ -119,12 +208,41 @@ export class EmailService {
   }): Promise<EmailSendResult> {
     const content = this.buildInvitationEmail(params);
 
+    const platformRes = await this.trySendViaPlatformIntegration({
+      to: params.toEmail,
+      subject: content.subject,
+      html: content.html,
+      text: content.text,
+    });
+    if (platformRes && platformRes.status !== 'CONFIGURATION_ERROR') {
+      return platformRes;
+    }
+
+    if (this.notificationProviders) {
+      const smtpRes = await this.notificationProviders
+        .sendEmailViaConfiguredProviders({
+          to: params.toEmail,
+          subject: content.subject,
+          html: content.html,
+          text: content.text,
+        })
+        .catch(() => null);
+      if (smtpRes && smtpRes.status !== 'CONFIGURATION_ERROR') {
+        return {
+          success: smtpRes.success,
+          status: smtpRes.success ? 'SENT' : 'FAILED',
+          providerMessageId: smtpRes.providerMessageId,
+          errorMessage: smtpRes.errorMessage,
+        };
+      }
+    }
+
     if (!this.apiUrl || !this.apiKey) {
       return {
         success: false,
         status: 'CONFIGURATION_ERROR',
         errorMessage:
-          'Email provider (EMAIL_API_URL / EMAIL_API_KEY) is not configured. Share the invitation link directly or send via WhatsApp.',
+          'No enabled SMTP provider or EMAIL_API_URL / EMAIL_API_KEY is configured. Share the invitation link directly or send via WhatsApp.',
       };
     }
 
@@ -177,14 +295,6 @@ export class EmailService {
     actionUrl?: string;
     workspaceName?: string;
   }): Promise<EmailSendResult> {
-    if (!this.apiUrl || !this.apiKey) {
-      return {
-        success: false,
-        status: 'CONFIGURATION_ERROR',
-        errorMessage: 'Email provider (EMAIL_API_URL / EMAIL_API_KEY) is not configured.',
-      };
-    }
-
     const html = `
       <div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #e5e7eb;border-radius:16px;background:#ffffff;">
         ${params.workspaceName ? `<p style="margin:0 0 6px;color:#4f46e5;font-size:12px;font-weight:700;text-transform:uppercase;">${this.escapeHtml(params.workspaceName)}</p>` : ''}
@@ -193,6 +303,44 @@ export class EmailService {
         ${params.actionUrl ? `<div style="margin:20px 0;"><a href="${this.escapeHtml(params.actionUrl)}" style="display:inline-block;background:#4f46e5;color:#ffffff;text-decoration:none;padding:10px 20px;border-radius:10px;font-weight:600;font-size:13px;">${this.escapeHtml(params.actionLabel || 'Open Client Portal')}</a></div>` : ''}
       </div>
     `.trim();
+    const text = `${params.title}\n\n${params.bodyText}${params.actionUrl ? `\n\n${params.actionLabel || 'Open'}: ${params.actionUrl}` : ''}`;
+
+    const platformRes = await this.trySendViaPlatformIntegration({
+      to: params.toEmail,
+      subject: params.subject,
+      html,
+      text,
+    });
+    if (platformRes && platformRes.status !== 'CONFIGURATION_ERROR') {
+      return platformRes;
+    }
+
+    if (this.notificationProviders) {
+      const smtpRes = await this.notificationProviders
+        .sendEmailViaConfiguredProviders({
+          to: params.toEmail,
+          subject: params.subject,
+          html,
+          text,
+        })
+        .catch(() => null);
+      if (smtpRes && smtpRes.status !== 'CONFIGURATION_ERROR') {
+        return {
+          success: smtpRes.success,
+          status: smtpRes.success ? 'SENT' : 'FAILED',
+          providerMessageId: smtpRes.providerMessageId,
+          errorMessage: smtpRes.errorMessage,
+        };
+      }
+    }
+
+    if (!this.apiUrl || !this.apiKey) {
+      return {
+        success: false,
+        status: 'CONFIGURATION_ERROR',
+        errorMessage: 'No enabled SMTP provider or EMAIL_API_URL / EMAIL_API_KEY is configured.',
+      };
+    }
 
     try {
       const response = await fetch(this.apiUrl, {
@@ -207,7 +355,7 @@ export class EmailService {
           to: params.toEmail,
           subject: params.subject,
           html,
-          text: `${params.title}\n\n${params.bodyText}${params.actionUrl ? `\n\n${params.actionLabel || 'Open'}: ${params.actionUrl}` : ''}`,
+          text,
         }),
       });
       const body = await response.json().catch(() => null);

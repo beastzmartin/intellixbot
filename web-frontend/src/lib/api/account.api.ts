@@ -9,7 +9,7 @@ export type ReauthOption =
 export interface AccountSecurity {
   identities: {
     email: { value: string | null; verified: boolean };
-    phone: { value: string | null; verified: boolean };
+    phone: { value: string | null; verified: boolean; required?: boolean };
   };
   methods: Array<{
     method: LoginMethodKey;
@@ -20,7 +20,14 @@ export interface AccountSecurity {
     lastUsedAt: string | null;
   }>;
   password: { set: boolean; changedAt: string | null };
-  google: { configuredOnServer: boolean; connected: boolean; email: string | null; connectedAt: string | null };
+  google: {
+    configuredOnServer: boolean;
+    connected: boolean;
+    email: string | null;
+    displayName?: string | null;
+    avatarUrl?: string | null;
+    connectedAt: string | null;
+  };
   mfa: { enabled: boolean; enabledAt: string | null; recoveryCodesRemaining: number };
   recentAuth: { satisfied: boolean; expiresAt: string | null; options: ReauthOption[] };
   providers: AuthProviders;
@@ -51,11 +58,11 @@ export interface WorkspaceAuthPolicy {
 
 export interface PolicyRequirement {
   code:
-    | 'VERIFIED_EMAIL_REQUIRED'
-    | 'VERIFIED_PHONE_REQUIRED'
-    | 'MFA_REQUIRED'
-    | 'LOGIN_METHOD_NOT_ALLOWED'
-    | 'REAUTHENTICATION_REQUIRED';
+  | 'VERIFIED_EMAIL_REQUIRED'
+  | 'VERIFIED_PHONE_REQUIRED'
+  | 'MFA_REQUIRED'
+  | 'LOGIN_METHOD_NOT_ALLOWED'
+  | 'REAUTHENTICATION_REQUIRED';
   message: string;
   allowedMethods?: LoginMethodKey[];
 }

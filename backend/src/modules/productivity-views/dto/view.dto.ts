@@ -21,11 +21,11 @@ export class CreateSavedViewDto {
 
   @ApiPropertyOptional({
     description: 'View layout type',
-    enum: ['LIST', 'BOARD', 'TABLE', 'CALENDAR', 'TIMELINE', 'GANTT', 'WORKLOAD'],
+    enum: ['LIST', 'BOARD', 'TABLE', 'CALENDAR', 'TIMELINE', 'GANTT', 'WORKLOAD', 'APPROVALS'],
     default: 'TABLE',
   })
   @IsOptional()
-  @IsIn(['LIST', 'BOARD', 'TABLE', 'CALENDAR', 'TIMELINE', 'GANTT', 'WORKLOAD'])
+  @IsIn(['LIST', 'BOARD', 'TABLE', 'CALENDAR', 'TIMELINE', 'GANTT', 'WORKLOAD', 'APPROVALS'])
   viewType?: string;
 
   @ApiPropertyOptional({ description: 'Project ID if view is project-scoped' })
@@ -128,10 +128,10 @@ export class UpdateSavedViewDto {
 
   @ApiPropertyOptional({
     description: 'View layout type',
-    enum: ['LIST', 'BOARD', 'TABLE', 'CALENDAR', 'TIMELINE', 'GANTT', 'WORKLOAD'],
+    enum: ['LIST', 'BOARD', 'TABLE', 'CALENDAR', 'TIMELINE', 'GANTT', 'WORKLOAD', 'APPROVALS'],
   })
   @IsOptional()
-  @IsIn(['LIST', 'BOARD', 'TABLE', 'CALENDAR', 'TIMELINE', 'GANTT', 'WORKLOAD'])
+  @IsIn(['LIST', 'BOARD', 'TABLE', 'CALENDAR', 'TIMELINE', 'GANTT', 'WORKLOAD', 'APPROVALS'])
   viewType?: string;
 
   @ApiPropertyOptional()

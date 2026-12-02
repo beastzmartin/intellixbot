@@ -725,3 +725,19 @@ export function computeAttendanceSummary(params: {
   };
 }
 
+/**
+ * Overdue and due-today describe the work as it stands now, so the period filter does not apply to them:
+ * a task that fell overdue last month is still overdue. Every other filter (project, department, person,
+ * status, priority, search) still does.
+ */
+export function withCurrentDueCounts(
+  metrics: StandardizedTaskMetrics,
+  rawTasks: any[],
+  filters: GlobalDashboardTaskFilterInput,
+  boundaries: WorkspaceTimeBoundaries,
+  referenceDate: Date = new Date(),
+): StandardizedTaskMetrics {
+  const now = computeStandardizedTaskMetrics(applyGlobalFiltersToTasks(rawTasks, filters), boundaries, referenceDate);
+  return { ...metrics, overdueTasks: now.overdueTasks, dueTodayTasks: now.dueTodayTasks };
+}
+

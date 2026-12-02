@@ -1,5 +1,6 @@
 'use client';
 
+import { fieldIssues } from '@/lib/api/custom-fields.api';
 import React, { useState } from 'react';
 import {
   ChevronDown,
@@ -65,6 +66,20 @@ export function ProjectTasksSectionsTab({
 
   const [quickTaskByGroup, setQuickTaskByGroup] = useState<Record<string, string>>({});
 
+  const [quickError, setQuickError] = useState<{ key: string; message: string; needsForm: boolean } | null>(null);
+
+  const quickErrorFor = (groupId: string | null) =>
+    quickError?.key === (groupId || '__ungrouped__') ? (
+      <p role="alert" className="mt-1 text-[11px] text-destructive">
+        {quickError.message}{' '}
+        {quickError.needsForm && (
+          <button type="button" onClick={() => onOpenNewTaskInGroup(groupId)} className="font-semibold underline">
+            Open the full form
+          </button>
+        )}
+      </p>
+    ) : null;
+
   const handleCreateGroup = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newGroupName.trim()) return;
@@ -129,11 +144,18 @@ export function ProjectTasksSectionsTab({
     const key = groupId || '__ungrouped__';
     const title = (quickTaskByGroup[key] || '').trim();
     if (!title) return;
-    await tasksApi.createProjectTask(projectId, {
-      title,
-      priority: 'MEDIUM',
-      taskGroupId: groupId,
-    });
+    try {
+      await tasksApi.createProjectTask(projectId, {
+        title,
+        priority: 'MEDIUM',
+        taskGroupId: groupId,
+      });
+    } catch (err) {
+      const needsForm = Object.keys(fieldIssues(err)).length > 0;
+      setQuickError({ key, message: (err as Error).message || 'The task was not created.', needsForm });
+      return;
+    }
+    setQuickError(null);
     setQuickTaskByGroup((prev) => ({ ...prev, [key]: '' }));
     onRefresh();
   };
@@ -428,6 +450,7 @@ export function ProjectTasksSectionsTab({
                     placeholder={`+ Quick add task to ${group.name} (Enter)...`}
                     className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-hidden"
                   />
+                  {quickErrorFor(group.id)}
                 </form>
               </div>
             )}
@@ -482,6 +505,7 @@ export function ProjectTasksSectionsTab({
               placeholder="+ Quick add ungrouped task (Enter)..."
               className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-hidden"
             />
+                  {quickErrorFor(null)}
           </form>
         </div>
       </div>

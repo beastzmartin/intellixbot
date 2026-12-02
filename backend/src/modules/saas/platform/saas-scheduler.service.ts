@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { getZonedParts, normalizeTimeZone } from '../../../common/utils/timezone-date.util';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { MeteringService } from '../core/metering.service';
 import { SubscriptionsService } from '../core/subscriptions.service';
@@ -42,16 +43,29 @@ export class SaasSchedulerService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Each reminder is sent once: its deduplication key names the period and the step. */
-  async remind(): Promise<void> {
-    for (const r of await this.subscriptions.endingSoon()) {
-      const date = r.endsAt.toISOString().slice(0, 10);
-      await this.metering.notifyOwner(
-        r.workspaceId,
-        'SUBSCRIPTION_ENDING',
-        r.trial ? 'Your trial is ending' : 'Your plan needs renewal',
-        `${r.trial ? 'The trial' : 'The paid period'} ends on ${date}. Renew or choose a plan in Billing & Subscription.`,
-        `ending:${r.workspaceId}:${date}:${r.step}`,
-      );
+  async remind(now = new Date()): Promise<void> {
+    for (const r of await this.subscriptions.endingSoon(now)) {
+      const tz = normalizeTimeZone(r.timezone, 'UTC');
+      const parts = getZonedParts(r.endsAt, tz);
+      const date = `${parts.year}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`;
+      try {
+        await this.metering.notifyOwner(
+          r.workspaceId,
+          'SUBSCRIPTION_ENDING',
+          r.trial ? 'Your trial is ending' : 'Your plan needs renewal',
+          `${r.trial ? 'The trial' : 'The paid period'} ends on ${date}. Renew or choose a plan in Billing & Subscription.`,
+          `ending:${r.workspaceId}:${date}:${r.step}`,
+          {
+            planName: r.planName,
+            expiryDate: date,
+            endsAtIso: r.endsAt.toISOString(),
+          },
+        );
+      } catch (err) {
+        this.logger.warn(
+          `Subscription reminder skipped for workspace ${r.workspaceId}: ${(err as Error).message}`,
+        );
+      }
     }
   }
 

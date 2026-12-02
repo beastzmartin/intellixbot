@@ -639,9 +639,9 @@ export function ProjectPeopleTab({
                 </select>
               </div>
 
-              <div className="rounded-2xl border border-border bg-card overflow-x-auto">
+              <div className="rounded-xl border border-border bg-surface overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-muted/40 border-b border-border text-muted-foreground uppercase font-semibold">
+                  <thead className="bg-muted/35 border-b border-border text-muted-foreground font-medium">
                     <tr>
                       <th className="p-3">Employee / Member</th>
                       <th className="p-3">Department</th>
@@ -938,9 +938,9 @@ export function ProjectPeopleTab({
           )}
 
           {teamSubView === 'matrix' && (
-            <div className="rounded-2xl border border-border bg-card overflow-x-auto">
+            <div className="rounded-xl border border-border bg-surface overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-muted/40 border-b border-border text-muted-foreground uppercase font-semibold">
+                <thead className="bg-muted/35 border-b border-border text-muted-foreground font-medium">
                   <tr>
                     <th className="p-3">Capability</th>
                     {Object.keys(matrix).map((role) => (

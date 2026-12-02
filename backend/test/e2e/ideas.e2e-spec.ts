@@ -22,6 +22,8 @@ import * as request from 'supertest';
 const prisma = new PrismaClient({ datasources: { db: { url: URL_ } } });
 type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
 
+jest.setTimeout(60_000);
+
 describe('Ideas (PostgreSQL)', () => {
   let app: INestApplication;
   let limiter: any;

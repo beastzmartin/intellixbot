@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Dialog } from '@/components/ui/Dialog';
 import { TaskQueryFilter, TaskStatus } from '@/lib/api/tasks.api';
 import { endOfLocalDay, fromIsoDay, sentence, startOfLocalDay } from '@/lib/tasks/filter-helpers';
+import { FieldOption, filterOperators, isCheckbox, isNumeric, isSelect, parseKeys } from '@/lib/tasks/custom-fields';
 import { cn } from '@/lib/utils';
 
 export interface TaskAdvancedFilterDrawerProps {
@@ -18,7 +19,7 @@ export interface TaskAdvancedFilterDrawerProps {
   departments: Array<{ id: string; name: string; code?: string }>;
   projects: Array<{ id: string; name: string; identifierPrefix?: string }>;
   labels: Array<{ id: string; name: string; color?: string }>;
-  customFields: Array<{ id: string; name: string; fieldType: string; options?: any }>;
+  customFields: Array<{ id: string; name: string; fieldType: string; options?: FieldOption[] }>;
   isPersonalWorkspace?: boolean;
   /** How many tasks a set of filters would show, before it is applied. */
   countMatches?: (draft: TaskQueryFilter) => Promise<number>;
@@ -52,6 +53,95 @@ export function countActiveAdvancedFilters(f: TaskQueryFilter): number {
   if (f.completedAfter || f.completedBefore) c++;
   if (f.customFieldFilters?.length) c++;
   return c;
+}
+
+type FieldRule = NonNullable<TaskQueryFilter['customFieldFilters']>[number];
+
+/** One custom field in the filter list: how to compare, then a value fitting its type. */
+function FieldFilter({
+  field,
+  members,
+  value,
+  onChange,
+}: {
+  field: { id: string; name: string; fieldType: string; options?: FieldOption[] };
+  members: TaskAdvancedFilterDrawerProps['members'];
+  value?: FieldRule;
+  onChange: (rule: FieldRule | undefined) => void;
+}) {
+  const ops = filterOperators(field.fieldType);
+  const op = ops.find((o) => o.id === value?.operator) || ops[0];
+  const box = 'h-9 w-full rounded-xl border border-border bg-input px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40';
+  const set = (operator: string, v: string) => {
+    const needs = ops.find((o) => o.id === operator)?.needsValue;
+    onChange(needs && !v ? undefined : { customFieldId: field.id, operator, ...(needs ? { value: v } : {}) });
+  };
+  const [chosen, setChosen] = useState(op.id);
+  useEffect(() => {
+    if (value?.operator) setChosen(value.operator);
+  }, [value?.operator]);
+  const current = ops.find((o) => o.id === chosen) || ops[0];
+  const choices = isSelect(field.fieldType)
+    ? (field.options || []).map((o) => ({ id: o.key, label: o.isActive === false ? `${o.label} (archived)` : o.label }))
+    : field.fieldType === 'USER'
+      ? members.map((m) => ({ id: m.userId, label: m.user?.displayName || 'Member' }))
+      : isCheckbox(field.fieldType)
+        ? [{ id: 'true', label: 'Yes' }, { id: 'false', label: 'No' }]
+        : null;
+  const picked = parseKeys(value?.value);
+  return (
+    <fieldset className="space-y-1.5">
+      <legend className="mb-1 text-xs text-muted-foreground">{field.name}</legend>
+      <div className="flex gap-2">
+        <select
+          aria-label={`Compare ${field.name}`}
+          value={chosen}
+          onChange={(e) => {
+            setChosen(e.target.value);
+            set(e.target.value, value?.value || '');
+          }}
+          className={cn(box, 'w-32 shrink-0')}
+        >
+          {ops.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+        </select>
+        {!current.needsValue ? (
+          <button type="button" onClick={() => onChange(value ? undefined : { customFieldId: field.id, operator: current.id })} className={cn(box, 'text-left', value && 'border-primary text-primary')}>
+            {value ? 'Applied' : 'Apply'}
+          </button>
+        ) : choices && !isCheckbox(field.fieldType) ? (
+          <div className="max-h-32 w-full overflow-y-auto rounded-xl border border-border p-1.5">
+            {choices.map((c) => (
+              <label key={c.id} className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-xs hover:bg-surface-hover">
+                <input
+                  type="checkbox"
+                  checked={picked.includes(c.id)}
+                  onChange={(e) => {
+                    const next = e.target.checked ? [...picked, c.id] : picked.filter((k) => k !== c.id);
+                    set(current.id, next.length ? JSON.stringify(next) : '');
+                  }}
+                />
+                <span className="truncate">{c.label}</span>
+              </label>
+            ))}
+          </div>
+        ) : choices ? (
+          <select aria-label={field.name} value={value?.value || ''} onChange={(e) => set(current.id, e.target.value)} className={box}>
+            <option value="">Any</option>
+            {choices.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+          </select>
+        ) : (
+          <input
+            aria-label={field.name}
+            type={['DATE', 'DATETIME'].includes(field.fieldType) ? 'date' : isNumeric(field.fieldType) ? 'number' : 'text'}
+            step="any"
+            value={value?.value || ''}
+            onChange={(e) => set(current.id, e.target.value)}
+            className={box}
+          />
+        )}
+      </div>
+    </fieldset>
+  );
 }
 
 interface Opt {
@@ -293,19 +383,17 @@ export function TaskAdvancedFilterDrawer({
             <section className="space-y-3 py-4">
               <h3 className="text-sm font-semibold">Custom fields</h3>
               {shownFields.map((cf) => (
-                <label key={cf.id} className="block">
-                  <span className="mb-1 block text-xs text-muted-foreground">{cf.name}</span>
-                  <input
-                    value={draft.customFieldFilters?.find((x) => x.customFieldId === cf.id)?.value || ''}
-                    placeholder="Contains"
-                    onChange={(e) => {
-                      const others = (draft.customFieldFilters || []).filter((x) => x.customFieldId !== cf.id);
-                      const next = e.target.value ? [...others, { customFieldId: cf.id, operator: 'CONTAINS', value: e.target.value }] : others;
-                      setDraft({ ...draft, customFieldFilters: next.length ? next : undefined });
-                    }}
-                    className={field}
-                  />
-                </label>
+                <FieldFilter
+                  key={cf.id}
+                  field={cf}
+                  members={members}
+                  value={draft.customFieldFilters?.find((x) => x.customFieldId === cf.id)}
+                  onChange={(one) => {
+                    const others = (draft.customFieldFilters || []).filter((x) => x.customFieldId !== cf.id);
+                    const next = one ? [...others, one] : others;
+                    setDraft({ ...draft, customFieldFilters: next.length ? next : undefined });
+                  }}
+                />
               ))}
             </section>
           )}

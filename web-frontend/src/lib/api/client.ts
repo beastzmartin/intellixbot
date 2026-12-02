@@ -15,7 +15,7 @@ export function abortStaleWorkspaceRequests() {
   Array.from(workspaceAbortControllers).forEach((ctrl) => {
     try {
       ctrl.abort();
-    } catch {}
+    } catch { }
   });
   workspaceAbortControllers.clear();
 }
@@ -81,7 +81,7 @@ export function setAccessToken(token: string | null, expiresInSeconds = 900) {
     // Remove tokens written by earlier versions of the app
     try {
       localStorage.removeItem('access_token');
-    } catch {}
+    } catch { }
   }
 }
 
@@ -173,17 +173,27 @@ export async function apiClient<T>(
   if (trackAbort) {
     workspaceAbortControllers.add(controller);
   }
-  const timeoutId = setTimeout(() => controller.abort(), API_CONFIG.timeoutMs);
+  let timedOut = false;
+  const onExternalAbort = () => controller.abort();
+  if (options.signal) {
+    if (options.signal.aborted) controller.abort();
+    else options.signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, API_CONFIG.timeoutMs);
 
   try {
     const response = await fetch(url, {
       ...options,
       headers,
       credentials: 'include',
-      signal: options.signal || controller.signal,
+      signal: controller.signal,
     });
 
     clearTimeout(timeoutId);
+    options.signal?.removeEventListener('abort', onExternalAbort);
     if (trackAbort) workspaceAbortControllers.delete(controller);
 
     if (isScoped && method === 'GET' && requestEpoch !== currentClientWorkspaceEpoch) {
@@ -223,14 +233,26 @@ export async function apiClient<T>(
           }),
         );
       }
+      if (problem.code === 'PHONE_VERIFICATION_REQUIRED' && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('atmp:phone-verification-required'));
+      }
       throw new ApiError(problem);
     }
 
     return (data?.data !== undefined ? data.data : data) as T;
   } catch (err: any) {
     clearTimeout(timeoutId);
+    options.signal?.removeEventListener('abort', onExternalAbort);
     if (err instanceof ApiError) throw err;
     if (err.name === 'AbortError') {
+      if (!timedOut && options.signal?.aborted) {
+        throw new ApiError({
+          status: 0,
+          title: 'Request Cancelled',
+          code: 'REQUEST_ABORTED',
+          detail: 'Superseded by a newer request.',
+        });
+      }
       throw new ApiError({
         status: 408,
         title: 'Request Timeout',
@@ -245,6 +267,13 @@ export async function apiClient<T>(
       detail: err.message || 'Unable to connect to the server.',
     });
   }
+}
+
+export function isRequestAborted(err: unknown): boolean {
+  return (
+    (err as any)?.code === 'REQUEST_ABORTED' ||
+    (err as any)?.name === 'AbortError'
+  );
 }
 
 apiClient.get = async function <T>(endpoint: string, options: RequestInit = {}): Promise<{ data: T }> {

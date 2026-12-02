@@ -1,8 +1,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
+import { pipeline } from 'stream/promises';
 import {
   StorageDriver,
+  StorageFileInput,
   StorageHeadResult,
   StorageUploadInput,
   StorageUploadResult,
@@ -54,6 +56,41 @@ export class LocalStorageDriver implements StorageDriver {
       sizeBytes: input.buffer.byteLength,
       checksumSha256,
     };
+  }
+
+  async putFile(input: StorageFileInput): Promise<StorageUploadResult> {
+    const cleaned = String(input.key || '').replace(/^\/+/, '').replace(/^uploads\//, '');
+    const targetPath = path.resolve(this.uploadsRoot, cleaned);
+    if (!targetPath.startsWith(this.uploadsRoot + path.sep)) throw new Error('Invalid local storage path.');
+    await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
+    const hash = crypto.createHash('sha256');
+    let sizeBytes = 0;
+    await pipeline(
+      fs.createReadStream(input.filePath),
+      async function* (source: AsyncIterable<Buffer>) {
+        for await (const chunk of source) {
+          hash.update(chunk);
+          sizeBytes += chunk.length;
+          yield chunk;
+        }
+      },
+      fs.createWriteStream(targetPath, { mode: 0o600 }),
+    );
+    return {
+      providerKey: this.providerKey,
+      bucketName: null,
+      storageKey: cleaned,
+      sizeBytes,
+      checksumSha256: hash.digest('hex'),
+    };
+  }
+
+  async getStream(key: string): Promise<NodeJS.ReadableStream> {
+    const targetPath = this.resolveSafePath(key);
+    if (!fs.existsSync(targetPath)) {
+      throw Object.assign(new Error('Stored file bytes not found on local disk.'), { status: 404, retryable: false });
+    }
+    return fs.createReadStream(targetPath);
   }
 
   async getObject(key: string): Promise<Buffer> {

@@ -26,13 +26,14 @@ import { useRealtimeUser } from '@/lib/realtime/useRealtime';
 import { Avatar } from '@/components/ui/Avatar';
 import Link from 'next/link';
 
-type TabKey = 'ALL' | 'UNREAD' | 'MENTIONS' | 'ASSIGNED' | 'REMINDERS';
+type TabKey = 'ALL' | 'UNREAD' | 'MENTIONS' | 'ASSIGNED' | 'REMINDERS' | 'ARCHIVED';
 
 export default function NotificationsPage() {
   const router = useRouter();
   const { user } = useAuth();
   const { activeWorkspaceId, workspaceEpoch } = useWorkspace();
   const [activeTab, setActiveTab] = useState<TabKey>('ALL');
+  const [searchTerm, setSearchTerm] = useState('');
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [snoozeMenuId, setSnoozeMenuId] = useState<string | null>(null);
@@ -47,8 +48,9 @@ export default function NotificationsPage() {
       setIsLoading(true);
       const query: Parameters<typeof notificationsApi.getNotifications>[0] = {
         limit: 50,
-        isArchived: false,
+        isArchived: activeTab === 'ARCHIVED',
         workspaceId: activeWorkspaceId,
+        ...(searchTerm.trim() ? { search: searchTerm.trim() } : {}),
       };
 
       if (activeTab === 'UNREAD') {
@@ -68,20 +70,33 @@ export default function NotificationsPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [activeTab, activeWorkspaceId, workspaceEpoch]);
+  }, [activeTab, activeWorkspaceId, workspaceEpoch, searchTerm]);
 
   useEffect(() => {
     fetchNotifications();
   }, [fetchNotifications]);
 
-  // Realtime notification reception (strictly scoped to active workspace)
+  // Realtime notification reception & multi-device read/archive sync
   useRealtimeUser(user?.id, {
     'notification.created': (event: { workspaceId?: string; data?: { notification?: AppNotification } }) => {
       const notif = event?.data?.notification;
       if (!notif) return;
       const targetWs = notif.workspaceId || event.workspaceId;
       if (activeWorkspaceId && targetWs && targetWs !== activeWorkspaceId) return;
-      setNotifications((prev) => [notif, ...prev]);
+      setNotifications((prev) => [notif, ...prev.filter((x) => x.id !== notif.id)]);
+    },
+    'notification.read': (event: { data?: { notificationId?: string; all?: boolean; readAt?: string } }) => {
+      if (event?.data?.all) {
+        const ts = new Date().toISOString();
+        setNotifications((prev) => prev.map((n) => ({ ...n, readAt: n.readAt || ts })));
+      } else if (event?.data?.notificationId) {
+        setNotifications((prev) =>
+          prev.map((n) => (n.id === event.data!.notificationId ? { ...n, readAt: event.data!.readAt || new Date().toISOString() } : n)),
+        );
+      }
+    },
+    'notification.updated': () => {
+      void fetchNotifications();
     },
   });
 
@@ -167,6 +182,7 @@ export default function NotificationsPage() {
     { id: 'MENTIONS', label: 'Mentions', icon: AtSign },
     { id: 'ASSIGNED', label: 'Assigned to Me', icon: UserCheck },
     { id: 'REMINDERS', label: 'Reminders', icon: Clock },
+    { id: 'ARCHIVED', label: 'Archived', icon: Archive },
   ];
 
   return (
@@ -183,7 +199,14 @@ export default function NotificationsPage() {
           </p>
         </div>
 
-        <div className="flex items-center space-x-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="search"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="Search notifications..."
+            className="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs"
+          />
           <Button
             variant="outline"
             size="sm"
@@ -193,7 +216,7 @@ export default function NotificationsPage() {
             <CheckCheck className="w-3.5 h-3.5 mr-1.5" />
             <span>Mark all read</span>
           </Button>
-          <Link href="/settings">
+          <Link href="/settings?tab=notifications">
             <Button variant="ghost" size="sm" className="text-xs font-semibold text-muted-foreground">
               <SlidersHorizontal className="w-3.5 h-3.5 mr-1.5" />
               <span>Preferences</span>
@@ -278,6 +301,17 @@ export default function NotificationsPage() {
                       <p className="text-xs text-muted-foreground leading-relaxed">{n.body}</p>
 
                       {/* Resource Context Link */}
+                      {n.resourceType === 'report' && (
+                        <div className="mt-2">
+                          <Link
+                            href={`/reports?report=${n.resourceId}`}
+                            className="inline-flex items-center text-[11px] font-semibold text-primary hover:underline"
+                          >
+                            <span>Open report</span>
+                            <span className="ml-1">→</span>
+                          </Link>
+                        </div>
+                      )}
                       {n.resourceType === 'task' && (
                         <div className="mt-2">
                           <Link

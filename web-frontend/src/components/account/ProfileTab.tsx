@@ -4,6 +4,8 @@ import React, { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Notice } from '@/components/auth/AuthShell';
 import { TextField } from '@/components/auth/fields';
+import { ImageUpload } from '@/components/ui/ImageUpload';
+import { onboardingApi } from '@/lib/api/onboarding.api';
 import { usersApi } from '@/lib/api/users.api';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { errorText, Section } from './shared';
@@ -46,7 +48,14 @@ export function ProfileTab() {
       >
         {message && <Notice tone={message.tone}>{message.text}</Notice>}
         <TextField label="Full name" value={name} onChange={(e) => setName(e.target.value)} maxLength={50} autoComplete="name" />
-        <TextField label="Photo URL (optional)" value={avatar} onChange={(e) => setAvatar(e.target.value)} type="url" />
+        <ImageUpload
+          label="Photo"
+          hint="PNG, JPG or WebP, up to 5 MB"
+          round
+          value={avatar}
+          upload={async (file, onProgress) => (await onboardingApi.uploadAvatar(file, onProgress)).avatarUrl}
+          onUploaded={setAvatar}
+        />
         <label className="block text-sm font-medium">
           Timezone
           <select

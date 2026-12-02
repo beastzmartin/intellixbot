@@ -1,17 +1,39 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { LayoutTemplate, ArrowRight, Plus, CheckSquare, Trash2 } from 'lucide-react';
-import { Button } from '@/components/ui/Button';
-import { Badge } from '@/components/ui/Badge';
-import { Card } from '@/components/ui/Card';
-import { projectsApi, ProjectTemplate } from '@/lib/api/projects.api';
-import { tasksApi } from '@/lib/api/tasks.api';
-import { useAuth } from '@/lib/auth/AuthContext';
-import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
+import {
+  AlertCircle,
+  ArrowRight,
+  CheckSquare,
+  FolderKanban,
+  LayoutTemplate,
+  Plus,
+  Trash2,
+} from 'lucide-react';
 import { ProjectFormModal } from '@/components/projects/ProjectFormModal';
 import { AdvancedAddTaskModal } from '@/components/tasks/AdvancedAddTaskModal';
+import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
+import { Dialog } from '@/components/ui/Dialog';
+import { EmptyStatePanel } from '@/components/ui/EmptyIllustration';
+import { Input } from '@/components/ui/Input';
+import { Skeleton } from '@/components/ui/Skeleton';
+import { ProjectTemplate, projectsApi } from '@/lib/api/projects.api';
+import { tasksApi } from '@/lib/api/tasks.api';
+import { useAuth } from '@/lib/auth/AuthContext';
+import { humanize, priorityLabel } from '@/lib/tasks/task-format';
+import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
+import { cn } from '@/lib/utils';
+
+const CATEGORIES = [
+  { id: 'all', label: 'All' },
+  { id: 'general', label: 'General' },
+  { id: 'engineering', label: 'Engineering' },
+  { id: 'product', label: 'Product' },
+  { id: 'marketing', label: 'Marketing' },
+  { id: 'operations', label: 'Operations' },
+] as const;
 
 export default function TemplatesPage() {
   const router = useRouter();
@@ -22,9 +44,16 @@ export default function TemplatesPage() {
   const [projectTemplates, setProjectTemplates] = useState<ProjectTemplate[]>([]);
   const [taskTemplates, setTaskTemplates] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [createProjectOpen, setCreateProjectOpen] = useState(false);
   const [useTaskTemplateId, setUseTaskTemplateId] = useState<string | null>(null);
   const [createTaskOpen, setCreateTaskOpen] = useState(false);
+
+  // Project template launch dialog (replaces blocking window.prompt)
+  const [projectTemplateToUse, setProjectTemplateToUse] = useState<ProjectTemplate | null>(null);
+  const [newProjectName, setNewProjectName] = useState('');
+  const [creatingFromTemplate, setCreatingFromTemplate] = useState(false);
+  const [createTemplateError, setCreateTemplateError] = useState<string | null>(null);
 
   const loadTemplates = useCallback(async () => {
     if (!activeWorkspaceId) {
@@ -35,33 +64,57 @@ export default function TemplatesPage() {
     }
     try {
       setLoading(true);
+      setError(null);
       const [projList, taskList] = await Promise.all([
-        projectsApi.getTemplates(activeWorkspaceId).catch(() => []),
-        tasksApi.listTaskTemplates(activeWorkspaceId).catch(() => []),
+        projectsApi.getTemplates(activeWorkspaceId),
+        tasksApi.listTaskTemplates(activeWorkspaceId),
       ]);
       setProjectTemplates(Array.isArray(projList) ? projList : []);
       setTaskTemplates(Array.isArray(taskList) ? taskList : []);
+    } catch (err: any) {
+      setError(err?.message || 'Unable to load workspace templates.');
+      setProjectTemplates([]);
+      setTaskTemplates([]);
     } finally {
       setLoading(false);
     }
   }, [activeWorkspaceId, workspaceEpoch]);
 
   useEffect(() => {
-    loadTemplates();
+    void loadTemplates();
   }, [loadTemplates]);
 
-  const handleUseProjectTemplate = async (tmpl: ProjectTemplate) => {
-    if (!activeWorkspaceId) return;
-    const name = prompt('Enter a name for your new project:', `${tmpl.name} Project`);
-    if (!name || !name.trim()) return;
-    const created = await projectsApi.createProject(activeWorkspaceId, {
-      name: name.trim(),
-      description: tmpl.description || undefined,
-      icon: tmpl.icon || '📁',
-      color: tmpl.color || '#4f46e5',
-      templateId: tmpl.id,
-    });
-    router.push(`/projects/${created.id}`);
+  useEffect(() => {
+    if (projectTemplateToUse) {
+      setNewProjectName(`${projectTemplateToUse.name} Project`);
+      setCreateTemplateError(null);
+    }
+  }, [projectTemplateToUse]);
+
+  const handleConfirmProjectTemplate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeWorkspaceId || !projectTemplateToUse) return;
+    if (!newProjectName.trim()) {
+      setCreateTemplateError('Project name is required.');
+      return;
+    }
+    try {
+      setCreatingFromTemplate(true);
+      setCreateTemplateError(null);
+      const created = await projectsApi.createProject(activeWorkspaceId, {
+        name: newProjectName.trim(),
+        description: projectTemplateToUse.description || undefined,
+        icon: projectTemplateToUse.icon || '📁',
+        color: projectTemplateToUse.color || '#4f46e5',
+        templateId: projectTemplateToUse.id,
+      });
+      setProjectTemplateToUse(null);
+      router.push(`/projects/${created.id}`);
+    } catch (err: any) {
+      setCreateTemplateError(err?.message || 'Failed to create project from template.');
+    } finally {
+      setCreatingFromTemplate(false);
+    }
   };
 
   const filteredProjects =
@@ -76,160 +129,215 @@ export default function TemplatesPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      {/* Header */}
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <h1 className="text-2xl font-extrabold text-foreground tracking-tight flex items-center space-x-2.5">
-            <LayoutTemplate className="w-6 h-6 text-primary" />
-            <span>Templates Library</span>
-          </h1>
-          <p className="text-xs text-muted-foreground mt-1">
-            Launch tasks and projects from validated workspace, department, project, and personal templates.
+          <div className="flex items-center gap-2.5">
+            <LayoutTemplate className="h-5 w-5 text-primary-ink" aria-hidden="true" />
+            <h1 className="text-xl font-medium tracking-tight text-foreground">
+              Templates library
+            </h1>
+          </div>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Launch standardized tasks and projects from validated workspace, department, and personal blueprints.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <Button
+            type="button"
             size="sm"
             variant="outline"
             onClick={() => {
               setUseTaskTemplateId(null);
               setCreateTaskOpen(true);
             }}
-            className="gap-1.5 text-xs font-semibold"
           >
-            <CheckSquare className="w-4 h-4 text-primary" />
-            <span>Create Task / Save Template</span>
+            <CheckSquare className="h-3.5 w-3.5" aria-hidden="true" />
+            Create task / save template
           </Button>
-          <Button size="sm" onClick={() => setCreateProjectOpen(true)} className="gap-1.5 text-xs font-semibold">
-            <Plus className="w-4 h-4" />
-            <span>New Project</span>
+          <Button type="button" size="sm" onClick={() => setCreateProjectOpen(true)}>
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            New project
           </Button>
         </div>
       </div>
 
-      {/* Mode Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-2">
-        <div className="flex items-center gap-2">
+      {error && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/25 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+        >
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+          <Button type="button" variant="outline" size="sm" onClick={() => void loadTemplates()}>
+            Retry
+          </Button>
+        </div>
+      )}
+
+      {/* Mode & Category Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-2.5">
+        <div role="tablist" aria-label="Template type" className="flex items-center gap-1.5">
           <button
             type="button"
+            role="tab"
+            aria-selected={templateTypeTab === 'tasks'}
             onClick={() => setTemplateTypeTab('tasks')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+            className={cn(
+              'rounded-lg px-3 py-1.5 text-xs font-medium transition-colors',
               templateTypeTab === 'tasks'
                 ? 'bg-primary text-primary-foreground'
-                : 'text-muted-foreground hover:text-foreground hover:bg-muted'
-            }`}
+                : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
+            )}
           >
-            Task Templates ({taskTemplates.length})
+            Task templates ({taskTemplates.length})
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={templateTypeTab === 'projects'}
             onClick={() => setTemplateTypeTab('projects')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+            className={cn(
+              'rounded-lg px-3 py-1.5 text-xs font-medium transition-colors',
               templateTypeTab === 'projects'
                 ? 'bg-primary text-primary-foreground'
-                : 'text-muted-foreground hover:text-foreground hover:bg-muted'
-            }`}
+                : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
+            )}
           >
-            Project Templates ({projectTemplates.length})
+            Project templates ({projectTemplates.length})
           </button>
         </div>
 
-        <div className="flex items-center gap-1 overflow-x-auto">
-          {['all', 'general', 'engineering', 'product', 'marketing', 'operations'].map((cat) => (
+        <div className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+          {CATEGORIES.map((cat) => (
             <button
-              key={cat}
-              onClick={() => setSelectedCategory(cat)}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold uppercase tracking-wider transition-all ${
-                selectedCategory === cat
-                  ? 'bg-muted text-foreground border border-border'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
+              key={cat.id}
+              type="button"
+              aria-pressed={selectedCategory === cat.id}
+              onClick={() => setSelectedCategory(cat.id)}
+              className={cn(
+                'whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors',
+                selectedCategory === cat.id
+                  ? 'border-border bg-surface text-foreground'
+                  : 'border-transparent text-muted-foreground hover:text-foreground',
+              )}
             >
-              {cat}
+              {cat.label}
             </button>
           ))}
         </div>
       </div>
 
       {loading ? (
-        <div className="p-8 text-center text-xs text-muted-foreground">Loading templates...</div>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3" aria-busy="true">
+          <Skeleton className="h-44 rounded-xl" />
+          <Skeleton className="h-44 rounded-xl" />
+          <Skeleton className="h-44 rounded-xl" />
+        </div>
       ) : templateTypeTab === 'tasks' ? (
         filteredTasks.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-border p-12 text-center bg-card/40">
-            <CheckSquare className="w-10 h-10 text-muted-foreground mx-auto mb-2 opacity-50" />
-            <h3 className="text-sm font-semibold text-foreground">No saved task templates yet</h3>
-            <p className="text-xs text-muted-foreground mt-1 max-w-md mx-auto">
-              Open Add Task in Advanced mode and save any structured checklist, approval, or recurring setup as a reusable Task Template.
-            </p>
-          </div>
+          <EmptyStatePanel
+            variant="templates"
+            title="No saved task templates yet"
+            description="Open Create task in advanced mode and save any structured checklist, approval, or recurring configuration as a reusable blueprint."
+            action={
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  setUseTaskTemplateId(null);
+                  setCreateTaskOpen(true);
+                }}
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                Create task template
+              </Button>
+            }
+          />
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
             {filteredTasks.map((tmpl) => {
               const data = tmpl.parsedTemplate || {};
               return (
-                <Card key={tmpl.id} className="p-5 flex flex-col justify-between hover:border-primary/50 transition-all">
-                  <div className="space-y-2.5">
+                <div
+                  key={tmpl.id}
+                  className="flex flex-col justify-between rounded-xl border border-border bg-surface p-5 transition-colors hover:border-border-strong"
+                >
+                  <div className="space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
-                        <Badge variant="outline" className="text-[10px] uppercase font-bold text-primary">
-                          {tmpl.scopeType || 'WORKSPACE'}
+                        <Badge variant="outline">
+                          {humanize(tmpl.scopeType || 'WORKSPACE')}
                         </Badge>
                         {data.priority && (
-                          <Badge variant="secondary" className="text-[10px]">
-                            {data.priority}
-                          </Badge>
+                          <Badge variant="secondary">{priorityLabel(data.priority)}</Badge>
                         )}
                       </div>
                       <button
                         type="button"
                         onClick={async () => {
                           await tasksApi.deleteTaskTemplate(tmpl.id);
-                          loadTemplates();
+                          void loadTemplates();
                         }}
-                        className="p-1 text-muted-foreground hover:text-destructive"
+                        className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         title="Archive template"
+                        aria-label={`Archive template ${tmpl.name}`}
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
                     </div>
-                    <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
-                      <span>{tmpl.icon || '📋'}</span>
-                      <span>{tmpl.name}</span>
-                    </h3>
-                    <p className="text-xs text-muted-foreground line-clamp-3">
+
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted text-primary-ink">
+                        <CheckSquare className="h-4 w-4" aria-hidden="true" />
+                      </div>
+                      <h3 className="truncate text-[14px] font-medium text-foreground">
+                        {tmpl.name}
+                      </h3>
+                    </div>
+
+                    <p className="line-clamp-3 text-xs leading-relaxed text-muted-foreground">
                       {tmpl.description || data.title || 'Reusable structured task configuration.'}
                     </p>
                   </div>
 
-                  <div className="pt-4 mt-4 border-t border-border flex justify-end">
+                  <div className="mt-4 border-t border-border-subtle pt-3.5">
                     <Button
+                      type="button"
                       size="sm"
                       variant="outline"
                       onClick={() => {
                         setUseTaskTemplateId(tmpl.id);
                         setCreateTaskOpen(true);
                       }}
-                      className="text-xs gap-1.5 w-full hover:bg-primary hover:text-primary-foreground transition-colors"
+                      className="w-full"
                     >
-                      <span>Create Task from Template</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
+                      <span>Create task from template</span>
+                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                     </Button>
                   </div>
-                </Card>
+                </div>
               );
             })}
           </div>
         )
       ) : filteredProjects.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-border p-12 text-center bg-card/40">
-          <LayoutTemplate className="w-10 h-10 text-muted-foreground mx-auto mb-2 opacity-50" />
-          <h3 className="text-sm font-semibold text-foreground">No saved project templates yet</h3>
-          <p className="text-xs text-muted-foreground mt-1 max-w-md mx-auto">
-            Open any project&apos;s action menu or Settings tab and click &ldquo;Save as Template&rdquo; to build reusable blueprints.
-          </p>
-        </div>
+        <EmptyStatePanel
+          variant="templates"
+          title="No saved project templates yet"
+          description='Open any project settings or action menu and select "Save as Template" to store reusable project structures.'
+          action={
+            <Button type="button" size="sm" onClick={() => setCreateProjectOpen(true)}>
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              New project
+            </Button>
+          }
+        />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
           {filteredProjects.map((tmpl) => {
             let taskCount = 0;
             try {
@@ -238,39 +346,100 @@ export default function TemplatesPage() {
               taskCount = 0;
             }
             return (
-              <Card key={tmpl.id} className="p-5 flex flex-col justify-between hover:border-primary/50 transition-all">
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <Badge variant="outline" className="text-[10px] uppercase font-bold text-primary">
-                      {tmpl.category}
-                    </Badge>
-                    <span className="text-[11px] font-mono text-muted-foreground">{taskCount} tasks</span>
+              <div
+                key={tmpl.id}
+                className="flex flex-col justify-between rounded-xl border border-border bg-surface p-5 transition-colors hover:border-border-strong"
+              >
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <Badge variant="outline">{humanize(tmpl.category || 'general')}</Badge>
+                    <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                      {taskCount} {taskCount === 1 ? 'task' : 'tasks'}
+                    </span>
                   </div>
-                  <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
-                    <span>{tmpl.icon || '📁'}</span>
-                    <span>{tmpl.name}</span>
-                  </h3>
-                  <p className="text-xs text-muted-foreground line-clamp-3">
+
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted text-primary-ink">
+                      <FolderKanban className="h-4 w-4" aria-hidden="true" />
+                    </div>
+                    <h3 className="truncate text-[14px] font-medium text-foreground">
+                      {tmpl.name}
+                    </h3>
+                  </div>
+
+                  <p className="line-clamp-3 text-xs leading-relaxed text-muted-foreground">
                     {tmpl.description || 'Reusable project structure template.'}
                   </p>
                 </div>
 
-                <div className="pt-4 mt-4 border-t border-border flex justify-end">
+                <div className="mt-4 border-t border-border-subtle pt-3.5">
                   <Button
+                    type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => handleUseProjectTemplate(tmpl)}
-                    className="text-xs gap-1.5 w-full hover:bg-primary hover:text-primary-foreground transition-colors"
+                    onClick={() => setProjectTemplateToUse(tmpl)}
+                    className="w-full"
                   >
-                    <span>Use Project Template</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
+                    <span>Use project template</span>
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </Button>
                 </div>
-              </Card>
+              </div>
             );
           })}
         </div>
       )}
+
+      {/* Non-blocking Project Template Name Dialog */}
+      <Dialog
+        open={Boolean(projectTemplateToUse)}
+        onClose={() => {
+          if (!creatingFromTemplate) setProjectTemplateToUse(null);
+        }}
+        title="Launch project from template"
+        description={
+          projectTemplateToUse
+            ? `Create a new project seeded with "${projectTemplateToUse.name}".`
+            : undefined
+        }
+        className="max-w-md"
+      >
+        <form onSubmit={handleConfirmProjectTemplate} className="space-y-4">
+          {createTemplateError && (
+            <div
+              role="alert"
+              className="flex items-center gap-2 rounded-lg border border-destructive/20 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+            >
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{createTemplateError}</span>
+            </div>
+          )}
+
+          <Input
+            id="template-project-name"
+            label="Project name *"
+            value={newProjectName}
+            onChange={(e) => setNewProjectName(e.target.value)}
+            placeholder="e.g., Q4 Platform Launch"
+            required
+            autoFocus
+          />
+
+          <div className="flex items-center justify-end gap-2.5 border-t border-border pt-4">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setProjectTemplateToUse(null)}
+              disabled={creatingFromTemplate}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" loading={creatingFromTemplate}>
+              Create project
+            </Button>
+          </div>
+        </form>
+      </Dialog>
 
       {activeWorkspaceId && (
         <>
@@ -294,7 +463,7 @@ export default function TemplatesPage() {
             defaultTemplateId={useTaskTemplateId}
             sourceModule="TEMPLATE"
             sourceRecordId={useTaskTemplateId || undefined}
-            onTaskCreated={() => loadTemplates()}
+            onTaskCreated={() => void loadTemplates()}
           />
         </>
       )}

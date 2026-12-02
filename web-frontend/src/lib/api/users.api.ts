@@ -57,11 +57,4 @@ export const usersApi = {
       body: JSON.stringify(payload),
     });
   },
-
-  completeOnboarding: async (payload: OnboardingPayload): Promise<UserProfile> => {
-    return apiClient<UserProfile>('/users/me/onboarding', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  },
 };

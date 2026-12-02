@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
+import { isDatabaseConnectionError, isLocalDevEnvironment } from '../../auth/auth.constants';
 import { parseJson } from './catalog';
 
 /** Every platform setting with its safe default. Stored in the existing system_settings table. */
@@ -14,6 +15,28 @@ export const SETTING_DEFAULTS = {
   'saas.workspaceCreationEnabled': true,
   'saas.maxWorkspacesPerOwner': null as number | null,
   'saas.usageAlertPercents': [80, 100] as number[],
+  'auth.methods.googleEnabled': true,
+  'auth.methods.passwordEnabled': true,
+  'auth.methods.whatsappOtpEnabled': true,
+  'auth.methods.emailOtpEnabled': true,
+  'auth.security.requirePhoneVerification': true,
+  'auth.security.requireEmailVerification': true,
+  'auth.security.requireRecentAuthMinutes': 10,
+  'auth.security.maxFailedAttempts': 5,
+  'auth.security.lockoutMinutes': 15,
+  'auth.password.minLength': 10,
+  'auth.password.requireUppercase': false,
+  'auth.password.requireNumber': false,
+  'auth.password.requireSpecial': false,
+  'auth.password.breachCheckEnabled': false,
+  'auth.otp.expirySeconds': 300,
+  'auth.otp.resendCooldownSeconds': 60,
+  'auth.otp.maxAttempts': 5,
+  'auth.session.accessTtlSeconds': 900,
+  'auth.session.refreshTtlSeconds': 2592000,
+  'auth.session.shortTtlSeconds': 43200,
+  'auth.session.absoluteTtlSeconds': 7776000,
+  'auth.session.maxConcurrentSessions': null as number | null,
   'maintenance.mode': 'OFF' as 'OFF' | 'READ_ONLY' | 'FULL',
   'maintenance.message': '',
   'maintenance.scheduledStart': null as string | null,
@@ -32,7 +55,7 @@ export const SETTING_DEFAULTS = {
   'affiliate.defaultCommissionBps': 0,
   'affiliate.holdDays': 30,
   'affiliate.minimumPayoutMinor': 0,
-  'branding.appName': 'TaskFlow',
+  'branding.appName': 'IntellixBot',
   'branding.logoUrl': '',
   'branding.faviconUrl': '',
   'branding.primaryColor': '',
@@ -58,17 +81,29 @@ export type Settings = typeof SETTING_DEFAULTS;
 export class PlatformSettingsService {
   private cache: { at: number; values: Settings } | null = null;
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService) { }
 
   async all(): Promise<Settings> {
     if (this.cache && Date.now() - this.cache.at < 10_000) return this.cache.values;
-    const rows = await this.prisma.systemSetting.findMany({
-      where: { key: { in: Object.keys(SETTING_DEFAULTS) } },
-    });
+    let rows: Array<{ key: string; value: string }>;
+    try {
+      rows = await this.prisma.systemSetting.findMany({
+        where: { key: { in: Object.keys(SETTING_DEFAULTS) } },
+      });
+    } catch (err) {
+      if (isLocalDevEnvironment() && isDatabaseConnectionError(err)) {
+        return { ...SETTING_DEFAULTS } as Settings;
+      }
+      throw err;
+    }
     const values = { ...SETTING_DEFAULTS } as Record<string, unknown>;
     for (const r of rows) {
-      values[r.key] =
+      const parsed =
         r.key === 'saas.migratedAt' ? r.value : parseJson(r.value, values[r.key] as never);
+      values[r.key] =
+        r.key === 'branding.appName' && typeof parsed === 'string' && !parsed.trim()
+          ? SETTING_DEFAULTS['branding.appName']
+          : parsed;
     }
     this.cache = { at: Date.now(), values: values as Settings };
     return this.cache.values;

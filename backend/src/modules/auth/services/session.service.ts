@@ -1,10 +1,12 @@
-import { Injectable, UnauthorizedException, Logger, Optional } from '@nestjs/common';
+import { forwardRef, Inject, Injectable, UnauthorizedException, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as crypto from 'crypto';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { Session, User } from '@prisma/client';
 import { AuditService } from '../../audit/audit.service';
+import { NotificationDeviceService } from '../../notifications/services/notification-device.service';
+import { PlatformSettingsService } from '../../saas/core/platform-settings.service';
 import { authDevStore } from '../auth-dev.store';
 import {
   isDatabaseConnectionError,
@@ -59,6 +61,10 @@ export class SessionService {
     private readonly configService: ConfigService,
     private readonly auditService: AuditService,
     @Optional() private readonly securityEvents?: SecurityEventService,
+    @Optional()
+    @Inject(forwardRef(() => NotificationDeviceService))
+    private readonly notificationDevices?: NotificationDeviceService,
+    @Optional() @Inject(PlatformSettingsService) private readonly settings?: PlatformSettingsService,
   ) {
     this.jwtSecret = this.configService.get<string>(
       'auth.jwtSecret',
@@ -83,6 +89,28 @@ export class SessionService {
     return crypto.createHash('sha256').update(rawToken).digest('hex');
   }
 
+  private async runtimeTtls(): Promise<{
+    accessTtlSeconds: number;
+    refreshTtlSeconds: number;
+    shortTtlSeconds: number;
+    absoluteTtlSeconds: number;
+    maxConcurrentSessions: number | null;
+  }> {
+    const all = await this.settings?.all().catch(() => null);
+    const num = (key: keyof NonNullable<typeof all>, fallback: number, min: number, max: number) => {
+      const v = Number(all?.[key]);
+      return Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fallback;
+    };
+    const maxConc = all?.['auth.session.maxConcurrentSessions'];
+    return {
+      accessTtlSeconds: num('auth.session.accessTtlSeconds', this.accessTtlSeconds, 300, 86400),
+      refreshTtlSeconds: num('auth.session.refreshTtlSeconds', this.refreshTtlSeconds, 3600, 31536000),
+      shortTtlSeconds: num('auth.session.shortTtlSeconds', this.shortRefreshTtlSeconds, 1800, 604800),
+      absoluteTtlSeconds: num('auth.session.absoluteTtlSeconds', this.absoluteTtlSeconds, 86400, 31536000),
+      maxConcurrentSessions: typeof maxConc === 'number' && maxConc >= 1 ? maxConc : null,
+    };
+  }
+
   /**
    * Creates a new authenticated session in database and returns token pair.
    */
@@ -98,9 +126,11 @@ export class SessionService {
       mfaVerified?: boolean;
     },
   ): Promise<{ session: Session; tokens: TokenPair }> {
+    const rt = await this.runtimeTtls();
     const rawRefreshToken = crypto.randomBytes(32).toString('hex');
     const rememberMe = params.rememberMe !== false;
     const now = new Date();
+    const ttl = rememberMe ? rt.refreshTtlSeconds : rt.shortTtlSeconds;
     const data = {
       userId: user.id,
       tokenFamilyId: crypto.randomUUID() as string,
@@ -109,12 +139,16 @@ export class SessionService {
       clientPlatform: params.clientPlatform || 'WEB',
       userAgent: params.userAgent || null,
       ipAddress: params.ipAddress || null,
-      expiresAt: new Date(now.getTime() + this.ttlSeconds(rememberMe) * 1000),
+      expiresAt: new Date(now.getTime() + ttl * 1000),
       authMethods: params.method ? JSON.stringify([params.method]) : null,
       rememberMe,
       lastAuthenticatedAt: now,
       mfaVerifiedAt: params.mfaVerified ? now : null,
     };
+
+    if (rt.maxConcurrentSessions && rt.maxConcurrentSessions > 0) {
+      await this.enforceConcurrentCap(user.id, rt.maxConcurrentSessions - 1);
+    }
 
     const session: Session = await this.run(
       () => this.prisma.session.create({ data }),
@@ -134,7 +168,7 @@ export class SessionService {
       },
     );
 
-    const accessToken = this.generateAccessToken(user, session);
+    const accessToken = this.generateAccessToken(user, session, rt.accessTtlSeconds);
 
     await this.auditService.logEvent({
       userId: user.id,
@@ -154,9 +188,32 @@ export class SessionService {
       tokens: {
         accessToken,
         refreshToken: `${session.id}.${rawRefreshToken}`,
-        expiresInSeconds: this.accessTtlSeconds,
+        expiresInSeconds: rt.accessTtlSeconds,
       },
     };
+  }
+
+  private async enforceConcurrentCap(userId: string, keepCount: number): Promise<void> {
+    const active = await this.run(
+      () =>
+        this.prisma.session.findMany({
+          where: { userId, revokedAt: null, expiresAt: { gt: new Date() } },
+          orderBy: { lastActivityAt: 'desc' },
+          select: { id: true },
+        }),
+      () =>
+        [...authDevStore.sessions.values()]
+          .filter((s) => s.userId === userId && !s.revokedAt && s.expiresAt > new Date())
+          .sort((a, b) => b.lastActivityAt.getTime() - a.lastActivityAt.getTime())
+          .map((s) => ({ id: s.id })),
+    );
+    const excessIds = active.slice(Math.max(0, keepCount)).map((s) => s.id);
+    if (!excessIds.length) return;
+    await this.revokeWhere(
+      { id: { in: excessIds }, userId, revokedAt: null },
+      (s) => s.userId === userId && excessIds.includes(s.id) && !s.revokedAt,
+      'CONCURRENT_SESSION_LIMIT',
+    );
   }
 
   private ttlSeconds(rememberMe: boolean): number {
@@ -213,7 +270,7 @@ export class SessionService {
   /**
    * Generates a signed JWT access token.
    */
-  generateAccessToken(user: User, session: Session): string {
+  generateAccessToken(user: User, session: Session, ttlSeconds = this.accessTtlSeconds): string {
     const payload = {
       sub: user.id,
       sessionId: session.id,
@@ -223,7 +280,7 @@ export class SessionService {
 
     return this.jwtService.sign(payload, {
       secret: this.jwtSecret,
-      expiresIn: this.accessTtlSeconds,
+      expiresIn: ttlSeconds,
     });
   }
 
@@ -291,8 +348,9 @@ export class SessionService {
       throw new UnauthorizedException(`Account is ${session.user.status}.`);
     }
 
+    const rt = await this.runtimeTtls();
     const now = Date.now();
-    if (now - session.createdAt?.getTime?.() > this.absoluteTtlSeconds * 1000) {
+    if (now - session.createdAt?.getTime?.() > rt.absoluteTtlSeconds * 1000) {
       throw new UnauthorizedException('Session has reached its maximum lifetime. Sign in again.');
     }
 
@@ -303,17 +361,19 @@ export class SessionService {
         await this.revokeFamily(session, ipAddress, userAgent);
         throw this.compromised();
       }
-      return this.accessOnly(session);
+      return this.accessOnly(session, rt.accessTtlSeconds);
     }
 
     // Rotate: compare-and-set so exactly one concurrent request can mint the next refresh token.
     const newRawRefreshToken = crypto.randomBytes(32).toString('hex');
+    const refreshTtl =
+      session.rememberMe !== false ? rt.refreshTtlSeconds : rt.shortTtlSeconds;
     const data = {
       refreshTokenHash: this.hashRefreshToken(newRawRefreshToken),
       previousRefreshTokenHash: session.refreshTokenHash,
       refreshRotatedAt: new Date(now),
       lastActivityAt: new Date(now),
-      expiresAt: new Date(now + this.ttlSeconds(session.rememberMe !== false) * 1000),
+      expiresAt: new Date(now + refreshTtl * 1000),
     };
     const won = await this.run(
       async () => {
@@ -330,7 +390,7 @@ export class SessionService {
         return true;
       },
     );
-    if (!won) return this.accessOnly(session);
+    if (!won) return this.accessOnly(session, rt.accessTtlSeconds);
 
     const updatedSession = { ...session, ...data };
     await this.auditService.logEvent({
@@ -346,20 +406,20 @@ export class SessionService {
       session: updatedSession,
       user: session.user,
       tokens: {
-        accessToken: this.generateAccessToken(session.user, updatedSession),
+        accessToken: this.generateAccessToken(session.user, updatedSession, rt.accessTtlSeconds),
         refreshToken: `${updatedSession.id}.${newRawRefreshToken}`,
-        expiresInSeconds: this.accessTtlSeconds,
+        expiresInSeconds: rt.accessTtlSeconds,
       },
     };
   }
 
-  private accessOnly(session: SessionWithUser) {
+  private accessOnly(session: SessionWithUser, ttlSeconds = this.accessTtlSeconds) {
     return {
       session,
       user: session.user,
       tokens: {
-        accessToken: this.generateAccessToken(session.user, session),
-        expiresInSeconds: this.accessTtlSeconds,
+        accessToken: this.generateAccessToken(session.user, session, ttlSeconds),
+        expiresInSeconds: ttlSeconds,
       },
     };
   }
@@ -422,6 +482,7 @@ export class SessionService {
     }
 
     await this.update(sessionId, { revokedAt: new Date(), revocationReason: reason });
+    await this.notificationDevices?.revokeSessionDevices(userId, sessionId).catch(() => null);
 
     await this.auditService.logEvent({
       userId,

@@ -1,4 +1,6 @@
 import * as crypto from 'crypto';
+import * as fs from 'fs';
+import { Readable } from 'stream';
 import {
   buildSignedS3Request,
   generateS3PresignedUrl,
@@ -7,6 +9,7 @@ import {
 } from './integration-crypto.util';
 import {
   StorageDriver,
+  StorageFileInput,
   StorageHeadResult,
   StorageUploadInput,
   StorageUploadResult,
@@ -70,6 +73,84 @@ export class CloudflareR2Driver implements StorageDriver {
         checksumSha256: crypto.createHash('sha256').update(input.buffer).digest('hex'),
       };
     });
+  }
+
+  private async hashFileStream(filePath: string): Promise<{ sizeBytes: number; checksumSha256: string }> {
+    const stat = await fs.promises.stat(filePath);
+    const hash = crypto.createHash('sha256');
+    await new Promise<void>((resolve, reject) => {
+      const rs = fs.createReadStream(filePath);
+      rs.on('data', (chunk) => hash.update(chunk));
+      rs.on('error', reject);
+      rs.on('end', resolve);
+    });
+    return { sizeBytes: stat.size, checksumSha256: hash.digest('hex') };
+  }
+
+  /** Streams file directly from disk to R2 with UNSIGNED-PAYLOAD SigV4 to keep heap flat on large exports. */
+  async putFile(input: StorageFileInput): Promise<StorageUploadResult> {
+    const { sizeBytes, checksumSha256 } = await this.hashFileStream(input.filePath);
+    return withRetry(async () => {
+      const signed = buildSignedS3Request({
+        method: 'PUT',
+        endpoint: this.config.endpoint,
+        bucket: this.config.bucket,
+        key: input.key,
+        region: this.config.region,
+        accessKeyId: this.config.accessKeyId,
+        secretAccessKey: this.config.secretAccessKey,
+        unsignedPayload: true,
+        contentType: input.contentType || 'application/octet-stream',
+      });
+      const webBody = Readable.toWeb(fs.createReadStream(input.filePath)) as unknown as BodyInit;
+      const res = await fetch(signed.url, {
+        method: 'PUT',
+        headers: {
+          ...signed.headers,
+          'Content-Length': String(sizeBytes),
+        },
+        body: webBody,
+        duplex: 'half',
+        signal: AbortSignal.timeout(60_000),
+      } as RequestInit & { duplex: 'half' });
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        throw this.buildError(res.status, text, 'PUT');
+      }
+      return {
+        providerKey: this.providerKey,
+        bucketName: this.config.bucket,
+        storageKey: input.key,
+        sizeBytes,
+        checksumSha256,
+      };
+    });
+  }
+
+  async getStream(key: string, bucketName?: string | null): Promise<NodeJS.ReadableStream> {
+    const bucket = bucketName || this.config.bucket;
+    const signed = buildSignedS3Request({
+      method: 'GET',
+      endpoint: this.config.endpoint,
+      bucket,
+      key,
+      region: this.config.region,
+      accessKeyId: this.config.accessKeyId,
+      secretAccessKey: this.config.secretAccessKey,
+    });
+    const res = await fetch(signed.url, {
+      method: 'GET',
+      headers: signed.headers,
+      signal: AbortSignal.timeout(60_000),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw this.buildError(res.status, text, 'GET');
+    }
+    if (res.body) {
+      return Readable.fromWeb(res.body as any);
+    }
+    return Readable.from(Buffer.from(await res.arrayBuffer()));
   }
 
   async getObject(key: string, bucketName?: string | null): Promise<Buffer> {

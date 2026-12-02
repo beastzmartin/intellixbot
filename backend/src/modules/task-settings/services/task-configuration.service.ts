@@ -151,6 +151,22 @@ export class TaskConfigurationService {
     }
   }
 
+  /** A person's own default due time in one workspace; null means "Same as workspace". */
+  async personalDueTime(userId: string, workspaceId: string): Promise<string | null> {
+    const states = (this.prisma as any).userWorkspaceState;
+    if (!states?.findUnique) return null;
+    const row = await states
+      .findUnique({
+        where: { userId_workspaceId: { userId, workspaceId } },
+        select: { defaultDueTimeOverride: true },
+      })
+      .catch((err: any) => {
+        if (this.devStore?.isDatabaseConnectionError(err)) return null;
+        throw err;
+      });
+    return row?.defaultDueTimeOverride ?? null;
+  }
+
   /**
    * Resolves effective Task Settings across the full hierarchy:
    * Platform Default -> Workspace -> Department -> Project -> Template -> Personal -> Task,
@@ -359,14 +375,16 @@ export class TaskConfigurationService {
 
     // 3. Apply PERSONAL overrides (e.g. Just Me default due time)
     if (ctx.userId && (this.prisma as any).userWorkspacePreference?.findUnique) {
-      const userPref = await (this.prisma as any).userWorkspacePreference
-        .findUnique({ where: { userId: ctx.userId } })
-        .catch(() => null);
+      const [userPref, ownDueTime] = await Promise.all([
+        (this.prisma as any).userWorkspacePreference.findUnique({ where: { userId: ctx.userId } }).catch(() => null),
+        this.personalDueTime(ctx.userId, ctx.workspaceId),
+      ]);
 
       const personalKeys: string[] = [];
-      if (userPref?.defaultDueTimeOverride) {
+      // A time fixed by the task template is deliberate, so it beats a personal habit
+      if (ownDueTime && sources.defaultDueTime !== 'TEMPLATE') {
         if (effective.allowPersonalDueTimeOverride) {
-          effective.defaultDueTime = userPref.defaultDueTimeOverride;
+          effective.defaultDueTime = ownDueTime;
           effective.defaultDueTimePreset = 'PERSONAL';
           sources.defaultDueTime = 'PERSONAL';
           sources.defaultDueTimePreset = 'PERSONAL';
@@ -451,6 +469,8 @@ export class TaskConfigurationService {
         canTimeTracking,
         canApproveTime,
         canFields,
+        canCustomFields,
+        canCreateFields,
       ] = await Promise.all([
         checkPerm(PermissionKey.TASK_SETTINGS_VIEW),
         checkPerm(PermissionKey.SETTINGS_UPDATE),
@@ -463,6 +483,8 @@ export class TaskConfigurationService {
         checkPerm(PermissionKey.TASK_SETTINGS_TIME_TRACKING_MANAGE),
         checkPerm(PermissionKey.TIME_TRACKING_APPROVE),
         checkPerm(PermissionKey.TASK_SETTINGS_FIELDS_MANAGE),
+        checkPerm(PermissionKey.CUSTOM_FIELD_MANAGE),
+        checkPerm(PermissionKey.CUSTOM_FIELD_CREATE),
       ]);
 
       capabilities = {
@@ -475,7 +497,7 @@ export class TaskConfigurationService {
         canManageWorkload: canWorkload || canUpdateSettings,
         canManageTimeTracking: canTimeTracking || canUpdateSettings,
         canApproveTimeLogs: canApproveTime || canTimeTracking || canUpdateSettings,
-        canManageFields: canFields || canUpdateSettings,
+        canManageFields: canFields || canCustomFields || canCreateFields,
         canEditPersonalPreferences: true,
       };
     }

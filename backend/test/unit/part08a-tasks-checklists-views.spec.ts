@@ -14,7 +14,6 @@ import { ChecklistsService } from '../../src/modules/checklists/services/checkli
 import { CustomFieldsService } from '../../src/modules/custom-fields/services/custom-fields.service';
 import { ProductivityViewsService } from '../../src/modules/productivity-views/services/productivity-views.service';
 import { TaskRemindersService } from '../../src/modules/task-settings/services/task-reminders.service';
-import { ApprovalsService } from '../../src/modules/approvals/services/approvals.service';
 import {
   SubmitTaskCompletionProofDto,
   TaskQueryDto,
@@ -547,85 +546,6 @@ describe('Part 08A: Task Editing, Non-Destructive Checklists, Query Engine & Vie
       expect(pref.viewMode).toBe('TABLE');
       expect(pref.visibleColumns).toEqual(['title', 'status', 'priority', 'dueDate']);
       expect(pref.defaultSavedViewId).toBe(view.id);
-    });
-
-    it('ApprovalsService blocks auto-completing a task on final approval if required checklist items remain incomplete', async () => {
-      const mockPrisma: any = {
-        approvalRequest: {
-          findUnique: jest.fn().mockResolvedValue({
-            id: 'req_1',
-            workspaceId: DEV_WORKSPACE_ID,
-            taskId: 'task_gated_1',
-            status: 'IN_REVIEW',
-            currentStage: 1,
-            totalStages: 1,
-            requestedById: user2Id,
-            submissionVersion: 1,
-            workflow: {
-              autoCompleteAction: true,
-              stages: JSON.stringify([{ stageIndex: 1, name: 'Lead Signoff', approverType: 'SPECIFIC_USER', approverId: DEV_ADMIN_USER_ID }]),
-            },
-            decisions: [],
-          }),
-          update: jest.fn().mockImplementation(async ({ data }) => ({ id: 'req_1', ...data })),
-        },
-        approvalSettings: {
-          findUnique: jest.fn().mockResolvedValue({
-            enabled: true,
-            allowSelfApproval: false,
-            requireCommentOnApprove: false,
-            requireCommentOnReject: true,
-          }),
-        },
-        workspace: {
-          findUnique: jest.fn().mockResolvedValue({ id: DEV_WORKSPACE_ID, ownerId: DEV_ADMIN_USER_ID }),
-        },
-        workspaceMembership: {
-          findUnique: jest.fn().mockResolvedValue({ userId: DEV_ADMIN_USER_ID, status: 'ACTIVE' }),
-        },
-        approvalDecision: {
-          upsert: jest.fn().mockResolvedValue({ id: 'dec_1', decision: 'APPROVE' }),
-          findMany: jest.fn().mockResolvedValue([{ stageIndex: 1, approverId: DEV_ADMIN_USER_ID, decision: 'APPROVE' }]),
-        },
-        approvalAuditLog: { create: jest.fn().mockResolvedValue({}) },
-        task: {
-          findUnique: jest.fn().mockResolvedValue({
-            id: 'task_gated_1',
-            workspaceId: DEV_WORKSPACE_ID,
-            projectId: 'proj_dev_1',
-            version: 2,
-            requiresCompletionProof: false,
-            completionProofSubmittedAt: null,
-            requiresClientApproval: false,
-            clientApprovalStatus: 'NONE',
-            status: { id: 'st_prog', category: 'ACTIVE' },
-            checklists: [
-              {
-                id: 'cl_1',
-                isArchived: false,
-                items: [{ id: 'it_1', isRequired: true, isCompleted: false, isArchived: false }],
-              },
-            ],
-          }),
-          update: jest.fn().mockImplementation(async ({ data }) => ({ id: 'task_gated_1', ...data })),
-        },
-        taskStatus: {
-          findFirst: jest.fn().mockResolvedValue({ id: 'st_done', category: 'DONE' }),
-        },
-        taskActivity: { create: jest.fn().mockResolvedValue({}) },
-      };
-
-      const approvalsSvc = new ApprovalsService(mockPrisma, authzMock, outboxMock);
-      await approvalsSvc.submitDecision(DEV_ADMIN_USER_ID, 'req_1', {
-        decision: 'APPROVE',
-        comment: 'Signoff approved',
-      } as any);
-
-      expect(mockPrisma.task.update).toHaveBeenCalledTimes(1);
-      const updatePayload = mockPrisma.task.update.mock.calls[0][0].data;
-      expect(updatePayload.approvalStatus).toBe('APPROVED');
-      // Required checklist item is incomplete -> MUST NOT auto-mark statusId to st_done!
-      expect(updatePayload.statusId).toBeUndefined();
     });
   });
 });

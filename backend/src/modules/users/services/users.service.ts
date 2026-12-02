@@ -1,12 +1,11 @@
 import { AuthorizationService } from '../../rbac/services/authorization.service';
-import { PlatformSettingsService } from '../../saas/core/platform-settings.service';
 import { EntitlementsService } from '../../saas/core/entitlements.service';
 import { PlatformStorageService } from '../../integrations/platform-storage.service';
-import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 import { PersonalWorkspaceService } from '../../workspaces/services/personal-workspace.service';
-import { resolveDefaultWorkspaceModules } from '../../rbac/constants/permissions.constant';
+import { WorkspacesService } from '../../workspaces/services/workspaces.service';
 import { UpdateProfileDto } from '../dto/update-profile.dto';
 import { OnboardingDto } from '../dto/onboarding.dto';
 import { AuthRepository } from '../../auth/services/auth-repository.service';
@@ -17,7 +16,6 @@ import { isValidTimeZone } from '../../../common/utils/timezone-date.util';
 @Injectable()
 export class UsersService {
   @Optional() @Inject(EntitlementsService) private readonly entitlements?: EntitlementsService;
-  @Optional() @Inject(PlatformSettingsService) private readonly platformSettings?: PlatformSettingsService;
   @Optional() @Inject(PlatformStorageService) private readonly platformStorage?: PlatformStorageService;
 
   constructor(
@@ -25,6 +23,7 @@ export class UsersService {
     private readonly auditService: AuditService,
     private readonly personalWorkspaceService: PersonalWorkspaceService,
     private readonly authRepository: AuthRepository,
+    private readonly workspacesService: WorkspacesService,
     @Optional() private readonly authz?: AuthorizationService,
   ) { }
 
@@ -103,22 +102,13 @@ export class UsersService {
       throw new NotFoundException('User not found.');
     }
 
-    const updated = await this.authRepository.updateUser(userId, {
-        displayName: dto.displayName.trim(),
-        avatarUrl: dto.avatarUrl ? dto.avatarUrl.trim() : existing.avatarUrl,
-        locale: dto.locale || existing.locale,
-        timezone: dto.timezone || existing.timezone,
-        onboardingCompletedAt: new Date(),
-        ...(existing.termsAcceptedAt ? {} : { termsAcceptedAt: new Date() }),
-    });
-
-    await this.auditService.logEvent({
-      userId,
-      action: 'auth.onboarding.completed',
-      resourceType: 'user',
-      resourceId: userId,
-      ipAddress,
-      userAgent,
+    // The profile comes first: the owner's employee record takes the name from it
+    await this.authRepository.updateUser(userId, {
+      displayName: dto.displayName.trim(),
+      avatarUrl: dto.avatarUrl ? dto.avatarUrl.trim() : existing.avatarUrl,
+      locale: dto.locale || existing.locale,
+      timezone: dto.timezone || existing.timezone,
+      ...(existing.termsAcceptedAt ? {} : { termsAcceptedAt: new Date() }),
     });
 
     // Check if user already belongs to an invited workspace or explicitly skipped workspace creation
@@ -131,107 +121,53 @@ export class UsersService {
 
     let initialWorkspace: { id: string; name: string; slug: string; type: string } | null = null;
     const workspaceSystem = existingMemberships === 0 || ((await this.authz?.canUseWorkspaceSystem(userId)) ?? true);
-    if (workspaceSystem && !dto.skipWorkspaceCreation && dto.workspaceName?.trim()) {
-      const slug = `${dto.workspaceName
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9]/g, '-')}-${Math.random().toString(36).substring(2, 6)}`;
-
-      const normalizedType =
-        dto.workspaceType === 'BUSINESS' || dto.workspaceType === 'ORGANIZATION'
-          ? 'ORGANIZATION'
-          : 'TEAM';
-      const resolvedModules = dto.enabledModules?.length
-        ? dto.enabledModules
-        : resolveDefaultWorkspaceModules(normalizedType);
-      const modulesJson = JSON.stringify(resolvedModules);
-
-      if ((await this.platformSettings?.get('saas.workspaceCreationEnabled')) === false) {
-        throw new ForbiddenException({
-          code: 'WORKSPACE_CREATION_DISABLED',
-          message: 'Creating new workspaces is turned off right now. You can still join by invitation.',
-        });
-      }
-
-      const ownerRole = await this.prisma.role.findFirst({
-        where: { key: 'OWNER', scope: 'WORKSPACE', isSystemRole: true, workspaceId: null },
-      });
-
-      if (ownerRole) {
-        const createdWs = await this.prisma.$transaction(async (tx) => {
-          const ws = await tx.workspace.create({
-            data: {
-              ownerId: userId,
-              name: dto.workspaceName!.trim(),
-              slug,
-              businessName: dto.businessName?.trim(),
-              industryType: dto.industryType?.trim(),
-              country: dto.country?.trim() || null,
-              workspaceSize: dto.workspaceSize?.trim() || null,
-              currency: dto.currency?.trim() || 'USD',
-              enabledModules: modulesJson,
-              type: normalizedType,
-              visibility: 'PRIVATE',
-              timezone: dto.timezone || existing.timezone || 'UTC',
-              brandName: dto.workspaceName!.trim(),
-              brandColor: '#4f46e5',
-              color: '#4f46e5',
-              createdBy: userId,
-            } as any,
-          });
-
-          const mem = await tx.workspaceMembership.create({
-            data: {
-              workspaceId: ws.id,
-              userId,
-              roleId: ownerRole.id,
-              status: 'ACTIVE',
-              memberType: 'OWNER',
-              employeeCode: 'EMP-0001',
-            } as any,
-          });
-
-          if ((tx as any).employee?.create) {
-            await tx.employee.create({
-              data: {
-                workspaceId: ws.id,
-                userId,
-                membershipId: mem.id,
-                employeeCode: 'EMP-0001',
-                fullName: updated.displayName || 'Workspace Owner',
-                email: updated.email,
-                phoneNumber: updated.phoneNumber,
-                designation: 'Workspace Owner',
-                employmentType: 'FULL_TIME',
-                joiningDate: new Date(),
-                status: 'ACTIVE',
-              },
-            });
-          }
-
-          if ((tx as any).workspaceSettings?.create) {
-            await tx.workspaceSettings.create({
-              data: {
-                workspaceId: ws.id,
-                enabledModules: modulesJson,
-              } as any,
-            });
-          }
-
-          if ((tx as any).userWorkspacePreference?.upsert) {
-            await tx.userWorkspacePreference.upsert({
-              where: { userId },
-              create: { userId, lastActiveWorkspaceId: ws.id },
-              update: { lastActiveWorkspaceId: ws.id },
-            });
-          }
-
-          return ws;
-        });
-
-        initialWorkspace = { id: createdWs.id, name: createdWs.name, slug: createdWs.slug, type: normalizedType };
-      }
+    if (
+      workspaceSystem &&
+      !existing.onboardingCompletedAt &&
+      !dto.skipWorkspaceCreation &&
+      dto.workspaceName?.trim()
+    ) {
+      const ws = await this.workspacesService.createWorkspace(
+        userId,
+        {
+          name: dto.workspaceName.trim(),
+          businessName: dto.businessName?.trim(),
+          industryType: dto.industryType?.trim(),
+          country: dto.country?.trim(),
+          workspaceSize: dto.workspaceSize?.trim(),
+          currency: dto.currency?.trim(),
+          enabledModules: dto.enabledModules,
+          type: dto.workspaceType || 'TEAM',
+          timezone: dto.timezone || existing.timezone || 'UTC',
+        },
+        false,
+        `onboarding:${userId}`,
+      );
+      await this.prisma.userWorkspacePreference
+        ?.upsert({
+          where: { userId },
+          create: { userId, lastActiveWorkspaceId: ws.id },
+          update: { lastActiveWorkspaceId: ws.id },
+        })
+        .catch(() => null);
+      initialWorkspace = { id: ws.id, name: ws.name, slug: ws.slug, type: ws.type };
     }
+
+    const updated = await this.authRepository.updateUser(userId, {
+      onboardingCompletedAt: existing.onboardingCompletedAt || new Date(),
+    });
+    await this.prisma.userOnboarding
+      ?.updateMany({ where: { userId, status: 'IN_PROGRESS' }, data: { status: 'COMPLETED', completedAt: new Date() } })
+      .catch(() => null);
+
+    await this.auditService.logEvent({
+      userId,
+      action: 'auth.onboarding.completed',
+      resourceType: 'user',
+      resourceId: userId,
+      ipAddress,
+      userAgent,
+    });
 
     // Automatically guarantee every internal/hybrid user has one private Personal Workspace
     // without creating extra team/business workspaces when joining via invitation

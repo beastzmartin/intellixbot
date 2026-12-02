@@ -8,7 +8,6 @@ import {
   CheckCircle2,
   AlertTriangle,
   Calendar,
-  Sparkles,
   ArrowUpRight,
   RefreshCw,
 } from 'lucide-react';
@@ -55,58 +54,77 @@ export default function AnalyticsPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-border pb-5">
         <div>
           <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-primary/10 text-primary rounded-xl">
-              <BarChart3 className="w-5 h-5" />
-            </div>
-            <h1 className="text-xl font-bold tracking-tight">Analytics & Operational Insights</h1>
+            <BarChart3 className="w-5 h-5 text-muted-foreground" strokeWidth={1.5} />
+            <h1 className="text-xl font-medium tracking-tight text-foreground">
+              Analytics & operational insights
+            </h1>
           </div>
           <p className="text-xs text-muted-foreground mt-1">
-            Real-time productivity telemetry, completion trends, and explainable bottleneck detection.
+            Productivity telemetry, completion trends, and bottleneck detection.
           </p>
         </div>
 
         {/* Date Filter & Refresh */}
         <div className="flex items-center gap-2 text-xs">
-          <div className="bg-muted p-1 rounded-lg flex items-center gap-1">
+          <div className="bg-muted/70 border border-border p-0.5 rounded-lg flex items-center gap-0.5">
             <button
+              type="button"
               onClick={() => setRange('today')}
               className={cn(
-                'px-2.5 py-1 rounded-md transition-colors',
-                range === 'today' ? 'bg-background shadow-xs font-semibold' : 'text-muted-foreground'
+                'px-2.5 py-1 rounded-md transition-colors duration-150',
+                range === 'today'
+                  ? 'bg-surface text-foreground shadow-card font-medium'
+                  : 'text-muted-foreground hover:text-foreground'
               )}
             >
               Today
             </button>
             <button
+              type="button"
               onClick={() => setRange('week')}
               className={cn(
-                'px-2.5 py-1 rounded-md transition-colors',
-                range === 'week' ? 'bg-background shadow-xs font-semibold' : 'text-muted-foreground'
+                'px-2.5 py-1 rounded-md transition-colors duration-150',
+                range === 'week'
+                  ? 'bg-surface text-foreground shadow-card font-medium'
+                  : 'text-muted-foreground hover:text-foreground'
               )}
             >
-              This Week
+              This week
             </button>
             <button
+              type="button"
               onClick={() => setRange('month')}
               className={cn(
-                'px-2.5 py-1 rounded-md transition-colors',
-                range === 'month' ? 'bg-background shadow-xs font-semibold' : 'text-muted-foreground'
+                'px-2.5 py-1 rounded-md transition-colors duration-150',
+                range === 'month'
+                  ? 'bg-surface text-foreground shadow-card font-medium'
+                  : 'text-muted-foreground hover:text-foreground'
               )}
             >
-              This Month
+              This month
             </button>
             <button
+              type="button"
               onClick={() => setRange('quarter')}
               className={cn(
-                'px-2.5 py-1 rounded-md transition-colors',
-                range === 'quarter' ? 'bg-background shadow-xs font-semibold' : 'text-muted-foreground'
+                'px-2.5 py-1 rounded-md transition-colors duration-150',
+                range === 'quarter'
+                  ? 'bg-surface text-foreground shadow-card font-medium'
+                  : 'text-muted-foreground hover:text-foreground'
               )}
             >
               Quarter
             </button>
           </div>
-          <Button variant="outline" size="sm" onClick={loadData} className="gap-1.5 text-xs">
-            <RefreshCw className="w-3.5 h-3.5" />
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={loadData}
+            aria-label="Refresh analytics"
+            title="Refresh analytics"
+            className="gap-1.5 text-xs"
+          >
+            <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} />
           </Button>
         </div>
       </div>
@@ -119,45 +137,54 @@ export default function AnalyticsPage() {
         <>
           {/* KPI Metric Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="border border-border/80 bg-card rounded-2xl p-5 shadow-xs space-y-1">
-              <span className="text-xs text-muted-foreground font-medium">Total Allocated Tasks</span>
-              <div className="text-2xl font-bold">{analytics?.totalTasks || 0}</div>
-              <div className="text-[11px] text-muted-foreground flex items-center gap-1 pt-1">
+            <div className="border border-border bg-surface rounded-xl p-4 shadow-card space-y-1">
+              <span className="text-xs text-muted-foreground font-medium">Total allocated tasks</span>
+              <div className="text-2xl font-medium tabular-nums text-foreground">
+                {analytics?.totalTasks || 0}
+              </div>
+              <div className="text-xs text-muted-foreground flex items-center gap-1.5 pt-1 tabular-nums">
                 <span>{analytics?.activeCount || 0} active</span>
-                <span>•</span>
+                <span aria-hidden="true">·</span>
                 <span>{analytics?.completedCount || 0} done</span>
               </div>
             </div>
 
-            <div className="border border-border/80 bg-card rounded-2xl p-5 shadow-xs space-y-1">
-              <span className="text-xs text-muted-foreground font-medium">Completion Rate</span>
-              <div className="text-2xl font-bold text-emerald-600">
+            <div className="border border-border bg-surface rounded-xl p-4 shadow-card space-y-1">
+              <span className="text-xs text-muted-foreground font-medium">Completion rate</span>
+              <div className="text-2xl font-medium tabular-nums text-success">
                 {analytics?.completionRate !== null && analytics?.completionRate !== undefined
                   ? `${analytics.completionRate}%`
-                  : 'N/A'}
+                  : '—'}
               </div>
               <div className="w-full bg-muted rounded-full h-1.5 mt-2 overflow-hidden">
                 <div
-                  className="bg-emerald-500 h-full rounded-full transition-all"
+                  className="bg-success h-full rounded-full transition-[width] duration-150 ease-unslop"
                   style={{ width: `${Math.min(analytics?.completionRate || 0, 100)}%` }}
                 />
               </div>
             </div>
 
-            <div className="border border-border/80 bg-card rounded-2xl p-5 shadow-xs space-y-1">
-              <span className="text-xs text-muted-foreground font-medium">Time Logged</span>
-              <div className="text-2xl font-bold">{analytics?.trackedHours || 0} hrs</div>
-              <div className="text-[11px] text-muted-foreground pt-1">
-                From authenticated timer entries
+            <div className="border border-border bg-surface rounded-xl p-4 shadow-card space-y-1">
+              <span className="text-xs text-muted-foreground font-medium">Time logged</span>
+              <div className="text-2xl font-medium tabular-nums text-foreground">
+                {analytics?.trackedHours || 0} hrs
+              </div>
+              <div className="text-xs text-muted-foreground pt-1">
+                From verified timer entries
               </div>
             </div>
 
-            <div className="border border-border/80 bg-card rounded-2xl p-5 shadow-xs space-y-1">
-              <span className="text-xs text-muted-foreground font-medium">Overdue Exposure</span>
-              <div className="text-2xl font-bold text-rose-600">
+            <div className="border border-border bg-surface rounded-xl p-4 shadow-card space-y-1">
+              <span className="text-xs text-muted-foreground font-medium">Overdue exposure</span>
+              <div
+                className={cn(
+                  'text-2xl font-medium tabular-nums',
+                  (analytics?.overdueCount || 0) > 0 ? 'text-destructive' : 'text-foreground'
+                )}
+              >
                 {analytics?.overdueCount || 0}
               </div>
-              <div className="text-[11px] text-muted-foreground pt-1">
+              <div className="text-xs text-muted-foreground pt-1 tabular-nums">
                 {analytics?.dueTodayCount || 0} tasks due today
               </div>
             </div>
@@ -166,12 +193,14 @@ export default function AnalyticsPage() {
           {/* Operational Insights Section */}
           <div className="space-y-3">
             <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-primary" />
-              <h2 className="text-sm font-bold">Operational Insights & Bottlenecks</h2>
+              <TrendingUp className="w-4 h-4 text-muted-foreground" strokeWidth={1.5} />
+              <h2 className="text-sm font-medium text-foreground">
+                Operational insights & bottlenecks
+              </h2>
             </div>
 
             {insights.length === 0 ? (
-              <div className="p-4 rounded-xl border border-border bg-card text-xs text-muted-foreground">
+              <div className="p-4 rounded-xl border border-border bg-surface text-xs text-muted-foreground">
                 All workflows operating within nominal tolerances. No active bottlenecks detected.
               </div>
             ) : (
@@ -179,33 +208,28 @@ export default function AnalyticsPage() {
                 {insights.map((ins) => (
                   <div
                     key={ins.id}
-                    className={cn(
-                      'border rounded-xl p-4 space-y-2 text-xs shadow-xs',
-                      ins.severity === 'CRITICAL'
-                        ? 'border-rose-500/30 bg-rose-500/5'
-                        : ins.severity === 'WARNING'
-                        ? 'border-amber-500/30 bg-amber-500/5'
-                        : 'border-blue-500/30 bg-blue-500/5'
-                    )}
+                    className="border border-border bg-surface rounded-xl p-4 space-y-2.5 text-xs shadow-card"
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-sm">{ins.title}</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-sm text-foreground">{ins.title}</span>
                       <span
                         className={cn(
-                          'text-[10px] font-bold px-2 py-0.5 rounded-full',
+                          'text-[11px] font-medium px-1.5 py-0.5 rounded-md border tabular-nums shrink-0',
                           ins.severity === 'CRITICAL'
-                            ? 'bg-rose-500/20 text-rose-600'
+                            ? 'bg-destructive/10 text-destructive border-destructive/25'
                             : ins.severity === 'WARNING'
-                            ? 'bg-amber-500/20 text-amber-600'
-                            : 'bg-blue-500/20 text-blue-600'
+                              ? 'bg-warning/10 text-warning border-warning/25'
+                              : 'bg-info/10 text-info border-info/25'
                         )}
                       >
                         {ins.count} items
                       </span>
                     </div>
-                    <p className="text-muted-foreground text-[11px]">{ins.description}</p>
-                    <div className="pt-2 border-t border-border/40 text-[11px] font-medium text-foreground flex items-center justify-between">
-                      <span>💡 {ins.suggestedAction}</span>
+                    <p className="text-muted-foreground text-xs leading-relaxed">
+                      {ins.description}
+                    </p>
+                    <div className="pt-2 border-t border-border text-xs font-medium text-foreground flex items-center justify-between">
+                      <span>{ins.suggestedAction}</span>
                     </div>
                   </div>
                 ))}

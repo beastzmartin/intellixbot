@@ -18,7 +18,6 @@ import { TaskSettingsService } from '../../task-settings/services/task-settings.
 import { TaskRemindersService } from '../../task-settings/services/task-reminders.service';
 import {
   getTimezoneDayBoundsUtc,
-  resolveDueDateWithDefaultTime,
 } from '../../task-settings/task-settings.constants';
 import {
   computeNextOccurrenceDate,
@@ -26,10 +25,14 @@ import {
 } from '../../../common/utils/timezone-date.util';
 import { TaskCompletionEngineService } from './task-completion-engine.service';
 import { ChecklistsService } from '../../checklists/services/checklists.service';
-import { CustomFieldsService } from '../../custom-fields/services/custom-fields.service';
+import { CustomFieldsService, FieldChange, TaskFieldContext } from '../../custom-fields/services/custom-fields.service';
+import { compareValues, matchesFilter, FieldShape, DisplayLookups } from '../../custom-fields/custom-field-types';
+import { maskFieldActivity } from '../../custom-fields/custom-field-visibility';
+import { ResolvedDeadline, TaskDeadlineService } from '../../task-settings/services/task-deadline.service';
 import { TimeTrackingService } from '../../time-tracking/services/time-tracking.service';
 import { WorkloadService } from '../../workload/services/workload.service';
 import { ApprovalsService } from '../../approvals/services/approvals.service';
+import { ApprovalGateService } from '../../approvals/services/approval-gate.service';
 import {
   CreateTaskDto,
   UpdateTaskDto,
@@ -57,6 +60,31 @@ import { Prisma } from '@prisma/client';
 
 @Injectable()
 export class TasksService implements OnModuleInit, OnModuleDestroy {
+  @Optional() @Inject(forwardRef(() => ApprovalGateService)) private readonly approvalGate?: ApprovalGateService;
+
+  /** A copy of a finished task starts over. */
+  private async openStatusFor(original: { workspaceId: string; statusId: string }): Promise<string> {
+    const s = await this.prisma.taskStatus?.findUnique?.({ where: { id: original.statusId }, select: { category: true } });
+    return s && ['DONE', 'CANCELLED'].includes(s.category) ? this.resolveStatus(original.workspaceId) : original.statusId;
+  }
+
+  /** Tasks cannot be born completed when their completion needs an approval. */
+  private async keepOpenIfApprovalNeeded(taskId: string) {
+    if (!this.approvalGate) return;
+    const t = await this.prisma.task.findUnique({ where: { id: taskId }, select: { workspaceId: true, status: { select: { category: true } } } });
+    if (t?.status.category !== 'DONE' || (await this.approvalGate.mayStartDone(taskId))) return;
+    const open = await this.prisma.taskStatus.findFirst({ where: { workspaceId: t.workspaceId, category: { in: ['NOT_STARTED', 'ACTIVE'] } }, orderBy: [{ isDefault: 'desc' }, { sortOrder: 'asc' }] });
+    if (open) await this.prisma.task.update({ where: { id: taskId }, data: { statusId: open.id, completedAt: null, progress: 0 } });
+  }
+
+  /** Taking the approval off a task is a decision about the policy, not about the work. */
+  private async assertMayDropApproval(userId: string, task: { id: string; workspaceId: string; createdBy?: string }) {
+    if (await this.authz.can(userId, PermissionKey.APPROVAL_MANAGE, { workspaceId: task.workspaceId })) return;
+    const doing = await this.prisma.taskAssignment.count({ where: { taskId: task.id, userId } });
+    if (task.createdBy === userId && !doing) return;
+    throw new ForbiddenException({ code: 'APPROVAL_LOCKED', message: 'Only an approval administrator can change the approval of this task.' });
+  }
+
   private readonly logger = new Logger(TasksService.name);
   private recurrenceScheduler?: ReturnType<typeof setInterval>;
   private readonly processingRecurrenceRules = new Set<string>();
@@ -115,9 +143,14 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async resolveDueDateForCreationOrUpdate(
+  private get deadlines() {
+    return new TaskDeadlineService(this.taskConfigService);
+  }
+
+  /** Every deadline of a task goes through TaskDeadlineService. */
+  private resolveDueDateForCreationOrUpdate(
     workspaceId: string,
-    userId: string,
+    creatorId: string | null,
     rawDueDate: string | null | undefined,
     explicitTimezone?: string | null,
     context?: {
@@ -127,38 +160,34 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       hasExplicitTime?: boolean;
       isAllDay?: boolean;
     },
-  ): Promise<{ dueDate: Date | null; dueTimezone: string | null }> {
-    if (!rawDueDate) {
-      return { dueDate: null, dueTimezone: explicitTimezone || null };
-    }
-    if (context?.isAllDay) {
-      return { dueDate: new Date(rawDueDate), dueTimezone: explicitTimezone || null };
-    }
-    let defaultDueTime = '19:00';
-    let wsTimezone = 'UTC';
-    if (this.taskConfigService) {
-      const resolved = await this.taskConfigService
-        .resolveEffectiveConfiguration({
-          workspaceId,
-          userId,
-          projectId: context?.projectId,
-          departmentId: context?.departmentId,
-          templateId: context?.templateId,
-        })
-        .catch(() => null);
-      if (resolved) {
-        defaultDueTime = resolved.effective.defaultDueTime || '19:00';
-        wsTimezone = resolved.workspaceTimezone || 'UTC';
-      }
-    }
-    const tz = explicitTimezone || wsTimezone;
-    const { date } = resolveDueDateWithDefaultTime(
-      rawDueDate,
-      defaultDueTime,
-      tz,
-      context?.hasExplicitTime,
-    );
-    return { dueDate: date, dueTimezone: explicitTimezone || wsTimezone };
+  ): Promise<ResolvedDeadline> {
+    return this.deadlines.resolve({
+      workspaceId,
+      creatorId,
+      dueDate: rawDueDate,
+      timezone: explicitTimezone,
+      projectId: context?.projectId,
+      departmentId: context?.departmentId,
+      templateId: context?.templateId,
+      hasExplicitTime: context?.hasExplicitTime,
+      isAllDay: context?.isAllDay,
+    });
+  }
+
+  /**
+   * A start is never given a default time: a date means the beginning of that day, and a local time means that
+   * time, both in the task's time zone rather than the server's.
+   */
+  private async resolveStart(
+    workspaceId: string,
+    raw: string | null | undefined,
+    timezone: string | null | undefined,
+  ): Promise<Date | null> {
+    if (!raw) return null;
+    const local = raw.match(/^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?)?$/);
+    if (!local) return new Date(raw);
+    const tz = timezone || (await this.deadlines.defaultTime(workspaceId, null)).timezone;
+    return this.deadlines.at(local[1], local[2] || '00:00', tz);
   }
 
   private async assertWorkloadAllowedForAssignees(
@@ -451,15 +480,18 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
    * Validates startDate/dueDate consistency cleanly.
    */
   private validateTaskDates(startDate?: string | null, dueDate?: string | null) {
-    if (startDate && dueDate) {
-      const start = new Date(startDate);
-      const due = new Date(dueDate);
-      if (!isNaN(start.getTime()) && !isNaN(due.getTime()) && start > due) {
-        throw new BadRequestException({
-          code: 'INVALID_TASK_DATES',
-          message: 'Task start date cannot be later than due date.',
-        });
-      }
+    if (!startDate || !dueDate) return;
+    // Local values are compared by day here; exact moments are compared once both are resolved
+    const exact = (v: string) => /(Z|[+-]\d{2}:?\d{2})$/i.test(v) && v.length > 10;
+    const late =
+      exact(startDate) && exact(dueDate)
+        ? new Date(startDate) > new Date(dueDate)
+        : startDate.slice(0, 10) > dueDate.slice(0, 10);
+    if (late) {
+      throw new BadRequestException({
+        code: 'INVALID_TASK_DATES',
+        message: 'Task start date cannot be later than due date.',
+      });
     }
   }
 
@@ -668,13 +700,37 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       },
     );
 
-    const parsedStartDate = dto.startDate ? new Date(dto.startDate) : null;
+    const parsedStartDate = await this.resolveStart(
+      taskList.workspaceId,
+      dto.startDate,
+      dto.dueTimezone || resolvedDue.dueTimezone,
+    );
     if (parsedStartDate && resolvedDue.dueDate && parsedStartDate.getTime() > resolvedDue.dueDate.getTime()) {
       throw new BadRequestException({
         code: 'INVALID_DATE_RANGE',
         message: 'Start date cannot be after due date.',
       });
     }
+
+    const fieldContext: TaskFieldContext = {
+      projectId: targetProjectId,
+      departmentIds: uniqueDepartmentIds,
+      taskType: dto.taskType || 'TASK',
+    };
+    // Checked before anything is written, and saved together with the task
+    const fieldChanges: FieldChange[] = this.customFieldsService
+      ? await this.customFieldsService.prepareForCreate(userId, taskList.workspaceId, fieldContext, dto.customFieldValues, {
+          enforceRequired: true,
+        })
+      : [];
+    const subtaskDeadlines = await Promise.all(
+      (dto.subtasks || []).map((sub) =>
+        this.resolveDueDateForCreationOrUpdate(taskList.workspaceId, userId, sub.dueDate, dto.dueTimezone, {
+          projectId: targetProjectId,
+          departmentId: primaryDepartmentId,
+        }),
+      ),
+    );
 
     const { taskNumber, taskKey } = await this.generateTaskKey(taskList.workspaceId, targetProjectId);
     const uniqueWatcherIds = Array.from(new Set((dto.watcherIds || []).filter(Boolean)));
@@ -704,7 +760,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
           locationVerificationStatus: 'NONE',
           isAllDay: dto.isAllDay ?? false,
           dueTimezone: resolvedDue.dueTimezone,
-          defaultDueTimeApplied: Boolean(resolvedDue.dueDate && !dto.isAllDay && dto.hasExplicitTime === false),
+          defaultDueTimeApplied: resolvedDue.defaultApplied,
           taskNumber,
           taskKey,
           title: dto.title.trim(),
@@ -715,13 +771,14 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
           statusId,
           priority: dto.priority || 'MEDIUM',
           taskType: dto.taskType || 'TASK',
+          category: dto.category?.trim() || null,
           createdBy: userId,
           ownerId,
           assignmentMode: dto.assignmentMode || 'COLLABORATIVE',
           primaryAssigneeId,
           assignedById: uniqueAssigneeIds.length > 0 ? userId : null,
           assignedAt: assignedAtNow,
-          startDate: dto.startDate ? new Date(dto.startDate) : null,
+          startDate: parsedStartDate,
           dueDate: resolvedDue.dueDate,
           remindersDisabled: dto.remindersDisabled ?? false,
           customReminderConfig:
@@ -855,7 +912,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         for (let i = 0; i < dto.subtasks.length; i++) {
           const sub = dto.subtasks[i];
           if (!sub.title?.trim()) continue;
-          const subStatusId = sub.statusId || statusId;
+          const subStatusId = this.approvalGate ? await this.openStatusFor({ workspaceId: taskList.workspaceId, statusId: sub.statusId || statusId }) : sub.statusId || statusId;
           const subKeyNum = `${taskKey}.${i + 1}`;
           const subRec = await tx.task.create({
             data: {
@@ -871,7 +928,9 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
               taskType: 'TASK',
               createdBy: userId,
               ownerId: sub.assigneeId || userId,
-              dueDate: sub.dueDate ? new Date(sub.dueDate) : null,
+              dueDate: subtaskDeadlines[i].dueDate,
+              dueTimezone: subtaskDeadlines[i].dueTimezone,
+              defaultDueTimeApplied: subtaskDeadlines[i].defaultApplied,
               sortOrder: (i + 1) * 100,
               version: 1,
             },
@@ -887,6 +946,14 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
             });
           }
         }
+      }
+
+      if (fieldChanges.length > 0) {
+        await this.customFieldsService!.writeChanges(
+          tx,
+          { workspaceId: taskList.workspaceId, taskId: created.id, userId, history: false },
+          fieldChanges,
+        );
       }
 
       // Clean up TaskDraft if requested
@@ -948,7 +1015,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     if (dto.recurrenceRule && (this.prisma as any).recurrenceRule?.create) {
       const rulePayload = this.buildRecurrenceRuleData(dto.recurrenceRule, {
         fallbackTimezone: resolvedDue.dueTimezone || 'UTC',
-        fallbackStartsAt: resolvedDue.dueDate || (dto.startDate ? new Date(dto.startDate) : new Date()),
+        fallbackStartsAt: resolvedDue.dueDate || (parsedStartDate || new Date()),
         taskSnapshot: task,
       });
       await (this.prisma as any).recurrenceRule
@@ -960,14 +1027,6 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
           },
         })
         .catch(() => null);
-    }
-
-    if (dto.customFieldValues && dto.customFieldValues.length > 0 && this.customFieldsService) {
-      for (const cf of dto.customFieldValues) {
-        await this.customFieldsService.setTaskFieldValue(userId, task.id, cf.customFieldId, {
-          value: cf.value,
-        });
-      }
     }
 
     if (dto.checklists && dto.checklists.length > 0 && this.checklistsService) {
@@ -1012,15 +1071,16 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
           priority: dto.priority || 'MEDIUM',
           taskType: dto.taskType || 'TASK',
           isRecurring: Boolean(dto.recurrenceRule),
-          customValues: dto.customFieldValues,
+          customValues: fieldChanges.map((c) => ({ customFieldId: c.field.id, value: c.next?.value ?? '' })),
         })
         .catch(() => null);
 
-      const finalRequiresApproval = Boolean(
-        dto.requiresApproval || matchedRule || cfg?.effective.approvalMasterEnabled,
-      );
+      // Rules are evaluated when the work is submitted; only an explicit choice is stored on the task
+      const finalRequiresApproval = this.approvalGate
+        ? Boolean(dto.requiresApproval)
+        : Boolean(dto.requiresApproval || matchedRule || cfg?.effective.approvalMasterEnabled);
       const finalWorkflowId =
-        dto.approvalWorkflowId || matchedRule?.workflowId || cfg?.effective.defaultApprovalWorkflowId || null;
+        dto.approvalWorkflowId || (this.approvalGate ? null : matchedRule?.workflowId || cfg?.effective.defaultApprovalWorkflowId) || null;
 
       if (finalRequiresApproval) {
         await this.prisma.task
@@ -1063,6 +1123,13 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
             dto.useSmartReminderDefaults !== false && (!dto.reminders || dto.reminders.length === 0),
         })
         .catch(() => null);
+    }
+
+    if (this.approvalGate) {
+      await this.keepOpenIfApprovalNeeded(task.id);
+      await this.approvalGate.created(userId, task.id);
+      const kept = new Set((await this.prisma.taskAssignment.findMany({ where: { taskId: task.id }, select: { userId: true } })).map((a) => a.userId));
+      for (let i = uniqueAssigneeIds.length - 1; i >= 0; i--) if (!kept.has(uniqueAssigneeIds[i])) uniqueAssigneeIds.splice(i, 1);
     }
 
     for (const assigneeId of uniqueAssigneeIds) {
@@ -1496,12 +1563,9 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         hasExplicitTime: dto.applyDefaultDueTime === false ? true : dto.hasExplicitTime,
         isAllDay: dto.isAllDay,
       },
-    ).catch(() => ({
-      dueDate: dto.dueDate ? new Date(dto.dueDate) : null,
-      dueTimezone: dto.dueTimezone || 'Asia/Kolkata',
-    }));
+    );
 
-    const parsedStartDate = dto.startDate ? new Date(dto.startDate) : null;
+    const parsedStartDate = await this.resolveStart(taskList.workspaceId, dto.startDate, dto.dueTimezone || resolvedDue.dueTimezone);
     if (parsedStartDate && resolvedDue.dueDate && parsedStartDate.getTime() > resolvedDue.dueDate.getTime()) {
       throw new BadRequestException({
         code: 'INVALID_DATE_RANGE',
@@ -1530,7 +1594,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       carriedForwardCount: 0,
       isAllDay: dto.isAllDay ?? false,
       dueTimezone: resolvedDue.dueTimezone || dto.dueTimezone || 'Asia/Kolkata',
-      defaultDueTimeApplied: Boolean(resolvedDue.dueDate && !dto.isAllDay && dto.hasExplicitTime === false),
+      defaultDueTimeApplied: resolvedDue.defaultApplied,
       taskNumber,
       taskKey,
       title: dto.title.trim(),
@@ -1929,6 +1993,13 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
       if (task.projectId && this.projectAccess) {
         await this.projectAccess.assertProjectAction(userId, task.projectId, 'view');
+      }
+
+      if (this.customFieldsService && task.customValues?.length) {
+        const visible = new Set(
+          (await this.customFieldsService.visibleFields(userId, task.workspaceId, true)).map((f) => f.id),
+        );
+        task.customValues = task.customValues.filter((v: any) => visible.has(v.customFieldId));
       }
 
       let clientApprovals: any[] = [];
@@ -2751,14 +2822,9 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
               hasExplicitTime: dto.applyDefaultDueTime === false ? true : dto.hasExplicitTime,
               isAllDay: dto.isAllDay ?? devTask.isAllDay,
             },
-          ).catch(() => ({
-            dueDate: new Date(dto.dueDate as string),
-            dueTimezone: dto.dueTimezone ?? devTask.dueTimezone ?? 'Asia/Kolkata',
-          }));
-          devTask.dueDate = resolvedDue.dueDate;
-          devTask.defaultDueTimeApplied = Boolean(
-            resolvedDue.dueDate && !(dto.isAllDay ?? devTask.isAllDay) && dto.hasExplicitTime === false,
           );
+          devTask.dueDate = resolvedDue.dueDate;
+          devTask.defaultDueTimeApplied = resolvedDue.defaultApplied;
           if (resolvedDue.dueTimezone && dto.dueTimezone === undefined) {
             devTask.dueTimezone = resolvedDue.dueTimezone;
           }
@@ -3027,6 +3093,26 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
+    // Custom field answers are checked against where the task will be, before it is moved
+    let fieldChanges: FieldChange[] = [];
+    if (dto.customFieldValues !== undefined && this.customFieldsService) {
+      const before = await this.customFieldsService.contextOfTask(task);
+      fieldChanges = await this.customFieldsService.prepareForUpdate(
+        userId,
+        task,
+        before,
+        {
+          projectId: dto.projectId !== undefined ? dto.projectId || null : task.projectId,
+          departmentIds:
+            dto.departmentIds !== undefined || dto.departmentId !== undefined
+              ? [...new Set([...(dto.departmentId ? [dto.departmentId] : []), ...(dto.departmentIds || [])].filter(Boolean))]
+              : before.departmentIds,
+          taskType: dto.taskType ?? task.taskType,
+        },
+        dto.customFieldValues,
+      );
+    }
+
     // Handle explicit Project / TaskList move safely first if target changed
     if (dto.projectId !== undefined || dto.taskListId !== undefined) {
       const targetProjId = dto.projectId !== undefined ? dto.projectId || null : task.projectId;
@@ -3045,6 +3131,13 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
+    if (dto.requiresApproval === false && task.requiresApproval) await this.assertMayDropApproval(userId, task);
+    if (dto.approvalWorkflowId !== undefined && dto.approvalWorkflowId !== task.approvalWorkflowId && task.requiresApproval) await this.assertMayDropApproval(userId, task);
+    if (this.approvalGate && validatedAssigneeIds !== undefined) {
+      const there = new Set((task.assignments || []).map((a: any) => a.userId));
+      await this.approvalGate.assign(userId, taskId, validatedAssigneeIds.filter((id) => !there.has(id) && id !== userId));
+    }
+
     let completedAt = task.completedAt;
     let newStatusCategory: string | null = null;
     let pendingDoneStatusId: string | null = null;
@@ -3056,6 +3149,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         throw new BadRequestException({ code: 'INVALID_STATUS', message: 'Status not found in this workspace.' });
       }
       newStatusCategory = newStatus.category;
+      await this.approvalGate?.status(userId, task, newStatus);
 
       if (['DONE', 'CANCELLED'].includes(newStatus.category)) {
         if (newStatus.category === 'DONE') {
@@ -3127,22 +3221,46 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
           updatedDueTimezone = null;
         }
       } else {
+        // A new date on its own keeps the time the task already has, unless the default is asked for
+        const keepTime =
+          /^\d{4}-\d{2}-\d{2}$/.test(dto.dueDate) &&
+          task.dueDate &&
+          !(dto.isAllDay ?? task.isAllDay) &&
+          !task.isAllDay &&
+          dto.hasExplicitTime === undefined &&
+          dto.applyDefaultDueTime !== true;
+        const zone =
+          dto.dueTimezone ?? task.dueTimezone ?? (await this.deadlines.defaultTime(task.workspaceId, null)).timezone;
         const resolvedDue = await this.resolveDueDateForCreationOrUpdate(
           task.workspaceId,
           userId,
-          dto.dueDate,
-          dto.dueTimezone ?? task.dueTimezone,
+          keepTime ? `${dto.dueDate}T${this.deadlines.clock(new Date(task.dueDate), zone)}` : dto.dueDate,
+          zone,
           {
             projectId: dto.projectId !== undefined ? dto.projectId || null : task.projectId,
             departmentId: dto.departmentId ?? task.departmentId,
-            hasExplicitTime: dto.applyDefaultDueTime === false ? true : dto.hasExplicitTime,
+            hasExplicitTime:
+              dto.applyDefaultDueTime === false ? true : (dto.hasExplicitTime ?? (dto.applyDefaultDueTime ? false : undefined)),
             isAllDay: dto.isAllDay ?? task.isAllDay,
           },
         );
         updatedDueDate = resolvedDue.dueDate;
-        updatedDefaultDueTimeApplied = Boolean(
-          resolvedDue.dueDate && !(dto.isAllDay ?? task.isAllDay) && dto.hasExplicitTime === false,
-        );
+        updatedDefaultDueTimeApplied = resolvedDue.defaultApplied;
+        const tz = resolvedDue.dueTimezone || 'UTC';
+        const sameDay =
+          task.dueDate &&
+          resolvedDue.dueDate &&
+          this.deadlines.dayOf(new Date(task.dueDate), tz) === this.deadlines.dayOf(resolvedDue.dueDate, tz);
+        if (keepTime) {
+          updatedDefaultDueTimeApplied = undefined;
+        } else if (task.isAllDay && (dto.isAllDay ?? true) && sameDay) {
+          // An all-day task saved again on the same day keeps the deadline it has
+          updatedDueDate = new Date(task.dueDate);
+          updatedDefaultDueTimeApplied = undefined;
+        } else if (task.dueDate && resolvedDue.dueDate?.getTime() === new Date(task.dueDate).getTime()) {
+          // Nothing moved: whether the time was picked or filled in stays as it was
+          updatedDefaultDueTimeApplied = undefined;
+        }
         if (resolvedDue.dueTimezone && dto.dueTimezone === undefined) {
           updatedDueTimezone = resolvedDue.dueTimezone;
         }
@@ -3175,11 +3293,13 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
             : validatedAssigneeIds[0] || null
           : undefined;
 
-    const effStartPrisma =
+    const nextStart =
       dto.startDate !== undefined
-        ? dto.startDate
-          ? new Date(dto.startDate)
-          : null
+        ? await this.resolveStart(task.workspaceId, dto.startDate, updatedDueTimezone || task.dueTimezone)
+        : undefined;
+    const effStartPrisma =
+      nextStart !== undefined
+        ? nextStart
         : task.startDate
           ? new Date(task.startDate)
           : null;
@@ -3221,8 +3341,9 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
           statusId: pendingDoneStatusId ? undefined : dto.statusId,
           priority: dto.priority,
           taskType: dto.taskType,
+          category: dto.category !== undefined ? dto.category?.trim() || null : undefined,
           ownerId: dto.ownerId,
-          startDate: dto.startDate !== undefined ? (dto.startDate ? new Date(dto.startDate) : null) : undefined,
+          startDate: nextStart,
           dueDate: updatedDueDate,
           ...(updatedOriginalDueDate !== undefined ? { originalDueDate: updatedOriginalDueDate } : {}),
           ...(updatedCarriedForwardCount !== undefined ? { carriedForwardCount: updatedCarriedForwardCount } : {}),
@@ -3350,6 +3471,15 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         changedFields.push('attachments');
       }
 
+      if (fieldChanges.length > 0) {
+        await this.customFieldsService!.writeChanges(
+          tx,
+          { workspaceId: task.workspaceId, taskId, userId, history: true },
+          fieldChanges,
+        );
+        changedFields.push('customValues');
+      }
+
       const logScalarDiff = async (field: string, activityType: string, prev: any, next: any) => {
         if (next === undefined || String(prev ?? '') === String(next ?? '')) return;
         changedFields.push(field);
@@ -3410,13 +3540,6 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     if (dto.watcherIds !== undefined && this.relationsService) {
       await this.relationsService.setWatchers(userId, taskId, dto.watcherIds);
       changedFields.push('watchers');
-    }
-
-    if (dto.customFieldValues !== undefined && this.customFieldsService) {
-      for (const cf of dto.customFieldValues) {
-        await this.customFieldsService.setTaskFieldValue(userId, taskId, cf.customFieldId, { value: cf.value });
-      }
-      changedFields.push('customValues');
     }
 
     if (dto.checklists !== undefined) {
@@ -3528,6 +3651,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     }
 
     if (newStatusCategory && task.status?.category === 'DONE' && newStatusCategory !== 'DONE') {
+      await this.approvalGate?.reopened(taskId);
       await this.completionEngine
         ?.handlePrerequisiteStatusChange(taskId, 'DONE', newStatusCategory, userId)
         .catch(() => null);
@@ -3864,6 +3988,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     await this.authz.assertPermission(userId, PermissionKey.TASK_REOPEN, {
       workspaceId: task.workspaceId,
     });
+    await this.approvalGate?.reopen(userId, taskId);
 
     await this.taskStatusesService.ensureDefaultStatuses(task.workspaceId);
 
@@ -3893,6 +4018,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       },
       include: { status: true },
     });
+    await this.approvalGate?.reopened(taskId);
     await this.taskRemindersService?.rescheduleForTask(taskId).catch(() => null);
 
     await this.prisma.taskActivity.create({
@@ -4032,6 +4158,10 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     await this.calculateDepthAndVerifyNoCycle(null, parentTaskId);
 
+    const due = await this.resolveDueDateForCreationOrUpdate(parent.workspaceId, userId, dto.dueDate, undefined, {
+      projectId: parent.projectId,
+    });
+    const start = await this.resolveStart(parent.workspaceId, dto.startDate, due.dueTimezone);
     const statusId = await this.resolveStatus(parent.workspaceId, dto.statusId);
     const { taskNumber, taskKey } = await this.generateTaskKey(parent.workspaceId, parent.projectId);
 
@@ -4050,10 +4180,13 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
           statusId,
           priority: dto.priority || 'MEDIUM',
           taskType: dto.taskType || 'TASK',
+          category: dto.category?.trim() || null,
           createdBy: userId,
           ownerId: dto.ownerId || userId,
-          startDate: dto.startDate ? new Date(dto.startDate) : null,
-          dueDate: dto.dueDate ? new Date(dto.dueDate) : null,
+          startDate: start,
+          dueDate: due.dueDate,
+          dueTimezone: due.dueTimezone,
+          defaultDueTimeApplied: due.defaultApplied,
           estimatedMinutes: dto.estimatedMinutes || null,
           progress: dto.progress || 0,
           progressStrategy: dto.progressStrategy || 'MANUAL',
@@ -4092,6 +4225,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       return created;
     });
 
+    await this.keepOpenIfApprovalNeeded(subtask.id);
     await this.updateParentProgressIfSubtaskBased(parentTaskId);
     await this.emitTaskEvent('task.updated', parent.workspaceId, userId, parentTaskId, 1, {
       changedFields: ['subtasks'],
@@ -4245,6 +4379,11 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     await this.assertWorkloadAllowedForAssignees(userId, task.workspaceId, uniqueUserIds, {
       projectId: task.projectId,
     });
+
+    if (this.approvalGate) {
+      const there = new Set((await this.prisma.taskAssignment.findMany({ where: { taskId }, select: { userId: true } })).map((a) => a.userId));
+      await this.approvalGate.assign(userId, taskId, uniqueUserIds.filter((id) => !there.has(id) && id !== userId));
+    }
 
     // Insert assignments avoiding duplicates
     for (const assigneeId of uniqueUserIds) {
@@ -4904,6 +5043,14 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     const { taskNumber, taskKey } = await this.generateTaskKey(original.workspaceId, original.projectId);
     const targetListId = dto.targetTaskListId || original.taskListId;
+    const copiedDepartments: string[] = Array.from(
+      new Set([original.departmentId, ...(original.departments || []).map((d: any) => d.departmentId)].filter(Boolean)),
+    );
+    const copyContext: TaskFieldContext = {
+      projectId: original.projectId,
+      departmentIds: copiedDepartments,
+      taskType: original.taskType,
+    };
 
     const duplicated = await this.prisma.$transaction(async (tx) => {
       const copy = await tx.task.create({
@@ -4922,14 +5069,16 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
           descriptionFormat: original.descriptionFormat,
           instructions: original.instructions ?? null,
           links: original.links ?? null,
-          statusId: original.statusId,
+          statusId: await this.openStatusFor(original),
           priority: original.priority,
           taskType: original.taskType,
+          category: original.category,
           createdBy: userId,
           ownerId: userId,
           startDate: original.startDate,
           dueDate: original.dueDate,
           dueTimezone: original.dueTimezone,
+          defaultDueTimeApplied: original.defaultDueTimeApplied,
           isAllDay: original.isAllDay,
           untilDone: original.untilDone,
           estimatedMinutes: original.estimatedMinutes,
@@ -5005,6 +5154,20 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         }
       }
 
+      if (copiedDepartments.length > 0 && (tx as any).taskDepartment?.createMany) {
+        await tx.taskDepartment.createMany({
+          data: copiedDepartments.map((departmentId) => ({
+            workspaceId: original.workspaceId,
+            taskId: copy.id,
+            departmentId,
+            assignedBy: userId,
+          })),
+          skipDuplicates: true,
+        });
+      }
+      if (this.customFieldsService) {
+        await this.customFieldsService.copyValues(tx, original.workspaceId, taskId, copy.id, copyContext, userId);
+      }
       return copy;
     });
 
@@ -5279,9 +5442,18 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       return null;
     }
 
+    const zone = rule.timezone || source.dueTimezone || 'UTC';
+    const completedAt = new Date(source.completedAt || Date.now());
     const anchorDate =
       rule.behavior === 'COMPLETION_BASED'
-        ? new Date(source.completedAt || Date.now())
+        ? // Counts from the day of completion, but keeps the time of day the series is due at
+          source.dueDate
+          ? this.deadlines.at(
+              this.deadlines.dayOf(completedAt, zone),
+              this.deadlines.clock(new Date(source.dueDate), zone),
+              zone,
+            )
+          : completedAt
         : source.dueDate
           ? new Date(source.dueDate)
           : rule.nextOccurrenceAt
@@ -5307,6 +5479,17 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         }
         nextDue = stepped;
       }
+    }
+
+    // A series with a picked time keeps it for ever. A date-only series takes the default of the day it is created.
+    let defaultApplied = false;
+    if (source.defaultDueTimeApplied && source.dueDate && !source.isAllDay) {
+      const next = await this.deadlines.defaultTime(source.workspaceId, source.createdBy || null, {
+        projectId: source.projectId,
+        departmentId: source.departmentId,
+      });
+      nextDue = this.deadlines.at(this.deadlines.dayOf(nextDue, zone), next.time, zone);
+      defaultApplied = true;
     }
 
     if (
@@ -5515,6 +5698,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         statusId: openStatus?.id || source.statusId,
         priority: source.priority,
         taskType: source.taskType,
+        category: source.category,
         createdBy: userId || source.createdBy,
         ownerId: source.ownerId,
         assignmentMode: source.assignmentMode || 'COLLABORATIVE',
@@ -5528,6 +5712,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         carriedForwardCount: 0,
         untilDone: Boolean(source.untilDone),
         dueTimezone: rule.timezone || source.dueTimezone,
+        defaultDueTimeApplied: defaultApplied,
         isAllDay: source.isAllDay,
         estimatedMinutes: source.estimatedMinutes,
         weight: source.weight ?? 1,
@@ -5619,17 +5804,19 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         .catch(() => null);
     }
 
-    if (source.customValues?.length > 0 && typeof (this.prisma as any).taskCustomFieldValue?.createMany === 'function') {
-      await (this.prisma as any).taskCustomFieldValue
-        .createMany({
-          data: source.customValues.map((cv: any) => ({
-            taskId: nextTask.id,
-            customFieldId: cv.customFieldId,
-            value: String(cv.value ?? ''),
-          })),
-          skipDuplicates: true,
-        })
-        .catch(() => null);
+    if (source.customValues?.length > 0 && this.customFieldsService) {
+      await this.customFieldsService
+        .copyValues(
+          this.prisma,
+          source.workspaceId,
+          source.id,
+          nextTask.id,
+          { projectId: source.projectId, departmentIds: rawDeptIds as string[], taskType: source.taskType },
+          null,
+        )
+        .catch((err: any) =>
+          this.logger.error(`Custom fields were not copied to recurring task ${nextTask.id}: ${err?.message}`),
+        );
     }
 
     if (this.checklistsService) {
@@ -5907,13 +6094,14 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         workspaceId: task.workspaceId,
       });
 
-      return await this.prisma.taskActivity.findMany({
+      const rows = await this.prisma.taskActivity.findMany({
         where: { taskId },
         include: {
           actor: { select: { id: true, displayName: true, phoneNumber: true } },
         },
         orderBy: { createdAt: 'desc' },
       });
+      return await maskFieldActivity(this.prisma, userId, task.workspaceId, rows);
     } catch (err: any) {
       if (err instanceof NotFoundException) throw err;
       if (this.devStore?.isDevModeActive()) return this.devStore.taskActivities.get(taskId) || [];
@@ -6093,6 +6281,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     readScope: PermissionScope,
     accessibleProjectIds: Set<string> | null,
     dto: TaskQueryDto,
+    fields: Map<string, FieldShape & { look: DisplayLookups }> = new Map(),
   ) {
     const now = new Date();
     const nowMs = now.getTime();
@@ -6250,16 +6439,14 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       if (dto.customFieldFilters?.length) {
         const cfValues: any[] = t.customValues || [];
         for (const cf of dto.customFieldFilters) {
-          const match = cfValues.find((v) => v.customFieldId === cf.customFieldId);
-          if (!match) return false;
-          if (cf.value !== undefined && cf.value !== '') {
-            const actual = String(match.value ?? '');
-            if (cf.operator === 'CONTAINS') {
-              if (!actual.toLowerCase().includes(String(cf.value).toLowerCase())) return false;
-            } else if (actual !== String(cf.value)) {
-              return false;
-            }
-          }
+          const stored = cfValues.find((v) => v.customFieldId === cf.customFieldId);
+          const shape: FieldShape & { look?: DisplayLookups } = fields.get(cf.customFieldId) || {
+            name: '',
+            fieldType: stored?.customField?.fieldType || 'TEXT',
+            config: {},
+            options: [],
+          };
+          if (!matchesFilter(shape, stored?.value, cf.operator, cf.value, shape.look)) return false;
         }
       }
 
@@ -6348,11 +6535,20 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     // 7. Sort across all 8 canonical sorts + backward-compatible aliases
     const priorityRank: Record<string, number> = { URGENT: 4, HIGH: 3, MEDIUM: 2, LOW: 1, NONE: 0 };
-    const sortBy = dto.sortBy || 'NEWEST';
+    const sortBy =
+      dto.sortBy?.startsWith('cf_') && !fields.has(dto.sortBy.slice(3)) ? 'NEWEST' : dto.sortBy || 'NEWEST';
     const sortDir = dto.sortDirection;
     const dirMult = sortDir === 'asc' ? 1 : -1;
+    const sortField = sortBy.startsWith('cf_') ? fields.get(sortBy.slice(3)) : undefined;
 
     finalList = finalList.slice().sort((a, b) => {
+      if (sortField) {
+        const of = (t: any) => (t.customValues || []).find((v: any) => v.customFieldId === sortField.id)?.value;
+        return (
+          compareValues(sortField, of(a), of(b), dirMult, sortField.look) ||
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        );
+      }
       switch (sortBy) {
         case 'NEWEST':
           return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
@@ -6595,7 +6791,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
           },
           watchers: { select: { userId: true } },
           labels: { include: { label: true } },
-          customValues: { include: { customField: true } },
+          customValues: { select: { customFieldId: true, value: true } },
           recurrenceRule: { select: { id: true, recurrenceType: true, frequency: true, status: true, nextOccurrenceAt: true } },
           predecessors: {
             include: { predecessor: { select: { id: true, status: { select: { category: true } } } } },
@@ -6614,6 +6810,8 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         },
       });
 
+      const fields = await this.loadFieldLookup(userId, workspaceId, ws?.timezone || 'UTC', rawTasks, dto);
+
       return this.applyFacetFiltersSortCountsAndPaginate(
         rawTasks,
         userId,
@@ -6623,6 +6821,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         readScope,
         accessibleProjectSet,
         dto,
+        fields,
       );
     } catch (err: any) {
       if (this.devStore?.isDatabaseConnectionError(err)) {
@@ -6630,6 +6829,31 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       }
       throw err;
     }
+  }
+
+  /** Fields this person may see, with the names needed to sort by them. Other fields leave the rows entirely. */
+  private async loadFieldLookup(userId: string, workspaceId: string, timezone: string, tasks: any[], dto: TaskQueryDto) {
+    const out = new Map<string, FieldShape & { look: DisplayLookups }>();
+    if (!this.customFieldsService) return out;
+    const visible = await this.customFieldsService.visibleFields(userId, workspaceId, true);
+    const byId = new Map(visible.map((f) => [f.id, f]));
+    const asked = [...(dto.customFieldFilters || []).map((c) => c.customFieldId), ...(dto.sortBy?.startsWith('cf_') ? [dto.sortBy.slice(3)] : [])];
+    // A saved sort by a field that is gone falls back to newest first; a filter on it must not widen the list
+    if ((dto.customFieldFilters || []).some((c) => !byId.has(c.customFieldId))) {
+      throw new BadRequestException({ code: 'INVALID_CUSTOM_FIELD', message: 'This custom field does not exist.' });
+    }
+    for (const t of tasks) {
+      if (t.customValues?.length) t.customValues = t.customValues.filter((v: any) => byId.has(v.customFieldId));
+    }
+    const people = asked.some((id) => byId.get(id)?.fieldType === 'USER')
+      ? await this.prisma.workspaceMembership.findMany({
+          where: { workspaceId },
+          select: { user: { select: { id: true, displayName: true } } },
+        })
+      : [];
+    const members = new Map(people.map((p) => [p.user.id, p.user.displayName || 'Member']));
+    for (const f of visible) out.set(f.id, { ...this.customFieldsService.shape(f), look: { timezone, members } });
+    return out;
   }
 
   private async queryTasksInDevStore(userId: string, workspaceId: string, dto: TaskQueryDto) {
@@ -6771,6 +6995,10 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       dto.moveToTrash ||
       dto.statusId ||
       dto.departmentIds ||
+      // Whatever may need an approval, or change submitted work, goes through the single-task path
+      dto.addAssigneeId ||
+      dto.removeAssigneeId ||
+      dto.departmentId !== undefined ||
       dto.addLabelIds ||
       dto.removeLabelIds ||
       dto.addWatcherId ||
@@ -6803,6 +7031,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
             if (Object.keys(patch).length > 0) await this.updateTask(userId, t.id, patch);
             if (dto.addAssigneeId) await this.assignUsers(userId, t.id, { userIds: [dto.addAssigneeId] });
             if (dto.removeAssigneeId) await this.removeAssignee(userId, t.id, dto.removeAssigneeId);
+            if (dto.removeAssigneeId) await this.removeAssignee(userId, t.id, dto.removeAssigneeId);
             if (dto.addLabelIds?.length && this.labelsService) {
               await this.labelsService.attachLabels(userId, t.id, { labelIds: dto.addLabelIds });
             }
@@ -6829,7 +7058,6 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     if (dto.priority) updateData.priority = dto.priority;
     if (dto.departmentId !== undefined) updateData.departmentId = dto.departmentId ? dto.departmentId : null;
-    if (dto.dueDate !== undefined) updateData.dueDate = dto.dueDate ? new Date(dto.dueDate) : null;
     if (dto.isArchived !== undefined) {
       updateData.isArchived = dto.isArchived;
       updateData.archivedAt = dto.isArchived ? new Date() : null;
@@ -7262,7 +7490,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     userId: string,
     taskId: string,
     file: { originalname: string; mimetype: string; size: number; buffer: Buffer },
-    opts?: { visibility?: string; visibleClientIds?: string[] },
+    opts?: { visibility?: string; visibleClientIds?: string[]; status?: 'ATTACHED' | 'REVIEW' },
   ) {
     if (!file || !file.buffer || file.buffer.byteLength === 0) {
       throw new BadRequestException({
@@ -7287,6 +7515,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         visibleClientIds: opts?.visibleClientIds,
       },
       file.buffer,
+      opts?.status,
     );
   }
 
@@ -7295,6 +7524,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     taskId: string,
     dto: CreateTaskAttachmentDto,
     binaryBuffer?: Buffer,
+    status: 'ATTACHED' | 'REVIEW' = 'ATTACHED',
   ) {
     if (dto.sizeBytes > this.maxAttachmentBytes) {
       throw new BadRequestException({
@@ -7365,7 +7595,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         downloadUrl: `/api/v1/attachments/${attId}/download`,
         visibility: dto.visibility || 'INTERNAL_ONLY',
         visibleClientIds: dto.visibleClientIds?.length ? JSON.stringify(dto.visibleClientIds) : null,
-        status: 'ATTACHED',
+        status,
         deletedAt: null,
         createdAt: new Date(),
       };
@@ -7436,6 +7666,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     const created = await this.prisma.taskAttachment.create({
       data: {
+        status,
         workspaceId: task.workspaceId,
         taskId,
         uploadedBy: userId,

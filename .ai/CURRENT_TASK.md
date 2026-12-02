@@ -1,5 +1,196 @@
 # Active Task Specification
 
+## Completed (2026-12-02): Unified Authentication & Google Sign-In Upgrade (`backend/` + `web-frontend/`)
+
+- **Status**: `COMPLETED` & `VERIFIED` (`mobile-frontend/` untouched `.gitkeep` / `BLOCKED` per `ISSUE-002`; mobile-ready REST APIs, OpenAPI contract, and Google native SDK guide delivered).
+- **Delivered**:
+  - **Backend Unified Identity & Google OAuth**: Added `OAuthAccount.{displayName,avatarUrl}` (`20261210000000_unified_auth_google_signin`), `POST /auth/google/native`, guided proof-of-ownership `OAUTH_LINK_CHALLENGE` (`/auth/google/link/{challenge,confirm}`), `POST /auth/register/{email-start,email-verify,phone-send,phone-verify}`, mandatory returning WhatsApp OTP `PHONE_VERIFY_GATE` (`/auth/phone-gate/{send,verify}`), `JwtAuthGuard` `403 PHONE_VERIFICATION_REQUIRED` enforcement (`EXTERNAL_CLIENT` & `GUEST` scoped), and `SecurityEventService.onModuleDestroy()` graceful shutdown draining.
+  - **Dynamic Admin Auth Controls & Encrypted Provider Credentials**: Registered `GOOGLE_OAUTH`, `INTELLIX_WHATSAPP`, and `TRANSACTIONAL_EMAIL_SMTP` in `PlatformIntegrationsService` (`secretBox` AES-256-GCM + connection probes) wired into `GoogleOAuthService`, `IntellixService`, and `EmailService`; added dynamic `auth.*` policy settings (`PlatformSettingsService`) and `GET/PUT /platform/auth-settings`, `GET /platform/auth-logs` (`OperationsService`, `PlatformController`).
+  - **Web Frontend Auth UX, Personal Security & Admin Console**: Upgraded `/login`, `/register` (Google + Email+Password + WhatsApp progressive flow w/ searchable `CountrySelect` & dynamic `passwordStrength`), `/auth/callback`, `/terms` & `/privacy` under `(public)/`, `/account`, inline `PersonalAccountSecurityPanel` inside `/settings?tab=security`, `ProtectedRoute`/`client.ts` phone-gate handling, `/super-admin/authentication` (`AuthenticationPage` 3-tab console + credential drawer + auth logs drawer), `docs/security/MULTI_LOGIN_AUTHENTICATION.md`, and `backend/.env.example`.
+- **Verification (Post-Final-Code-Edit)**:
+  - **Backend**: `npm run typecheck` (`0`), `npm run test:unit` (`34/34` `281/281` PASS), `npm run test:integration` (`7/7` `33/33` PASS), `npm run build` (`0`), `contracts/api/openapi.json` exported; E2E suites `multi-login-http` (`46/46` PASS cleanly in 31.9s), `people-accounts` (`31/31` PASS), `auth` (`3/3` PASS), `saas-platform` (`56/56` PASS).
+  - **Web Frontend & Headless Chrome CDP**: `tsc --noEmit` (`0`), `npm test` (`31/31` suites `140/140` PASS), `npm run build` (`0`), live servers `:4000` (`task-5458`) & `:3000` (`task-5459`), headless Chrome CDP verified Desktop `1440px` + Mobile `390px` and Light (`rgb(250, 250, 250)`) + Dark (`rgb(20, 20, 21)`) across `/login`, `/register` (incl. country picker search), `/terms`, `/privacy`, `/forgot-password`, WhatsApp OTP login, `/account`, `/settings?tab=security` (all 5 subtabs), and fail-closed `/super-admin/authentication` (`0` console errors, `0` page errors, `0` HTTP 5xx, `0` overflow).
+
+---
+
+## Completed (2026-12-02): Enterprise Projects Module Redesign & Real Metrics (`backend/` + `web-frontend/`)
+
+- **Status**: `COMPLETED` & `VERIFIED` (`mobile-frontend/` remains untouched / `BLOCKED` per `ISSUE-002`).
+- **Delivered**:
+  - **Backend Metrics & Batched Permissions**: Extended `ProjectListQueryDto` (`projectType`), added `ProjectAccessService.evaluateBatchPermissions()` (`ProjectRoleType` + snake_case `ProjectAction` permissions), enriched `ProjectsService.listProjects()` with batched real counts (`activeTaskCount`, `overdueTaskCount`, `pendingApprovalCount`, `milestoneCount`, `completedMilestoneCount`, `nextMilestone`, `milestones`, `latestActivity`), added unit test coverage in `backend/test/unit/advanced-projects.spec.ts`, and exported updated OpenAPI (`contracts/api/openapi.json`).
+  - **White-Themed Enterprise UI & Components**: Created `ProjectEmblem.tsx`, `ProjectTeamModals.tsx` (`ManageProjectMembersModal`, `ManageProjectDepartmentsModal`), and `ProjectCard.tsx`; rebuilt `ProjectActionMenu.tsx` (portal viewport-aware positioning, keyboard navigation, true nested `Change status` & `Change visibility` submenus, inline `IncompleteTasksCompletionModal` & `ArchiveProjectModal`, zero `alert()`/`confirm()`); upgraded `ProjectFormModal.tsx` (architectural SVG + emoji presets, `initialTemplateId`) and `ProjectLifecycleModals.tsx` (`ArchiveProjectModal`, `IncompleteTasksCompletionModal`).
+  - **Projects Portfolio & Workspace Details**: Rebuilt `web-frontend/src/app/projects/page.tsx` (compact header w/ `New project` & `Templates` picker, 6 interactive metrics, primary tabs + `More views` menu, search, advanced Filters drawer w/ chips, per-workspace `localStorage` prefs, Grid/List/Sortable Table/DnD Kanban/Milestone-Diamond Timeline/Archived views); upgraded `web-frontend/src/app/projects/[projectId]/page.tsx` and project tabs (`ProjectOverviewTab.tsx`, `ProjectMilestonesTab.tsx`, `ProjectTimelineTab.tsx`, `ProjectActivityReportsSettingsTabs.tsx`, `ProjectFilesTab.tsx`, `ProjectCommentsTab.tsx`, `ProjectPeopleTab.tsx`) eliminating `rounded-2xl`/`font-extrabold`/raw `confirm()`/`alert()`.
+- **Verification (Post-Final-Code-Edit)**:
+  - **Backend**: `npm run typecheck` (`0`), `jest test/unit/r2-streaming-security.spec.ts test/unit/advanced-projects.spec.ts` (`14/14` PASS), `npm run build` (`0`), `contracts/api/openapi.json` exported, `npm run test:integration` (`7/7` suites, `33/33` PASS).
+  - **Web Frontend & Live Runtime**: `tsc --noEmit` (`0`), `npm test` (`30/30` suites, `136/136` PASS), offline-proxied (`127.0.0.1:1`) `next build` (`0`); restarted `:4000` & `:3000`; headless Chrome CDP verified `/projects` (Grid, 12-item contextual menu + nested `Change status` flyout submenu, Table, Kanban, Timeline, Filters, Light `rgb(250, 250, 250)` & Dark `rgb(20, 20, 21)`, `1440px`/`768px`/`390px`) and `/projects/[projectId]` (`0` console/page/500 errors, `0` horizontal overflow).
+
+---
+
+## Completed (2026-12-02): Workspace Pages Unslop Redesign & SVG Architecture (`web-frontend/`)
+
+- **Status**: `COMPLETED` & `VERIFIED` (Web Frontend only; zero changes to `backend/` or `mobile-frontend/` per user directive; `mobile-frontend/` remains `BLOCKED` / `ISSUE-002`).
+- **Direction (`Graphite`)**: Calm industrial-paper architectural aesthetic across Light (`#fafafa`/`#ffffff`) and Dark (`#141415`/`#19191b`) themes using semantic `--*` tokens, `tabular-nums`, sentence-case copy/statuses (`humanize`, `priorityLabel`, `formatDue`), hairline borders, and zero glossy blobs/emojis/`transition-all`.
+- **Delivered**:
+  - **Shared Architectural SVGs**: Added `web-frontend/src/components/ui/EmptyIllustration.tsx` (`EmptyIllustration` + `EmptyStatePanel`) with 13 custom hairline SVG schematics (`today`, `upcoming`, `projects`, `calendar`, `ideas`, `checklists`, `approvals`, `templates`, `people`, `reports`, `automations`, `archive`, `trash`).
+  - **Scheduling & Task Views**: Upgraded `today/page.tsx`, `upcoming/page.tsx`, `calendar/page.tsx`, `archive/page.tsx`, and `trash/page.tsx` with Graphite headers, `<Skeleton>` loading, retryable error banners, SVG empty states, accessible completion toggles, and per-row restore loading states.
+  - **Team & Operations**: Eliminated Dark-mode `bg-white`/`slate-*` breakage across `departments/page.tsx`, `DepartmentCard.tsx`, and `DepartmentModals.tsx` (plus `<Dialog>` migration & `useEffect` modal prop sync); upgraded `workload/page.tsx` & `clients/page.tsx` (`Skeleton`, retryable errors, keyboard-accessible cards/buttons, semantic badges); polished `people/page.tsx` (`role="region"` table container + SVG empty state).
+  - **Projects, Ideas, Workflows & Analytics**: Removed blocking native `window.prompt()`/`alert()` dialogs in `templates/page.tsx`, `projects/page.tsx`, and `reports/analytics/page.tsx`; replaced hand-rolled drawers/modals in `automations/page.tsx` with `<Dialog>` (`center`/`side`); stripped emojis (`📁`, `📋`, `⚡`, `🔍`, `🎯`, `★`) & excessive `rounded-2xl`/`font-extrabold` across `projects/page.tsx`, `ideas/page.tsx`, `checklists/page.tsx`, `templates/page.tsx`, `automations/page.tsx`, `reports/analytics/page.tsx`, and added SVG empty states in `ReportCenter.tsx` (preserving `approvals/page.tsx` and `reports/page.tsx` intact).
+- **Verification (Post-Final-Code-Edit)**:
+  - **Web Frontend**: `tsc --noEmit` (`0`), Unit `30/30` (`136/136` PASS), offline-proxied (`127.0.0.1:1`) `next build` (`69/69` routes), `web-frontend/tsconfig.json` clean.
+  - **Live Runtime & Chrome CDP**: Restarted `:3000` (`next start` paired with live `:4000` API); all `17/17` workspace routes returned HTTP `200`; Chrome CDP verified Light & Dark modes, `1440px` & `390px` zero horizontal overflow (`overflowX: false`, `mobileOverflow: false`), `hasBgWhite: false`, `0` console/page/500 errors, and visual PNG inspection.
+
+---
+
+## Completed (2026-12-02): IntellixBot Master Fixation — Part 03B (Phases 17–20 & Engineering Certification)
+
+- **Status**: `COMPLETED` & `VERIFIED` — Final Acceptance Gate: **`CONDITIONALLY READY — LIMITATIONS DOCUMENTED`** (`mobile-frontend/` untouched / `BLOCKED` per `ISSUE-002`; Section 21 & Section 22 preserved strictly as `PROPOSED` design specs).
+- **Delivered in Part 03B**:
+  - **Code Quality Sweep & Fixes (`OUTBOX-001`, `ASSET-001`)**: Audited `210` tracked modified files & `114` untracked files; serialized `OutboxService.processPendingEvents()` (`backend/src/modules/events/services/outbox.service.ts`) with single-flight `inFlight` tracking + timer overlap skip (`realtime-notifications.spec.ts` unit test added); migrated plain `<img>` workspace logos on `web-frontend/src/app/workspaces/page.tsx` and `web-frontend/src/app/client-portal/page.tsx` to `<AssetImage fallback={...} />`; cleaned stale `.next-onboarding` include from `web-frontend/tsconfig.json`.
+  - **Documentation & Section B Proposals**: Authored `docs/architecture/SUPER_ADMIN_SYSTEM_HEALTH_PROPOSAL.md` (`Section 21`), refined `docs/architecture/SKETCH_IDEA_CANVAS_PROPOSAL.md` (`Section 22`), updated `docs/architecture/REPORT_CENTER.md` and `docs/development/{TESTING_STRATEGY,ENVIRONMENTS}.md`, and synchronized `.ai/*` + `CHANGELOG.md`.
+- **Verification (Post-Final-Code-Edit)**:
+  - **Backend**: `prisma validate`, `prisma generate`, `tsc --noEmit` (`0`), `nest build` (`0`), OpenAPI exported (`contracts/api/openapi.json`), Unit `34/34` (`279/279` PASS), Integration `7/7` (`33/33` PASS), PostgreSQL E2E `18/19` suites (`356/357` PASS — Round 1 `9/9` `150/150` `213.416 s` incl. `[BENCHMARK_TIMINGS] insightsOverviewMs=1280 xlsx5500Ms=2781`; Round 2 `9/10` `206/207` `176.404 s` w/ `approvals.e2e-spec.ts` `54/54` PASS and pre-existing `QA-001` `app.e2e-spec.ts` `3/4`).
+  - **Web Frontend & Chrome CDP**: `tsc --noEmit` (`0`), Unit `30/30` (`136/136` PASS), offline-proxied `next build` (`69/69` routes), Chrome CDP `BROWSER_E2E_ALL_PASSED` across 7 viewports, Light/Dark themes, CORS `Content-Disposition` CSV download, `0` console/page/500 errors, clean `tsconfig.json`.
+
+---
+
+## Completed (2026-12-02): IntellixBot Master Fixation — Part 03A (Phases 14–16)
+
+- **Status**: `COMPLETED` & `VERIFIED` (Part 03A Phases 14–16 boundary complete; Part 03B `Phases 17–20` NOT started pending explicit authorization). `mobile-frontend/` remains `.gitkeep` (`ISSUE-002` `BLOCKED`).
+- **Delivered**:
+  - **Regression & Stability Fixes (`idea-core.service.ts`, `ideas.e2e-spec.ts`, `Header.tsx`)**: Aligned Idea notification dispatches onto canonical notification registry keys (`idea.converted_to_task`, `idea.comment.added`, `idea.user.mentioned`, `idea.rejected`, `idea.status.changed`) with `legacyType` metadata (`QA-002`), added `jest.setTimeout(60_000)` to `ideas.e2e-spec.ts`, and eliminated `tablet_768` (`768px`) header overflow in `web-frontend/src/components/layout/Header.tsx`.
+  - **Export Integrity & Security (`report-export.helper.ts`, `main.ts`, `report-accuracy-timezones.spec.ts`)**: Unified legacy CSV/XLSX formula sanitization onto `neutraliseFormula()` (covering leading spaces/tabs/full-width `＝`), exposed `Content-Disposition` over CORS in `backend/src/main.ts`, and verified Report Center CSV (RFC-4180 BOM/CRLF/`Asia/Kolkata`), ExcelJS `.xlsx` (3 sheets, native types, formula neutralization), and PDF (0–5,000 rows, 22+ scripts, Site + Workspace PNG logos `REPORT-012`, honest Cherokee `?` fallback in PDF).
+  - **Production Readiness (`Dockerfile`, `.env.example`, `DEPLOYMENT_STRATEGY.md`, `PRODUCTION_DEPLOYMENT_RUNBOOK.md`)**: Bundled `backend/assets/` in `backend/Dockerfile`, documented template/Maps env vars in `backend/.env.example`, created non-secret `web-frontend/.env.example`, authored `docs/operations/PRODUCTION_DEPLOYMENT_RUNBOOK.md`, aligned health check URLs in `docs/development/DEPLOYMENT_STRATEGY.md`, and verified `validateEnvironment()`, `NODE_ENV=production` API + `next start` smoke & `41ms` dual `SIGTERM` shutdown, and isolated `task_management_backup_verify` migration/restore FK integrity.
+- **Verification (Post-Final-Edit)**: Backend `prisma validate`, `prisma generate`, `tsc --noEmit` (`0`), `nest build` (`0`), `contracts/api/openapi.json` synced, Unit `34/34` (`278/278` PASS), Integration `7/7` (`33/33` PASS), PostgreSQL E2E `18/19` suites (`356/357` PASS; pre-existing `QA-001` `app.e2e-spec.ts` `3/4`; `approvals` saw one earlier outbox timing flake `53/54` then passed `54/54`); Web `tsc --noEmit` (`0`), Unit `30/30` (`136/136` PASS), offline-proxied `next build` (`69/69` routes), Chrome CDP E2E `BROWSER_E2E_ALL_PASSED` (7 viewports, Light & Dark modes, CORS CSV download, `0` console/page/500 errors).
+
+---
+
+## Completed (2026-12-02): IntellixBot Master Fixation — Part 02 of 03 (Phases 07–13)
+
+- **Status**: `COMPLETED` & `VERIFIED` (Part 02 Phases 07–13 boundary complete; Part 03 `Phase 14+` NOT started pending explicit authorization). `mobile-frontend/` remains `.gitkeep` (`ISSUE-002` `BLOCKED`).
+- **Delivered**:
+  - **Analytics & Timezone Parity (`report-query-engine.service.ts`, `report.dto.ts`, `report-insights.service.ts`, `attendance/reports/page.tsx`, `reports/analytics/page.tsx`)**: Unified half-open `[startDate, endDate)` IANA timezone windows via `resolvePeriod()`, deduplicated approved `sumTime()` durations, enforced `this.within(scopeInfo, ...)` across project analytics & filters, returned `null` (`N/A`) instead of `0`/`100%` on empty denominators, propagated child/grandchild department hierarchy in `namesOf('DEPARTMENT')`, validated all 15 date presets via `@IsIn(REPORT_DATE_PRESETS)`, and replaced fake attendance mock rows with real `hrApi` aggregation.
+  - **Export Security & Streaming Storage (`reports.service.ts`, `reports.controller.ts`, `cloudflare-r2.driver.ts`, `integration-crypto.util.ts`)**: Resolved `REPORT-003` (per-recipient user-bound `runScheduleNow`), removed `REPORT_MANAGE`/`TASK_EXPORT`/`PROJECT_EXPORT` export permission bypasses, bound export downloads to `workspaceId` & creator, enforced `visibility: 'PRIVATE'` finality, and upgraded R2 uploads/downloads to `UNSIGNED-PAYLOAD` streaming (`fs.createReadStream` / `Readable.fromWeb`, zero `readFile` buffering).
+  - **PG Indexes, Query Plans & Worker Concurrency (`20261209000000_report_performance_indexes`, `report-access.service.ts`, `report-generation.service.ts`, `report-worker.service.ts`)**: Added 4 composite B-tree indexes, rewrote `assertContents()` to use `(SELECT DISTINCT ...)` (`Index Only Scan` on 50k rows), wrapped worker cleanup/stage/`createMany` batches inside `assertAndExtendInTx` (`FOR UPDATE` row lock fencing), and wrapped retry resets atomically.
+  - **Migrations, OpenAPI, Frontend Sync & Proposal**: Validated clean from-zero migration (`27/27`), rollback DDL, and populated `task_management_dev` deploy; synced `contracts/api/openapi.json`; added `REQUEST_ABORTED` (`AbortController`) & `CustomFieldFilterList` multi-rule UI; authored design-only `docs/architecture/SKETCH_IDEA_CANVAS_PROPOSAL.md` (`Section 14`).
+- **Verification**: Backend `tsc --noEmit` (`0`), `nest build` (`0`), `test:unit` `34/34` (`277/277`), PostgreSQL E2E `7/7` (`137/137`: `report-worker-reliability` `3/3`, `report-center` `31/31`, `report-insights` `17/17`, `report-audit-branding` `5/5`, `cross-tenant-security` `11/11`, `saas-platform` `56/56`, `team-access` `14/14`), Web `tsc --noEmit` (`0`), Web Unit `30/30` (`136/136`), `next build` (`69/69`).
+
+---
+
+## Completed (2026-12-02): IntellixBot Master Fixation — Part 01 of 03 (Phases 01–06)
+
+- **Status**: `COMPLETED` & `VERIFIED` (Part 01 boundary complete; Part 02 `Phase 07+` NOT started pending explicit authorization). `mobile-frontend/` remains `.gitkeep` (`ISSUE-002` `BLOCKED`).
+- **Delivered**:
+  - `REPORT-013`: Migrated `web-frontend/src/app/layout.tsx` to `next/font/local` using self-hosted SIL `OFL-1.1` `.woff2` files in `web-frontend/src/app/fonts/`; `0` external Google Font references remain and offline-proxied (`127.0.0.1:1`) `next build` passes cleanly (`71` routes).
+  - `REPORT-014`: Fixed `SUBSCRIPTION_ENDING` reminder delivery (`NotificationDeliveryService`, `MeteringService`, `SubscriptionsService.endingSoon()`, `SaasSchedulerService.remind()`, `NotificationEngineService`).
+  - `REPORT-009`: Bundled 28 SIL `OFL-1.1` fonts + `SIL-OFL-1.1.txt` in `backend/assets/fonts/` and unified UTF-8 multi-script PDF generation across Report Center (`report-pdf.ts`), legacy exports (`report-export.helper.ts`, `reports.service.ts`), and invoices (`portal.service.ts`) with `Intl.Segmenter` wrapping, Indic ligatures, `AnekGurmukhi`/`AnekMalayalam` `fontkit` safety, RTL brackets, LTR Eastern Arabic digits, and emoji clusters (`0` glyph fallback `?` on visual PNG review).
+  - `REPORT-015` & Runtime Security Fixes: Completed interactive Chrome 158 audit (`31/31` + Light/Client follow-ups; `0` console/page/network/500 errors); fixed `/analytics` DTO aliasing + response normalization + `workspaceId` time filter + restored `PermissionKey.ANALYTICS_READ`/`ProjectAccessService`/`getEffectiveScope` in `AnalyticsService` & `AnalyticsModule`, dark `@media print` `--*-rgb` CSS tokens (`globals.css`), and admin notification filter overflow (`notification-management.tsx`).
+  - Dynamic `IntellixBot` Branding: Removed `TaskFlow` runtime branding across Auth MFA/notices (`env.validation.ts` `AUTH_MFA_ISSUER` fix so dynamic `PlatformSettingsService` applies), Notifications, Login, Settings Appearance, and Super Admin SMTP UI.
+- **Verification**: Backend `prisma validate`, `tsc --noEmit` (`0`), `nest build` (`0`), `test:unit` `31/31` (`264/264`), `test:integration` `7/7` (`33/33`), OpenAPI exported (`contracts/api/openapi.json`), Backend E2E `9/9` suites (`185/185` PASS across `team-access`, `report-audit-branding`, `report-center`, `report-insights`, `saas-platform`, `notification-management`, `multi-login-http`, `cross-tenant-security`, `auth`); pre-existing `app.e2e-spec.ts` `3/4` (`QA-001` untouched); Web `tsc --noEmit` (`0`), Web Unit `30` suites (`136/136` PASS), offline-proxied `next build` (`71` routes). Note: freshly compiled `backend/dist/` succeeds on disk; pre-existing background process on `:4000` (`PID 79359`, started Dec 1 `22:48`) should be restarted when picking up Dec 2 backend fixes.
+
+---
+
+## Completed (2026-12-02): Dashboard and tasks refinement
+
+- **Status**: `IMPLEMENTED` (web only, not committed). No backend, schema or API changes.
+- **Changed**: Tasks and My tasks get headline figures (open, overdue, awaiting approval, completed; each filters the list), underline scope tabs, quiet status filter, sentence-case table headers, priority as text, due dates as Today/Tomorrow/7 Dec in the task timezone, relative "updated", skeleton loading, empty states that say why, error with retry, a toast on create and save. My tasks opens on "Assigned to me". Add New Task: subtasks out of "More options", inline title validation instead of a disabled button, Escape closes the open picker before the dialog, one picker open at a time, quiet labels. Dashboard: action center as one list, flat rows instead of cards in cards, priority as text, readable reasons and dates, duplicate role badge removed, chart dates as "2 Dec". Shared formatting in `web-frontend/src/lib/tasks/task-format.ts`.
+- **Fixed**: dashboard and getting-started checklist ignored edits and deletions (listened to creation only); Columns menu never closed on outside click; sort headers showed no direction; status text wrapped onto two lines.
+- **Verification**: web type check, 136/136 unit tests, production build; browser on an isolated database with demo data: 19-step click audit with no console errors or failed requests, a full create with assignee, project, priority, due date, subtasks, attachment and description checked in the database, live update across sessions over the socket, 375 px dark and 1440 px light without horizontal overflow.
+- **Dashboard overdue (DASH-001, resolved)**: overdue and due-today count every date and keep the other filters, in all perspectives; backend `withCurrentDueCounts`, unit test `dashboard-current-due.spec.ts`.
+- **Open**: creating a task took 1.5 to 2.8 s on the server under a machine load of about 22 (PERF-001).
+
+---
+
+## Completed (2026-12-01): Onboarding flow
+
+- **Status**: `IMPLEMENTED` (not committed). Migration `20261208000000_user_onboarding` (additive) is applied to development, test and approval test databases. The backend on port 4000 must be restarted to serve the new endpoints.
+- **Added**: server-driven, resumable onboarding with owner, member and personal tracks; join by invitation or link; logo, business, departments, invitations with roles; first task or project; dashboard checklist computed from data; `/me/onboarding` API; `docs/architecture/ONBOARDING.md`.
+- **Changed**: invited and owner-added people get the short member path at first sign-in (before, activation marked onboarding as complete); `POST /users/me/onboarding` creates its workspace through `WorkspacesService`, once; the browser-only dashboard checklist was replaced.
+- **Fixed in existing code**: onboarding created a new workspace on every call, ignored the workspace limit and completed even when creation failed; two first requests could create two personal workspaces; uploaded logos and photos never displayed (private files in plain `<img>`); protected pages flashed before the onboarding redirect; an uploaded photo blocked saving the profile form.
+- **Not built**: mobile app (`mobile-frontend/` is empty and `BLOCKED`); responsive web and the client-neutral API cover it. Live email and WhatsApp delivery was not exercised (no credentials); undelivered invitations offer a link.
+- **Verification**: Backend type check 0 errors; unit and integration 295/295; `onboarding.e2e-spec.ts` 36/36; all other E2E suites pass except QA-001 and QA-002 (4 known checks); web 131/131, type check, production build; browser check on an isolated database (owner, member, link join, accept link; 320, 375, 768, 1360 px; light and dark).
+
+---
+
+## Completed (2026-12-01): Task approvals and workflow automation
+
+- **Status**: `IMPLEMENTED` (not committed). Migration `20261206000000_approval_workflow_automation` applied to development, test and `task_management_approval_test`. Backup before: `~/.atmp-postgres/backups/before-approval-engine-*.json`.
+- **Added**: versioned approval rules (basic levels and visual workflow, one engine), conditions, scopes, 7 checkpoints, approver resolution with fallbacks, votes, delegation, deadlines and escalation, revisions with snapshots, post-approval actions, simulator, templates, inbox, review panel, task section, reports with CSV, audit, organizational hierarchy (department, project and reporting positions), client review through the portal, 16 permissions, task category.
+- **Fixed in existing code**: owners could decide every request; anyone could list all approval requests; concurrent decisions were not locked; a deadline or a missing approver fell back to the owner silently; team approval skipped client approval; tasks could be created, duplicated or moved to a completed status past their approval; bulk assignment skipped checks; approval notifications linked to the task ID; failed outbox handlers were never retried and interrupted ones never resumed; dashboard queues showed everybody's approvals.
+- **Changed policy**: managers no longer hold `approval.manage`. `requiresApproval` on a task is set by hand or on submission; rules are evaluated when work is submitted.
+- **Not built**: mobile app (`mobile-frontend/` is empty and `BLOCKED`); the API and responsive web cover it. Live SMTP, WhatsApp and push sending was not exercised.
+- **Verification**: backend unit 259/259; `approvals.e2e-spec.ts` 54/54; other E2E suites pass except QA-001 and QA-002; web 121/121, type check, production build; browser check on an isolated database (team lead, owner; 1360 and 375 px, dark dialog).
+- Read first: `docs/architecture/APPROVAL_ENGINE.md`.
+
+---
+
+## Completed (2026-12-01): Complete Reports Module Audit, Bug Fixes, Analytics Hardening & Dynamic Website Branding (`IntellixBot`)
+
+- **Status**: `COMPLETED` (Backend + Web Frontend; not committed). `mobile-frontend/` remains `BLOCKED` pending official Mobile Master Prompt. Migration `20261207000000_report_branding_snapshot` applied to `task_management_dev` and `task_management_test`. Live backend daemon (`node dist/main`) restarted on `127.0.0.1:4000` (`appName: "IntellixBot"`).
+- **Dynamic Branding & Historical Snapshots**:
+  - Updated `PlatformSettingsService` (`branding.appName` default `'IntellixBot'`), hardened `OperationsService` (`checked()`) branding validation, added `GeneratedReport.brandingSnapshot` (`prisma/schema.prisma`), and separated Site Admin Website Branding from Workspace Branding across Report Center PDF/XLSX/Viewer/Print, legacy exports/analytics, `saasApi` (`no-store` + cache invalidation), `AuthShell`, `PublicShell`, and root metadata title.
+- **Security, Counter & UI Fixes**:
+  - Fixed `REPORTS_EXPORT_PDF` vs `XLSX`/`CSV` authorization (`ReportAccessService`, `ReportsService`), added `archived` counter to `GeneratedReportsService.summary()` + 9th `Archived Reports` summary card (`ReportCenter.tsx`), excluded `IDEA` approvals & enforced `this.within()` scope filtering in `ReportQueryEngineService`, fixed dark-mode print washout (`globals.css`), and replaced blocking `alert()` validation in `ReportBuilderModal.tsx`.
+- **Verification**: Backend `tsc --noEmit` (0), `nest build` (0), `contracts/api/openapi.json` exported; Backend Unit `2/2` (`19/19`); E2E `report-audit-branding` `4/4` (`insightsOverviewMs=3440ms`, `xlsx5500Ms=2007ms`), `report-center` `31/31`, `report-insights` `17/17`, `team-access` `14/14`, `saas-platform` `54/55` (1 pre-existing unrelated `SUBSCRIPTION_ENDING` reminder failure); Web `tsc --noEmit` (0), unit tests `30/30` (`121/121`), `:4000` & `:3000` live HTTP 200 checks passed; `next build` failed on external `next/font/google` build-time fetch (`src/app/layout.tsx`).
+
+---
+
+## Completed (2026-12-01): Dashboard, Sidebar & Top Navigation Unslop Redesign
+
+- **Status**: `IMPLEMENTED` (Web Frontend; not committed). Zero backend, API contract, route, permission, or workspace-isolation changes.
+- **Design System**:
+  - Updated `web-frontend/src/app/globals.css`, `tailwind.config.js`, and `src/app/layout.tsx` with Graphite light/dark neutral ramps, `--*-rgb` triplets so Tailwind `/opacity` modifiers compile reliably, `IBM Plex Sans` & `JetBrains Mono` (`next/font/google`), pre-hydration `THEME_INIT_SCRIPT`, `color-scheme` support, and focus/reduced-motion accessibility rules.
+  - Updated `src/components/ui/{Button,Card,Badge,Input,Avatar,Dialog,Skeleton}.tsx` and created portal-rendered accessible `src/components/ui/Tooltip.tsx`.
+- **Navigation Shell**:
+  - Updated `src/components/layout/{AppShell,Header,Sidebar,MobileNav,ModuleSwitcher,WorkspaceSwitcher,CommandPalette,NotificationsPopover,AccountCenterModal}.tsx` and `src/components/admin/AdminShell.tsx`: unified `h-14` responsive header w/ breadcrumb & `#main-content` skip link, persisted sidebar collapse state, clean `248px`/`64px` sidebar w/ sentence-case group headers, `2px` active indicator, `tabular-nums` mono counters, `1.5px`-stroke line icons, and portal tooltips on every collapsed control.
+- **Dashboards & Analytics**:
+  - Updated `src/app/dashboard/page.tsx`, `src/app/dashboards/page.tsx`, `src/app/analytics/page.tsx`, `src/components/reports/ReportCharts.tsx`, and `src/components/dashboards/{DashboardWidgetShell,DashboardViewSwitcher,DashboardQuickActions,DashboardFilterBar,SmartActionCenterWidget,CustomizableDashboardCanvas,DashboardRoleViews,DashboardCustomizationModals,DashboardCharts}.tsx`: removed generic welcome hero/gradient/scale clutter, unified chart & stat typography (`tabular-nums`, muted gridlines, single-accent series), segmented queue tabs, and sentence-case data tables/badges.
+- **Verification**: Web `tsc --noEmit` (0 errors), `npm test` (`30/30` suites, `117/117` PASS), isolated `NEXT_DIST_DIR=.next-verify npm run build` PASS (`tsconfig.json` clean), live `:3000` SSR HTTP `200` across `/dashboard`, `/dashboards`, `/analytics`, `/my-tasks`, `/projects`, `/attendance`, `/super-admin`, `/login`, and `:4000/api/v1/health` `200`. Live browser visual walkthrough in GUI Chrome pending (`chrome_devtools` MCP server timed out in session).
+
+---
+
+## Completed (2026-12-01): Centralized Notification Management System
+
+- **Status**: `IMPLEMENTED` (Backend + Web Frontend; `mobile-frontend/` remains `BLOCKED` pending Mobile Master Prompt). Migration `20261205000000_centralized_notification_management_system` applied to `task_management_dev` and `task_management_test`; backend (`dist/main`) restarted on port `4000` and web frontend active on port `3000`.
+- **Architecture**: Centralized event-driven `NotificationEngineService` across `IN_APP`, `EMAIL` (pure-Node RFC 5321/5322 `SmtpTransportService` w/ SSL_TLS/STARTTLS, EHLO capability parsing & Primary/Fallback failover), `WHATSAPP` (existing IntellixAPI `https://crmapi.intellixapi.com/api/meta` w/ configurable `v19.0`, approved templates & HMAC-verified status webhooks), `WEB_PUSH` (VAPID), and `MOBILE_PUSH` (FCM/APNs) — push channels guarded disabled until configured and active client tokens exist.
+- **Control Precedence**: Deterministic 3-level control hierarchy (`Platform Super Admin -> Workspace Owner/Admin -> Scoped Rules -> Individual Preferences + Consent + IANA Quiet Hours`). Approved WhatsApp template bodies locked against workspace tampering; mandatory categories locked against user opt-out (while respecting explicit `OPTED_OUT` consent); SMTP `250 OK` recorded strictly as `ACCEPTED` (never false `DELIVERED`); WhatsApp OTP (`authentication_template`) 100% isolated from notification quotas/failures/kill switches.
+- **UI**: Platform Super Admin 14-section `/super-admin/notification-management`; Workspace `Settings -> Notifications` 11-tab interface (`/settings?tab=notifications`, `/settings/notifications`); Account `/account?tab=notifications` + `/notifications` inbox (`ARCHIVED`, search, cross-device realtime sync).
+- **Verification**: Backend `nest build` (0 errors); OpenAPI exported (`contracts/api/openapi.json`); Backend Unit `30/30` (`237/237`); Backend Integration `7/7` (`33/33`); Notification E2E `1/1` (`5/5` real PostgreSQL + live TCP SMTP + HTTP IntellixAPI + HMAC webhooks); Web `tsc --noEmit` (0 errors), `npm test` `30/30` (`117/117`), `next build` clean; live `:4000` `/api/v1/health` 200 and `:3000` `/notifications`, `/settings/notifications`, `/super-admin/notification-management` HTTP 200.
+- Read first: `docs/architecture/NOTIFICATION_MANAGEMENT_SYSTEM.md`, `docs/architecture/MOBILE_INTEGRATION_HANDOFF.md`.
+
+---
+
+## Completed (2026-12-01): Custom fields and default due time
+
+- **Status**: `IMPLEMENTED` (not committed). Migration `20261204000000_custom_fields_due_time` applied to the development and test databases; port 4000 restarted. Backup before: `~/.atmp-postgres/backups/before-custom-fields-*.json`.
+- **Added**: custom fields engine (14 types, options with colors, department and project scope, required rules, duplicate, reorder, archive, restore) in settings, task form, task details, table columns, sorting, filters, cards and reports; default due time tab (workspace and Just me) and `TaskDeadlineService`.
+- **Fixed in existing code**: custom values were lost on recurrences (Postgres) and duplicates; times without an offset were read in the server's zone; the personal due time followed a person into every workspace; editing the due or start time in task details failed silently; moving a date reset the time; completion-based series drifted to the completion time; all-day deadlines were midnight UTC; daylight saving gaps; "Reschedule to today" set a time already past.
+- **Changed policy**: managers no longer have `custom_field.manage` by default; `/settings/tasks` opens for anyone who may create tasks, showing only their tabs.
+- **Verification**: backend unit 262/262; full E2E 252/253 (only QA-001; `custom-fields-due-time.e2e-spec.ts` 25/25); web 114/114, type check, production build; browser check on the test database (owner and employee, 1280 and 375 px, light and dark).
+- Read first: `docs/architecture/CUSTOM_FIELDS_AND_DUE_TIME.md`.
+
+---
+
+## Completed (2026-12-01): Report Center, Part 02
+
+- **Status**: `IMPLEMENTED` (Part 02; not committed). Migration `20261203000000_report_insights` applied to the development and test databases; port 4000 restarted (detached `node dist/main`).
+- **Added**: Team Workload, My Tasks Report, Overview, Employees, Departments, Projects, Time logs, Approvals, Recurring & until done, Deadlines; one metric definition (`report-metrics.ts`) for pages, drill-downs and files; report types UNTIL_DONE, EMPLOYEE/DEPARTMENT/PROJECT_SUMMARY; PDF export (`pdfkit` 0.17.2 and Noto fonts, approved by the owner); summary and details view, print; workspace defaults and personal preferences; View Reports on projects and departments.
+- **Fixed from Part 01**: a shared report with time columns showed everybody's time totals to people who may see only their own sessions; rows, statistics and charts now come from one database moment.
+- **Verification**: backend unit 262/262; full E2E 227/228 (only QA-001; `report-insights.e2e-spec.ts` 17/17, `report-center.e2e-spec.ts` 31/31); web 107/107, type check, production build; browser check as text on the test database (owner and employee, 1440/1280/375 px): figure, list, report, PDF, summary, print. PDFs viewed (landscape, portrait, Arabic, Hindi, Cyrillic, long text).
+- Read first: `docs/architecture/REPORT_CENTER.md`.
+
+---
+
+## Completed (2026-12-01): Report Center, Part 01
+
+- **Status**: `IMPLEMENTED` (Part 01; not committed). Migration `20261202000000_report_center` applied to the development and test databases; port 4000 restarted (detached `node dist/main`).
+- **Added**: `/reports` center (Task, My, Time, Templates, History), 7-step builder, 8 report types, job queue in PostgreSQL, snapshots, CSV/XLSX, viewer, sharing, templates, settings, audit, client reports. Earlier live analytics moved to `/reports/analytics`.
+- **Fixed in existing code**: live analytics showed administrators and owners rows of private projects and other people's private inbox tasks; export files could be collected by another member with the link.
+- **Changed policy**: employees and viewers now see Reports & Analytics for their own work (new Team access section "My reports", can be turned off). `team-access.e2e-spec.ts` expectations updated for this.
+- **Verification**: backend unit 262/262; `report-center.e2e-spec.ts` 31/31; full E2E 210/211 (only QA-001) after the team-access expectation update; web 103/103, type check, production build; browser check on the test database (owner and employee, 1440 and 375 px, light and dark, generate, view, sort, search, download, private lock, reorder, template).
+- Read first: `docs/architecture/REPORT_CENTER.md`.
+
+---
+
 ## Completed (2026-11-30): Ideas & Innovation module
 
 - **Status**: `IMPLEMENTED`; migration applied to the development database and backend rebuilt and restarted on port 4000 (2026-11-30). AI assistance not built (no provider exists).

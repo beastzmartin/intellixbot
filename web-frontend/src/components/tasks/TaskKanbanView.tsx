@@ -6,9 +6,15 @@ import { Badge } from '@/components/ui/Badge';
 import { Avatar } from '@/components/ui/Avatar';
 import { TaskItem, TaskStatus, tasksApi } from '@/lib/api/tasks.api';
 import { useTaskCompletionAction } from '@/hooks/useTaskCompletionAction';
+import type { CustomFieldDefinition, FieldMember } from '@/lib/api/custom-fields.api';
+import { isEmptyValue } from '@/lib/tasks/custom-fields';
+import { FieldValue } from './fields/FieldValue';
 import { TaskMoreActionsMenu } from './TaskMoreActionsMenu';
 
 interface TaskKanbanViewProps {
+  customFields?: CustomFieldDefinition[];
+  members?: FieldMember[];
+  timezone?: string;
   tasks: TaskItem[];
   statuses: TaskStatus[];
   workspaceId: string;
@@ -32,6 +38,9 @@ const PRIORITY_COLUMNS = [
 ];
 
 export function TaskKanbanView({
+  customFields = [],
+  members = [],
+  timezone = 'UTC',
   tasks,
   statuses,
   workspaceId,
@@ -209,6 +218,19 @@ export function TaskKanbanView({
                           {task.title}
                         </p>
                       </div>
+
+                      {customFields
+                        .filter((f) => f.showInTaskCard)
+                        .map((f) => ({ f, v: task.customValues?.find((x) => x.customFieldId === f.id)?.value }))
+                        .filter(({ f, v }) => !isEmptyValue(f.fieldType, v))
+                        .map(({ f, v }) => (
+                          <div key={f.id} className="flex items-center gap-1.5 text-[11px]">
+                            <span className="shrink-0 text-muted-foreground">{f.name}</span>
+                            <span className="min-w-0 flex-1 text-foreground">
+                              <FieldValue field={f} value={v} members={members} timezone={timezone} compact />
+                            </span>
+                          </div>
+                        ))}
 
                       <div className="flex items-center justify-between gap-2 pt-1 text-[10px] text-muted-foreground">
                         <div className="flex items-center gap-2 flex-wrap">

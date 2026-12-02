@@ -1,3 +1,4 @@
+import { CustomFieldsModule } from '../custom-fields/custom-fields.module';
 import { Module, forwardRef } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { InvitationsModule } from '../invitations/invitations.module';
@@ -10,6 +11,7 @@ import { ClientPortalService } from './services/client-portal.service';
 
 @Module({
   imports: [
+    forwardRef(() => CustomFieldsModule),
     AuthModule,
     forwardRef(() => InvitationsModule),
     TaskStatusesModule,

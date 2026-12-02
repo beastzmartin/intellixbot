@@ -29,7 +29,7 @@ export class AccountActivationService {
     private readonly login: LoginService,
     private readonly challenges: ChallengeService,
     private readonly phones: PhoneService,
-  ) {}
+  ) { }
 
   private async load(token: string): Promise<Invitation> {
     const inv = await this.prisma.invitation.findFirst({
@@ -75,21 +75,21 @@ export class AccountActivationService {
     const channels = [
       ...(inv.recipientPhoneNumber
         ? [
-            {
-              channel: 'WHATSAPP' as const,
-              masked: this.phones.maskPhoneNumber(inv.recipientPhoneNumber),
-              available: this.challenges.isChannelAvailable('WHATSAPP'),
-            },
-          ]
+          {
+            channel: 'WHATSAPP' as const,
+            masked: this.phones.maskPhoneNumber(inv.recipientPhoneNumber),
+            available: this.challenges.isChannelAvailable('WHATSAPP'),
+          },
+        ]
         : []),
       ...(inv.recipientEmail
         ? [
-            {
-              channel: 'EMAIL' as const,
-              masked: maskEmail(inv.recipientEmail),
-              available: this.challenges.isChannelAvailable('EMAIL'),
-            },
-          ]
+          {
+            channel: 'EMAIL' as const,
+            masked: maskEmail(inv.recipientEmail),
+            available: this.challenges.isChannelAvailable('EMAIL'),
+          },
+        ]
         : []),
     ];
     return {
@@ -154,7 +154,13 @@ export class AccountActivationService {
     const { user, created } = await this.auth.resolveProvenContact(
       channel,
       challenge.identifier,
-      { ...(name ? { displayName: name.slice(0, 50) } : {}), termsAcceptedAt: new Date() },
+      {
+        ...(name ? { displayName: name.slice(0, 50) } : {}),
+        ...(inv.invitationType === 'GUEST' && !inv.recipientPhoneNumber
+          ? { accountType: 'GUEST' }
+          : {}),
+        termsAcceptedAt: new Date(),
+      },
       meta,
     );
     const result = await this.login.complete(

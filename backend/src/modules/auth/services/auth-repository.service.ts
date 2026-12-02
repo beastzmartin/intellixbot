@@ -103,7 +103,13 @@ export class AuthRepository {
     data: Partial<User>,
     extras: {
       passwordHash?: string;
-      oauth?: { provider: string; providerAccountId: string; email: string | null };
+      oauth?: {
+        provider: string;
+        providerAccountId: string;
+        email: string | null;
+        displayName?: string | null;
+        avatarUrl?: string | null;
+      };
     } = {},
   ): Promise<User> {
     return this.run(
@@ -175,7 +181,21 @@ export class AuthRepository {
               ...(channel === 'EMAIL'
                 ? { email: contact, emailVerifiedAt: now }
                 : { phoneNumber: contact, phoneVerifiedAt: now }),
+              ...(channel === 'EMAIL' && profile.phoneNumber
+                ? {
+                    phoneNumber: profile.phoneNumber,
+                    phoneVerifiedAt: profile.phoneVerifiedAt || now,
+                  }
+                : {}),
+              ...(channel === 'WHATSAPP' && profile.email && profile.emailVerifiedAt
+                ? {
+                    email: profile.email,
+                    emailVerifiedAt: profile.emailVerifiedAt,
+                  }
+                : {}),
               ...(profile.displayName ? { displayName: profile.displayName } : {}),
+              ...(profile.avatarUrl ? { avatarUrl: profile.avatarUrl } : {}),
+              ...(profile.accountType ? { accountType: profile.accountType } : {}),
               ...(profile.termsAcceptedAt ? { termsAcceptedAt: profile.termsAcceptedAt } : {}),
             },
           });
@@ -363,19 +383,82 @@ export class AuthRepository {
 
   private devLinkOAuth(
     userId: string,
-    d: { provider: string; providerAccountId: string; email: string | null },
+    d: {
+      provider: string;
+      providerAccountId: string;
+      email: string | null;
+      displayName?: string | null;
+      avatarUrl?: string | null;
+    },
   ): void {
     const id = crypto.randomUUID();
-    mem.oauthAccounts.set(id, { id, userId, ...d, lastUsedAt: null, createdAt: new Date() });
+    mem.oauthAccounts.set(id, {
+      id,
+      userId,
+      provider: d.provider,
+      providerAccountId: d.providerAccountId,
+      email: d.email,
+      displayName: d.displayName ?? null,
+      avatarUrl: d.avatarUrl ?? null,
+      lastUsedAt: new Date(),
+      createdAt: new Date(),
+    });
   }
 
   async linkOAuth(
     userId: string,
-    d: { provider: string; providerAccountId: string; email: string | null },
+    d: {
+      provider: string;
+      providerAccountId: string;
+      email: string | null;
+      displayName?: string | null;
+      avatarUrl?: string | null;
+    },
   ): Promise<void> {
     await this.run(
-      () => this.prisma.oAuthAccount.create({ data: { userId, ...d } }).then(() => undefined),
+      () =>
+        this.prisma.oAuthAccount
+          .create({
+            data: {
+              userId,
+              provider: d.provider,
+              providerAccountId: d.providerAccountId,
+              email: d.email,
+              displayName: d.displayName ?? null,
+              avatarUrl: d.avatarUrl ?? null,
+              lastUsedAt: new Date(),
+            },
+          })
+          .then(() => undefined),
       () => this.devLinkOAuth(userId, d),
+    );
+  }
+
+  async updateOAuthProfile(
+    userId: string,
+    provider: string,
+    data: {
+      email?: string | null;
+      displayName?: string | null;
+      avatarUrl?: string | null;
+      lastUsedAt?: Date;
+    },
+  ): Promise<void> {
+    await this.run(
+      () =>
+        this.prisma.oAuthAccount
+          .updateMany({
+            where: { userId, provider },
+            data,
+          })
+          .then(() => undefined),
+      () => {
+        for (const a of mem.oauthAccounts.values()) {
+          if (a.userId === userId && a.provider === provider) {
+            Object.assign(a, data);
+          }
+        }
+      },
     );
   }
 
@@ -695,6 +778,20 @@ export class AuthRepository {
         if (!t || t.consumedAt || t.attemptCount >= max) return false;
         t.attemptCount += 1;
         return true;
+      },
+    );
+  }
+
+  async updateTicketPayload(id: string, payload: Record<string, unknown>): Promise<void> {
+    const serialized = JSON.stringify(payload);
+    await this.run(
+      () =>
+        this.prisma.authTicket
+          .update({ where: { id }, data: { payload: serialized } })
+          .then(() => undefined),
+      () => {
+        const t = mem.tickets.get(id);
+        if (t) t.payload = serialized;
       },
     );
   }

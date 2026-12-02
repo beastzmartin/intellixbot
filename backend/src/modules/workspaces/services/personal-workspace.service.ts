@@ -37,7 +37,9 @@ export class PersonalWorkspaceService {
     const slug = `personal-${userId.substring(0, 8)}`;
     const defaultModulesJson = JSON.stringify(PERSONAL_DEFAULT_MODULES);
 
-    const workspace = await this.prisma.$transaction(async (tx) => {
+    // Two first requests can arrive together; the unique key lets only one of them create
+    const creationKey = `personal:${userId}`;
+    const create = (key: string | null) => this.prisma.$transaction(async (tx) => {
       const created = await tx.workspace.create({
         data: {
           name: 'My Personal Workspace',
@@ -53,6 +55,7 @@ export class PersonalWorkspaceService {
           status: 'ACTIVE',
           ownerId: userId,
           createdBy: userId,
+          creationKey: key,
         } as any,
       });
 
@@ -79,6 +82,20 @@ export class PersonalWorkspaceService {
 
       return created;
     });
+
+    let workspace: Workspace;
+    try {
+      workspace = await create(creationKey);
+    } catch (err) {
+      if ((err as { code?: string })?.code !== 'P2002') throw err;
+      const winner = await this.prisma.workspace.findFirst({
+        where: { ownerId: userId, type: 'PERSONAL', status: 'ACTIVE' },
+      });
+      if (winner) return winner;
+      // The key belongs to an archived or deleted personal workspace
+      await this.prisma.workspace.updateMany({ where: { creationKey }, data: { creationKey: null } });
+      workspace = await create(creationKey);
+    }
 
     this.logger.log(`Provisioned default personal workspace ${workspace.id} for user ${userId}`);
     return workspace;

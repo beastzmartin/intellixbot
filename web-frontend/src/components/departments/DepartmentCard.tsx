@@ -1,23 +1,22 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
-  MoreVertical,
-  Building2,
-  Users,
-  CheckCircle2,
-  Clock,
-  AlertCircle,
-  ExternalLink,
-  Edit,
-  UserPlus,
-  UserCheck,
   Archive,
-  Trash2,
+  Building2,
+  Edit,
+  ExternalLink,
   ListTodo,
+  MoreVertical,
+  Trash2,
+  UserCheck,
+  UserPlus,
+  Users,
 } from 'lucide-react';
 import { Department } from '@/types/department';
+import { Badge, type BadgeProps } from '@/components/ui/Badge';
+import { humanize } from '@/lib/tasks/task-format';
 import { cn } from '@/lib/utils';
 
 interface DepartmentCardProps {
@@ -30,6 +29,12 @@ interface DepartmentCardProps {
   onDelete: (dept: Department) => void;
 }
 
+const STATUS_BADGE_VARIANT: Record<string, BadgeProps['variant']> = {
+  ACTIVE: 'success',
+  INACTIVE: 'secondary',
+  ARCHIVED: 'warning',
+};
+
 export function DepartmentCard({
   department,
   viewMode,
@@ -40,13 +45,32 @@ export function DepartmentCard({
   onDelete,
 }: DepartmentCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleOutside = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleEsc = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [menuOpen]);
 
   const {
     id,
     name,
     code,
     description,
-    color = '#4f46e5',
+    color,
     status,
     manager,
     memberCount = 0,
@@ -59,345 +83,289 @@ export function DepartmentCard({
     },
   } = department;
 
-  const statusBadgeStyles = {
-    ACTIVE: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-    INACTIVE: 'bg-slate-100 text-slate-600 border-slate-200',
-    ARCHIVED: 'bg-amber-50 text-amber-700 border-amber-200',
-  }[status] || 'bg-slate-100 text-slate-600 border-slate-200';
+  const accentColor = color || '#4f46e5';
+  const badgeVariant = STATUS_BADGE_VARIANT[status] ?? 'secondary';
+  const clampedRate = Math.max(0, Math.min(metrics.completionRate, 100));
+
+  const renderMenu = () => (
+    <div ref={menuRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setMenuOpen((prev) => !prev)}
+        className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        aria-label={`Actions for ${name}`}
+        aria-expanded={menuOpen}
+        aria-haspopup="menu"
+      >
+        <MoreVertical className="h-4 w-4" aria-hidden="true" />
+      </button>
+
+      {menuOpen && (
+        <div
+          role="menu"
+          className="absolute right-0 top-8 z-30 w-52 rounded-lg border border-border bg-surface-elevated py-1 text-[13px] shadow-popover"
+        >
+          <Link
+            href={`/departments/${id}`}
+            role="menuitem"
+            className="flex items-center gap-2.5 px-3 py-1.5 text-foreground transition-colors hover:bg-surface-hover"
+            onClick={() => setMenuOpen(false)}
+          >
+            <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+            <span>View department</span>
+          </Link>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setMenuOpen(false);
+              onEdit(department);
+            }}
+            className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-foreground transition-colors hover:bg-surface-hover"
+          >
+            <Edit className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+            <span>Edit department</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setMenuOpen(false);
+              onManageMembers(department);
+            }}
+            className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-foreground transition-colors hover:bg-surface-hover"
+          >
+            <UserPlus className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+            <span>Manage members</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setMenuOpen(false);
+              onChangeHead(department);
+            }}
+            className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-foreground transition-colors hover:bg-surface-hover"
+          >
+            <UserCheck className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+            <span>Change department head</span>
+          </button>
+          <Link
+            href={`/departments/${id}?tab=tasks`}
+            role="menuitem"
+            className="flex items-center gap-2.5 px-3 py-1.5 text-foreground transition-colors hover:bg-surface-hover"
+            onClick={() => setMenuOpen(false)}
+          >
+            <ListTodo className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+            <span>View assigned tasks</span>
+          </Link>
+          <div className="my-1 border-t border-border-subtle" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setMenuOpen(false);
+              onArchive(department);
+            }}
+            className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-warning transition-colors hover:bg-warning/10"
+          >
+            <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{status === 'ARCHIVED' ? 'Restore department' : 'Archive department'}</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setMenuOpen(false);
+              onDelete(department);
+            }}
+            className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-destructive transition-colors hover:bg-destructive/10"
+          >
+            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Delete department</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
 
   if (viewMode === 'list') {
     return (
-      <div className="bg-white border border-slate-200 rounded-xl p-4 hover:shadow-md transition-shadow flex flex-col md:flex-row md:items-center justify-between gap-4 relative">
-        <div className="flex items-center space-x-4 min-w-[240px]">
+      <div className="flex flex-col justify-between gap-4 rounded-xl border border-border bg-surface px-4 py-3.5 transition-colors hover:border-border-strong md:flex-row md:items-center">
+        <div className="flex min-w-0 items-center gap-3.5 md:min-w-[260px]">
           <div
-            className="w-10 h-10 rounded-xl flex items-center justify-center text-white shrink-0 shadow-xs"
-            style={{ backgroundColor: color || '#4f46e5' }}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border"
+            style={{
+              backgroundColor: `${accentColor}16`,
+              borderColor: `${accentColor}3d`,
+              color: accentColor,
+            }}
           >
-            <Building2 className="w-5 h-5" />
+            <Building2 className="h-4 w-4" aria-hidden="true" />
           </div>
-          <div>
-            <div className="flex items-center space-x-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
               <Link
                 href={`/departments/${id}`}
-                className="font-semibold text-slate-900 hover:text-indigo-600 transition-colors"
+                className="truncate text-[14px] font-medium text-foreground transition-colors hover:text-primary-ink"
               >
                 {name}
               </Link>
-              <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
+              <span className="shrink-0 rounded border border-border-subtle bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
                 {code}
               </span>
             </div>
-            <p className="text-xs text-slate-500 line-clamp-1 mt-0.5 max-w-sm">
+            <p className="mt-0.5 line-clamp-1 max-w-sm text-xs text-muted-foreground">
               {description || 'No description provided.'}
             </p>
           </div>
         </div>
 
-        {/* Manager & Members */}
-        <div className="flex items-center space-x-6 text-sm text-slate-600">
-          <div className="flex items-center space-x-2">
-            <div className="w-6 h-6 rounded-full bg-slate-200 flex items-center justify-center text-xs font-medium text-slate-700">
-              {manager ? manager.displayName.charAt(0) : '?'}
+        <div className="flex flex-wrap items-center gap-5 text-xs text-muted-foreground">
+          <div className="flex items-center gap-2">
+            <div className="flex h-6 w-6 items-center justify-center rounded-full border border-border bg-muted text-[11px] font-medium text-foreground">
+              {manager ? manager.displayName.charAt(0).toUpperCase() : '?'}
             </div>
-            <span className="text-xs text-slate-700 truncate max-w-[120px]">
-              {manager ? manager.displayName : 'No Manager'}
+            <span className="max-w-[140px] truncate text-foreground">
+              {manager ? manager.displayName : 'Unassigned head'}
             </span>
           </div>
 
-          <div className="flex items-center space-x-1.5 text-xs text-slate-500">
-            <Users className="w-4 h-4 text-slate-400" />
+          <div className="flex items-center gap-1.5 tabular-nums">
+            <Users className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{memberCount} members</span>
           </div>
         </div>
 
-        {/* Task Metrics & Progress */}
-        <div className="flex items-center space-x-6">
+        <div className="flex items-center gap-5">
           <div className="w-36">
-            <div className="flex justify-between text-xs mb-1">
-              <span className="text-slate-500">Progress</span>
-              <span className="font-semibold text-slate-700">{metrics.completionRate}%</span>
+            <div className="mb-1 flex justify-between text-xs tabular-nums">
+              <span className="text-muted-foreground">Progress</span>
+              <span className="font-medium text-foreground">{metrics.completionRate}%</span>
             </div>
-            <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
               <div
-                className="h-full bg-indigo-600 rounded-full transition-all duration-300"
-                style={{ width: `${Math.min(metrics.completionRate, 100)}%` }}
+                className="h-full rounded-full bg-primary transition-[width] duration-200 ease-unslop"
+                style={{ width: `${clampedRate}%` }}
               />
             </div>
           </div>
 
-          <div className="hidden lg:flex items-center space-x-3 text-xs">
-            <span className="text-slate-600 font-medium">{metrics.totalTasks} tasks</span>
+          <div className="hidden items-center gap-2.5 text-xs tabular-nums lg:flex">
+            <span className="text-muted-foreground">{metrics.totalTasks} tasks</span>
             {metrics.overdueTasks > 0 && (
-              <span className="text-rose-600 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-200 font-medium">
+              <Badge variant="destructive" className="tabular-nums">
                 {metrics.overdueTasks} overdue
-              </span>
+              </Badge>
             )}
           </div>
         </div>
 
-        {/* Status & 3-dot Menu */}
-        <div className="flex items-center justify-between md:justify-end space-x-3">
-          <span className={cn('text-xs px-2.5 py-1 rounded-full border font-medium', statusBadgeStyles)}>
-            {status}
-          </span>
-
-          <div className="relative">
-            <button
-              onClick={() => setMenuOpen(!menuOpen)}
-              className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-500 hover:text-slate-800 transition-colors"
-              aria-label="Actions"
-            >
-              <MoreVertical className="w-4 h-4" />
-            </button>
-
-            {menuOpen && (
-              <div
-                className="absolute right-0 top-8 w-48 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-30 text-sm"
-                onMouseLeave={() => setMenuOpen(false)}
-              >
-                <Link
-                  href={`/departments/${id}`}
-                  className="flex items-center space-x-2 px-3 py-2 text-slate-700 hover:bg-slate-50"
-                  onClick={() => setMenuOpen(false)}
-                >
-                  <ExternalLink className="w-4 h-4 text-slate-400" />
-                  <span>View department</span>
-                </Link>
-                <button
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onEdit(department);
-                  }}
-                  className="w-full flex items-center space-x-2 px-3 py-2 text-slate-700 hover:bg-slate-50 text-left"
-                >
-                  <Edit className="w-4 h-4 text-slate-400" />
-                  <span>Edit department</span>
-                </button>
-                <button
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onManageMembers(department);
-                  }}
-                  className="w-full flex items-center space-x-2 px-3 py-2 text-slate-700 hover:bg-slate-50 text-left"
-                >
-                  <UserPlus className="w-4 h-4 text-slate-400" />
-                  <span>Manage members</span>
-                </button>
-                <button
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onChangeHead(department);
-                  }}
-                  className="w-full flex items-center space-x-2 px-3 py-2 text-slate-700 hover:bg-slate-50 text-left"
-                >
-                  <UserCheck className="w-4 h-4 text-slate-400" />
-                  <span>Change department head</span>
-                </button>
-                <Link
-                  href={`/departments/${id}?tab=tasks`}
-                  className="flex items-center space-x-2 px-3 py-2 text-slate-700 hover:bg-slate-50"
-                  onClick={() => setMenuOpen(false)}
-                >
-                  <ListTodo className="w-4 h-4 text-slate-400" />
-                  <span>View assigned tasks</span>
-                </Link>
-                <button
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onArchive(department);
-                  }}
-                  className="w-full flex items-center space-x-2 px-3 py-2 text-amber-700 hover:bg-amber-50 text-left"
-                >
-                  <Archive className="w-4 h-4 text-amber-500" />
-                  <span>{status === 'ARCHIVED' ? 'Restore department' : 'Archive department'}</span>
-                </button>
-                <button
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onDelete(department);
-                  }}
-                  className="w-full flex items-center space-x-2 px-3 py-2 text-rose-600 hover:bg-rose-50 text-left border-t border-slate-100"
-                >
-                  <Trash2 className="w-4 h-4 text-rose-500" />
-                  <span>Delete department</span>
-                </button>
-              </div>
-            )}
-          </div>
+        <div className="flex items-center justify-between gap-2.5 md:justify-end">
+          <Badge variant={badgeVariant}>{humanize(status)}</Badge>
+          {renderMenu()}
         </div>
       </div>
     );
   }
 
-  // Grid Card View
   return (
-    <div className="bg-white border border-slate-200 rounded-2xl p-5 hover:shadow-md transition-all flex flex-col justify-between relative group">
+    <div className="flex flex-col justify-between rounded-xl border border-border bg-surface p-5 transition-colors hover:border-border-strong">
       <div>
-        {/* Card Header */}
-        <div className="flex items-start justify-between">
-          <div className="flex items-center space-x-3">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-3">
             <div
-              className="w-12 h-12 rounded-xl flex items-center justify-center text-white shadow-xs font-semibold"
-              style={{ backgroundColor: color || '#4f46e5' }}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border"
+              style={{
+                backgroundColor: `${accentColor}16`,
+                borderColor: `${accentColor}3d`,
+                color: accentColor,
+              }}
             >
-              <Building2 className="w-6 h-6" />
+              <Building2 className="h-5 w-5" aria-hidden="true" />
             </div>
-            <div>
-              <div className="flex items-center space-x-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
                 <Link
                   href={`/departments/${id}`}
-                  className="font-bold text-slate-900 hover:text-indigo-600 text-base transition-colors"
+                  className="truncate text-[15px] font-medium text-foreground transition-colors hover:text-primary-ink"
                 >
                   {name}
                 </Link>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 font-semibold">
+                <span className="shrink-0 rounded border border-border-subtle bg-muted px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground tabular-nums">
                   {code}
                 </span>
               </div>
-              <span className={cn('inline-block text-[11px] px-2 py-0.5 rounded-full border font-medium mt-1', statusBadgeStyles)}>
-                {status}
-              </span>
+              <div className="mt-1">
+                <Badge variant={badgeVariant}>{humanize(status)}</Badge>
+              </div>
             </div>
           </div>
 
-          {/* 3-Dot Menu */}
-          <div className="relative">
-            <button
-              onClick={() => setMenuOpen(!menuOpen)}
-              className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-400 hover:text-slate-700 transition-colors"
-              aria-label="Actions"
-            >
-              <MoreVertical className="w-5 h-5" />
-            </button>
-
-            {menuOpen && (
-              <div
-                className="absolute right-0 top-8 w-52 bg-white border border-slate-200 rounded-xl shadow-lg py-1.5 z-30 text-sm"
-                onMouseLeave={() => setMenuOpen(false)}
-              >
-                <Link
-                  href={`/departments/${id}`}
-                  className="flex items-center space-x-2.5 px-3.5 py-2 text-slate-700 hover:bg-slate-50"
-                  onClick={() => setMenuOpen(false)}
-                >
-                  <ExternalLink className="w-4 h-4 text-slate-400" />
-                  <span>View department</span>
-                </Link>
-                <button
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onEdit(department);
-                  }}
-                  className="w-full flex items-center space-x-2.5 px-3.5 py-2 text-slate-700 hover:bg-slate-50 text-left"
-                >
-                  <Edit className="w-4 h-4 text-slate-400" />
-                  <span>Edit department</span>
-                </button>
-                <button
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onManageMembers(department);
-                  }}
-                  className="w-full flex items-center space-x-2.5 px-3.5 py-2 text-slate-700 hover:bg-slate-50 text-left"
-                >
-                  <UserPlus className="w-4 h-4 text-slate-400" />
-                  <span>Manage members</span>
-                </button>
-                <button
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onChangeHead(department);
-                  }}
-                  className="w-full flex items-center space-x-2.5 px-3.5 py-2 text-slate-700 hover:bg-slate-50 text-left"
-                >
-                  <UserCheck className="w-4 h-4 text-slate-400" />
-                  <span>Change department head</span>
-                </button>
-                <Link
-                  href={`/departments/${id}?tab=tasks`}
-                  className="flex items-center space-x-2.5 px-3.5 py-2 text-slate-700 hover:bg-slate-50"
-                  onClick={() => setMenuOpen(false)}
-                >
-                  <ListTodo className="w-4 h-4 text-slate-400" />
-                  <span>View assigned tasks</span>
-                </Link>
-                <button
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onArchive(department);
-                  }}
-                  className="w-full flex items-center space-x-2.5 px-3.5 py-2 text-amber-700 hover:bg-amber-50 text-left"
-                >
-                  <Archive className="w-4 h-4 text-amber-500" />
-                  <span>{status === 'ARCHIVED' ? 'Restore department' : 'Archive department'}</span>
-                </button>
-                <button
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onDelete(department);
-                  }}
-                  className="w-full flex items-center space-x-2.5 px-3.5 py-2 text-rose-600 hover:bg-rose-50 text-left border-t border-slate-100"
-                >
-                  <Trash2 className="w-4 h-4 text-rose-500" />
-                  <span>Delete department</span>
-                </button>
-              </div>
-            )}
-          </div>
+          {renderMenu()}
         </div>
 
-        {/* Description */}
-        <p className="text-xs text-slate-600 line-clamp-2 mt-3 leading-relaxed min-h-[32px]">
+        <p className="mt-3 min-h-[34px] line-clamp-2 text-xs leading-relaxed text-muted-foreground">
           {description || 'No department description provided.'}
         </p>
 
-        {/* Manager & Member stack */}
-        <div className="flex items-center justify-between pt-4 pb-3 border-b border-slate-100 text-xs">
-          <div>
-            <span className="text-[11px] text-slate-400 block font-medium">Department Head</span>
-            <span className="font-semibold text-slate-800">
+        <div className="flex items-center justify-between border-b border-border-subtle pb-3 pt-4 text-xs">
+          <div className="min-w-0">
+            <span className="block text-[11px] text-muted-foreground">Department head</span>
+            <span className="mt-0.5 block truncate font-medium text-foreground">
               {manager ? manager.displayName : 'Not assigned'}
             </span>
           </div>
 
-          <div className="flex items-center space-x-1.5">
-            <Users className="w-3.5 h-3.5 text-slate-400" />
-            <span className="font-semibold text-slate-800">{memberCount}</span>
-            <span className="text-slate-400">members</span>
+          <div className="flex shrink-0 items-center gap-1.5 tabular-nums text-muted-foreground">
+            <Users className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="font-medium text-foreground">{memberCount}</span>
+            <span>members</span>
           </div>
         </div>
       </div>
 
-      {/* Task Metrics & Progress */}
-      <div className="pt-3">
-        <div className="flex items-center justify-between text-xs mb-1.5">
-          <span className="text-slate-500 font-medium">Task Completion</span>
-          <span className="font-bold text-slate-800">{metrics.completionRate}%</span>
+      <div className="pt-3.5">
+        <div className="mb-1.5 flex items-center justify-between text-xs tabular-nums">
+          <span className="text-muted-foreground">Task completion</span>
+          <span className="font-medium text-foreground">{metrics.completionRate}%</span>
         </div>
-        <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
           <div
-            className="h-full bg-indigo-600 rounded-full transition-all duration-300"
-            style={{ width: `${Math.min(metrics.completionRate, 100)}%` }}
+            className="h-full rounded-full bg-primary transition-[width] duration-200 ease-unslop"
+            style={{ width: `${clampedRate}%` }}
           />
         </div>
 
-        {/* Quick Task Stats Pills */}
-        <div className="grid grid-cols-4 gap-2 mt-3 text-center">
-          <div className="bg-slate-50 rounded-lg p-1.5 border border-slate-100">
-            <span className="block text-xs font-bold text-slate-900">{metrics.totalTasks}</span>
-            <span className="text-[10px] text-slate-400">Total</span>
+        <div className="mt-3.5 grid grid-cols-4 gap-2 text-center">
+          <div className="rounded-lg border border-border-subtle bg-muted/50 px-1.5 py-1.5">
+            <span className="block text-xs font-semibold text-foreground tabular-nums">
+              {metrics.totalTasks}
+            </span>
+            <span className="text-[11px] text-muted-foreground">Total</span>
           </div>
-          <div className="bg-slate-50 rounded-lg p-1.5 border border-slate-100">
-            <span className="block text-xs font-bold text-amber-600">{metrics.pendingTasks}</span>
-            <span className="text-[10px] text-slate-400">Pending</span>
+          <div className="rounded-lg border border-border-subtle bg-muted/50 px-1.5 py-1.5">
+            <span className="block text-xs font-semibold text-warning tabular-nums">
+              {metrics.pendingTasks}
+            </span>
+            <span className="text-[11px] text-muted-foreground">Pending</span>
           </div>
-          <div className="bg-slate-50 rounded-lg p-1.5 border border-slate-100">
-            <span className="block text-xs font-bold text-emerald-600">{metrics.completedTasks}</span>
-            <span className="text-[10px] text-slate-400">Done</span>
+          <div className="rounded-lg border border-border-subtle bg-muted/50 px-1.5 py-1.5">
+            <span className="block text-xs font-semibold text-success tabular-nums">
+              {metrics.completedTasks}
+            </span>
+            <span className="text-[11px] text-muted-foreground">Done</span>
           </div>
-          <div className="bg-slate-50 rounded-lg p-1.5 border border-slate-100">
-            <span className="block text-xs font-bold text-rose-600">{metrics.overdueTasks}</span>
-            <span className="text-[10px] text-slate-400">Overdue</span>
+          <div className="rounded-lg border border-border-subtle bg-muted/50 px-1.5 py-1.5">
+            <span
+              className={cn(
+                'block text-xs font-semibold tabular-nums',
+                metrics.overdueTasks > 0 ? 'text-destructive' : 'text-muted-foreground',
+              )}
+            >
+              {metrics.overdueTasks}
+            </span>
+            <span className="text-[11px] text-muted-foreground">Overdue</span>
           </div>
         </div>
       </div>

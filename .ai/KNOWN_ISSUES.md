@@ -43,8 +43,8 @@
   - **Details**: PostgreSQL daemon is offline locally, so migrations `20261127140000_advanced_task_settings_engine`, `20261127160000_unified_add_task_system`, `20261128120000_advanced_reports_analytics`, `20261129120000_multi_workspace_personal_unified_invitations`, `20261129150000_part1_context_dashboard_navigation_foundation`, `20261129180000_part3_widget_engine_layouts_filters_action_center`, `20261129210000_part08a_task_editing_checklists_views_filters`, and `20261129230000_part08b_scheduling_recurrence_reminders_location_proof_dependencies` require running `npx prisma migrate deploy` once Postgres is running (`prisma validate` and `prisma generate` already pass). When a background `next dev` process uses `web-frontend/.next`, run `NEXT_DIST_DIR=.next-verify npm run build` for isolated production build verification without clobbering `.next`, and remove `.next-verify/types/**/*.ts` if added to `web-frontend/tsconfig.json`.
 - **SEC-001**: **Pre-Existing Third-Party Dependency Advisories (`npm audit --omit=dev`)**
   - **Severity**: High / Critical (Upstream Frameworks Prior to Major Upgrade)
-  - **Status**: `DOCUMENTED`
-  - **Details**: No new npm packages were introduced by Parts 1–3, and `npm audit --omit=dev` flags pre-existing framework advisories (`web-frontend`: `2` vulnerabilities — `1 high` `postcss <=8.5.22`, `1 critical` `next <=16.3.0-preview.10`, remediated via major `next@16.4.6` upgrade; `backend`: `17` vulnerabilities — `10 moderate, 7 high` across `@nestjs/core`/`@nestjs/common`, `multer`, `js-yaml`, `lodash`, `body-parser`, `file-type`, `qs`, `uuid` via `exceljs`). Must be upgraded & regression-tested prior to public production deployment.
+  - **Status**: `DOCUMENTED` (`OPEN` for cutover)
+  - **Details**: No new npm packages were introduced in Parts 1–3A, and Phase 16 `npm audit --omit=dev` flags pre-existing framework advisories (`web-frontend`: `5` vulnerabilities — `4 high, 1 critical`; `backend`: `17` vulnerabilities — `10 moderate, 7 high, 0 critical` across `@nestjs/core`/`@nestjs/common`, `multer`, `js-yaml`, `lodash`, `body-parser`, `file-type`, `qs`, `uuid` via `exceljs`). Must be upgraded & regression-tested prior to public production cutover.
 - **TS-001**: **Pre-Existing Optional DTO Errors in `auth.service.ts`**
   - **Severity**: Medium
   - **Status**: `RESOLVED` (Fixed `auth.service.ts`; full backend `npx tsc --noEmit` passes with 0 errors and all `21/21` Jest suites execute cleanly).
@@ -52,10 +52,10 @@
   - **Severity**: Informational
   - **Status**: `RESOLVED`
   - **Details**: Added `WorkspaceIdea` model, `/workspaces/:workspaceId/ideas` endpoints, `/ideas` UI with `"Convert to Task"` wired into `AdvancedAddTaskModal` (`IdeaDraftContext` / `sourceModule: 'IDEA'`), and `/calendar` workspace schedule view.
-- **DEP-001**: **Platform Super Admin Module Integration Dependency (Prompt Section 21 / Part 2 Section 16)**
-  - **Severity**: Informational (Architectural Dependency)
-  - **Status**: `DOCUMENTED` (`NOT_IMPLEMENTED` by design)
-  - **Details**: `backend/src/modules/` currently contains tenant-level workspace/organization roles (`OWNER`, `ADMIN`, `MANAGER`, `MEMBER`, `PROJECT_COLLABORATOR`, `GUEST`, `EXTERNAL_CLIENT`) and does not include a global Platform Super Admin module. No speculative platform portal was created in Parts 1–2; left as an explicit integration dependency.
+- **DEP-001**: **Platform Super Admin Module Integration Dependency (Part 1 Historical Note)**
+  - **Severity**: Informational (Historical Baseline -> Resolved by SaaS Platform Module)
+  - **Status**: `SUPERSEDED / IMPLEMENTED` (SaaS Platform Admin implemented in `backend/src/modules/saas/platform/` & `web-frontend/src/components/admin/`; **Section 21** `docs/architecture/SUPER_ADMIN_SYSTEM_HEALTH_PROPOSAL.md` captures future Release Readiness Control Center enhancements strictly as `PROPOSED`)
+  - **Details**: Early Part 1 planning preceded the `saas/platform` Super Admin implementation (`PlatformAdminController`, `OperationsService.health()`, `/super-admin/*`). Core Platform Super Admin exists and is MFA-guarded; Section 21 Release Readiness cards remain conceptual.
 - **DEP-002**: **Biometric / Fingerprint Hardware Registry Backend Absence (Part 2 Section 13.5)**
   - **Severity**: Low (Informational / Dependency Disclosure)
   - **Status**: `DOCUMENTED`
@@ -69,6 +69,10 @@
   - **Severity**: Informational (Phase Scope Boundary)
   - **Status**: `RESOLVED` (Implemented & Verified in Part 08B)
   - **Details**: Part 08B implemented workspace-timezone scheduling, `Until Done` carry-forward, recurrence rules, reminder/WhatsApp logs, real browser geolocation verification (`LocationVerificationModal.tsx`) + supervisor exception approval, binary upload + voice capture (`VoiceNoteRecorder.tsx`) + proof review (`TaskProofModal.tsx`), dependencies, and 8-gate completion readiness without fabricating GPS coordinates, media files, or live WhatsApp sends (live WhatsApp delivery requires configuring `INTELLIX_ACCESS_TOKEN` and `INTELLIX_TASK_REMINDER_TEMPLATE` per `ISSUE-003`/`ENV-003`).
+- **PROJ-001**: **Projects Portfolio `ProjectActionMenu` Permission Key Alignment & Tablet Layout Width**
+  - **Severity**: Medium (`RESOLVED` 2026-12-02)
+  - **Status**: `RESOLVED`
+  - **Details**: `ProjectAccessService.evaluateBatchPermissions()` returns snake_case `ProjectAction` keys (`edit_project`, `manage_members`, `manage_settings`, `archive_project`, `delete_project`, `view_reports`). Updated `ProjectActionMenu.tsx` and Kanban drag-and-drop checks in `projects/page.tsx` to read snake_case keys (with camelCase fallback), switched portfolio header stacking to `lg:` (`768px` tablet safety), and switched Kanban columns to horizontal scroll (`min-w-[252px]`), verified visually in headless Chrome CDP across `1440px`, `768px`, and `390px`.
 
 ---
 
@@ -123,6 +127,86 @@
 ## 9. Ideas Module (2026-11-30)
 - **IDEA-001** (`OPEN`): AI assistance not built; no AI provider or settings exist.
 - **IDEA-002** (`RESOLVED`, 2026-11-30): migration applied to the development database and backend restarted. A signed-in browser check on port 3000 is still pending.
-- **IDEA-003** (`OPEN`): `main` at `5d4f2b5` still holds an unfinished copy of the Ideas migration and schema (from `8a74f3e`). The finished work is on `feature/ideas-innovation-module`; do not deploy `main` until that branch is merged.
+- **IDEA-003** (`RESOLVED`, 2026-11-30): the finished Ideas work (`bd34ce5`) was pushed to `main` at the owner's request, without a pull request, replacing the unfinished copy.
 - **IDEA-004** (`OPEN`): Ideas code is Prettier-formatted but keeps `any` in places (ESLint `no-explicit-any`), as do older modules.
 - **QA-002** (`OPEN`): `multi-login-http` "lists devices..." failed once in a full serial run and passed on every rerun.
+
+## 10. Report Center (2026-12-01)
+- **REPORT-001** (`OPEN`, Low): no data for Branch and Break Duration, so these columns do not exist. "Collaborators" are task followers.
+- **REPORT-002** (`OPEN`, Low): approval reports cover approvals attached to tasks, not those of projects or other modules.
+- **REPORT-003** (`RESOLVED`, 2026-12-02 — Part 02): Fixed `ReportsService.runScheduleNow()` so scheduled exports execute per authorized `targetUserId` rather than stripping `userId` ownership, keeping download links strictly bound to recipient and workspace.
+- **REPORT-004** (`OPEN`, Low): needs PostgreSQL; there is no offline fallback.
+- **REPORT-005** (`PARTIALLY RESOLVED`, 2026-12-02 — Part 02): Replaced whole-file `readFile` buffering in `CloudflareR2Driver` with disk-to-network `fs.createReadStream` (`UNSIGNED-PAYLOAD`) and `Readable.fromWeb` streaming verified over real local HTTP server (`r2-streaming-security.spec.ts` 3/3); live external Cloudflare R2 account credentials remain untested locally (`CONFIGURABLE`).
+- **REPORT-006** (`RESOLVED`, 2026-12-02 — Part 02): Rewrote `ReportAccessService.assertContents()` to query `DISTINCT project_id` / `subject_user_id` backed by `generated_report_rows_report_id_project_id_idx` & `generated_report_rows_report_id_subject_user_id_idx` (`Index Only Scan` verified on 50k rows).
+- **REPORT-007** (`OPEN`, Low): tests and screens cover Chromium; downloaded `.xlsx` workbooks were validated programmatically (`exceljs`), not yet opened interactively in native desktop Excel / Google Sheets.
+- **REPORT-008** (`OPEN`, Low): missed recurring dates are not recorded by the recurrence engine, so "Missed" is Not available unless an occurrence is marked skipped.
+- **REPORT-009** (`RESOLVED`, 2026-12-02 — Part 01 Phase 04): Fixed by bundling 28 SIL `OFL-1.1` fonts in `backend/assets/fonts/` and upgrading `report-pdf.ts` (`Intl.Segmenter`, emoji cluster matching, RTL bracket mirroring, LTR Eastern Arabic digits, `AnekGurmukhi`/`AnekMalayalam`) plus unifying legacy PDF (`report-export.helper.ts`, `reports.service.ts`) and invoice (`portal.service.ts`) generators; visually verified in rendered CoreGraphics PNGs (`0` glyph fallback `?`).
+- **REPORT-010** (`OPEN`, Low): clients have generated reports but no live report pages.
+- **REPORT-011** (`RESOLVED`, 2026-12-02 — Part 02): Aligned `ReportQueryEngineService`, `report.dto.ts` (15 presets), `report-insights.service.ts` (`namesOf('DEPARTMENT')` hierarchy), and `reports/analytics/page.tsx` (`null` -> `'N/A'`, `AbortController`) onto unified Report Center time/period/scope definitions.
+- **REPORT-012** (`RESOLVED`, 2026-12-02 — Part 03A Phase 15): Both Site and Workspace 48×48 uploaded binary PNG logos verified rendering inside generated PDF PNG pages (`verify_exports.ts` + `pdf2png.swift`) alongside dynamic website/workspace header titles.
+
+## 11. Custom fields and default due time (2026-12-01)
+- **FIELD-001** (`OPEN`, Low): older types (formula, file, department, project, client) stay readable and fillable but are not offered in the builder; formulas are not calculated.
+- **FIELD-002** (`OPEN`, Low): duplicating a whole project does not copy custom answers (it leaves out due dates too).
+- **FIELD-003** (`OPEN`, Low): the automations module has no task actions or field conditions to connect to; `typedValues` is the extension point.
+- **FIELD-004** (`OPEN`, Low): the report builder compares a custom field with typed text (choices and people by name), not with a picker.
+- **FIELD-005** (`OPEN`, Low): the workspace due time cache lives 10 s per process; with several API processes a change reaches the others within that time.
+- **FIELD-006** (`OPEN`, Low): mobile screens are not built (mobile is blocked).
+
+## 12. Centralized Notification Management System (2026-12-01)
+- **NOTIF-001** (`OPEN`, Operational): Live external email/WhatsApp/Web Push/Mobile Push dispatch to external recipients requires Super Admin provider credentials (SMTP host/auth, IntellixAPI `accessToken` + approved templates, VAPID keys + `NotificationDeviceToken`, or FCM/APNs service account). Unconfigured push channels remain enforced disabled (`SUPPRESSED`) by design rather than mocking sends.
+- **NOTIF-002** (`OPEN`, Low): Mobile push client registration SDK integration in `mobile-frontend/` remains blocked until delivery of the official Mobile Master Prompt; backend `/notifications/device-tokens` APIs, `atmp://` deep links, and `docs/architecture/MOBILE_INTEGRATION_HANDOFF.md` are ready.
+- **NOTIF-003** (`RESOLVED`, 2026-12-02 — Part 01 Phase 05): Verified `/super-admin/notification-management` interactively in Chrome 158 and fixed filter panel right-edge overflow (`notification-management.tsx`).
+
+## 13. Dashboard, Sidebar & Top Navigation Unslop Redesign (2026-12-01)
+- **UI-001** (`RESOLVED`, 2026-12-02 — Part 01 Phase 05): Inspected live rendered dark/light screenshots and keyboard accessibility in Chrome 158 across desktop, tablet, mobile, and ultrawide viewports; fixed `/analytics` contract crash and dark `@media print` `--*-rgb` tokens (`globals.css`).
+
+## 14. Reports Module Audit, Dynamic Branding & Part 01 Fixation (2026-12-02)
+- **REPORT-013** (`RESOLVED`, 2026-12-02 — Part 01 Phase 02): Migrated `web-frontend/src/app/layout.tsx` to `next/font/local` with self-hosted SIL `OFL-1.1` `.woff2` files in `web-frontend/src/app/fonts/`. Offline-proxied (`HTTP_PROXY=http://127.0.0.1:1 HTTPS_PROXY=http://127.0.0.1:1`) `next build` passes (`71` routes, `0` Google Font requests).
+- **REPORT-014** (`RESOLVED`, 2026-12-02 — Part 01 Phase 03): Fixed `SUBSCRIPTION_ENDING` reminder delivery across `NotificationDeliveryService`, `MeteringService`, `SubscriptionsService`, `SaasSchedulerService`, and `NotificationEngineService`; `saas-platform.e2e-spec.ts` passes cleanly.
+- **REPORT-015** (`RESOLVED`, 2026-12-02 — Part 01 Phase 05): Completed full interactive headless Chrome 158 browser audit (`31/31` checks + Light Mode & Client Portal follow-ups, `0` console/page/network/500 errors). `web-frontend/src/app/attendance/reports/page.tsx` remains an isolated HR Attendance view outside Task & Project Reports scope, and `mobile-frontend/` remains `BLOCKED`.
+- **QA-001** (`OPEN` baseline, `team-access` & `saas-platform` & `analytics` RBAC restored 2026-12-02): Note `AnalyticsService` had an earlier uncommitted loss of `ANALYTICS_READ` / `ProjectAccessService` / `getEffectiveScope` which was restored and verified (`team-access.e2e-spec.ts` PASS). Pre-existing `app.e2e-spec.ts` line 73 `"Phase 1"` assertion remains `OPEN` under `QA-001`.
+
+- **QA-002**: **Idea notification `type` expectations (`ideas.e2e-spec.ts`)**
+  - **Severity**: Low
+  - **Status**: `RESOLVED` (`2026-12-02` — Part 03A Phase 14; `SUBSCRIPTION_ENDING` previously resolved under `REPORT-014`)
+  - **Details**: Fixed `IdeaCoreService.dispatchIdeaEvent()` (`backend/src/modules/ideas/services/idea-core.service.ts`) to emit canonical registry event keys (`idea.converted_to_task`, `idea.comment.added`, `idea.user.mentioned`, `idea.rejected`, `idea.status.changed`) with `legacyType` metadata, `comment_preview`/`idea_status`/`task_title` variables, and `jest.setTimeout(60_000)` in `ideas.e2e-spec.ts` (`8/8` PASS). Note: line 128 above tracks an older transient `multi-login-http` device-list E2E occurrence.
+- **APR-001**: **Two agents shared this folder and the test database on 2026-12-01**
+  - **Severity**: Medium (Process)
+  - **Status**: `MITIGATED`
+  - **Details**: Report branding (`20261207000000_report_branding_snapshot`) was edited while approvals were built. `report-audit-branding.e2e-spec.ts` had type errors at that time. Run suites with `TEST_DATABASE_URL` set to a database of your own.
+- **APR-002**: **Unit test of the SMTP transport fails under heavy machine load**
+  - **Severity**: Low
+  - **Status**: `DOCUMENTED`
+  - **Details**: `notification-engine-core.spec.ts` (AUTH PLAIN) failed once at a load average above 20 and passes alone and on rerun.
+
+## Onboarding (2026-12-01)
+- **ONB-001** (`OPEN`): live email and WhatsApp invitation delivery was not exercised; without credentials the flow reports "Not delivered" and offers the link (see ISSUE-003).
+- **ONB-002** (`OPEN`): no native screens (ISSUE-002); phones use the responsive web.
+
+## Dashboard and tasks (2026-12-02)
+- **DASH-001** (`RESOLVED` 2026-12-02): overdue and due-today on dashboards now ignore the period filter (owner's decision) and keep every other filter (`withCurrentDueCounts`). The card says "all dates".
+- **PERF-001** (`OPEN`): `POST /workspaces/:id/tasks/unified` took 1.5 to 2.8 s and `/tasks/query` about 0.5 s (p50) on a machine with load average 22; `/tasks/query` filters every workspace task in memory. Profile on a quiet machine before optimizing.
+
+## 15. Master Fixation Part 02 — Hardening & Scalability (2026-12-02)
+- **REPORT-016** (`RESOLVED`, 2026-12-02 — Part 02): Removed `REPORT_MANAGE`, `TASK_EXPORT`, and `PROJECT_EXPORT` bypasses in `ReportsService.assertExportPermission()`, enforced `visibility: 'PRIVATE'` finality against `sharedWithUserIds`, bound `getExportDownload()` strictly to `workspaceId` & user, and scoped `listSchedules()`/`listScheduleDeliveries()`.
+- **REPORT-017** (`RESOLVED`, 2026-12-02 — Part 02): Added `assertAndExtendInTx` (`FOR UPDATE` row fencing) in `ReportGenerationService` across cleanup, `stage()`, and every `createMany` row batch, post-upload cancel cleanup, and atomic retry-reset transactions in `ReportWorkerService`.
+- **REPORT-018** (`OPEN` — Hardware Envelope Boundary): Single-tenant `50k` task baseline and `10`-workspace x `5,500`-task (`55,000` tasks + `55,000` report rows) concurrent benchmarks, `EXPLAIN (ANALYZE, BUFFERS)` index-only plan checks, and `25k`-row streaming exports passed locally on Apple A18 Pro (8 GB RAM). Full `500`-organization / `100k+`-row concurrent worker saturation soak tests remain to be executed on multi-node staging infrastructure in Part 03.
+- **REPORT-019** (`RESOLVED`, 2026-12-02 — Part 02): Replaced hardcoded mock `sampleReportRows` (`685h 15m`, `96.3%`, `EMP-001`) and `setTimeout` export in `web-frontend/src/app/attendance/reports/page.tsx` with real `hrApi` employee/attendance/leave aggregation, honest `N/A` punctuality on zero check-ins, and formula-neutralized CSV export.
+
+## 16. Master Fixation Part 03A — Regression, Export Integrity & Deployment Readiness (2026-12-02)
+- **REPORT-020** (`RESOLVED`, 2026-12-02 — Part 03A Phase 15): Reused `neutraliseFormula()` inside `backend/src/modules/reports/services/report-export.helper.ts` (`sanitizeSpreadsheetCell`) so leading-space (`' =SUM(1,2)'`), tab/newline, and full-width `＝` spreadsheet formula payloads are escaped safely in legacy CSV/XLSX exports (regression test in `report-accuracy-timezones.spec.ts`).
+- **UI-002** (`RESOLVED`, 2026-12-02 — Part 03A Phase 14): Eliminated `tablet_768` (`768px`) top header overflow in `web-frontend/src/components/layout/Header.tsx` (`922px` -> `768px`, `overflow: false` verified across all 7 Chrome CDP viewport checks).
+- **OPS-001** (`RESOLVED`, 2026-12-02 — Part 03A Phase 16): Added `assets/` copy stages to `backend/Dockerfile`, exposed `Content-Disposition` via CORS in `backend/src/main.ts`, documented missing WhatsApp/Maps env vars in `backend/.env.example`, created `web-frontend/.env.example`, authored `docs/operations/PRODUCTION_DEPLOYMENT_RUNBOOK.md`, and aligned health probe paths in `docs/development/DEPLOYMENT_STRATEGY.md`.
+- **ENV-006** (`OPEN` — Host Tooling Limit): OS `pg_dump`/`pg_restore` CLI and Docker daemon (`ENV-001`) are absent on this macOS host (`@embedded-postgres` bundles `initdb`/`pg_ctl`/`postgres` only). Logical transactional backup + drop/re-migrate/restore FK integrity passed on `task_management_backup_verify`; real `docker build` and `pg_dump` testing require Docker/PostgreSQL client tooling in staging.
+- **QA-003** (`OPEN` — Baseline Lint Only; Outbox Timing Moved to `OUTBOX-001`): `backend` `npm run lint` fails with `11,446` pre-existing errors (`8,841` Prettier formatting + `@typescript-eslint/no-explicit-any` + TS `5.9.3` version warning); left un-reformatted outside touched files.
+- **REPORT-021** (`OPEN`, Low — PDF Cherokee Fallback): Cherokee syllabary (`ᏣᎳᎩ`) preserves cleanly in UTF-8 CSV and XLSX exports; unbundled Cherokee font glyphs render honestly as `?` in PDF without throwing or corrupting the 22+ bundled scripts.
+
+## 17. Master Fixation Part 03B — Global Quality Audit & Final Engineering Certification (2026-12-02)
+- **OUTBOX-001** (`RESOLVED`, 2026-12-02 — Part 03B Phase 17): Fixed `OutboxService.processPendingEvents()` (`backend/src/modules/events/services/outbox.service.ts`) so concurrent flush callers wait on active `inFlight` runs (`while (this.inFlight) await this.inFlight;`) rather than returning `0` while notification writes are still mid-batch (`realtime-notifications.spec.ts` `279/279` PASS, `approvals.e2e-spec.ts` `54/54` PASS).
+- **ASSET-001** (`RESOLVED`, 2026-12-02 — Part 03B Phase 17): Replaced raw `<img>` workspace logo tags on `web-frontend/src/app/workspaces/page.tsx` and `web-frontend/src/app/client-portal/page.tsx` with `<AssetImage fallback={...} />` so JWT-protected `/api/v1/files/assets/...` logos load cleanly without broken image glyphs (`69/69` `next build`, Chrome E2E pass).
+
+## 18. Unified Authentication & Google Sign-In Upgrade (2026-12-02)
+- **AUTH-001** (`OPEN` — External Runtime Credentials Pending): Local `backend/.env` does not configure live `GOOGLE_OAUTH_CLIENT_ID`/`GOOGLE_OAUTH_CLIENT_SECRET` or live `EMAIL_API_*`/SMTP credentials, so `GET /api/v1/auth/providers` advertises `google: false` and `emailOtp: false` until a Platform Owner saves runtime credentials in `/super-admin/authentication` (`GOOGLE_OAUTH`, `TRANSACTIONAL_EMAIL_SMTP`) or `backend/.env`. Live Google OAuth 2.0 / OIDC & SMTP code paths are verified via unit (`google-oauth-and-policy.spec.ts`) and HTTP E2E (`multi-login-http.e2e-spec.ts` `46/46`) test doubles; live Google Cloud Console redirect & SMTP send await real credentials at cutover.
+- **AUTH-002** (`RESOLVED`, 2026-12-02): Fixed teardown `PrismaClientInitializationError` in offline-DB `multi-login-http.e2e-spec.ts` by draining active `SecurityEventService.pendingNotifications` in `onModuleDestroy()` prior to `PrismaService.$disconnect()`, and guarded `ChallengeService.isLiveWhatsAppConfigured()` for sync unit/integration test doubles.
+- **AUTH-003** (`DOCUMENTED` — Platform Owner Verification Boundary): `/super-admin/authentication` was typechecked (`0`), unit-tested (`140/140`), compiled cleanly in `next build`, and verified fail-closed in Chrome CDP using the seeded dev test account (which intentionally lacks `PlatformAdmin` privileges); authenticated `PLATFORM_OWNER` DOM rendering inside `/super-admin/authentication` requires signing in with the provisioned `PLATFORM_OWNER` account.

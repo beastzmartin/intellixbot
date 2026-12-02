@@ -12,6 +12,7 @@ import { AuditService } from '../../audit/audit.service';
 import { EmployeesService } from './employees.service';
 import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
 import { CreateLeaveRequestDto, ReviewLeaveRequestDto } from '../dto/hr.dto';
+import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
 
 @Injectable()
 export class LeaveService {
@@ -21,6 +22,7 @@ export class LeaveService {
     private readonly employeesService: EmployeesService,
     private readonly audit: AuditService,
     @Optional() private readonly devStore?: DevFallbackStore,
+    @Optional() private readonly notificationEngine?: NotificationEngineService,
   ) {}
 
   async listLeaveRequests(
@@ -180,6 +182,25 @@ export class LeaveService {
         newValues: { leaveType: dto.leaveType, totalDays: request.totalDays },
       });
 
+      await this.notificationEngine
+        ?.dispatch({
+          eventKey: 'leave.requested',
+          workspaceId,
+          actorId,
+          targetUserId: actorId,
+          resourceType: 'LEAVE',
+          resourceId: request.id,
+          departmentId: employee.departmentId || null,
+          variables: {
+            leave_type: dto.leaveType,
+            start_date: startDate.toISOString().slice(0, 10),
+            end_date: endDate.toISOString().slice(0, 10),
+            total_days: request.totalDays,
+            employee_name: employee.fullName,
+          },
+        })
+        .catch(() => null);
+
       return request;
     } catch (err) {
       if (this.devStore?.isDatabaseConnectionError(err)) {
@@ -267,6 +288,23 @@ export class LeaveService {
         metadata: { targetUserId: leave.userId, comment: dto?.comment },
       });
 
+      await this.notificationEngine
+        ?.dispatch({
+          eventKey: 'leave.decided',
+          workspaceId,
+          actorId,
+          targetUserId: leave.userId,
+          recipientUserIds: [leave.userId],
+          resourceType: 'LEAVE',
+          resourceId: leaveId,
+          variables: {
+            leave_type: leave.leaveType,
+            decision: 'APPROVED',
+            comment: dto?.comment || '',
+          },
+        })
+        .catch(() => null);
+
       return updated;
     } catch (err) {
       if (this.devStore?.isDatabaseConnectionError(err)) {
@@ -332,6 +370,23 @@ export class LeaveService {
         resourceId: leaveId,
         metadata: { targetUserId: leave.userId, comment: dto?.comment },
       });
+
+      await this.notificationEngine
+        ?.dispatch({
+          eventKey: 'leave.decided',
+          workspaceId,
+          actorId,
+          targetUserId: leave.userId,
+          recipientUserIds: [leave.userId],
+          resourceType: 'LEAVE',
+          resourceId: leaveId,
+          variables: {
+            leave_type: leave.leaveType,
+            decision: 'REJECTED',
+            comment: dto?.comment || '',
+          },
+        })
+        .catch(() => null);
 
       return updated;
     } catch (err) {

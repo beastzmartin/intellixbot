@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import { TaskFieldsCard } from './fields/TaskFieldsCard';
+import { timeLabel } from '@/lib/tasks/custom-fields';
 import { useRouter } from 'next/navigation';
 import {
   X,
@@ -70,7 +72,7 @@ import {
   ProjectTaskGroup,
   ProjectMilestone,
 } from '@/lib/api/projects.api';
-import { approvalsApi } from '@/lib/api/approvals.api';
+import { TaskApprovalSection } from '@/components/approvals/TaskApprovalSection';
 import { taskSettingsApi } from '@/lib/api/task-settings.api';
 import { Dialog } from '@/components/ui/Dialog';
 import { LogTimeModal } from './LogTimeModal';
@@ -82,6 +84,7 @@ import { VoiceNoteRecorder, UploadedVoiceAttachment } from './VoiceNoteRecorder'
 import { useTaskCompletionAction } from '@/hooks/useTaskCompletionAction';
 import {
   extractDateAndTimeInTimezone,
+  formatTimeInTimezone,
   formatRecurrenceSummary,
 } from '@/lib/tasks/scheduling-helpers';
 import { useAuth } from '@/lib/auth/AuthContext';
@@ -231,9 +234,6 @@ export function TaskDetailDrawer({
   const [dragItemInfo, setDragItemInfo] = useState<{ checklistId: string; itemId: string } | null>(null);
 
   // Part 23: Custom Fields, Checklist Proof/Review, Recurrence & Policy State
-  const [customFields, setCustomFields] = useState<any[]>([]);
-  const [fieldDrafts, setFieldDrafts] = useState<Record<string, string>>({});
-  const [savingFieldId, setSavingFieldId] = useState<string | null>(null);
   const [taskPolicyBundle, setTaskPolicyBundle] = useState<any | null>(null);
   const [proofModalItem, setProofModalItem] = useState<any | null>(null);
   const [proofType, setProofType] = useState<'COMMENT' | 'PHOTO' | 'VIDEO' | 'DOCUMENT' | 'VOICE_NOTE' | 'FILE'>('COMMENT');
@@ -252,8 +252,6 @@ export function TaskDetailDrawer({
   const [submittingProof, setSubmittingProof] = useState(false);
   const [itemSubmissionsModal, setItemSubmissionsModal] = useState<{ item: any; rows: any[] } | null>(null);
   const [governanceNotice, setGovernanceNotice] = useState<string | null>(null);
-  const [submittingApproval, setSubmittingApproval] = useState(false);
-  const [approvalFeedback, setApprovalFeedback] = useState<string | null>(null);
 
   // Part 08B Drawer States: Reminders/Delivery Logs, Dependencies Search, Recurrence Scope & Location/Proof Gate Hook
   const [taskReminders, setTaskReminders] = useState<any[]>([]);
@@ -409,21 +407,8 @@ export function TaskDetailDrawer({
     let cancelled = false;
     (async () => {
       try {
-        const [fields, bundle] = await Promise.all([
-          tasksApi
-            .getWorkspaceCustomFields(workspaceId, { projectId: task.projectId || undefined })
-            .catch(() => []),
-          taskSettingsApi.getBundle(workspaceId).catch(() => null),
-        ]);
-        if (cancelled) return;
-        setCustomFields(Array.isArray(fields) ? fields : []);
-        setTaskPolicyBundle(bundle);
-        const drafts: Record<string, string> = {};
-        const existingVals = (task as any).customValues || (task as any).customFieldValues || [];
-        existingVals.forEach((v: any) => {
-          if (v.customFieldId) drafts[v.customFieldId] = String(v.value ?? '');
-        });
-        setFieldDrafts(drafts);
+        const bundle = await taskSettingsApi.getBundle(workspaceId).catch(() => null);
+        if (!cancelled) setTaskPolicyBundle(bundle);
       } catch {
         // Non-blocking task policy enrichment
       }
@@ -432,20 +417,6 @@ export function TaskDetailDrawer({
       cancelled = true;
     };
   }, [task?.id, task?.projectId, task?.version, workspaceId]);
-
-  const handleSaveCustomField = async (fieldId: string) => {
-    if (!task) return;
-    try {
-      setSavingFieldId(fieldId);
-      setGovernanceNotice(null);
-      await tasksApi.setTaskCustomFieldValue(task.id, fieldId, fieldDrafts[fieldId] ?? '');
-      await loadTask(task.id);
-    } catch (err: any) {
-      setGovernanceNotice(err?.detail || err?.message || 'Failed to save custom field value.');
-    } finally {
-      setSavingFieldId(null);
-    }
-  };
 
   const handleOpenProofModal = (item: any) => {
     const allowed: string[] = item.proofTypes?.length
@@ -685,30 +656,6 @@ export function TaskDetailDrawer({
       onTaskUpdated?.(updated);
     } catch {
       // error handling
-    }
-  };
-
-  const handleSubmitTaskForApproval = async () => {
-    if (!task || !workspaceId) return;
-    try {
-      setSubmittingApproval(true);
-      await approvalsApi.createRequest(workspaceId, {
-        taskId: task.id,
-        title: `Task Delivery: ${task.title}`,
-        module: 'TASK',
-        entityType: 'TASK',
-        entityId: task.id,
-        priority: task.priority === 'NONE' ? 'MEDIUM' : task.priority,
-        notes: `Submitted by task assignee for completion sign-off.`,
-      });
-      setApprovalFeedback('Submitted for review!');
-      if (taskId) await loadTask(taskId);
-      onTaskUpdated?.({ ...task, requiresApproval: true, approvalStatus: 'SUBMITTED' });
-    } catch (err: any) {
-      console.error('Failed to submit task for approval', err);
-      setApprovalFeedback(err.message || 'Submission failed');
-    } finally {
-      setSubmittingApproval(false);
     }
   };
 
@@ -1394,72 +1341,16 @@ export function TaskDetailDrawer({
                   </div>
                 )}
 
-                {/* Approval Governance Card */}
-                {(task.requiresApproval || (task.approvalStatus && task.approvalStatus !== 'NONE') || approvalFeedback) && (
-                  <div className="p-4 rounded-xl border border-primary/25 bg-primary/5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
-                    <div className="flex items-start gap-3">
-                      <div className="p-2 rounded-lg bg-primary/10 text-primary shrink-0 mt-0.5">
-                        <FileCheck2 className="h-5 w-5" />
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-xs font-bold text-foreground">
-                            Task Sign-off &amp; Approval
-                          </span>
-                          <Badge
-                            variant={
-                              task.approvalStatus === 'APPROVED'
-                                ? 'default'
-                                : task.approvalStatus === 'CHANGES_REQUESTED'
-                                ? 'secondary'
-                                : task.approvalStatus === 'REJECTED'
-                                ? 'destructive'
-                                : 'outline'
-                            }
-                            className="text-[10px]"
-                          >
-                            {task.approvalStatus || 'APPROVAL_REQUIRED'}
-                          </Badge>
-                        </div>
-                        <p className="text-xs text-muted-foreground mt-1 max-w-lg">
-                          {approvalFeedback || (
-                            task.approvalStatus === 'APPROVED'
-                              ? 'This task has passed all required approval stages.'
-                              : task.approvalStatus === 'CHANGES_REQUESTED'
-                              ? 'Revisions were requested by the reviewer before final sign-off.'
-                              : task.approvalStatus === 'REJECTED'
-                              ? 'The sign-off request was rejected. Review feedback and resubmit.'
-                              : task.approvalStatus === 'SUBMITTED' || task.approvalStatus === 'IN_REVIEW'
-                              ? 'Review currently in progress by designated approvers.'
-                              : 'Sign-off is required by workflow policy before completing this deliverable.'
-                          )}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                      {(!task.approvalStatus || task.approvalStatus === 'NONE' || task.approvalStatus === 'CHANGES_REQUESTED' || task.approvalStatus === 'REJECTED') && (
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          disabled={submittingApproval}
-                          onClick={handleSubmitTaskForApproval}
-                          className="text-xs h-8 gap-1.5 shadow-xs"
-                        >
-                          <FileCheck2 className="h-3.5 w-3.5" />
-                          {submittingApproval ? 'Submitting...' : 'Submit for Approval'}
-                        </Button>
-                      )}
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => router.push('/approvals')}
-                        className="text-xs h-8"
-                      >
-                        View in Approvals
-                      </Button>
-                    </div>
-                  </div>
+                {workspaceId && (
+                  <TaskApprovalSection
+                    taskId={task.id}
+                    workspaceId={workspaceId}
+                    refreshKey={`${task.version}:${task.approvalStatus}:${task.status?.id}`}
+                    onChanged={() => {
+                      void loadTask(task.id);
+                      onTaskUpdated?.(task);
+                    }}
+                  />
                 )}
 
                 {/* Two-Column Structured Layout (Desktop 8/4, Mobile Stacked) */}
@@ -2617,6 +2508,21 @@ export function TaskDetailDrawer({
                                 <div className="h-2 w-2 rounded-full bg-primary mt-1.5 shrink-0" />
                                 <div className="flex-1">
                                   <span className="font-semibold text-foreground">{act.actor?.displayName || 'User'} </span>
+{act.activityType === 'task.custom_field.updated' ? (
+                                    <span className="text-foreground/80">
+                                      {act.changedField?.startsWith('customField:') ? (
+                                        <>
+                                          <span className="font-semibold text-foreground">{act.changedField.slice(12)}</span>{' '}
+                                          {act.previousValue || act.newValue
+                                            ? `changed from ${act.previousValue || 'empty'} to ${act.newValue || 'empty'}`
+                                            : 'was changed'}
+                                        </>
+                                      ) : (
+                                        'changed a restricted field'
+                                      )}
+                                    </span>
+                                  ) : (
+                                    <>
                                   <span className="text-muted-foreground">
                                     {(act.activityType || act.action || 'updated').toLowerCase().replace(/[_.]/g, ' ')}{' '}
                                   </span>
@@ -2627,6 +2533,8 @@ export function TaskDetailDrawer({
                                   )}
                                   {act.newValue && (
                                     <span className="text-foreground/80"> → {act.newValue}</span>
+                                  )}
+                                    </>
                                   )}
                                   <div className="text-[10px] text-muted-foreground mt-0.5">
                                     {new Date(act.createdAt).toLocaleString()}
@@ -2776,7 +2684,7 @@ export function TaskDetailDrawer({
                         return (
                           <>
                             <div className="space-y-2 pt-1 border-t border-border">
-                              <div className="flex items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
                                 <span className="text-xs text-muted-foreground font-medium flex items-center gap-1.5">
                                   <Calendar className="h-3.5 w-3.5" /> Start
                                 </span>
@@ -2812,12 +2720,13 @@ export function TaskDetailDrawer({
                                       if (!startParts.date) return;
                                       const updated = await tasksApi
                                         .updateTask(task.id, {
-                                          startDate: startParts.date,
-                                          startTime: e.target.value || undefined,
-                                          dueTimezone: tz,
+                                          startDate: e.target.value ? `${startParts.date}T${e.target.value}` : startParts.date,
                                           expectedVersion: task.version,
                                         } as any)
-                                        .catch(() => null);
+                                        .catch((err) => {
+                                          setGovernanceNotice(err?.message || 'The start time was not saved.');
+                                          return null;
+                                        });
                                       if (updated) {
                                         setTask(updated);
                                         onTaskUpdated?.(updated);
@@ -2828,7 +2737,7 @@ export function TaskDetailDrawer({
                                 </div>
                               </div>
 
-                              <div className="flex items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
                                 <span className="text-xs text-muted-foreground font-medium flex items-center gap-1.5">
                                   <Calendar className="h-3.5 w-3.5" /> Due ({tz})
                                 </span>
@@ -2843,19 +2752,21 @@ export function TaskDetailDrawer({
                                   <input
                                     type="time"
                                     aria-label="Task due time"
-                                    value={dueParts.time}
+                                    value={task.dueDate && !task.isAllDay ? formatTimeInTimezone(task.dueDate, tz) : ''}
                                     disabled={!dueParts.date || Boolean(task.isAllDay)}
                                     onChange={async (e) => {
                                       if (!dueParts.date) return;
                                       const updated = await tasksApi
                                         .updateTask(task.id, {
-                                          dueDate: dueParts.date,
-                                          dueTime: e.target.value || undefined,
-                                          dueTimezone: tz,
-                                          hasExplicitTime: Boolean(e.target.value),
+                                          ...(e.target.value
+                                            ? { dueDate: `${dueParts.date}T${e.target.value}`, hasExplicitTime: true }
+                                            : { dueDate: dueParts.date, applyDefaultDueTime: true }),
                                           expectedVersion: task.version,
                                         } as any)
-                                        .catch(() => null);
+                                        .catch((err) => {
+                                          setGovernanceNotice(err?.message || 'The due time was not saved.');
+                                          return null;
+                                        });
                                       if (updated) {
                                         setTask(updated);
                                         onTaskUpdated?.(updated);
@@ -2865,6 +2776,30 @@ export function TaskDetailDrawer({
                                   />
                                 </div>
                               </div>
+
+                              {task.dueDate &&
+                                !task.isAllDay &&
+                                taskPolicyBundle?.effective?.defaultDueTime &&
+                                formatTimeInTimezone(task.dueDate, tz) !== taskPolicyBundle.effective.defaultDueTime && (
+                                  <button
+                                    type="button"
+                                    className="block w-full text-right text-[11px] font-semibold text-primary hover:underline"
+                                    onClick={async () => {
+                                      const updated = await tasksApi
+                                        .updateTask(task.id, { dueDate: dueParts.date, applyDefaultDueTime: true, expectedVersion: task.version } as any)
+                                        .catch((err) => {
+                                          setGovernanceNotice(err?.message || 'The due time was not saved.');
+                                          return null;
+                                        });
+                                      if (updated) {
+                                        setTask(updated);
+                                        onTaskUpdated?.(updated);
+                                      }
+                                    }}
+                                  >
+                                    Use default time ({timeLabel(taskPolicyBundle.effective.defaultDueTime)})
+                                  </button>
+                                )}
 
                               {(carriedCount > 0 || origDue) && (
                                 <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-300 space-y-0.5">
@@ -3324,76 +3259,7 @@ export function TaskDetailDrawer({
                       </div>
                     )}
 
-                    {/* Custom Fields Card */}
-                    {customFields.length > 0 && (
-                      <div className="rounded-xl border border-border bg-card p-4 space-y-3">
-                        <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground block border-b border-border pb-2">
-                          Custom Fields ({customFields.length})
-                        </span>
-                        <div className="space-y-2.5">
-                          {customFields.map((field: any) => {
-                            const val = fieldDrafts[field.id] ?? '';
-                            const isFormula = field.fieldType === 'FORMULA';
-                            const isBoolean = field.fieldType === 'CHECKBOX' || field.fieldType === 'BOOLEAN_YES_NO';
-                            return (
-                              <div key={field.id} className="space-y-1">
-                                <div className="flex items-center justify-between gap-1.5">
-                                  <span className="text-xs font-medium text-foreground truncate">
-                                    {field.name}
-                                    {field.isRequired && <span className="text-destructive ml-0.5">*</span>}
-                                  </span>
-                                  <Badge variant="outline" className="text-[9px] shrink-0">
-                                    {field.fieldType}
-                                  </Badge>
-                                </div>
-                                {isFormula ? (
-                                  <div className="text-xs font-mono text-muted-foreground px-2.5 py-1.5 rounded-lg bg-background border border-border">
-                                    {val || 'Auto-computed'}
-                                  </div>
-                                ) : isBoolean ? (
-                                  <select
-                                    value={val}
-                                    onChange={async (e) => {
-                                      const next = e.target.value;
-                                      setFieldDrafts((prev) => ({ ...prev, [field.id]: next }));
-                                      await tasksApi.setTaskCustomFieldValue(task.id, field.id, next).catch(() => null);
-                                      await loadTask(task.id);
-                                    }}
-                                    className="w-full h-8 rounded-lg border border-border bg-background px-2 text-xs text-foreground"
-                                  >
-                                    <option value="">Unset</option>
-                                    <option value="true">{field.fieldType === 'BOOLEAN_YES_NO' ? 'Yes' : 'Checked'}</option>
-                                    <option value="false">{field.fieldType === 'BOOLEAN_YES_NO' ? 'No' : 'Unchecked'}</option>
-                                  </select>
-                                ) : (
-                                  <div className="flex items-center gap-1.5">
-                                    <input
-                                      type={field.fieldType === 'DATE' ? 'date' : field.fieldType === 'NUMBER' || field.fieldType === 'DECIMAL' || field.fieldType === 'CURRENCY' ? 'number' : 'text'}
-                                      value={val}
-                                      onChange={(e) =>
-                                        setFieldDrafts((prev) => ({ ...prev, [field.id]: e.target.value }))
-                                      }
-                                      placeholder={field.defaultValue || `Enter ${field.name}...`}
-                                      className="flex-1 h-8 rounded-lg border border-border bg-background px-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-                                    />
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      variant="outline"
-                                      disabled={savingFieldId === field.id}
-                                      onClick={() => handleSaveCustomField(field.id)}
-                                      className="h-8 px-2 text-[11px]"
-                                    >
-                                      Save
-                                    </Button>
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
+                    <TaskFieldsCard taskId={task.id} version={task.version} onSaved={() => loadTask(task.id)} />
 
                     {/* Time Entries History */}
                     {timeEntries.length > 0 && (

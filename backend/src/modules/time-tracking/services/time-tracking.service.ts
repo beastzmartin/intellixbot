@@ -1,11 +1,5 @@
-import {
-  BadRequestException,
-  ForbiddenException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional, Inject, forwardRef } from '@nestjs/common';
+import { ApprovalGateService } from '../../approvals/services/approval-gate.service';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
@@ -24,6 +18,8 @@ import { PermissionKey } from '../../rbac/constants/permissions.constant';
 
 @Injectable()
 export class TimeTrackingService {
+  @Optional() @Inject(forwardRef(() => ApprovalGateService)) private readonly approvalGate?: ApprovalGateService;
+
   private readonly logger = new Logger(TimeTrackingService.name);
 
   constructor(
@@ -117,6 +113,8 @@ export class TimeTrackingService {
               workspaceId: task.workspaceId,
               recipientUserId: rId,
               type: 'TIME_ESTIMATE_ALERT',
+              eventKey: 'task.time_logged',
+              sourceModule: 'TASKS',
               category: 'TASK_UPDATES',
               resourceType: 'TASK',
               resourceId: task.id,
@@ -149,6 +147,8 @@ export class TimeTrackingService {
     await this.authz.assertPermission(userId, PermissionKey.TIME_TRACKING_CREATE, {
       workspaceId: task.workspaceId,
     });
+
+    await this.approvalGate?.work(userId, task.id);
 
     const policy = await this.getTimePolicy(task.workspaceId);
 

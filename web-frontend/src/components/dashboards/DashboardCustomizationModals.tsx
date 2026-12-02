@@ -54,34 +54,37 @@ export function AddWidgetModal({
     <Dialog
       isOpen={isOpen}
       onClose={onClose}
-      title="Add Authorized Dashboard Widget"
+      title="Add dashboard widget"
       description="Only widgets permitted for your active role, modules, and workspace perspective are shown."
       className="max-w-3xl"
     >
-      <div className="space-y-4">
+      <div className="p-5 space-y-4">
         {/* Search + Category Pills */}
         <div className="flex flex-col sm:flex-row gap-2.5 sm:items-center justify-between">
           <div className="relative flex-1">
-            <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search
+              className="h-3.5 w-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2"
+              strokeWidth={1.5}
+            />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search widgets by name or metric..."
-              className="w-full h-9 rounded-xl border border-border bg-background pl-9 pr-3 text-xs text-foreground outline-none focus:ring-1 focus:ring-primary"
+              className="w-full h-9 rounded-lg border border-input-border bg-input pl-9 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
           </div>
-          <div className="flex flex-wrap gap-1">
+          <div className="inline-flex flex-wrap gap-0.5 rounded-lg border border-border bg-muted/70 p-0.5">
             {categories.map((cat) => (
               <button
                 key={cat}
                 type="button"
                 onClick={() => setSelectedCategory(cat)}
                 className={cn(
-                  'px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors',
+                  'px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors duration-150',
                   selectedCategory === cat
-                    ? 'bg-primary text-primary-foreground'
-                    : 'border border-border bg-background text-muted-foreground hover:text-foreground',
+                    ? 'bg-surface text-foreground shadow-card'
+                    : 'text-muted-foreground hover:text-foreground',
                 )}
               >
                 {cat}
@@ -104,12 +107,12 @@ export function AddWidgetModal({
               return (
                 <div
                   key={w.id}
-                  className="rounded-xl border border-border bg-background/70 p-3.5 flex flex-col justify-between gap-3"
+                  className="rounded-xl border border-border bg-background/60 p-3.5 flex flex-col justify-between gap-3"
                 >
                   <div className="space-y-1.5">
                     <div className="flex items-start justify-between gap-2">
-                      <p className="text-xs font-bold text-foreground">{w.name}</p>
-                      <Badge variant="secondary" className="text-[10px] shrink-0">
+                      <p className="text-xs font-medium text-foreground">{w.name}</p>
+                      <Badge variant="secondary" className="shrink-0">
                         {w.category}
                       </Badge>
                     </div>
@@ -118,9 +121,9 @@ export function AddWidgetModal({
                     </p>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/60 text-[11px]">
-                    <span className="text-muted-foreground">
-                      Default: {w.defaultColSpan}/12 cols
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-border text-[11px]">
+                    <span className="text-muted-foreground font-mono tabular-nums">
+                      {w.defaultColSpan}/12 cols
                     </span>
                     <Button
                       size="sm"
@@ -131,11 +134,12 @@ export function AddWidgetModal({
                     >
                       {disabled ? (
                         <>
-                          <Check className="h-3 w-3" /> Added
+                          <Check className="h-3 w-3" strokeWidth={1.5} /> Added
                         </>
                       ) : (
                         <>
-                          <Plus className="h-3 w-3" /> Add{addedCount > 0 ? ' Another' : ''}
+                          <Plus className="h-3 w-3" strokeWidth={1.5} /> Add
+                          {addedCount > 0 ? ' another' : ''}
                         </>
                       )}
                     </Button>
@@ -207,24 +211,24 @@ export function ConfigureWidgetModal({
       description="Customize widget title, responsive width, and display behavior."
       className="max-w-md"
     >
-      <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+      <form onSubmit={handleSubmit} className="p-5 space-y-4 text-xs">
         <div>
-          <label className="block font-semibold text-foreground mb-1">Display Title</label>
+          <label className="block font-medium text-foreground mb-1.5">Display title</label>
           <input
             type="text"
             maxLength={60}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            className="w-full h-9 rounded-xl border border-border bg-background px-3 text-xs text-foreground outline-none focus:ring-1 focus:ring-primary"
+            className="w-full h-9 rounded-lg border border-input-border bg-input px-3 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
         </div>
 
         <div>
-          <label className="block font-semibold text-foreground mb-1">Grid Size</label>
+          <label className="block font-medium text-foreground mb-1.5">Grid size</label>
           <select
             value={colSpan}
             onChange={(e) => setColSpan(Number(e.target.value) as WidgetColSpan)}
-            className="w-full h-9 rounded-xl border border-border bg-background px-3 text-xs text-foreground outline-none"
+            className="w-full h-9 rounded-lg border border-input-border bg-input px-3 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {spanOptions.map((o) => (
               <option key={o.span} value={o.span}>
@@ -236,12 +240,12 @@ export function ConfigureWidgetModal({
 
         {(descriptor.configSchema?.fields || []).map((field) => (
           <div key={field.key}>
-            <label className="block font-semibold text-foreground mb-1">{field.label}</label>
+            <label className="block font-medium text-foreground mb-1.5">{field.label}</label>
             {field.type === 'select' ? (
               <select
                 value={config[field.key] ?? field.defaultValue}
                 onChange={(e) => setConfig({ ...config, [field.key]: e.target.value })}
-                className="w-full h-9 rounded-xl border border-border bg-background px-3 text-xs text-foreground outline-none"
+                className="w-full h-9 rounded-lg border border-input-border bg-input px-3 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {(field.options || []).map((o) => (
                   <option key={o.value} value={o.value}>
@@ -256,7 +260,7 @@ export function ConfigureWidgetModal({
                 max={field.max ?? 50}
                 value={config[field.key] ?? field.defaultValue}
                 onChange={(e) => setConfig({ ...config, [field.key]: Number(e.target.value) })}
-                className="w-full h-9 rounded-xl border border-border bg-background px-3 text-xs text-foreground outline-none"
+                className="w-full h-9 rounded-lg border border-input-border bg-input px-3 text-xs text-foreground tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               />
             ) : field.type === 'boolean' ? (
               <label className="inline-flex items-center gap-2 cursor-pointer">
@@ -264,6 +268,7 @@ export function ConfigureWidgetModal({
                   type="checkbox"
                   checked={Boolean(config[field.key] ?? field.defaultValue)}
                   onChange={(e) => setConfig({ ...config, [field.key]: e.target.checked })}
+                  className="h-4 w-4 rounded border-border accent-[var(--primary)]"
                 />
                 <span>Enable</span>
               </label>
@@ -272,7 +277,7 @@ export function ConfigureWidgetModal({
                 type="text"
                 value={config[field.key] ?? field.defaultValue ?? ''}
                 onChange={(e) => setConfig({ ...config, [field.key]: e.target.value })}
-                className="w-full h-9 rounded-xl border border-border bg-background px-3 text-xs text-foreground outline-none"
+                className="w-full h-9 rounded-lg border border-input-border bg-input px-3 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               />
             )}
           </div>
@@ -280,10 +285,10 @@ export function ConfigureWidgetModal({
 
         <div className="flex justify-end gap-2 pt-3 border-t border-border">
           <Button type="button" variant="outline" size="sm" onClick={onClose}>
-            <X className="h-3.5 w-3.5 mr-1" /> Cancel
+            <X className="h-3.5 w-3.5 mr-1" strokeWidth={1.5} /> Cancel
           </Button>
           <Button type="submit" size="sm">
-            <Sliders className="h-3.5 w-3.5 mr-1" /> Apply Changes
+            <Sliders className="h-3.5 w-3.5 mr-1" strokeWidth={1.5} /> Apply changes
           </Button>
         </div>
       </form>

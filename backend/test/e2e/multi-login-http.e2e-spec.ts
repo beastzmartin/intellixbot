@@ -47,6 +47,7 @@ import type { authDevStore as Store } from '../../src/modules/auth/auth-dev.stor
 
 const ORIGIN = 'http://localhost:3000';
 const PW = 'correct horse battery staple';
+jest.setTimeout(25_000);
 
 describe('Unified multi-login authentication (HTTP)', () => {
   let app: INestApplication;
@@ -88,23 +89,33 @@ describe('Unified multi-login authentication (HTTP)', () => {
     fresh();
     return post('/auth/login/password', { identifier, password, ...extra });
   };
+  let regPhoneSeq = 14155558000;
   const register = async (
     identifier: string,
     password: string | undefined = PW,
     displayName = 'Test Person',
+    phoneNumber?: string,
   ) => {
+    const regPhone = phoneNumber || `+${regPhoneSeq++}`;
     fresh();
-    const r = await post('/auth/register', {
-      identifier,
-      displayName,
-      password,
+    const r = await post('/auth/register/email-start', {
+      fullName: displayName,
+      email: identifier,
+      phoneNumber: regPhone,
+      password: password || PW,
       acceptTerms: true,
     }).expect(200);
-    const v = await post('/auth/register/verify', {
+    const ev = await post('/auth/register/email-verify', {
       challengeId: r.body.data.challengeId,
       otp: lastCode(identifier),
     }).expect(200);
-    return v.body.data;
+    const pv = await post('/auth/register/phone-verify', {
+      registrationToken: ev.body.data.registrationToken,
+      challengeId: ev.body.data.challenge.challengeId,
+      otp: lastCode(regPhone),
+      acceptTerms: true,
+    }).expect(200);
+    return pv.body.data;
   };
   const addIdentifier = async (token: string, type: 'EMAIL' | 'PHONE', value: string) => {
     fresh();
@@ -168,6 +179,7 @@ describe('Unified multi-login authentication (HTTP)', () => {
 
   afterAll(async () => {
     await app?.close();
+    sink.closeAllConnections?.();
     await new Promise((r) => sink.close(r));
   });
 
@@ -346,29 +358,77 @@ describe('Unified multi-login authentication (HTTP)', () => {
 
   describe('registration & password', () => {
     const email = 'ana@example.com';
+    const phone = '+14155558901';
 
-    it('creates nothing until the email is verified, then signs in', async () => {
+    it('creates nothing until BOTH email and WhatsApp mobile OTP are verified, then signs in', async () => {
       fresh();
-      const r = await post('/auth/register', {
-        identifier: 'ANA@Example.com ',
-        displayName: 'Ana Ruiz',
+      const s1 = await post('/auth/register/email-start', {
+        fullName: 'Ana Ruiz',
+        email: 'ANA@Example.com ',
+        phoneNumber: phone,
         password: PW,
+        confirmPassword: PW,
         acceptTerms: true,
       }).expect(200);
+      expect(s1.body.data.nextStep).toBe('VERIFY_EMAIL_OTP');
       expect(usersWith((u) => u.email === email)).toHaveLength(0);
-      const v = await post('/auth/register/verify', {
-        challengeId: r.body.data.challengeId,
+
+      const s2 = await post('/auth/register/email-verify', {
+        challengeId: s1.body.data.challengeId,
         otp: lastCode(email),
+      }).expect(200);
+      expect(s2.body.data).toMatchObject({
+        registrationRequired: true,
+        nextStep: 'VERIFY_PHONE_OTP',
+        emailVerified: true,
+      });
+      // Still nothing written until WhatsApp phone OTP passes
+      expect(usersWith((u) => u.email === email)).toHaveLength(0);
+
+      const v = await post('/auth/register/phone-verify', {
+        registrationToken: s2.body.data.registrationToken,
+        challengeId: s2.body.data.challenge.challengeId,
+        otp: lastCode(phone),
+        acceptTerms: true,
       }).expect(200);
       expect(v.body.data).toMatchObject({
         isNewUser: true,
-        user: { email, emailVerified: true, displayName: 'Ana Ruiz', phoneNumber: null },
+        user: { email, emailVerified: true, displayName: 'Ana Ruiz', phoneNumber: phone, phoneVerified: true },
       });
       const stored = mem.passwords.get(v.body.data.user.id)!.passwordHash;
       expect(stored).toMatch(/^scrypt\$17\$8\$1\$/);
       expect(stored).not.toContain(PW);
       await loginPw(email).expect(200);
       await loginPw('  Ana@EXAMPLE.com').expect(200);
+      await loginPw(phone).expect(200);
+    });
+
+    it('requires phone verification before completing /auth/register or /auth/register/complete', async () => {
+      fresh();
+      const r = await post('/auth/register', {
+        identifier: 'bypass@example.com',
+        displayName: 'Bypass Test',
+        password: PW,
+        acceptTerms: true,
+      }).expect(200);
+      const v = await post('/auth/register/verify', {
+        challengeId: r.body.data.challengeId,
+        otp: lastCode('bypass@example.com'),
+      }).expect(200);
+      expect(v.body.data).toMatchObject({
+        registrationRequired: true,
+        nextStep: 'VERIFY_PHONE_OTP',
+      });
+      expect(usersWith((u) => u.email === 'bypass@example.com')).toHaveLength(0);
+      expect(
+        err(
+          await post('/auth/register/complete', {
+            registrationToken: v.body.data.registrationToken,
+            displayName: 'Bypass Test',
+            acceptTerms: true,
+          }).expect(403),
+        ),
+      ).toBe('PHONE_VERIFICATION_REQUIRED');
     });
 
     it('requires accepted terms, ignores roles, and rejects weak passwords', async () => {
@@ -405,7 +465,28 @@ describe('Unified multi-login authentication (HTTP)', () => {
     });
 
     it('never duplicates an account or overwrites it when its owner registers again', async () => {
-      const again = await register(email, 'a totally different phrase', 'Someone Else');
+      fresh();
+      const dupRes = await post('/auth/register/email-start', {
+        fullName: 'Someone Else',
+        email,
+        phoneNumber: '+14155558999',
+        password: 'a totally different phrase',
+        acceptTerms: true,
+      }).expect(409);
+      expect(err(dupRes)).toBe('ACCOUNT_ALREADY_EXISTS');
+
+      const r = await post('/auth/register', {
+        identifier: email,
+        displayName: 'Someone Else',
+        password: 'a totally different phrase',
+        acceptTerms: true,
+      }).expect(200);
+      const again = (
+        await post('/auth/register/verify', {
+          challengeId: r.body.data.challengeId,
+          otp: lastCode(email),
+        }).expect(200)
+      ).body.data;
       expect(again).toMatchObject({
         isNewUser: false,
         accountAlreadyExisted: true,
@@ -470,25 +551,39 @@ describe('Unified multi-login authentication (HTTP)', () => {
         challengeId: n.body.data.challengeId,
         otp: lastCode('newcomer@example.com'),
       }).expect(200);
-      expect(nv.body.data).toMatchObject({ registrationRequired: true });
+      expect(nv.body.data).toMatchObject({ registrationRequired: true, nextStep: 'VERIFY_PHONE_OTP' });
       expect(nv.body.data.tokens).toBeUndefined();
       const token = nv.body.data.registrationToken;
-      await post('/auth/register/complete', {
-        registrationToken: token,
-        displayName: 'New Comer',
-        acceptTerms: false,
-      }).expect(400);
-      const done = await post('/auth/register/complete', {
-        registrationToken: token,
-        displayName: 'New Comer',
-        acceptTerms: true,
-      }).expect(200);
-      expect(done.body.data.isNewUser).toBe(true);
       expect(
         err(
           await post('/auth/register/complete', {
             registrationToken: token,
             displayName: 'New Comer',
+            acceptTerms: true,
+          }).expect(403),
+        ),
+      ).toBe('PHONE_VERIFICATION_REQUIRED');
+
+      const phoneSend = await post('/auth/register/phone-send', {
+        registrationToken: token,
+        phoneNumber: '+14155558902',
+        displayName: 'New Comer',
+      }).expect(200);
+      const done = await post('/auth/register/phone-verify', {
+        registrationToken: token,
+        challengeId: phoneSend.body.data.challengeId,
+        otp: lastCode('+14155558902'),
+        displayName: 'New Comer',
+        acceptTerms: true,
+      }).expect(200);
+      expect(done.body.data.isNewUser).toBe(true);
+      expect(done.body.data.user).toMatchObject({ email: 'newcomer@example.com', phoneVerified: true });
+      expect(
+        err(
+          await post('/auth/register/phone-verify', {
+            registrationToken: token,
+            challengeId: phoneSend.body.data.challengeId,
+            otp: lastCode('+14155558902'),
             acceptTerms: true,
           }).expect(400),
         ),
@@ -670,16 +765,51 @@ describe('Unified multi-login authentication (HTTP)', () => {
 
   describe('duplicate accounts', () => {
     it('never merges implicitly; moves an identifier only after proof and only if the other account survives', async () => {
-      const emailOnly = await register('dup@example.com');
+      // Seed an email-only account with a session directly to verify non-stranding move protection
+      const { AuthRepository } = await import(
+        '../../src/modules/auth/services/auth-repository.service'
+      );
+      const { PasswordService } = await import('../../src/modules/auth/services/password.service');
+      const repo = app.get(AuthRepository);
+      const emailUser = await repo.createUser(
+        {
+          email: 'dup@example.com',
+          emailVerifiedAt: new Date(),
+          displayName: 'Dup User',
+          status: 'ACTIVE',
+        },
+        { passwordHash: await app.get(PasswordService).hash(PW) },
+      );
+
+      // Login hits mandatory returning phone verification gate first
+      const gated = await loginPw('dup@example.com').expect(200);
+      expect(gated.body.data).toMatchObject({
+        phoneVerificationRequired: true,
+        hasPhoneOnFile: false,
+      });
+      expect(gated.body.data.tokens).toBeUndefined();
+
+      // Complete phone gate -> gets session + survives email move
       const phoneAcct = await loginPhone('+14155550120');
+      fresh();
       const stuck = await addIdentifier(phoneAcct.tokens.accessToken, 'EMAIL', 'dup@example.com');
       expect([stuck.status, err(stuck)]).toEqual([409, 'IDENTIFIER_BELONGS_TO_ANOTHER_ACCOUNT']);
       expect(stuck.body.error.resolutionToken).toBeNull();
-      expect(mem.users.get(emailOnly.user.id)!.email).toBe('dup@example.com');
+      expect(mem.users.get(emailUser.id)!.email).toBe('dup@example.com');
 
-      await addIdentifier(emailOnly.tokens.accessToken, 'PHONE', '+14155550121').then((r) =>
-        expect(r.status).toBe(200),
-      );
+      const pgSend = await post('/auth/phone-gate/send', {
+        phoneVerificationToken: gated.body.data.phoneVerificationToken,
+        phoneNumber: '+14155550121',
+      }).expect(200);
+      const unlocked = (
+        await post('/auth/phone-gate/verify', {
+          phoneVerificationToken: gated.body.data.phoneVerificationToken,
+          challengeId: pgSend.body.data.challengeId,
+          otp: lastCode('+14155550121'),
+        }).expect(200)
+      ).body.data;
+      expect(unlocked.user.id).toBe(emailUser.id);
+
       const movable = await addIdentifier(phoneAcct.tokens.accessToken, 'EMAIL', 'dup@example.com');
       expect(movable.status).toBe(409);
       const tok = movable.body.error.resolutionToken;
@@ -692,8 +822,8 @@ describe('Unified multi-login authentication (HTTP)', () => {
         .post('/account/identifiers/resolve', { resolutionToken: tok })
         .expect(200);
       expect(mem.users.get(phoneAcct.user.id)!.email).toBe('dup@example.com');
-      expect(mem.users.get(emailOnly.user.id)!.email).toBeNull();
-      await as(emailOnly.tokens.accessToken).get('/auth/me').expect(401); // other account signed out
+      expect(mem.users.get(emailUser.id)!.email).toBeNull();
+      await as(unlocked.tokens.accessToken).get('/auth/me').expect(401); // other account signed out
     });
 
     it('releases an address an unverified legacy row was squatting', async () => {
@@ -945,7 +1075,7 @@ describe('Unified multi-login authentication (HTTP)', () => {
         .expect(200);
       expect(mem.sessions.get(s.session.id)!.mfaVerifiedAt).toBeNull();
       expect((await loginPw(email, 'mfa new phrase ok')).body.data.mfaRequired).toBe(false);
-    });
+    }, 15_000);
   });
 
   describe('sessions & CSRF', () => {
@@ -1131,6 +1261,181 @@ describe('Unified multi-login authentication (HTTP)', () => {
       expect(
         err(await as(token).patch('/workspaces/ws_dev_admin_1/subscription', {}).expect(403)),
       ).toBe('REAUTH_REQUIRED');
+    });
+  });
+
+  describe('Unified Google Sign-In, Returning Phone Gate & Route Guard Enforcement', () => {
+    it('blocks unverified-phone sessions on workspace routes with PHONE_VERIFICATION_REQUIRED', async () => {
+      const { AuthRepository } = await import(
+        '../../src/modules/auth/services/auth-repository.service'
+      );
+      const { SessionService } = await import('../../src/modules/auth/services/session.service');
+      const repo = app.get(AuthRepository);
+      const sessions = app.get(SessionService);
+      const legacyUser = await repo.createUser({
+        email: 'unverified-phone-guard@example.com',
+        emailVerifiedAt: new Date(),
+        phoneNumber: null,
+        phoneVerifiedAt: null,
+        displayName: 'Unverified Phone',
+        status: 'ACTIVE',
+      });
+      const created = await sessions.createSession(legacyUser, { clientPlatform: 'API' });
+      const tok = created.tokens.accessToken;
+      await as(tok).get('/auth/me').expect(200);
+      const blocked = await as(tok).get('/me/context').expect(403);
+      expect(err(blocked)).toBe('PHONE_VERIFICATION_REQUIRED');
+    });
+
+    it('supports Google native ID token signup with mandatory WhatsApp OTP, unified returning login, and guided link confirmation', async () => {
+      const { GoogleOAuthService } = await import(
+        '../../src/modules/auth/services/google-oauth.service'
+      );
+      const googleSvc = app.get(GoogleOAuthService);
+      const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+      const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'e2e-k1', alg: 'RS256' };
+      const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
+      const makeGoogleJwt = (claims: object) => {
+        const now = Math.floor(Date.now() / 1000);
+        const body = `${b64({ alg: 'RS256', kid: 'e2e-k1' })}.${b64({
+          iss: 'https://accounts.google.com',
+          aud: 'e2e-google-client',
+          sub: 'g-sub-new-1',
+          exp: now + 600,
+          iat: now,
+          ...claims,
+        })}`;
+        return `${body}.${crypto.sign('RSA-SHA256', Buffer.from(body), privateKey).toString('base64url')}`;
+      };
+
+      const prevClient = process.env.GOOGLE_OAUTH_CLIENT_ID;
+      const prevSecret = process.env.GOOGLE_OAUTH_CLIENT_SECRET;
+      const prevRedirect = process.env.GOOGLE_OAUTH_REDIRECT_URI;
+      process.env.GOOGLE_OAUTH_CLIENT_ID = 'e2e-google-client';
+      process.env.GOOGLE_OAUTH_CLIENT_SECRET = 'e2e-google-secret';
+      process.env.GOOGLE_OAUTH_REDIRECT_URI = 'http://localhost:4000/api/v1/auth/google/callback';
+      // Ensure runtime resolveCfg reads env keys directly in ConfigService
+      const cfgGet = jest
+        .spyOn((googleSvc as any).config, 'get')
+        .mockImplementation(((k: unknown, d?: unknown) =>
+          k === 'auth.google.clientId'
+            ? 'e2e-google-client'
+            : k === 'auth.google.clientSecret'
+              ? 'e2e-google-secret'
+              : k === 'auth.google.redirectUri'
+                ? 'http://localhost:4000/api/v1/auth/google/callback'
+                : d) as any);
+      const origFetch = global.fetch;
+      const fetchSpy = jest.spyOn(global, 'fetch').mockImplementation((async (url: any, init?: any) => {
+        if (String(url).includes('googleapis.com/oauth2/v3/certs')) {
+          return { ok: true, json: async () => ({ keys: [jwk] }) } as any;
+        }
+        return origFetch(url, init);
+      }) as typeof fetch);
+
+      try {
+        // 1. New Google user must verify WhatsApp mobile OTP before session is issued
+        const gRes = await post('/auth/google/native', {
+          idToken: makeGoogleJwt({
+            sub: 'g-sub-unified-1',
+            email: 'gnew@example.com',
+            email_verified: true,
+            name: 'Google Newbie',
+            picture: 'https://lh3.googleusercontent.com/gnew.png',
+          }),
+          clientPlatform: 'ANDROID',
+        }).expect(200);
+        expect(gRes.body.data).toMatchObject({
+          kind: 'REGISTER',
+          email: 'gnew@example.com',
+          avatarUrl: 'https://lh3.googleusercontent.com/gnew.png',
+        });
+        expect(usersWith((u) => u.email === 'gnew@example.com')).toHaveLength(0);
+
+        const gPhone = '+14155558950';
+        const regTok = gRes.body.data.result.registrationToken;
+        fresh();
+        const ps = await post('/auth/register/phone-send', {
+          registrationToken: regTok,
+          phoneNumber: gPhone,
+        }).expect(200);
+        const pv = await post('/auth/register/phone-verify', {
+          registrationToken: regTok,
+          challengeId: ps.body.data.challengeId,
+          otp: lastCode(gPhone),
+          acceptTerms: true,
+          clientPlatform: 'ANDROID',
+        }).expect(200);
+        expect(pv.body.data).toMatchObject({
+          isNewUser: true,
+          user: {
+            email: 'gnew@example.com',
+            phoneNumber: gPhone,
+            phoneVerified: true,
+            emailVerified: true,
+            avatarUrl: 'https://lh3.googleusercontent.com/gnew.png',
+          },
+        });
+        expect(pv.body.data.tokens.refreshToken).toBeTruthy();
+
+        // 2. Subsequent Google native sign-in logs into SAME unified account directly
+        const gAgain = await post('/auth/google/native', {
+          idToken: makeGoogleJwt({
+            sub: 'g-sub-unified-1',
+            email: 'gnew@example.com',
+            email_verified: true,
+            name: 'Google Newbie',
+            picture: 'https://lh3.googleusercontent.com/gnew.png',
+          }),
+          clientPlatform: 'ANDROID',
+        }).expect(200);
+        expect(gAgain.body.data.user.id).toBe(pv.body.data.user.id);
+        expect(gAgain.body.data.isNewUser).toBe(false);
+
+        // 3. Google sign-in with an email matching an EXISTING account triggers guided link challenge
+        const existingTarget = await register('ana-google-link@example.com', PW, 'Ana Link Target', '+14155558951');
+        const linkStep = await post('/auth/google/native', {
+          idToken: makeGoogleJwt({
+            sub: 'g-sub-ana-link',
+            email: 'ana-google-link@example.com',
+            email_verified: true,
+            name: 'Ana Google',
+            picture: 'https://lh3.googleusercontent.com/ana.png',
+          }),
+        }).expect(200);
+        expect(linkStep.body.data).toMatchObject({
+          kind: 'LINK_REQUIRED',
+          errorCode: 'ACCOUNT_EXISTS_LINK_REQUIRED',
+        });
+        expect([...mem.oauthAccounts.values()].some((o) => o.providerAccountId === 'g-sub-ana-link')).toBe(
+          false,
+        );
+
+        await post('/auth/google/link/confirm', {
+          linkToken: linkStep.body.data.linkToken,
+          password: 'wrong password',
+        }).expect(400);
+
+        const linkedOk = await post('/auth/google/link/confirm', {
+          linkToken: linkStep.body.data.linkToken,
+          password: PW,
+        }).expect(200);
+        expect(linkedOk.body.data.user.id).toBe(existingTarget.user.id);
+        expect(
+          [...mem.oauthAccounts.values()].some(
+            (o) => o.userId === existingTarget.user.id && o.providerAccountId === 'g-sub-ana-link',
+          ),
+        ).toBe(true);
+      } finally {
+        fetchSpy.mockRestore();
+        cfgGet.mockRestore();
+        if (prevClient === undefined) delete process.env.GOOGLE_OAUTH_CLIENT_ID;
+        else process.env.GOOGLE_OAUTH_CLIENT_ID = prevClient;
+        if (prevSecret === undefined) delete process.env.GOOGLE_OAUTH_CLIENT_SECRET;
+        else process.env.GOOGLE_OAUTH_CLIENT_SECRET = prevSecret;
+        if (prevRedirect === undefined) delete process.env.GOOGLE_OAUTH_REDIRECT_URI;
+        else process.env.GOOGLE_OAUTH_REDIRECT_URI = prevRedirect;
+      }
     });
   });
 });

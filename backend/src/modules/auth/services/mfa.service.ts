@@ -1,8 +1,9 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
 import { AuthRepository } from './auth-repository.service';
 import { SecretBoxService } from './secret-box.service';
+import { PlatformSettingsService } from '../../saas/core/platform-settings.service';
 
 const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const STEP_SECONDS = 30;
@@ -39,8 +40,15 @@ export class MfaService {
     private readonly repo: AuthRepository,
     private readonly box: SecretBoxService,
     config: ConfigService,
+    @Optional() @Inject(PlatformSettingsService) private readonly settings?: PlatformSettingsService,
   ) {
-    this.issuer = config.get<string>('auth.mfaIssuer', 'TaskFlow');
+    this.issuer = config.get<string>('auth.mfaIssuer', 'IntellixBot');
+  }
+
+  private async currentIssuer(): Promise<string> {
+    if (process.env.AUTH_MFA_ISSUER?.trim()) return this.issuer;
+    const raw = await this.settings?.get('branding.appName').catch(() => null);
+    return typeof raw === 'string' && raw.trim() ? raw.trim() : this.issuer || 'IntellixBot';
   }
 
   async isEnabled(userId: string): Promise<boolean> {
@@ -57,10 +65,11 @@ export class MfaService {
     }
     const secret = base32Encode(crypto.randomBytes(20));
     await this.repo.savePendingMfa(userId, this.box.seal(secret, `mfa:${userId}`));
-    const label = encodeURIComponent(`${this.issuer}:${accountLabel}`);
+    const issuer = await this.currentIssuer();
+    const label = encodeURIComponent(`${issuer}:${accountLabel}`);
     return {
       secret,
-      otpauthUrl: `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent(this.issuer)}&algorithm=SHA1&digits=6&period=30`,
+      otpauthUrl: `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`,
     };
   }
 

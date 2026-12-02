@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Menu, UserPlus, X } from 'lucide-react';
@@ -14,9 +14,41 @@ import {
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import { ModuleSwitcher } from './ModuleSwitcher';
 
-export function MobileNav() {
+const PRESERVED_ACRONYMS = new Set(['HR', 'AI', 'UI', 'QA']);
+
+function formatGroupLabel(label: string): string {
+  return label
+    .trim()
+    .split(/\s+/)
+    .map((word, idx) => {
+      if (PRESERVED_ACRONYMS.has(word)) return word;
+      if (idx === 0) return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+      return word.toLowerCase();
+    })
+    .join(' ');
+}
+
+export interface MobileNavProps {
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  hideTopBar?: boolean;
+}
+
+export function MobileNav({
+  open: controlledOpen,
+  onOpenChange,
+  hideTopBar = false,
+}: MobileNavProps = {}) {
   const pathname = usePathname();
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const drawerOpen = controlledOpen ?? internalOpen;
+  const setDrawerOpen = (next: boolean) => {
+    if (onOpenChange) onOpenChange(next);
+    else setInternalOpen(next);
+  };
+
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+
   const {
     activeWorkspace,
     activePermissionMatrix,
@@ -27,13 +59,39 @@ export function MobileNav() {
   } = useWorkspace();
   const { activeModule, attendanceAvailable } = useModule();
 
+  useEffect(() => {
+    setDrawerOpen(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const before = document.activeElement as HTMLElement | null;
+    closeBtnRef.current?.focus({ preventScroll: true });
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setDrawerOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prevOverflow;
+      before?.focus?.({ preventScroll: true });
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drawerOpen]);
+
   const isPersonal = (activeWorkspace?.type || '').toUpperCase() === 'PERSONAL';
   const canInviteInActive =
     !isExternalClientOnly &&
     Boolean(activeWorkspace) &&
     !isPersonal &&
-    (activeWorkspace?.isOwner ||
-      hasPermission('invitation.create'));
+    (activeWorkspace?.isOwner || hasPermission('invitation.create'));
 
   const resolvedGroups = useMemo(() => {
     const groups =
@@ -47,7 +105,9 @@ export function MobileNav() {
             enabledModules:
               activeWorkspace?.enabledModules || activePermissionMatrix?.enabledModules || null,
             memberModuleAccess:
-              activeWorkspace?.memberModuleAccess || activePermissionMatrix?.memberModuleAccess || null,
+              activeWorkspace?.memberModuleAccess ||
+              activePermissionMatrix?.memberModuleAccess ||
+              null,
             hasPermission,
           });
 
@@ -73,100 +133,134 @@ export function MobileNav() {
 
   return (
     <>
-      <div className="flex md:hidden items-center justify-between gap-2 border-b border-border bg-surface px-3 py-2">
-        <div className="min-w-0 flex-1">
-          {isExternalClientOnly ? (
-            <Link href="/client-portal" className="text-sm font-bold text-primary">
-              Client Portal
-            </Link>
-          ) : (
-            <WorkspaceSwitcher />
-          )}
-        </div>
+      {!hideTopBar && (
+        <div className="flex md:hidden items-center justify-between gap-2 border-b border-border bg-surface px-3 h-14">
+          <div className="min-w-0 flex-1">
+            {isExternalClientOnly ? (
+              <Link href="/client-portal" className="text-sm font-medium text-foreground">
+                Client portal
+              </Link>
+            ) : (
+              <WorkspaceSwitcher />
+            )}
+          </div>
 
-        <button
-          type="button"
-          onClick={() => setDrawerOpen(true)}
-          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-border bg-background text-foreground"
-          aria-label="Open mobile navigation"
-        >
-          <Menu className="h-5 w-5" />
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            aria-expanded={drawerOpen}
+            aria-label="Open mobile navigation"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-foreground"
+          >
+            <Menu className="h-4 w-4" strokeWidth={1.5} />
+          </button>
+        </div>
+      )}
 
       {drawerOpen && (
-        <div className="fixed inset-0 z-50 flex md:hidden">
-          <div className="fixed inset-0 bg-black/50 backdrop-blur-xs" onClick={() => setDrawerOpen(false)} />
-          <div className="relative z-10 flex h-full w-72 flex-col bg-sidebar text-foreground shadow-2xl border-r border-border">
-            <div className="flex items-center justify-between border-b border-border px-4 py-3">
+        <div
+          className="fixed inset-0 z-50 flex md:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mobile navigation"
+        >
+          <div
+            className="fixed inset-0 bg-black/50"
+            onClick={() => setDrawerOpen(false)}
+            aria-hidden="true"
+          />
+          <div className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-r border-sidebar-border bg-sidebar text-foreground shadow-popover">
+            <div className="flex h-14 items-center justify-between border-b border-sidebar-border px-4">
               <div className="min-w-0">
-                <div className="truncate text-sm font-bold">{activeWorkspace?.name || 'Navigation'}</div>
+                <div className="truncate text-sm font-medium text-foreground">
+                  {activeWorkspace?.name || 'Navigation'}
+                </div>
                 {securityContext?.role && (
-                  <div className="truncate text-[10px] font-medium text-muted-foreground">
+                  <div className="truncate text-xs text-muted-foreground">
                     {securityContext.role.name}
                     {securityContext.designation ? ` · ${securityContext.designation}` : ''}
                   </div>
                 )}
               </div>
               <button
+                ref={closeBtnRef}
                 type="button"
+                aria-label="Close navigation"
                 onClick={() => setDrawerOpen(false)}
-                className="rounded-lg p-1 text-muted-foreground hover:bg-surface-hover"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-sidebar-hover hover:text-foreground"
               >
-                <X className="h-5 w-5" />
+                <X className="h-4 w-4" strokeWidth={1.5} />
               </button>
             </div>
 
+            {!isExternalClientOnly && (
+              <div className="border-b border-sidebar-border p-3">
+                <WorkspaceSwitcher />
+              </div>
+            )}
+
             {attendanceAvailable && (
-              <div className="border-b border-border p-3">
+              <div className="border-b border-sidebar-border p-3">
                 <ModuleSwitcher />
               </div>
             )}
 
-            <nav className="flex-1 overflow-y-auto p-3 space-y-4">
-              {resolvedGroups.map((group) => (
-                <div key={group.key} className="space-y-1">
-                  <div className="px-2 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                    {group.label}
+            <nav aria-label="Mobile workspace navigation" className="flex-1 overflow-y-auto p-3">
+              {resolvedGroups.map((group, idx) => (
+                <div key={group.key} className={cn(idx > 0 && 'mt-5')}>
+                  <div className="mb-1.5 px-2 text-xs font-medium text-muted-foreground">
+                    {formatGroupLabel(group.label)}
                   </div>
-                  {group.items.map((item) => {
-                    const Icon = resolveNavIcon(item.icon);
-                    const active =
-                      pathname === item.href ||
-                      (item.href !== '/' && pathname?.startsWith(`${item.href}/`));
-                    return (
-                      <Link
-                        key={item.id}
-                        href={item.href}
-                        onClick={() => setDrawerOpen(false)}
-                        className={cn(
-                          'flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium',
-                          active
-                            ? 'bg-primary text-primary-foreground'
-                            : 'text-muted-foreground hover:bg-sidebar-hover hover:text-foreground',
-                        )}
-                      >
-                        <Icon className="h-4 w-4 shrink-0" />
-                        <span>{item.label}</span>
-                      </Link>
-                    );
-                  })}
+                  <ul className="space-y-0.5">
+                    {group.items.map((item) => {
+                      const Icon = resolveNavIcon(item.icon);
+                      const active =
+                        pathname === item.href ||
+                        (item.href !== '/' && pathname?.startsWith(`${item.href}/`));
+                      return (
+                        <li key={item.id}>
+                          <Link
+                            href={item.href}
+                            aria-current={active ? 'page' : undefined}
+                            onClick={() => setDrawerOpen(false)}
+                            className={cn(
+                              'relative flex min-h-10 items-center gap-2.5 rounded-lg border px-2.5 py-2 text-sm transition-colors duration-150',
+                              active
+                                ? 'bg-sidebar-active border-border text-foreground font-medium shadow-card'
+                                : 'border-transparent text-muted-foreground hover:bg-sidebar-hover hover:text-foreground',
+                            )}
+                          >
+                            {active && (
+                              <span
+                                aria-hidden="true"
+                                className="absolute left-0 top-2 bottom-2 w-0.5 rounded-full bg-primary"
+                              />
+                            )}
+                            <span className="flex h-4 w-4 shrink-0 items-center justify-center [&_svg]:stroke-[1.5]">
+                              <Icon className="h-4 w-4" aria-hidden />
+                            </span>
+                            <span className="truncate">{item.label}</span>
+                          </Link>
+                        </li>
+                      );
+                    })}
+                  </ul>
                 </div>
               ))}
             </nav>
 
             {canInviteInActive && (
-              <div className="border-t border-border p-3">
+              <div className="border-t border-sidebar-border p-3">
                 <button
                   type="button"
                   onClick={() => {
                     setDrawerOpen(false);
                     window.dispatchEvent(new CustomEvent('workspace:open-invite'));
                   }}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground"
+                  className="flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-border bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover"
                 >
-                  <UserPlus className="h-4 w-4" />
-                  Add Person
+                  <UserPlus className="h-4 w-4 text-muted-foreground" strokeWidth={1.5} />
+                  <span>Add person</span>
                 </button>
               </div>
             )}

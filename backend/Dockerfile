@@ -16,9 +16,10 @@ COPY prisma ./prisma/
 # Install all dependencies (including devDependencies)
 RUN npm ci
 
-# Copy full source tree and configs
+# Copy full source tree, bundled PDF font assets, and configs
 COPY tsconfig*.json nest-cli.json ./
 COPY src ./src/
+COPY assets ./assets/
 
 # Generate Prisma Client & compile TypeScript
 RUN npx prisma generate
@@ -44,9 +45,10 @@ ENV APP_HOST=0.0.0.0
 RUN addgroup --system --gid 1001 nodejs && \
     adduser --system --uid 1001 appuser
 
-# Copy pruned dependencies, compiled code, and Prisma generated assets
+# Copy pruned dependencies, compiled code, bundled font assets, and Prisma generated assets
 COPY --from=builder --chown=appuser:nodejs /usr/src/app/node_modules ./node_modules
 COPY --from=builder --chown=appuser:nodejs /usr/src/app/dist ./dist
+COPY --from=builder --chown=appuser:nodejs /usr/src/app/assets ./assets
 COPY --from=builder --chown=appuser:nodejs /usr/src/app/prisma ./prisma
 COPY --from=builder --chown=appuser:nodejs /usr/src/app/package.json ./package.json
 

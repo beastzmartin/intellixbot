@@ -348,4 +348,121 @@ describe('Advanced Project Management Module', () => {
       ).rejects.toThrow(BadRequestException);
     });
   });
+
+  describe('ProjectsService - List Portfolio Metrics & Batch Permissions', () => {
+    it('computes real active/overdue/approval/milestone counts, latest activity, and permissions', async () => {
+      const prisma: any = {
+        project: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'proj_1',
+              workspaceId: 'ws_1',
+              name: 'Enterprise Core',
+              visibility: 'PUBLIC',
+              ownerId: 'user_1',
+              progress: 0,
+              progressCalculationMode: 'AUTO_FROM_TASKS',
+              members: [{ userId: 'user_1', role: 'OWNER', user: { id: 'user_1', displayName: 'Owner', avatarUrl: null } }],
+              departments: [],
+              projectClients: [],
+              accessRoles: [],
+              bookmarks: [{ id: 'bm_1' }],
+              recentViews: [{ viewedAt: new Date('2026-12-01T10:00:00.000Z') }],
+              labels: [],
+              _count: { tasks: 4, taskLists: 1, folders: 0, milestones: 2, members: 1, projectClients: 0 },
+            },
+          ]),
+        },
+        taskStatus: {
+          findMany: jest
+            .fn()
+            .mockResolvedValueOnce([{ id: 'st_done' }])
+            .mockResolvedValueOnce([{ id: 'st_cancel' }]),
+        },
+        task: {
+          groupBy: jest
+            .fn()
+            .mockResolvedValueOnce([
+              { projectId: 'proj_1', statusId: 'st_done', _count: { _all: 1 } },
+              { projectId: 'proj_1', statusId: 'st_open', _count: { _all: 2 } },
+              { projectId: 'proj_1', statusId: 'st_cancel', _count: { _all: 1 } },
+            ])
+            .mockResolvedValueOnce([{ projectId: 'proj_1', _count: { _all: 1 } }]),
+          findMany: jest.fn().mockResolvedValue([{ id: 'task_app_1', projectId: 'proj_1' }]),
+        },
+        clientApproval: {
+          groupBy: jest.fn().mockResolvedValue([{ projectId: 'proj_1', _count: { _all: 2 } }]),
+        },
+        milestone: {
+          findMany: jest.fn().mockResolvedValue([
+            { id: 'ms_1', projectId: 'proj_1', title: 'Kickoff', status: 'COMPLETED', targetDate: new Date('2026-11-10T00:00:00Z'), progress: 100 },
+            { id: 'ms_2', projectId: 'proj_1', title: 'GA Launch', status: 'IN_PROGRESS', targetDate: new Date('2026-12-20T00:00:00Z'), progress: 40 },
+          ]),
+        },
+        projectActivity: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              projectId: 'proj_1',
+              activityType: 'TASK_COMPLETED',
+              fieldChanged: null,
+              previousValue: null,
+              newValue: null,
+              createdAt: new Date('2026-12-01T11:00:00Z'),
+              actor: { id: 'user_1', displayName: 'Owner' },
+            },
+          ]),
+        },
+      };
+      const authz = {
+        assertPermission: jest.fn().mockResolvedValue(undefined),
+        can: jest.fn().mockResolvedValue(true),
+      } as unknown as AuthorizationService;
+      const audit = { logEvent: jest.fn() } as unknown as AuditService;
+      const access = {
+        getAccessibleProjectIds: jest.fn().mockResolvedValue(['proj_1']),
+        normalizeVisibility: jest.fn((v) => v),
+        evaluateBatchPermissions: jest.fn().mockResolvedValue(
+          new Map([
+            [
+              'proj_1',
+              {
+                projectRole: 'OWNER',
+                permissions: {
+                  canView: true,
+                  canEditProject: true,
+                  canDeleteProject: true,
+                  canArchiveProject: true,
+                  canManageAccess: true,
+                  canManageMembers: true,
+                  canManageDepartments: true,
+                  canManageMilestones: true,
+                  canCreateTasks: true,
+                  canManageAllTasks: true,
+                  canViewReports: true,
+                  canExportReports: true,
+                },
+              },
+            ],
+          ]),
+        ),
+      } as unknown as ProjectAccessService;
+
+      const svc = new ProjectsService(prisma as unknown as PrismaService, authz, audit, access);
+      const rows = await svc.listProjects('user_1', 'ws_1', { projectType: 'INTERNAL' });
+
+      expect(rows).toHaveLength(1);
+      expect(rows[0].taskCount).toBe(3); // excludes cancelled
+      expect(rows[0].completedTaskCount).toBe(1);
+      expect(rows[0].activeTaskCount).toBe(2);
+      expect(rows[0].overdueTaskCount).toBe(1);
+      expect(rows[0].pendingApprovalCount).toBe(3); // 1 task approval + 2 client approvals
+      expect(rows[0].milestoneCount).toBe(2);
+      expect(rows[0].completedMilestoneCount).toBe(1);
+      expect(rows[0].nextMilestone?.id).toBe('ms_2');
+      expect(rows[0].latestActivity?.activityType).toBe('TASK_COMPLETED');
+      expect(rows[0].currentUserRole).toBe('OWNER');
+      expect(rows[0].currentUserPermissions?.canEditProject).toBe(true);
+      expect(rows[0].isBookmarked).toBe(true);
+    });
+  });
 });

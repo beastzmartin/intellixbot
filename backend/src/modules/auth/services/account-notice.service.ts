@@ -1,8 +1,9 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 import { EmailService } from '../../invitations/services/email.service';
+import { PlatformSettingsService } from '../../saas/core/platform-settings.service';
 import { IntellixService } from '../providers/intellix/intellix.service';
 import { PhoneService } from './phone.service';
 
@@ -34,6 +35,7 @@ export class AccountNoticeService {
     private readonly phones: PhoneService,
     private readonly audit: AuditService,
     private readonly config: ConfigService,
+    @Optional() @Inject(PlatformSettingsService) private readonly settings?: PlatformSettingsService,
   ) {}
 
   webUrl(path: string): string {
@@ -64,9 +66,11 @@ export class AccountNoticeService {
       const actionUrl = params.actionPath ? this.webUrl(params.actionPath) : undefined;
 
       if (user.email && user.emailVerifiedAt) {
+        const rawBrand = await this.settings?.get('branding.appName').catch(() => null);
+        const siteName = typeof rawBrand === 'string' && rawBrand.trim() ? rawBrand.trim() : 'IntellixBot';
         const r = await this.email.sendTransactionalEmail({
           toEmail: user.email,
-          subject: `${params.title} - ${workspace?.name || 'TaskFlow'}`,
+          subject: `${params.title} - ${workspace?.name || siteName}`,
           title: params.title,
           bodyText: params.body,
           actionLabel: params.actionLabel,

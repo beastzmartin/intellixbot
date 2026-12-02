@@ -1,5 +1,6 @@
 'use client';
 
+import { ProjectApprovalSettings } from '@/components/hierarchy/Hierarchy';
 import React, { useEffect, useState, useCallback } from 'react';
 import {
   Activity,
@@ -253,13 +254,13 @@ export function ProjectReportsTab({
             {[
               { label: 'Tasks', value: metrics.totalTasks ?? 0 },
               { label: 'Completed', value: metrics.completedTasks ?? 0 },
-              { label: 'Completion Rate', value: `${metrics.completionRate ?? 0}%` },
+              { label: 'Completion rate', value: `${metrics.completionRate ?? 0}%` },
               { label: 'Overdue', value: metrics.overdueTasks ?? 0 },
-              { label: 'Tracked Hours', value: `${metrics.totalTrackedHours ?? 0}h` },
+              { label: 'Tracked hours', value: `${metrics.totalTrackedHours ?? 0}h` },
             ].map((m) => (
-              <Card key={m.label} className="p-3.5 text-center">
-                <p className="text-[10px] font-bold uppercase text-muted-foreground">{m.label}</p>
-                <p className="text-lg font-extrabold mt-1">{m.value}</p>
+              <Card key={m.label} className="p-3.5 text-center bg-surface border border-border rounded-xl">
+                <p className="text-[11px] font-medium text-muted-foreground">{m.label}</p>
+                <p className="text-lg font-semibold font-mono tabular-nums mt-1 text-foreground">{m.value}</p>
               </Card>
             ))}
           </div>
@@ -495,10 +496,13 @@ export function ProjectSettingsTab({
                 value={status}
                 onChange={(e) => setStatus(e.target.value as any)}
                 disabled={!canManageSettings}
-                className="w-full h-9 rounded-xl border border-border bg-input px-3"
+                className="w-full h-9 rounded-lg border border-border bg-surface px-3 text-xs text-foreground"
               >
-                <option value="ACTIVE">Active</option>
-                <option value="ON_HOLD">On Hold</option>
+                {project.status === 'ACTIVE' && <option value="ACTIVE">Active</option>}
+                <option value="PLANNING">Planning</option>
+                <option value="IN_PROGRESS">In progress</option>
+                <option value="ON_HOLD">On hold</option>
+                <option value="UNDER_REVIEW">Under review</option>
                 <option value="COMPLETED">Completed</option>
                 <option value="CANCELLED">Cancelled</option>
                 <option value="ARCHIVED">Archived</option>
@@ -720,6 +724,8 @@ export function ProjectSettingsTab({
           </div>
         )}
       </form>
+
+      <ProjectApprovalSettings projectId={project.id} workspaceId={project.workspaceId} />
 
       {/* Personal Notification Preferences for this Project */}
       <Card className="p-5 space-y-3 text-xs">

@@ -34,6 +34,7 @@ export type ContentVisibility = 'INTERNAL_ONLY' | 'CLIENT_VISIBLE' | 'SELECTED_C
 export interface ProjectUserRef {
   id: string;
   displayName?: string | null;
+  email?: string | null;
   avatarUrl?: string | null;
   phoneNumber?: string | null;
 }
@@ -248,17 +249,34 @@ export interface Project {
   clientPortalEnabled?: boolean;
   autoCompleteOn100?: boolean;
   isBookmarked?: boolean;
+  lastViewedAt?: string | null;
   taskCount?: number;
   completedTaskCount?: number;
+  activeTaskCount?: number;
+  overdueTaskCount?: number;
+  pendingApprovalCount?: number;
   memberCount?: number;
   clientCount?: number;
   commentCount?: number;
   fileCount?: number;
   milestoneCount?: number;
+  completedMilestoneCount?: number;
+  nextMilestone?: (ProjectMilestone & { isOverdue?: boolean }) | null;
+  latestActivity?: ProjectActivity | null;
   members?: ProjectMember[];
   departments?: ProjectDepartmentLink[];
+  projectClients?: Array<{
+    id: string;
+    status?: string;
+    client?: {
+      id: string;
+      name: string;
+      companyName?: string | null;
+      logoUrl?: string | null;
+    } | null;
+  }>;
   taskGroups?: ProjectTaskGroup[];
-  milestones?: ProjectMilestone[];
+  milestones?: Array<ProjectMilestone & { isOverdue?: boolean }>;
   taskLists?: Array<{ id: string; name: string; icon?: string; color?: string; sortOrder: number }>;
   labels?: Array<{ labelId: string; label: { id: string; name: string; color: string } }>;
   accessRoles?: Array<{ roleId: string; role: { id: string; name: string; key: string } }>;
@@ -287,13 +305,17 @@ export interface ProjectListQuery {
   priority?: string;
   status?: string;
   visibility?: string;
+  projectType?: 'ALL' | 'CLIENT' | 'INTERNAL';
   quickFilter?: string;
   minProgress?: number;
   maxProgress?: number;
+  startDateFrom?: string;
+  dueDateTo?: string;
   includeArchived?: boolean;
   sortBy?: string;
   sortDirection?: 'asc' | 'desc';
   limit?: number;
+  offset?: number;
   page?: number;
 }
 

@@ -1,6 +1,7 @@
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   Injectable,
   Optional,
   ServiceUnavailableException,
@@ -81,6 +82,8 @@ export class JwtAuthGuard implements CanActivate {
       );
     }
 
+    await this.assertPhoneVerifiedForRoute(request, session.user);
+
     // Attach verified user and session to request
     request.user = session.user;
     request.session = session;
@@ -124,6 +127,37 @@ export class JwtAuthGuard implements CanActivate {
 
   private isPlatformRoute(request: { path?: string }): boolean {
     return /\/platform(\/|$)/.test(request.path || '');
+  }
+
+  private async assertPhoneVerifiedForRoute(
+    request: { path?: string },
+    user: { phoneVerifiedAt: Date | null; accountType?: string | null },
+  ): Promise<void> {
+    if (user.phoneVerifiedAt || ['EXTERNAL_CLIENT', 'GUEST'].includes(user.accountType || '')) {
+      return;
+    }
+    const path = request.path || '';
+    if (
+      this.isPlatformRoute(request) ||
+      /\/(auth\/(logout|logout-all|me|providers|phone-gate|refresh|sessions)|account)(\/|$)/.test(
+        path,
+      )
+    ) {
+      return;
+    }
+    let requirePhone = true;
+    try {
+      const setting = await this.platformSettings?.get('auth.security.requirePhoneVerification');
+      if (setting === false) requirePhone = false;
+    } catch (err) {
+      if (!isLocalDevEnvironment()) throw err;
+    }
+    if (requirePhone) {
+      throw new ForbiddenException({
+        code: 'PHONE_VERIFICATION_REQUIRED',
+        message: 'Verify your mobile number via WhatsApp OTP before accessing workspaces.',
+      });
+    }
   }
 
   /** Sign-in, account security, and platform administration stay reachable. Work in flight completes. */

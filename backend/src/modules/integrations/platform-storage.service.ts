@@ -19,6 +19,7 @@ export type StoredEntityType =
   | 'PROJECT_ATTACHMENT'
   | 'TASK_PROOF'
   | 'IDEA_ATTACHMENT'
+  | 'REPORT_FILE'
   | 'COMMENT_ATTACHMENT'
   | 'EMPLOYEE_DOCUMENT'
   | 'USER_AVATAR'
@@ -234,6 +235,92 @@ export class PlatformStorageService {
       sizeBytes: uploaded.sizeBytes,
       checksumSha256: uploaded.checksumSha256,
     };
+  }
+
+  /**
+   * Stores a file the server generated. Upload type rules are for files people bring in, so they do not apply here.
+   * The result is returned only after the stored object was found again with the same size.
+   */
+  async storeGeneratedFile(input: {
+    workspaceId: string;
+    ownerUserId: string;
+    entityType: 'REPORT_FILE';
+    entityId: string;
+    filePath: string;
+    displayName: string;
+    mimeType: string;
+    extension: string;
+  }): Promise<UploadedStoredFileResult> {
+    const active = await this.integrations.getDefaultStorageProvider();
+    const storageKey = this.buildScopedStorageKey({
+      prefix: active.key === 'CLOUDFLARE_R2' ? active.config.pathPrefix : '',
+      workspaceId: input.workspaceId,
+      ownerUserId: input.ownerUserId,
+      entityType: input.entityType,
+      entityId: input.entityId,
+      cleanFileName: `report.${input.extension.replace(/[^a-z0-9]/gi, '')}`,
+    });
+    const { driver } = await this.getDriverByProviderKey(active.key);
+    const stored = await driver.putFile({ key: storageKey, filePath: input.filePath, contentType: input.mimeType });
+    try {
+      const head = await driver.headObject(stored.storageKey, stored.bucketName);
+      if (!head.exists || (head.sizeBytes !== undefined && head.sizeBytes !== stored.sizeBytes)) {
+        throw new Error('The stored report file could not be verified.');
+      }
+      const asset = await this.recordAssetMetadata({
+        workspaceId: input.workspaceId,
+        ownerUserId: input.ownerUserId,
+        entityType: input.entityType,
+        entityId: input.entityId,
+        providerKey: stored.providerKey,
+        bucketName: stored.bucketName,
+        storageKey: stored.storageKey,
+        originalFileName: input.displayName,
+        mimeType: input.mimeType,
+        sizeBytes: stored.sizeBytes,
+        checksum: stored.checksumSha256,
+        isPrivate: true,
+      });
+      return {
+        assetId: asset.id,
+        providerKey: stored.providerKey,
+        bucketName: stored.bucketName,
+        storageKey: stored.storageKey,
+        originalFileName: input.displayName,
+        mimeType: input.mimeType,
+        sizeBytes: stored.sizeBytes,
+        checksumSha256: stored.checksumSha256,
+      };
+    } catch (err) {
+      await driver.deleteObject(stored.storageKey, stored.bucketName).catch(() => undefined);
+      throw err;
+    }
+  }
+
+  async openObject(params: {
+    providerKey?: string | null;
+    storageKey: string;
+    bucketName?: string | null;
+  }): Promise<{ stream: NodeJS.ReadableStream; sizeBytes?: number } | null> {
+    const { driver } = await this.getDriverByProviderKey(params.providerKey);
+    const head = await driver.headObject(params.storageKey, params.bucketName);
+    if (!head.exists) return null;
+    return { stream: await driver.getStream(params.storageKey, params.bucketName), sizeBytes: head.sizeBytes };
+  }
+
+  /** Unlike deleteObject, reports whether the bytes are really gone. */
+  async removeGeneratedFile(params: {
+    providerKey: string;
+    storageKey: string;
+    bucketName?: string | null;
+    assetId: string;
+  }): Promise<void> {
+    const { driver } = await this.getDriverByProviderKey(params.providerKey);
+    await driver.deleteObject(params.storageKey, params.bucketName);
+    await this.prisma.storedFileAsset.updateMany({
+      where: { id: params.assetId },
+      data: { deletedAt: new Date() },
+    });
   }
 
   async recordAssetMetadata(data: {

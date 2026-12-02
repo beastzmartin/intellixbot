@@ -1,6 +1,7 @@
 import { requestAuthContext } from '../../auth/request-auth-context';
 import { MeteringService } from '../../saas/core/metering.service';
 import { EntitlementsService } from '../../saas/core/entitlements.service';
+import { PlatformSettingsService } from '../../saas/core/platform-settings.service';
 import { BadRequestException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { PrismaService as DatabaseService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
@@ -37,6 +38,7 @@ import {
   generateSanitizedCsv,
   generateSanitizedExcel,
   generateStructuredPdf,
+  generateStructuredPdfUnicode,
 } from './report-export.helper';
 import * as crypto from 'crypto';
 
@@ -69,6 +71,9 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
     string,
     {
       workspaceId: string;
+      reportId?: string;
+      userId?: string;
+      format?: ReportExportFormat;
       buffer: Buffer;
       mimeType: string;
       fileName: string;
@@ -80,6 +85,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
 
   @Optional() @Inject(EntitlementsService) private readonly entitlements?: EntitlementsService;
   @Optional() @Inject(MeteringService) private readonly metering?: MeteringService;
+  @Optional() @Inject(PlatformSettingsService) private readonly platformSettings?: PlatformSettingsService;
 
   constructor(
     private readonly db: DatabaseService,
@@ -422,11 +428,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
 
     if (userId) {
       const sharedUsers = this.safeJsonParse<string[]>((report as any).sharedWithUserIds, []);
-      if (
-        report.visibility === 'PRIVATE' &&
-        report.ownerId !== userId &&
-        !sharedUsers.includes(userId)
-      ) {
+      if (report.visibility === 'PRIVATE' && report.ownerId !== userId) {
         throw new ForbiddenException({
           code: 'REPORT_PRIVATE',
           message: 'This report is private to its creator.',
@@ -545,6 +547,8 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
               workspaceId,
               actorId: userId,
               type: 'REPORT_SHARED',
+              eventKey: 'report.shared',
+              sourceModule: 'REPORTS',
               category: 'REPORT',
               resourceType: 'report',
               resourceId: reportId,
@@ -929,13 +933,21 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
   // EXPORTS (CSV, XLSX, PDF) WITH PERMISSION & METADATA ENFORCEMENT
   // ============================================================
 
-  private async assertExportPermission(workspaceId: string, userId: string) {
+  private async assertExportPermission(
+    workspaceId: string,
+    userId: string,
+    format?: ReportExportFormat,
+  ) {
     if (!this.authz) return;
+    const formatPerm =
+      format === ReportExportFormat.CSV
+        ? PermissionKey.REPORTS_EXPORT_CSV
+        : format === ReportExportFormat.PDF
+          ? PermissionKey.REPORTS_EXPORT_PDF
+          : PermissionKey.REPORTS_EXPORT_XLSX;
     const checks = await Promise.all([
       this.authz.can(userId, PermissionKey.REPORTS_EXPORT, { workspaceId }).catch(() => false),
-      this.authz.can(userId, PermissionKey.REPORT_MANAGE, { workspaceId }).catch(() => false),
-      this.authz.can(userId, PermissionKey.TASK_EXPORT, { workspaceId }).catch(() => false),
-      this.authz.can(userId, PermissionKey.PROJECT_EXPORT, { workspaceId }).catch(() => false),
+      this.authz.can(userId, formatPerm, { workspaceId }).catch(() => false),
     ]);
     if (!checks.some(Boolean)) {
       throw new ForbiddenException({
@@ -955,7 +967,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
     userId: string,
     exportDto: ExportReportDto,
   ) {
-    await this.assertExportPermission(workspaceId, userId);
+    await this.assertExportPermission(workspaceId, userId, exportDto.format);
 
     const effectiveOverrides: Record<string, any> = {
       ...(exportDto.filterOverrides || {}),
@@ -982,15 +994,24 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
     await this.entitlements?.assertCapacity(workspaceId, 'report_exports');
     const reportName = exportDto.reportName || runResult.reportName || 'Workspace Report';
     const { headers, rows, metadata } = runResult.result;
-    const effectiveMeta: ReportExportMetadata = metadata || {
-      reportName,
-      reportType: runResult.reportType || runResult.category || 'TASK',
-      workspaceName: 'Workspace',
-      dateRangeLabel: effectiveOverrides.datePreset || 'Current Period',
-      appliedFiltersSummary: this.engine.formatAppliedFiltersSummary(effectiveOverrides),
-      generatedAt: new Date().toISOString(),
-      generatedBy: userId,
-      totalRows: rows.length,
+    const rawSiteName = await this.safeAsync(
+      () => this.platformSettings?.get?.('branding.appName'),
+      null,
+    );
+    const siteName =
+      typeof rawSiteName === 'string' && rawSiteName.trim() ? rawSiteName.trim() : 'IntellixBot';
+    const effectiveMeta: ReportExportMetadata = {
+      ...(metadata || {
+        reportName,
+        reportType: runResult.reportType || runResult.category || 'TASK',
+        workspaceName: 'Workspace',
+        dateRangeLabel: effectiveOverrides.datePreset || 'Current Period',
+        appliedFiltersSummary: this.engine.formatAppliedFiltersSummary(effectiveOverrides),
+        generatedAt: new Date().toISOString(),
+        generatedBy: userId,
+        totalRows: rows.length,
+      }),
+      siteName,
     };
 
     const format = exportDto.format;
@@ -1011,7 +1032,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
       buffer = generateSanitizedCsv(headers, rows, effectiveMeta);
       mimeType = 'text/csv; charset=utf-8';
     } else if (format === ReportExportFormat.PDF) {
-      buffer = generateStructuredPdf(headers, rows, effectiveMeta);
+      buffer = await generateStructuredPdfUnicode(headers, rows, effectiveMeta);
       mimeType = 'application/pdf';
     } else {
       buffer = await generateSanitizedExcel(reportName, headers, rows, effectiveMeta);
@@ -1024,6 +1045,9 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
 
     this.exportCache.set(downloadToken, {
       workspaceId,
+      reportId,
+      userId,
+      format,
       buffer,
       mimeType,
       fileName,
@@ -1088,7 +1112,12 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  async getExportDownload(downloadToken: string, workspaceId?: string) {
+  async getExportDownload(
+    downloadToken: string,
+    workspaceId?: string,
+    userId?: string,
+    reportId?: string,
+  ) {
     const cached = this.exportCache.get(downloadToken);
     if (cached) {
       if (workspaceId && cached.workspaceId !== workspaceId) {
@@ -1096,6 +1125,16 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
           code: 'EXPORT_TENANT_MISMATCH',
           message: 'Export token does not belong to this workspace.',
         });
+      }
+      // Every download token belongs strictly to its authorized generating user
+      if (userId && (!cached.userId || cached.userId !== userId)) {
+        throw new NotFoundException('Download token not found or expired');
+      }
+      if (userId && cached.format) {
+        await this.assertExportPermission(cached.workspaceId, userId, cached.format);
+      }
+      if (reportId && cached.reportId && cached.reportId !== reportId) {
+        throw new NotFoundException('Download token not found or expired');
       }
       if (cached.expiresAt < new Date()) {
         this.exportCache.delete(downloadToken);
@@ -1116,6 +1155,9 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
         code: 'EXPORT_TENANT_MISMATCH',
         message: 'Export token does not belong to this workspace.',
       });
+    }
+    if (userId && dbExport.exportedById && dbExport.exportedById !== userId) {
+      throw new NotFoundException('Download token not found or expired');
     }
 
     throw new NotFoundException('File buffer expired from cache. Please re-generate the export.');
@@ -1195,12 +1237,33 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
           ...(reportId ? { reportId } : {}),
         },
         include: {
-          report: { select: { id: true, name: true, category: true, reportType: true } },
+          report: {
+            select: {
+              id: true,
+              name: true,
+              category: true,
+              reportType: true,
+              ownerId: true,
+              visibility: true,
+              sharedWithUserIds: true,
+            },
+          },
           deliveries: { take: 5, orderBy: { deliveredAt: 'desc' } },
         },
         orderBy: { createdAt: 'desc' },
       });
-      return schedules.map((s) => this.formatSchedule(s));
+      const visible = schedules.filter((s: any) => {
+        if (s.createdById === userId) return true;
+        const rep = s.report;
+        if (!rep) return false;
+        if (rep.ownerId === userId) return true;
+        if (rep.visibility === 'WORKSPACE') return true;
+        if (rep.visibility === 'SHARED') {
+          return this.safeJsonParse<string[]>(rep.sharedWithUserIds, []).includes(userId);
+        }
+        return false;
+      });
+      return visible.map((s) => this.formatSchedule(s));
     } catch (err: any) {
       if (this.devStore?.isDatabaseConnectionError(err)) {
         const devSchedules = Array.from(this.devStore.reportSchedules.values()).filter(
@@ -1418,6 +1481,16 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
 
   async listScheduleDeliveries(workspaceId: string, scheduleId: string, userId: string) {
     await this.engine.resolveUserReportScope(workspaceId, userId, PermissionKey.REPORT_READ);
+    const schedule = await this.db.reportSchedule.findFirst({
+      where: { id: scheduleId, workspaceId },
+      select: { id: true, reportId: true, createdById: true },
+    });
+    if (!schedule) {
+      throw new NotFoundException(`Report schedule ${scheduleId} not found`);
+    }
+    if (schedule.createdById !== userId) {
+      await this.getReport(workspaceId, schedule.reportId, userId);
+    }
     return (this.db as any).reportScheduleDelivery.findMany({
       where: { workspaceId, scheduleId },
       orderBy: { deliveredAt: 'desc' },
@@ -1443,11 +1516,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
     const formatted = this.formatSchedule(schedule);
     const runnerId = actorUserId || schedule.createdById;
     const filterOverrides = formatted.filterConfig || {};
-
-    const exportRes = await this.exportReport(workspaceId, schedule.reportId, runnerId, {
-      format: (schedule.format || 'PDF') as ReportExportFormat,
-      filterOverrides,
-    });
+    const scheduleFormat = (schedule.format || 'PDF') as ReportExportFormat;
 
     const workspace = await this.safeAsync(
       () => this.db.workspace?.findUnique?.({ where: { id: workspaceId }, select: { name: true } }),
@@ -1455,7 +1524,6 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
     );
     const workspaceName = workspace?.name || 'Workspace';
     const reportName = (schedule as any).report?.name || schedule.name;
-    const summaryText = `${exportRes.metadata.totalRows} rows compiled (${exportRes.metadata.dateRangeLabel}). Format: ${exportRes.format}.`;
     const reportUrl = `${process.env.APP_WEB_URL || 'http://localhost:3000'}/reports?reportId=${schedule.reportId}`;
 
     // Resolve recipient profiles from workspace active memberships + raw email/phone targets
@@ -1471,6 +1539,10 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
       [],
     );
 
+    const perRecipientExport = new Map<
+      string,
+      { ok: true; exportRes: any } | { ok: false; error: string }
+    >();
     const deliveries: any[] = [];
     const channels: string[] = formatted.channels?.length ? formatted.channels : ['IN_APP'];
 
@@ -1489,11 +1561,48 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
         memberMatch?.user?.phoneNumber || (/^\+?[0-9]{8,15}$/.test(String(target)) ? String(target) : null);
       const targetName = memberMatch?.user?.displayName || String(target);
 
+      let recipientResult: { ok: true; exportRes: any } | { ok: false; error: string };
+      if (!targetUserId) {
+        recipientResult = {
+          ok: false,
+          error:
+            'External recipients without an authorized workspace membership cannot receive scoped scheduled reports.',
+        };
+      } else {
+        const cachedForUser = perRecipientExport.get(targetUserId);
+        if (cachedForUser) {
+          recipientResult = cachedForUser;
+        } else {
+          try {
+            // Generate strictly within THIS recipient's authorized data scope and report permissions
+            const exportRes = await this.exportReport(workspaceId, schedule.reportId, targetUserId, {
+              format: scheduleFormat,
+              filterOverrides,
+            });
+            recipientResult = { ok: true, exportRes };
+          } catch (err: any) {
+            recipientResult = {
+              ok: false,
+              error: err?.message || 'Recipient lacks permission to view or export this report.',
+            };
+          }
+          perRecipientExport.set(targetUserId, recipientResult);
+        }
+      }
+
+      const recipientExport = recipientResult.ok ? recipientResult.exportRes : null;
+      const summaryText = recipientExport
+        ? `${recipientExport.metadata.totalRows} rows compiled (${recipientExport.metadata.dateRangeLabel}). Format: ${recipientExport.format}.`
+        : '';
+
       for (const ch of channels) {
         let status: 'SENT' | 'FAILED' | 'CONFIGURATION_ERROR' = 'SENT';
         let errorMessage: string | null = null;
 
-        if (ch === 'IN_APP') {
+        if (!recipientResult.ok || !recipientExport) {
+          status = 'FAILED';
+          errorMessage = recipientResult.ok ? 'Export unavailable.' : recipientResult.error;
+        } else if (ch === 'IN_APP') {
           if (targetUserId && this.notificationsService) {
             await this.notificationsService
               .createNotification({
@@ -1501,6 +1610,8 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
                 workspaceId,
                 actorId: null,
                 type: 'REPORT_SCHEDULE_DELIVERED',
+                eventKey: 'report.scheduled_sent',
+                sourceModule: 'REPORTS',
                 category: 'REPORT',
                 resourceType: 'report',
                 resourceId: schedule.reportId,
@@ -1509,8 +1620,8 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
                 metadata: {
                   reportId: schedule.reportId,
                   scheduleId: schedule.id,
-                  downloadUrl: exportRes.downloadUrl,
-                  format: exportRes.format,
+                  downloadUrl: recipientExport.downloadUrl,
+                  format: recipientExport.format,
                 },
                 deduplicationKey: `${targetUserId}:report_sched:${schedule.id}:${Date.now()}`,
               })
@@ -1531,7 +1642,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
               toEmail: targetEmail,
               workspaceName,
               reportName,
-              dateRangeLabel: exportRes.metadata.dateRangeLabel,
+              dateRangeLabel: recipientExport.metadata.dateRangeLabel,
               summaryText,
               reportUrl,
             });
@@ -1551,7 +1662,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
               recipientName: targetName,
               workspaceName,
               reportName,
-              dateRangeLabel: exportRes.metadata.dateRangeLabel,
+              dateRangeLabel: recipientExport.metadata.dateRangeLabel,
               summaryText,
               reportUrl,
             }));
@@ -1577,7 +1688,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
                 recipientUserId: targetUserId,
                 recipientLabel: targetName,
                 channel: ch,
-                format: exportRes.format,
+                format: recipientExport?.format || scheduleFormat,
                 status,
                 errorMessage,
               },
@@ -1632,12 +1743,13 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
       { scheduleId: schedule.id, status: lastStatus },
     );
 
+    const runnerExport = perRecipientExport.get(runnerId);
     return {
       scheduleId: schedule.id,
       reportId: schedule.reportId,
       status: lastStatus,
       nextRunAt,
-      export: exportRes,
+      export: runnerExport?.ok ? runnerExport.exportRes : null,
       deliveries,
     };
   }

@@ -12,6 +12,25 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
 
+  const mustOnboard = Boolean(
+    user &&
+      !user.onboardingCompleted &&
+      !isExternalClientOnly &&
+      !pathname?.startsWith('/invitations/') &&
+      !pathname?.startsWith('/account') &&
+      !pathname?.startsWith('/client-portal'),
+  );
+
+  useEffect(() => {
+    const onPhoneGate = () => {
+      if (!pathname?.startsWith('/account') && !pathname?.startsWith('/login')) {
+        router.replace('/account?tab=methods');
+      }
+    };
+    window.addEventListener('atmp:phone-verification-required', onPhoneGate);
+    return () => window.removeEventListener('atmp:phone-verification-required', onPhoneGate);
+  }, [pathname, router]);
+
   useEffect(() => {
     if (!isLoading) {
       if (!isAuthenticated) {
@@ -32,20 +51,14 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
         !pathname?.startsWith('/invitations/')
       ) {
         router.push('/client-portal');
-      } else if (
-        user &&
-        !user.onboardingCompleted &&
-        !isExternalClientOnly &&
-        !pathname?.startsWith('/invitations/') &&
-        !pathname?.startsWith('/account') &&
-        !pathname?.startsWith('/client-portal')
-      ) {
-        router.push('/onboarding');
+      } else if (mustOnboard && !pathname?.startsWith('/onboarding')) {
+        router.replace('/onboarding');
       }
     }
-  }, [isLoading, ctxLoading, isAuthenticated, isExternalClientOnly, user, router, pathname]);
+  }, [isLoading, ctxLoading, isAuthenticated, isExternalClientOnly, mustOnboard, router, pathname]);
 
-  if (isLoading) {
+  // The page behind is not shown, not even for a moment, while setup is still open
+  if (isLoading || (mustOnboard && !pathname?.startsWith('/onboarding'))) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
         <Loader2 className="w-8 h-8 text-primary animate-spin" />

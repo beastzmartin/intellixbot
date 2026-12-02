@@ -1,46 +1,65 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Zap,
-  Plus,
-  Play,
-  Pause,
-  Clock,
-  CheckCircle2,
   AlertCircle,
-  XCircle,
+  Filter,
   History,
-  Sparkles,
-  Sliders,
-  Trash2,
-  FileCode,
-  ArrowRight,
+  Pause,
+  Play,
+  Plus,
   RefreshCw,
+  Sliders,
+  Zap,
 } from 'lucide-react';
-import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
-import {
-  automationsApi,
-  AutomationRule,
-  AutomationExecution,
-  CreateAutomationRuleDto,
-} from '@/lib/api/automations.api';
+import { Badge, type BadgeProps } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
+import { Dialog } from '@/components/ui/Dialog';
+import { EmptyStatePanel } from '@/components/ui/EmptyIllustration';
+import { Input } from '@/components/ui/Input';
+import { Skeleton } from '@/components/ui/Skeleton';
+import {
+  AutomationExecution,
+  AutomationRule,
+  CreateAutomationRuleDto,
+  automationsApi,
+} from '@/lib/api/automations.api';
+import { humanize } from '@/lib/tasks/task-format';
+import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { cn } from '@/lib/utils';
+
+const EXEC_STATUS_BADGE: Record<string, BadgeProps['variant']> = {
+  SUCCESS: 'success',
+  PARTIAL_SUCCESS: 'warning',
+  FAILED: 'destructive',
+};
+
+const SELECT_CLS =
+  'h-9 w-full rounded-lg border border-input-border bg-input px-3 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:border-primary';
 
 export default function AutomationsPage() {
   const { activeWorkspaceId, workspaceEpoch } = useWorkspace();
   const [rules, setRules] = useState<AutomationRule[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+
   const [selectedRule, setSelectedRule] = useState<AutomationRule | null>(null);
   const [executions, setExecutions] = useState<AutomationExecution[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [creatingRule, setCreatingRule] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+
   const [showSimulateModal, setShowSimulateModal] = useState(false);
   const [simulatingRule, setSimulatingRule] = useState<AutomationRule | null>(null);
+  const [simulating, setSimulating] = useState(false);
+  const [simulationError, setSimulationError] = useState<string | null>(null);
   const [simulationResult, setSimulationResult] = useState<any>(null);
 
-  // Form states for Create Rule
+  // Create Rule form states
   const [ruleName, setRuleName] = useState('');
   const [ruleDescription, setRuleDescription] = useState('');
   const [triggerType, setTriggerType] = useState('TASK_CREATED');
@@ -50,34 +69,42 @@ export default function AutomationsPage() {
   const [actionType, setActionType] = useState('UPDATE_TASK_STATUS');
   const [actionConfigValue, setActionConfigValue] = useState('IN_PROGRESS');
 
-  const loadRules = async () => {
-    if (!activeWorkspaceId) return;
+  const loadRules = useCallback(async () => {
+    if (!activeWorkspaceId) {
+      setRules([]);
+      setLoading(false);
+      return;
+    }
     try {
       setLoading(true);
+      setError(null);
       const data = await automationsApi.listRules(activeWorkspaceId);
-      setRules(data);
-    } catch (err) {
-      console.error('Failed to load rules', err);
+      setRules(Array.isArray(data) ? data : []);
+    } catch (err: any) {
+      setError(err?.message || 'Failed to load automation rules.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [activeWorkspaceId, workspaceEpoch]);
 
   useEffect(() => {
-    loadRules();
-  }, [activeWorkspaceId]);
+    void loadRules();
+  }, [loadRules]);
 
   const toggleRuleStatus = async (rule: AutomationRule) => {
     if (!activeWorkspaceId) return;
     try {
+      setTogglingId(rule.id);
       if (rule.status === 'ACTIVE') {
         await automationsApi.pauseRule(activeWorkspaceId, rule.id);
       } else {
         await automationsApi.activateRule(activeWorkspaceId, rule.id);
       }
-      loadRules();
-    } catch (err) {
-      console.error('Failed to toggle rule status', err);
+      await loadRules();
+    } catch (err: any) {
+      setError(err?.message || 'Unable to update rule status.');
+    } finally {
+      setTogglingId(null);
     }
   };
 
@@ -85,11 +112,14 @@ export default function AutomationsPage() {
     if (!activeWorkspaceId) return;
     setSelectedRule(rule);
     setShowHistory(true);
+    setHistoryLoading(true);
     try {
       const execs = await automationsApi.getExecutions(activeWorkspaceId, rule.id);
-      setExecutions(execs);
-    } catch (err) {
-      console.error('Failed to load executions', err);
+      setExecutions(Array.isArray(execs) ? execs : []);
+    } catch {
+      setExecutions([]);
+    } finally {
+      setHistoryLoading(false);
     }
   };
 
@@ -113,9 +143,7 @@ export default function AutomationsPage() {
       description: ruleDescription.trim() || undefined,
       executionPolicy: 'STOP_ON_FAILURE',
       scopeType: 'WORKSPACE',
-      trigger: {
-        type: triggerType,
-      },
+      trigger: { type: triggerType },
       conditionGroup: {
         operator: 'AND',
         conditions: [
@@ -135,19 +163,25 @@ export default function AutomationsPage() {
     };
 
     try {
+      setCreatingRule(true);
+      setCreateError(null);
       await automationsApi.createRule(activeWorkspaceId, payload);
       setShowCreateModal(false);
       setRuleName('');
       setRuleDescription('');
-      loadRules();
-    } catch (err) {
-      console.error('Failed to create rule', err);
+      await loadRules();
+    } catch (err: any) {
+      setCreateError(err?.message || 'Failed to create automation rule.');
+    } finally {
+      setCreatingRule(false);
     }
   };
 
   const handleSimulate = async () => {
     if (!activeWorkspaceId || !simulatingRule) return;
     try {
+      setSimulating(true);
+      setSimulationError(null);
       const sampleTask = {
         title: 'Sample Urgent Task',
         priority: 'URGENT',
@@ -159,116 +193,149 @@ export default function AutomationsPage() {
         sampleTask,
       );
       setSimulationResult(res);
-    } catch (err) {
-      console.error('Simulation error', err);
+    } catch (err: any) {
+      setSimulationError(err?.message || 'Simulation failed.');
+    } finally {
+      setSimulating(false);
     }
   };
 
   return (
-    <div className="flex-1 overflow-y-auto bg-background text-foreground p-6 space-y-6">
+    <div className="space-y-6">
       {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-border pb-5">
+      <div className="flex flex-col justify-between gap-4 border-b border-border pb-4 sm:flex-row sm:items-end">
         <div>
           <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-primary/10 text-primary rounded-xl">
-              <Zap className="w-5 h-5" />
-            </div>
-            <h1 className="text-xl font-bold tracking-tight">Workflow Automations</h1>
+            <Zap className="h-5 w-5 text-primary-ink" aria-hidden="true" />
+            <h1 className="text-xl font-medium tracking-tight text-foreground">
+              Workflow automations
+            </h1>
           </div>
-          <p className="text-xs text-muted-foreground mt-1">
-            Build no-code triggers, multi-condition rules, and automatic assignments with loop protection.
+          <p className="mt-1 text-sm text-muted-foreground">
+            Configure event triggers, deterministic conditions, and automatic actions with loop protection.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={loadRules} className="gap-1.5 text-xs">
-            <RefreshCw className="w-3.5 h-3.5" />
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void loadRules()}
+            disabled={loading}
+          >
+            <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} aria-hidden="true" />
             Refresh
           </Button>
-          <Button size="sm" onClick={() => setShowCreateModal(true)} className="gap-1.5 text-xs">
-            <Plus className="w-3.5 h-3.5" />
-            New Automation Rule
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => {
+              setCreateError(null);
+              setShowCreateModal(true);
+            }}
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            New automation rule
           </Button>
         </div>
       </div>
 
-      {/* Rules Grid */}
-      {loading ? (
-        <div className="flex items-center justify-center p-12 text-sm text-muted-foreground">
-          Loading automation rules...
-        </div>
-      ) : rules.length === 0 ? (
-        <div className="border border-dashed border-border rounded-2xl p-12 text-center max-w-lg mx-auto space-y-4">
-          <div className="w-12 h-12 bg-primary/10 text-primary rounded-2xl flex items-center justify-center mx-auto">
-            <Sparkles className="w-6 h-6" />
+      {error && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/25 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+        >
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{error}</span>
           </div>
-          <div>
-            <h3 className="text-sm font-semibold">No Automations Configured</h3>
-            <p className="text-xs text-muted-foreground mt-1">
-              Automate repetitive workflows, assign tasks by least workload, or notify channels automatically.
-            </p>
-          </div>
-          <Button size="sm" onClick={() => setShowCreateModal(true)} className="text-xs gap-1.5">
-            <Plus className="w-3.5 h-3.5" />
-            Create First Automation
+          <Button type="button" variant="outline" size="sm" onClick={() => void loadRules()}>
+            Retry
           </Button>
         </div>
+      )}
+
+      {/* Rules Grid */}
+      {loading ? (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3" aria-busy="true">
+          <Skeleton className="h-44 rounded-xl" />
+          <Skeleton className="h-44 rounded-xl" />
+          <Skeleton className="h-44 rounded-xl" />
+        </div>
+      ) : rules.length === 0 ? (
+        <EmptyStatePanel
+          variant="automations"
+          title="No automations configured"
+          description="Automate repetitive status updates, priority escalation, or round-robin task assignments across your workspace."
+          action={
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                setCreateError(null);
+                setShowCreateModal(true);
+              }}
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              Create first automation
+            </Button>
+          }
+        />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
           {rules.map((rule) => {
             const isActive = rule.status === 'ACTIVE';
             return (
               <div
                 key={rule.id}
-                className="border border-border/80 bg-card rounded-2xl p-5 space-y-4 shadow-sm hover:border-primary/40 transition-all flex flex-col justify-between"
+                className="flex flex-col justify-between space-y-4 rounded-xl border border-border bg-surface p-5 transition-colors hover:border-border-strong"
               >
                 <div>
                   <div className="flex items-center justify-between gap-2">
-                    <span
-                      className={cn(
-                        'text-[10px] font-semibold px-2 py-0.5 rounded-full border',
-                        isActive
-                          ? 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20'
-                          : 'bg-amber-500/10 text-amber-600 border-amber-500/20'
-                      )}
-                    >
-                      {rule.status}
-                    </span>
-                    <span className="text-[11px] text-muted-foreground">
+                    <Badge variant={isActive ? 'success' : 'warning'}>
+                      {humanize(rule.status)}
+                    </Badge>
+                    <span className="font-mono text-xs text-muted-foreground tabular-nums">
                       v{rule.activeVersion}
                     </span>
                   </div>
-                  <h3 className="font-semibold text-sm mt-2">{rule.name}</h3>
-                  <p className="text-xs text-muted-foreground mt-1 line-clamp-2">
+                  <h3 className="mt-2.5 text-[14px] font-medium text-foreground">{rule.name}</h3>
+                  <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
                     {rule.description || 'No description provided.'}
                   </p>
                 </div>
 
-                <div className="pt-3 border-t border-border flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2 border-t border-border-subtle pt-3">
                   <div className="flex items-center gap-1.5">
                     <Button
+                      type="button"
                       variant="ghost"
                       size="sm"
-                      onClick={() => toggleRuleStatus(rule)}
-                      className="h-8 px-2.5 text-xs gap-1.5"
+                      disabled={togglingId === rule.id}
+                      onClick={() => void toggleRuleStatus(rule)}
+                      className="h-8 px-2.5 text-xs"
                     >
                       {isActive ? (
                         <>
-                          <Pause className="w-3.5 h-3.5 text-amber-500" />
+                          <Pause className="h-3.5 w-3.5 text-warning" aria-hidden="true" />
                           Pause
                         </>
                       ) : (
                         <>
-                          <Play className="w-3.5 h-3.5 text-emerald-500" />
+                          <Play className="h-3.5 w-3.5 text-success" aria-hidden="true" />
                           Activate
                         </>
                       )}
                     </Button>
                     <Button
+                      type="button"
                       variant="ghost"
                       size="sm"
                       onClick={() => {
                         setSimulatingRule(rule);
                         setSimulationResult(null);
+                        setSimulationError(null);
                         setShowSimulateModal(true);
                       }}
                       className="h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground"
@@ -278,12 +345,13 @@ export default function AutomationsPage() {
                   </div>
 
                   <Button
+                    type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => openHistory(rule)}
-                    className="h-8 px-2.5 text-xs gap-1 text-muted-foreground"
+                    onClick={() => void openHistory(rule)}
+                    className="h-8 px-2.5 text-xs"
                   >
-                    <History className="w-3.5 h-3.5" />
+                    <History className="h-3.5 w-3.5" aria-hidden="true" />
                     History
                   </Button>
                 </div>
@@ -293,253 +361,258 @@ export default function AutomationsPage() {
         </div>
       )}
 
-      {/* Execution History Drawer */}
-      {showHistory && (
-        <div className="fixed inset-y-0 right-0 w-full sm:w-96 bg-card border-l border-border z-50 p-5 shadow-2xl flex flex-col space-y-4">
-          <div className="flex items-center justify-between border-b border-border pb-3">
-            <div>
-              <h2 className="font-semibold text-sm">Execution History</h2>
-              <p className="text-xs text-muted-foreground truncate">
-                {selectedRule?.name || 'All Executions'}
-              </p>
+      {/* Execution History Side Drawer */}
+      <Dialog
+        open={showHistory}
+        onClose={() => setShowHistory(false)}
+        variant="side"
+        title="Execution history"
+        description={selectedRule?.name || 'Recent automation runs'}
+      >
+        <div className="space-y-3">
+          {historyLoading ? (
+            <div className="space-y-2.5">
+              <Skeleton className="h-20 rounded-xl" />
+              <Skeleton className="h-20 rounded-xl" />
             </div>
-            <button
-              onClick={() => setShowHistory(false)}
-              className="text-muted-foreground hover:text-foreground p-1 rounded-lg"
+          ) : executions.length === 0 ? (
+            <EmptyStatePanel
+              variant="automations"
+              title="No executions yet"
+              description="Triggered runs and timing metrics for this rule will appear here."
+              className="py-10"
+            />
+          ) : (
+            executions.map((exec) => (
+              <div
+                key={exec.id}
+                className="space-y-2 rounded-xl border border-border bg-surface p-3 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <Badge variant={EXEC_STATUS_BADGE[exec.status] ?? 'destructive'}>
+                    {humanize(exec.status)}
+                  </Badge>
+                  <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                    {new Date(exec.startedAt).toLocaleTimeString()}
+                  </span>
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  Trigger:{' '}
+                  <span className="font-mono text-foreground">{exec.triggerEvent}</span>
+                </div>
+                {exec.durationMs !== undefined && (
+                  <div className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                    Duration: {exec.durationMs}ms
+                  </div>
+                )}
+                {exec.errorDetails && (
+                  <div className="break-all rounded-lg border border-destructive/20 bg-destructive/10 p-2 font-mono text-[11px] text-destructive">
+                    {exec.errorDetails}
+                  </div>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      </Dialog>
+
+      {/* Rule Builder Modal */}
+      <Dialog
+        open={showCreateModal}
+        onClose={() => {
+          if (!creatingRule) setShowCreateModal(false);
+        }}
+        title="Workflow rule builder"
+        description="Define trigger events, matching conditions, and target actions."
+        className="max-w-xl"
+      >
+        <form onSubmit={handleCreateRule} className="space-y-4 text-xs">
+          {createError && (
+            <div
+              role="alert"
+              className="flex items-center gap-2 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-xs text-destructive"
             >
-              ✕
-            </button>
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{createError}</span>
+            </div>
+          )}
+
+          <Input
+            id="automation-rule-name"
+            label="Rule name *"
+            required
+            placeholder="e.g., Escalate urgent backlog items"
+            value={ruleName}
+            onChange={(e) => setRuleName(e.target.value)}
+            autoFocus
+          />
+
+          <div className="space-y-1.5">
+            <label htmlFor="automation-rule-desc" className="block text-xs font-medium text-foreground">
+              Description (optional)
+            </label>
+            <textarea
+              id="automation-rule-desc"
+              rows={2}
+              placeholder="Describe when and why this workflow executes..."
+              value={ruleDescription}
+              onChange={(e) => setRuleDescription(e.target.value)}
+              className="w-full rounded-lg border border-input-border bg-input px-3 py-2 text-[13px] text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:border-primary"
+            />
           </div>
 
-          <div className="flex-1 overflow-y-auto space-y-3">
-            {executions.length === 0 ? (
-              <p className="text-xs text-muted-foreground text-center py-8">
-                No executions recorded yet.
-              </p>
-            ) : (
-              executions.map((exec) => (
-                <div
-                  key={exec.id}
-                  className="p-3 rounded-xl border border-border/60 bg-background/50 space-y-2 text-xs"
-                >
-                  <div className="flex items-center justify-between">
-                    <span
-                      className={cn(
-                        'px-2 py-0.5 rounded text-[10px] font-semibold',
-                        exec.status === 'SUCCESS'
-                          ? 'bg-emerald-500/10 text-emerald-600'
-                          : exec.status === 'PARTIAL_SUCCESS'
-                          ? 'bg-amber-500/10 text-amber-600'
-                          : 'bg-rose-500/10 text-rose-600'
-                      )}
-                    >
-                      {exec.status}
-                    </span>
-                    <span className="text-[10px] text-muted-foreground">
-                      {new Date(exec.startedAt).toLocaleTimeString()}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-muted-foreground">
-                    Trigger: <span className="text-foreground font-mono">{exec.triggerEvent}</span>
-                  </div>
-                  {exec.durationMs !== undefined && (
-                    <div className="text-[10px] text-muted-foreground">
-                      Duration: {exec.durationMs}ms
-                    </div>
-                  )}
-                  {exec.errorDetails && (
-                    <div className="p-2 bg-rose-500/10 text-rose-600 rounded text-[10px] font-mono break-all">
-                      {exec.errorDetails}
-                    </div>
-                  )}
-                </div>
-              ))
+          {/* 01 Trigger */}
+          <div className="space-y-2 rounded-xl border border-border bg-muted/35 p-3.5">
+            <div className="flex items-center gap-2 text-xs font-medium text-foreground">
+              <Zap className="h-3.5 w-3.5 text-primary-ink" aria-hidden="true" />
+              <span className="font-mono text-muted-foreground tabular-nums">01</span>
+              <span>When this happens (trigger)</span>
+            </div>
+            <select
+              aria-label="Trigger event"
+              value={triggerType}
+              onChange={(e) => setTriggerType(e.target.value)}
+              className={SELECT_CLS}
+            >
+              <option value="TASK_CREATED">Task created</option>
+              <option value="TASK_STATUS_CHANGED">Task status changed</option>
+              <option value="TASK_PRIORITY_CHANGED">Task priority changed</option>
+              <option value="TASK_DUE_DATE_PASSED">Due date approaching or passed</option>
+            </select>
+          </div>
+
+          {/* 02 Conditions */}
+          <div className="space-y-2 rounded-xl border border-border bg-muted/35 p-3.5">
+            <div className="flex items-center gap-2 text-xs font-medium text-foreground">
+              <Filter className="h-3.5 w-3.5 text-primary-ink" aria-hidden="true" />
+              <span className="font-mono text-muted-foreground tabular-nums">02</span>
+              <span>If these conditions match</span>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <select
+                aria-label="Condition field"
+                value={conditionField}
+                onChange={(e) => setConditionField(e.target.value)}
+                className={SELECT_CLS}
+              >
+                <option value="priority">Priority</option>
+                <option value="status">Status</option>
+                <option value="title">Title</option>
+              </select>
+              <select
+                aria-label="Condition operator"
+                value={conditionOperator}
+                onChange={(e) => setConditionOperator(e.target.value)}
+                className={SELECT_CLS}
+              >
+                <option value="EQUALS">Equals</option>
+                <option value="NOT_EQUALS">Does not equal</option>
+                <option value="CONTAINS">Contains</option>
+              </select>
+              <Input
+                aria-label="Condition value"
+                value={conditionValue}
+                onChange={(e) => setConditionValue(e.target.value)}
+              />
+            </div>
+          </div>
+
+          {/* 03 Action */}
+          <div className="space-y-2 rounded-xl border border-border bg-muted/35 p-3.5">
+            <div className="flex items-center gap-2 text-xs font-medium text-foreground">
+              <Sliders className="h-3.5 w-3.5 text-primary-ink" aria-hidden="true" />
+              <span className="font-mono text-muted-foreground tabular-nums">03</span>
+              <span>Then perform action</span>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <select
+                aria-label="Action type"
+                value={actionType}
+                onChange={(e) => setActionType(e.target.value)}
+                className={SELECT_CLS}
+              >
+                <option value="UPDATE_TASK_STATUS">Update status</option>
+                <option value="UPDATE_TASK_PRIORITY">Update priority</option>
+                <option value="ASSIGN_USER">Auto-assign (round robin)</option>
+                <option value="ADD_COMMENT">Add automated comment</option>
+              </select>
+              <Input
+                aria-label="Action value or note"
+                placeholder="Value / note"
+                value={actionConfigValue}
+                onChange={(e) => setActionConfigValue(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 border-t border-border pt-4">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={creatingRule}
+              onClick={() => setShowCreateModal(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" size="sm" loading={creatingRule}>
+              Create rule
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+
+      {/* Dry-Run Simulation Modal */}
+      <Dialog
+        open={Boolean(showSimulateModal && simulatingRule)}
+        onClose={() => setShowSimulateModal(false)}
+        title="Dry-run rule simulation"
+        description={
+          simulatingRule
+            ? `Evaluate "${simulatingRule.name}" against a synthetic task payload without mutating records.`
+            : undefined
+        }
+        className="max-w-md"
+      >
+        {simulatingRule && (
+          <div className="space-y-4 text-xs">
+            {simulationError && (
+              <div
+                role="alert"
+                className="flex items-center gap-2 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-destructive"
+              >
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{simulationError}</span>
+              </div>
             )}
-          </div>
-        </div>
-      )}
 
-      {/* Visual Rule Builder Modal */}
-      {showCreateModal && (
-        <div className="fixed inset-0 bg-background/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-card border border-border rounded-2xl w-full max-w-xl p-6 shadow-2xl space-y-5">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <div className="flex items-center gap-2">
-                <Sliders className="w-4 h-4 text-primary" />
-                <h3 className="font-semibold text-sm">Visual Workflow Automation Builder</h3>
-              </div>
-              <button
-                onClick={() => setShowCreateModal(false)}
-                className="text-muted-foreground hover:text-foreground p-1 rounded-lg"
-              >
-                ✕
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateRule} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-medium mb-1">Rule Name</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g., Auto-assign urgent bugs"
-                  value={ruleName}
-                  onChange={(e) => setRuleName(e.target.value)}
-                  className="w-full bg-background border border-border rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-primary outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block font-medium mb-1">Description (Optional)</label>
-                <textarea
-                  rows={2}
-                  placeholder="Describe when this workflow executes..."
-                  value={ruleDescription}
-                  onChange={(e) => setRuleDescription(e.target.value)}
-                  className="w-full bg-background border border-border rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-primary outline-none"
-                />
-              </div>
-
-              {/* Trigger Block */}
-              <div className="p-3 border border-border rounded-xl bg-background/50 space-y-2">
-                <span className="font-semibold text-[11px] text-primary uppercase tracking-wider">
-                  ⚡ 1. When this happens (Trigger)
-                </span>
-                <select
-                  value={triggerType}
-                  onChange={(e) => setTriggerType(e.target.value)}
-                  className="w-full bg-card border border-border rounded-lg px-3 py-2 text-xs outline-none"
-                >
-                  <option value="TASK_CREATED">Task Created</option>
-                  <option value="TASK_STATUS_CHANGED">Task Status Changed</option>
-                  <option value="TASK_PRIORITY_CHANGED">Task Priority Changed</option>
-                  <option value="TASK_DUE_DATE_PASSED">Due Date Approaching or Passed</option>
-                </select>
-              </div>
-
-              {/* Condition Block */}
-              <div className="p-3 border border-border rounded-xl bg-background/50 space-y-2">
-                <span className="font-semibold text-[11px] text-primary uppercase tracking-wider">
-                  🔍 2. And if these conditions match
-                </span>
-                <div className="grid grid-cols-3 gap-2">
-                  <select
-                    value={conditionField}
-                    onChange={(e) => setConditionField(e.target.value)}
-                    className="bg-card border border-border rounded-lg px-2 py-1.5 text-xs outline-none"
-                  >
-                    <option value="priority">Priority</option>
-                    <option value="status">Status</option>
-                    <option value="title">Title</option>
-                  </select>
-                  <select
-                    value={conditionOperator}
-                    onChange={(e) => setConditionOperator(e.target.value)}
-                    className="bg-card border border-border rounded-lg px-2 py-1.5 text-xs outline-none"
-                  >
-                    <option value="EQUALS">Equals</option>
-                    <option value="NOT_EQUALS">Does not equal</option>
-                    <option value="CONTAINS">Contains</option>
-                  </select>
-                  <input
-                    type="text"
-                    value={conditionValue}
-                    onChange={(e) => setConditionValue(e.target.value)}
-                    className="bg-card border border-border rounded-lg px-2 py-1.5 text-xs outline-none"
-                  />
-                </div>
-              </div>
-
-              {/* Action Block */}
-              <div className="p-3 border border-border rounded-xl bg-background/50 space-y-2">
-                <span className="font-semibold text-[11px] text-primary uppercase tracking-wider">
-                  🎯 3. Then perform this action
-                </span>
-                <div className="grid grid-cols-2 gap-2">
-                  <select
-                    value={actionType}
-                    onChange={(e) => setActionType(e.target.value)}
-                    className="bg-card border border-border rounded-lg px-2 py-1.5 text-xs outline-none"
-                  >
-                    <option value="UPDATE_TASK_STATUS">Update Status</option>
-                    <option value="UPDATE_TASK_PRIORITY">Update Priority</option>
-                    <option value="ASSIGN_USER">Auto-Assign (Round Robin)</option>
-                    <option value="ADD_COMMENT">Add Automated Comment</option>
-                  </select>
-                  <input
-                    type="text"
-                    placeholder="Value / Note"
-                    value={actionConfigValue}
-                    onChange={(e) => setActionConfigValue(e.target.value)}
-                    className="bg-card border border-border rounded-lg px-2 py-1.5 text-xs outline-none"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setShowCreateModal(false)}
-                >
-                  Cancel
-                </Button>
-                <Button type="submit" size="sm">
-                  Create Rule
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Dry Run Simulation Modal */}
-      {showSimulateModal && simulatingRule && (
-        <div className="fixed inset-0 bg-background/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-card border border-border rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4 text-xs">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <h3 className="font-semibold text-sm">Dry-Run Rule Simulation</h3>
-              <button
-                onClick={() => setShowSimulateModal(false)}
-                className="text-muted-foreground hover:text-foreground p-1 rounded-lg"
-              >
-                ✕
-              </button>
-            </div>
-            <p className="text-muted-foreground text-[11px]">
-              Simulate rule <strong>{simulatingRule.name}</strong> against a synthetic sample task without committing any database mutations.
-            </p>
-
-            <Button onClick={handleSimulate} size="sm" className="w-full gap-1.5">
-              <Play className="w-3.5 h-3.5" />
-              Run Simulation
+            <Button
+              type="button"
+              size="sm"
+              loading={simulating}
+              onClick={() => void handleSimulate()}
+              className="w-full"
+            >
+              <Play className="h-3.5 w-3.5" aria-hidden="true" />
+              Run simulation
             </Button>
 
             {simulationResult && (
-              <div className="p-3 bg-background/80 rounded-xl border border-border space-y-2">
-                <div className="flex items-center justify-between">
-                  <span>Conditions Evaluated:</span>
-                  <span
-                    className={cn(
-                      'font-semibold px-2 py-0.5 rounded text-[10px]',
-                      simulationResult.conditionsPassed
-                        ? 'bg-emerald-500/10 text-emerald-600'
-                        : 'bg-rose-500/10 text-rose-600'
-                    )}
-                  >
-                    {simulationResult.conditionsPassed ? 'PASSED (Action would fire)' : 'FAILED'}
-                  </span>
+              <div className="space-y-2 rounded-xl border border-border bg-muted/35 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Conditions evaluated</span>
+                  <Badge variant={simulationResult.conditionsPassed ? 'success' : 'destructive'}>
+                    {simulationResult.conditionsPassed ? 'Passed — action fires' : 'Did not match'}
+                  </Badge>
                 </div>
-                <div className="text-[10px] text-muted-foreground">
-                  Simulated Actions:{' '}
-                  {simulationResult.simulatedActions?.length || 0}
+                <div className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                  Simulated actions: {simulationResult.simulatedActions?.length || 0}
                 </div>
               </div>
             )}
           </div>
-        </div>
-      )}
+        )}
+      </Dialog>
     </div>
   );
 }

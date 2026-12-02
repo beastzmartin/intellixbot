@@ -49,7 +49,17 @@ export const TEAM_ACCESS_SECTIONS: TeamAccessSection[] = [
       PermissionKey.REPORT_MANAGE,
       PermissionKey.REPORTS_CREATE,
       PermissionKey.REPORTS_EXPORT,
+      PermissionKey.REPORTS_VIEW_EMPLOYEE,
+      PermissionKey.REPORTS_SHARE,
+      PermissionKey.REPORTS_MANAGE_TEMPLATES,
+      PermissionKey.REPORTS_VIEW_AUDIT,
     ],
+  },
+  {
+    key: 'my_reports',
+    label: 'My reports',
+    description: 'Reports about their own tasks and time, and reports shared with them',
+    grants: [PermissionKey.REPORTS_VIEW_OWN],
   },
   {
     key: 'activity',
@@ -89,12 +99,13 @@ export interface TeamAccessPolicy {
   projects: Record<TeamAccessTier, ProjectVisibilityMode>;
 }
 
-const LEAD_DEFAULTS = new Set(['people', 'departments', 'workload', 'reports']);
+const LEAD_DEFAULTS = new Set(['people', 'departments', 'workload', 'reports', 'my_reports']);
+const TEAM_DEFAULTS = new Set(['my_reports']);
 
 export function defaultTeamAccessPolicy(): TeamAccessPolicy {
   return {
     sections: Object.fromEntries(
-      TEAM_ACCESS_SECTIONS.map((s) => [s.key, { team: false, leads: LEAD_DEFAULTS.has(s.key) }]),
+      TEAM_ACCESS_SECTIONS.map((s) => [s.key, { team: TEAM_DEFAULTS.has(s.key), leads: LEAD_DEFAULTS.has(s.key) }]),
     ),
     projects: { team: 'ASSIGNED', leads: 'ASSIGNED' },
   };

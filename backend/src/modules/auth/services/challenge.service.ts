@@ -2,7 +2,9 @@ import {
   BadRequestException,
   HttpException,
   HttpStatus,
+  Inject,
   Injectable,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -10,6 +12,7 @@ import { OtpChallenge } from '@prisma/client';
 import * as crypto from 'crypto';
 import { AuditService } from '../../audit/audit.service';
 import { EmailService } from '../../invitations/services/email.service';
+import { PlatformSettingsService } from '../../saas/core/platform-settings.service';
 import { IntellixService } from '../providers/intellix/intellix.service';
 import { ChallengeChannel, ChallengePurpose, RequestMeta } from '../auth.constants';
 import { AuthRepository } from './auth-repository.service';
@@ -56,6 +59,7 @@ export class ChallengeService {
     private readonly email: EmailService,
     private readonly audit: AuditService,
     private readonly config: ConfigService,
+    @Optional() @Inject(PlatformSettingsService) private readonly settings?: PlatformSettingsService,
   ) {}
 
   /** Can this channel verify ownership on this server right now? */
@@ -65,9 +69,33 @@ export class ChallengeService {
       : this.intellix.isOtpDeliveryConfigured() || this.otpCrypto.isDevTestOtpEnabled();
   }
 
+  private async isLiveWhatsAppConfigured(): Promise<boolean> {
+    return typeof this.intellix.isOtpDeliveryConfiguredAsync === 'function'
+      ? await this.intellix.isOtpDeliveryConfiguredAsync()
+      : this.intellix.isOtpDeliveryConfigured();
+  }
+
+  async isChannelAvailableAsync(channel: ChallengeChannel): Promise<boolean> {
+    if (channel === 'EMAIL') {
+      return typeof this.email.isConfiguredAsync === 'function'
+        ? this.email.isConfiguredAsync()
+        : this.email.isConfigured();
+    }
+    return (await this.isLiveWhatsAppConfigured()) || this.otpCrypto.isDevTestOtpEnabled();
+  }
+
   assertChannelAvailable(channel: ChallengeChannel): void {
     if (this.isChannelAvailable(channel)) return;
-    throw new ServiceUnavailableException(
+    throw this.channelUnavailableError(channel);
+  }
+
+  async assertChannelAvailableAsync(channel: ChallengeChannel): Promise<void> {
+    if (await this.isChannelAvailableAsync(channel)) return;
+    throw this.channelUnavailableError(channel);
+  }
+
+  private channelUnavailableError(channel: ChallengeChannel): ServiceUnavailableException {
+    return new ServiceUnavailableException(
       channel === 'EMAIL'
         ? {
             code: 'EMAIL_PROVIDER_NOT_CONFIGURED',
@@ -92,17 +120,28 @@ export class ChallengeService {
     const { channel, purpose, meta } = params;
     const identifier = channel === 'EMAIL' ? normalizeEmail(params.identifier) : params.identifier;
     const userId = params.userId || null;
-    this.assertChannelAvailable(channel);
+    await this.assertChannelAvailableAsync(channel);
 
+    const timings = await this.otpCrypto.getRuntimeTimings();
     if (params.enforceCooldown !== false) {
-      await this.enforceCooldown(`${purpose}:${userId || ''}:${identifier}`);
+      await this.enforceCooldown(`${purpose}:${userId || ''}:${identifier}`, timings.resendSeconds);
     }
     await this.limiter.checkOtpRequestRateLimits(identifier, meta.ipAddress);
     await this.repo.invalidateOpenChallenges(channel, identifier, purpose, userId);
 
-    const useDevTestOtp = channel === 'WHATSAPP' && !this.intellix.isOtpDeliveryConfigured();
+    const liveWhatsApp = channel === 'WHATSAPP' ? await this.isLiveWhatsAppConfigured() : false;
+    const useDevTestOtp = channel === 'WHATSAPP' && !liveWhatsApp;
+    const maxAttemptsRaw = await this.settings?.get('auth.otp.maxAttempts').catch(() => null);
+    const maxAttempts =
+      typeof maxAttemptsRaw === 'number' && maxAttemptsRaw >= 3 && maxAttemptsRaw <= 15
+        ? maxAttemptsRaw
+        : this.config.get<number>('auth.otp.maxAttempts', 5);
     const id = crypto.randomUUID();
-    const otp = this.otpCrypto.createChallengeCrypto(id, identifier, purpose, { useDevTestOtp });
+    const otp = this.otpCrypto.createChallengeCrypto(id, identifier, purpose, {
+      useDevTestOtp,
+      expirySeconds: timings.expirySeconds,
+      resendSeconds: timings.resendSeconds,
+    });
     const challenge = await this.repo.createChallenge({
       id,
       channel,
@@ -114,7 +153,7 @@ export class ChallengeService {
       otpHash: otp.otpHash,
       purpose,
       status: 'PENDING_SEND',
-      maxAttempts: this.config.get<number>('auth.otp.maxAttempts', 5),
+      maxAttempts,
       expiresAt: otp.expiresAt,
       resendAvailableAt: otp.resendAvailableAt,
     });
@@ -132,7 +171,7 @@ export class ChallengeService {
       providerMessageId = r.providerMessageId || null;
       submissionStatus = await this.settle(challenge.id, r.success, r.status === 'UNKNOWN');
     } else {
-      const minutes = Math.round(this.otpCrypto.expiresInSeconds / 60);
+      const minutes = Math.max(1, Math.round(timings.expirySeconds / 60));
       const r = await this.email.sendTransactionalEmail({
         category: 'OTP',
         toEmail: identifier,
@@ -162,8 +201,8 @@ export class ChallengeService {
 
     return {
       challengeId: challenge.id,
-      expiresIn: this.otpCrypto.expiresInSeconds,
-      resendAvailableIn: this.otpCrypto.resendInSeconds,
+      expiresIn: timings.expirySeconds,
+      resendAvailableIn: timings.resendSeconds,
       deliveryChannel: channel === 'EMAIL' ? 'email' : 'whatsapp',
       submissionStatus,
       maskedIdentifier: masked,
@@ -191,13 +230,13 @@ export class ChallengeService {
     });
   }
 
-  private async enforceCooldown(subject: string): Promise<void> {
+  private async enforceCooldown(subject: string, resendSeconds: number): Promise<void> {
     try {
-      await this.limiter.consume('otp:cooldown', subject, 1, this.otpCrypto.resendInSeconds);
+      await this.limiter.consume('otp:cooldown', subject, 1, resendSeconds);
     } catch (err) {
       const wait =
         ((err as HttpException).getResponse?.() as { retryAfterSeconds?: number })
-          ?.retryAfterSeconds || this.otpCrypto.resendInSeconds;
+          ?.retryAfterSeconds || resendSeconds;
       throw this.cooldownError(wait);
     }
   }

@@ -1,3 +1,239 @@
+# AI Agent Handoff Brief — 2026-12-02 (Unified Authentication & Google Sign-In Complete)
+
+## State
+- **Status**: `COMPLETED` & `VERIFIED` (`mobile-frontend/` untouched `.gitkeep` / `ISSUE-002` `BLOCKED`; mobile-ready REST API + `POST /auth/google/native` + OpenAPI & docs delivered).
+- **Local Daemons (Stopped)**:
+  - Stopped Backend API (`:4000`, previously `task-5458`) and Web Frontend (`:3000`, previously `task-5459`) cleanly per user request (`lsof -i :3000 -i :4000` empty, `No background tasks are currently running`).
+- **Changed / Added**:
+  - **Backend & Schema (`backend/`, `contracts/api/openapi.json`)**: `prisma/schema.prisma` (`OAuthAccount.{displayName,avatarUrl}`) + migration `20261210000000_unified_auth_google_signin` applied to `task_management_dev` & `task_management_test`; `google-oauth.service.ts` & `google.controller.ts` (`/auth/google/native`, `/link/challenge`, `/link/confirm`, fragment routing); `auth.service.ts`, `login.service.ts`, `auth-repository.service.ts`, `auth.controller.ts`, `multi-login.dto.ts` (`/auth/register/{email-start,email-verify,phone-send,phone-verify}`, `/auth/phone-gate/{send,verify}`); `jwt-auth.guard.ts` (`403 PHONE_VERIFICATION_REQUIRED`); `security-event.service.ts` (`onModuleDestroy()` draining); `challenge.service.ts`; `account-activation.service.ts`; `platform-settings.service.ts` (`auth.*` policy defaults); `platform-integrations.service.ts` (`GOOGLE_OAUTH`, `INTELLIX_WHATSAPP`, `TRANSACTIONAL_EMAIL_SMTP` encrypted storage + probes); `intellix.service.ts` & `email.service.ts` (runtime credentials + env fallback); `operations.service.ts` & `platform.controller.ts` (`/platform/auth-settings`, `/platform/auth-logs`).
+  - **Web Frontend & Docs (`web-frontend/`, `docs/`, `.env.example`)**: Upgraded `(auth)/login/page.tsx`, `(auth)/register/page.tsx`, `(auth)/auth/callback/page.tsx`, `(public)/{terms,privacy}/page.tsx`, `components/auth/{fields,ProtectedRoute}.tsx`, `components/account/{PersonalAccountSecurityPanel,SecurityTabs}.tsx`, `app/settings/page.tsx`, `lib/api/{auth.api,account.api,client}.ts`, `lib/auth/auth-helpers.ts`, `lib/admin/navigation.ts`, `components/admin/pages/authentication.tsx`, `app/super-admin/[[...section]]/page.tsx`, `tests/unit/unified-auth-google.test.ts`, `backend/.env.example`, and `docs/security/MULTI_LOGIN_AUTHENTICATION.md`.
+- **Verification (Post-Final-Code-Edit)**:
+  - **Backend**: `npm run typecheck` (`0`), `npm run test:unit` (`34/34` `281/281` PASS), `npm run test:integration` (`7/7` `33/33` PASS), `npm run build` (`0`), `openapi:export` synced; E2E suites `multi-login-http` (`46/46` PASS in 31.9s cleanly), `people-accounts` (`31/31` PASS), `auth` (`3/3` PASS), `saas-platform` (`56/56` PASS).
+  - **Web Frontend & Chrome CDP**: `tsc --noEmit` (`0`), `npm test` (`31/31` `140/140` PASS), `npm run build` (`0`), headless Chrome CDP verified Desktop `1440px` + Mobile `390px` & Light (`rgb(250, 250, 250)`) + Dark (`rgb(20, 20, 21)`) across `/login`, `/register` (country picker search), `/terms`, `/privacy`, `/forgot-password`, WhatsApp OTP login, `/account`, `/settings?tab=security` (all 5 subtabs), and fail-closed `/super-admin/authentication` gate (`0` console errors, `0` page errors, `0` HTTP 5xx, `0` overflow).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-02 (Enterprise Projects Module Redesign Complete)
+
+## State
+- **Status**: `COMPLETED` & `VERIFIED` (`mobile-frontend/` untouched `.gitkeep` / `ISSUE-002` `BLOCKED`).
+- **Running Local Daemons**:
+  - Backend API (`task-4363`, `node dist/main`) running on `http://127.0.0.1:4000` with PostgreSQL connected.
+  - Web Frontend (`task-4431`, `next start` serving latest `.next`) running on `http://localhost:3000`.
+- **Changed / Added**:
+  - **Backend (`backend/`) & OpenAPI**: `backend/src/modules/projects/dto/project.dto.ts` (`projectType`), `backend/src/modules/projects/services/project-access.service.ts` (`evaluateBatchPermissions`), `backend/src/modules/projects/services/projects.service.ts` (batched real task/overdue/approval/milestone/activity telemetry + `projectType` filtering), `backend/test/unit/advanced-projects.spec.ts`, `contracts/api/openapi.json`.
+  - **Web Frontend (`web-frontend/`)**: Added `src/components/projects/{ProjectEmblem,ProjectTeamModals,ProjectCard}.tsx`; updated `src/lib/api/projects.api.ts`, `src/components/projects/{ProjectActionMenu,ProjectFormModal,ProjectLifecycleModals}.tsx`, `src/app/projects/page.tsx` (all 6 views, 6 clickable metrics, unified tabs/`More views`/search/filters/sort/localStorage, Templates picker), `src/app/projects/[projectId]/page.tsx`, and tabs (`ProjectOverviewTab`, `ProjectMilestonesTab`, `ProjectTimelineTab`, `ProjectActivityReportsSettingsTabs`, `ProjectFilesTab`, `ProjectCommentsTab`, `ProjectPeopleTab`).
+- **Verification**:
+  - Backend: `typecheck` (`0`), targeted Jest unit (`advanced-projects.spec.ts` + `r2-streaming-security.spec.ts` `14/14` PASS; full concurrent unit run earlier hit a 5000ms CPU-contention timeout in `r2-streaming-security` only), `nest build` (`0`), `openapi:export` synced, `test:integration` (`7/7` suites, `33/33` PASS).
+  - Web Frontend & Chrome CDP: `tsc --noEmit` (`0`), `npm test` (`30/30` suites, `136/136` PASS), offline-proxied `next build` (`0`), headless Chrome CDP verified `/projects` (all 12 permission-gated action menu items + nested `Change status` flyout submenu, Table, Kanban, Timeline, Filters, Light & Dark themes, `1440px`/`768px`/`390px`) and `/projects/[projectId]` (`0` console/page/500 errors, `0` horizontal overflow).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-02 (Workspace Pages Unslop & SVG Polish Complete)
+
+## State
+- **Status**: `COMPLETED` & `VERIFIED` (Web Frontend only; zero `backend/` edits; `mobile-frontend/` untouched `.gitkeep` / `ISSUE-002` `BLOCKED`).
+- **Running Local Daemons**:
+  - Backend API (`task-3768`, `node dist/main`) running on `http://127.0.0.1:4000` (`/api/v1/health` HTTP `200`).
+  - Web Frontend (`task-4032`, `next start` serving fresh `.next`) restarted & running on `http://localhost:3000`.
+- **Changed / Added**:
+  - Added `web-frontend/src/components/ui/EmptyIllustration.tsx` (`EmptyIllustration`, `EmptyStatePanel` with 13 inline architectural SVG illustrations).
+  - Updated `web-frontend/src/app/{today,upcoming,projects,calendar,ideas,checklists,templates,people,departments,clients,workload,automations,archive,trash}/page.tsx`, `web-frontend/src/app/reports/analytics/page.tsx`, `web-frontend/src/components/departments/{DepartmentCard,DepartmentModals}.tsx`, and `web-frontend/src/components/reports/center/ReportCenter.tsx` (`empty`-state SVGs). Preserved `approvals/page.tsx` and `reports/page.tsx` intact.
+  - Fixed Dark-mode `bg-white`/`slate-*` breakage & modal state sync (`DepartmentModals.tsx`), replaced blocking native `prompt()`/`alert()` dialogs (`templates`, `projects`, `reports/analytics`), migrated `automations` & `departments` modals onto accessible `<Dialog>`, stripped raw emojis/`font-extrabold`/`rounded-2xl`/`transition-all` clutter, and standardized loading `<Skeleton>`, retryable error states, `tabular-nums`, and accessible tables/card triggers.
+- **Verification**:
+  - Web `tsc --noEmit` (`0`), `npm test` (`136/136` PASS across `30` suites), offline-proxied `next build` (`69/69` routes), clean `tsconfig.json`.
+  - Live `:3000` (`curl` `17/17` HTTP `200`) + headless Chrome CDP (`17/17` routes across Light/Dark & `1440px`/`390px`, `0` console/page/500 errors, `0` horizontal overflow, `hasBgWhite: false`).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-02 (Master Fixation Part 03B — Final Certification Complete)
+
+## State
+- **Status**: `COMPLETED` & `VERIFIED` — **Final Acceptance Gate: `CONDITIONALLY READY — LIMITATIONS DOCUMENTED`** (`Phases 01–20` complete across Backend + Web Frontend; `mobile-frontend/` untouched `.gitkeep` / `ISSUE-002` `BLOCKED`; Sections 21 & 22 preserved strictly as `PROPOSED` design specs).
+- **Changed / Added in Part 03B**:
+  - **Code Quality & Reliability**: `backend/src/modules/events/services/outbox.service.ts` (`OUTBOX-001` single-flight `inFlight` serialization), `backend/test/unit/realtime-notifications.spec.ts` (concurrency test), `web-frontend/src/app/{workspaces,client-portal}/page.tsx` (`ASSET-001` `<AssetImage fallback={...} />`), `web-frontend/tsconfig.json` (cleaned stale `.next-onboarding` include), `contracts/api/openapi.json`.
+  - **Docs & Future Proposals**: `docs/architecture/SUPER_ADMIN_SYSTEM_HEALTH_PROPOSAL.md` (Section 21), `docs/architecture/SKETCH_IDEA_CANVAS_PROPOSAL.md` (Section 22 refined), `docs/architecture/REPORT_CENTER.md`, `docs/development/{TESTING_STRATEGY,ENVIRONMENTS}.md`.
+- **Verification (Post-Final-Code-Edit)**:
+  - **Backend**: `prisma validate`, `prisma generate`, `tsc --noEmit` (`0`), `nest build` (`0`), `contracts/api/openapi.json` exported; Unit `34/34` (`279/279` PASS); Integration `7/7` (`33/33` PASS); PostgreSQL E2E `18/19` suites (`356/357` PASS — Round 1 `9/9` `150/150` `213.416 s` w/ `[BENCHMARK_TIMINGS] insightsOverviewMs=1280 xlsx5500Ms=2781`; Round 2 `9/10` `206/207` `176.404 s` w/ `approvals.e2e-spec.ts` `54/54` PASS & pre-existing `QA-001` `app.e2e-spec.ts` line 73 `"Phase 1"` failing `3/4`). Baseline `backend` `npm run lint` (`11,446` pre-existing errors).
+  - **Web Frontend & Chrome CDP**: `tsc --noEmit` (`0`), Unit `30/30` (`136/136` PASS), offline-proxied `next build` (`69/69` routes), Chrome CDP `BROWSER_E2E_ALL_PASSED` across 7 viewport checks (`mobile_360`–`ultrawide_2560`, `tablet_768` `overflow: false`), Light/Dark modes, CORS `Content-Disposition` CSV download, `0` console/page/500 errors, clean `tsconfig.json`.
+  - **Exports & Production Readiness (Carried Cleanly from Unchanged Part 03A Targets)**: Strict CSV/ExcelJS/PDF (`0`–`5,000` rows, `193` pages / `1,408ms` / `422 MB` RSS, 22+ scripts, PNG logos `REPORT-012`, honest Cherokee `?` fallback), `validateEnvironment()` fail-closed checks, `NODE_ENV=production` API + `next start` smoke & `41ms` dual `SIGTERM` shutdown, isolated `task_management_backup_verify` FK recovery check, `npm audit --omit=dev` (`17` backend / `5` frontend).
+- **Pre-Cutover Prerequisites**: Triage `SEC-001` (`npm audit`), run `docker build` & `pg_dump` in Docker/CI host (`ENV-001`/`ENV-006`), configure & smoke-test live R2/SMTP/IntellixAPI/Razorpay/Stripe keys (`REPORT-005`/`ISSUE-003`/`SAAS-001`), run `500`-tenant staging soak test (`REPORT-018`), and restart local `:4000`/`:3000` daemons if testing interactively on default ports.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-02 (Master Fixation Part 03A — Phases 14–16)
+
+## State
+- **Status**: `COMPLETED` & `VERIFIED` (Part 03A Phases 14–16 complete; stopped cleanly before Part 03B `Phases 17–20` pending explicit authorization). `mobile-frontend/` remains untouched (`.gitkeep` only, `ISSUE-002` `BLOCKED`).
+- **Changed / Added in Part 03A**:
+  - **Regression & Header Responsiveness**: `backend/src/modules/ideas/services/idea-core.service.ts` (`QA-002` canonical notification keys + `legacyType`), `backend/test/e2e/ideas.e2e-spec.ts` (`jest.setTimeout(60_000)`), `web-frontend/src/components/layout/Header.tsx` (`tablet_768` overflow fix).
+  - **Export Integrity & CORS**: `backend/src/modules/reports/services/report-export.helper.ts` (reuses `neutraliseFormula` for leading-space/tab/full-width `＝` safety), `backend/test/unit/report-accuracy-timezones.spec.ts` (regression test), `backend/src/main.ts` (`Content-Disposition` added to CORS `exposedHeaders`).
+  - **Production Readiness & Runbooks**: `backend/Dockerfile` (`COPY assets ./assets/` in builder & runner), `backend/.env.example`, `web-frontend/.env.example`, `docs/operations/PRODUCTION_DEPLOYMENT_RUNBOOK.md`, `docs/development/DEPLOYMENT_STRATEGY.md` (health probe paths `/api/v1/health/{live,ready}`), `contracts/api/openapi.json` regenerated.
+- **Verification (Post-Final-Edit)**:
+  - **Backend**: `prisma validate`, `prisma generate`, `tsc --noEmit` (`0`), `nest build` (`0`), OpenAPI exported (`contracts/api/openapi.json`); Unit `34/34` suites (`278/278` PASS); Integration `7/7` suites (`33/33` PASS); PostgreSQL E2E `18/19` suites (`356/357` PASS — only pre-existing `QA-001` `app.e2e-spec.ts` line 73 `"Phase 1"` fails `3/4`; `approvals.e2e-spec.ts` saw 1 transient async outbox flake `53/54` before passing `54/54`). Baseline `backend` `npm run lint` fails on `11,446` pre-existing errors.
+  - **Web Frontend & Browser**: `tsc --noEmit` (`0`), Unit `30/30` suites (`136/136` PASS), offline-proxied (`127.0.0.1:1`) `next build` (`69/69` routes); `npm run lint` unconfigured (`next lint` interactive prompt); headless Chrome CDP `BROWSER_E2E_ALL_PASSED` across all 7 viewport checks (`mobile_360`, `mobile_390`, `tablet_768`, `laptop_1366`, `desktop_1920`, `ultrawide_2560`, `reports_mobile_360`), Dark + verified Light (`dashboard_desktop_light.png`) themes, CORS `Content-Disposition` download check, `0` console/page/500 errors, clean `.next-smoke` removal.
+  - **Exports & Production Smoke**: Strict CSV/ExcelJS/PDF integrity verified (`verify_exports.ts` + `pdf2png.swift`: `0`–`5,000` rows, `193` pages / `1,408ms` / `422 MB` RSS, 22+ scripts, Site + Workspace 48×48 binary PNG logos `REPORT-012`, honest Cherokee `?` fallback in PDF); `validateEnvironment()` fail-closed checks; isolated `NODE_ENV=production` `dist/main` + `next start` smoke (`503` DB-down, `200` health/site/SSR, `404` Swagger, `401` unauth report access, Helmet headers, foreign CORS rejection, dual `SIGTERM` `41ms` exit, unauthorized worker job fail-safe); isolated `task_management_backup_verify` transactional DB backup-drop-migrate-restore FK check; `npm audit --omit=dev` baseline (`17` backend moderate/high, `5` frontend high/critical).
+- **Honest Host/Cutover Boundaries**: Docker daemon (`ENV-001`) and OS `pg_dump`/`pg_restore` CLI (`ENV-006`) not installed on macOS host; long-running local `:4000` / `:3000` dev servers were untouched and should be restarted before manual browser checks against latest changes.
+- **Handoff Target**: Proceed cleanly with **Part 03B (Phases 17–20)** when authorized.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-02 (Master Fixation Part 02 of 03 — Phases 07–13)
+
+## State
+- **Status**: `COMPLETED` & `VERIFIED` (Part 02 Phases 07–13 complete; stopped cleanly before Part 03 Phase 14). `mobile-frontend/` remains untouched (`.gitkeep` only, `ISSUE-002` `BLOCKED`).
+- **Database**: Migration `20261209000000_report_performance_indexes` (4 additive `CREATE INDEX IF NOT EXISTS` statements) applied cleanly to `task_management_dev` (zero row loss across `tasks: 183`, `generated_reports: 10`, `generated_report_rows: 828`) and `task_management_test`, and verified from-scratch (`27/27` migrations) + rollback DDL on disposable `task_management_mig_clean_test`.
+- **Changed / Added in Part 02**:
+  - **Analytics & Timezone Parity**: `backend/src/modules/reports/services/report-query-engine.service.ts`, `backend/src/modules/reports/dto/report.dto.ts` (`REPORT_DATE_PRESETS`), `backend/src/modules/reports/center/report-insights.service.ts` (`namesOf('DEPARTMENT')`), `web-frontend/src/app/reports/analytics/page.tsx`, `web-frontend/src/app/attendance/reports/page.tsx`.
+  - **Export Security & Streaming Storage**: `backend/src/modules/reports/services/reports.service.ts`, `backend/src/modules/reports/controllers/reports.controller.ts`, `backend/src/modules/integrations/{cloudflare-r2.driver.ts,integration-crypto.util.ts}`.
+  - **Scalability, Indexes & Worker Fencing**: `backend/prisma/schema.prisma`, `backend/prisma/migrations/20261209000000_report_performance_indexes/migration.sql`, `backend/src/modules/reports/center/{report-access.service.ts,report-scope.service.ts,generated-reports.service.ts,report-generation.service.ts,report-worker.service.ts}`, `docs/architecture/REPORT_CENTER.md`.
+  - **Contracts & Frontend Sync**: `contracts/api/openapi.json`, `web-frontend/src/lib/api/{client.ts,report-center.api.ts,reports.api.ts}`, `web-frontend/src/components/reports/{ReportBuilderModal.tsx,center/{InsightPage,ReportCenter,ReportViewer,ReportBuilder,parts}.tsx}`.
+  - **Sketch Canvas Design Proposal & Tests**: `docs/architecture/SKETCH_IDEA_CANVAS_PROPOSAL.md` (`PROPOSED` design-only), `backend/test/unit/{report-accuracy-timezones,r2-streaming-security}.spec.ts`, `backend/test/e2e/report-worker-reliability.e2e-spec.ts`.
+- **Verification (Post-Final-Edit)**:
+  - Backend: `tsc --noEmit` (`0`), `nest build` (`0`), OpenAPI exported (`contracts/api/openapi.json`), `test:unit -- --maxWorkers=2` (`34/34` suites, `277/277` PASS), PostgreSQL E2E (`7/7` suites, `137/137` PASS: `report-worker-reliability` `3/3`, `report-center` `31/31`, `report-insights` `17/17`, `report-audit-branding` `5/5`, `cross-tenant-security` `11/11`, `saas-platform` `56/56`, `team-access` `14/14`).
+  - Web Frontend: `tsc --noEmit` (`0`), `npm test` (`30/30` suites, `136/136` PASS), `next build` (`69/69` routes, `0` errors).
+- **Handoff Target**: Await explicit **Part 03 of 03 (Phase 14+)** authorization before global production regression/deployment hardening.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-02 (Dashboard and tasks refinement)
+
+## State
+- **Status**: `IMPLEMENTED` (web only, not committed). No backend, schema or API changes.
+- **Changed**: Tasks and My tasks get headline figures (open, overdue, awaiting approval, completed; each filters the list), underline scope tabs, quiet status filter, sentence-case table headers, priority as text, due dates as Today/Tomorrow/7 Dec in the task timezone, relative "updated", skeleton loading, empty states that say why, error with retry, a toast on create and save. My tasks opens on "Assigned to me". Add New Task: subtasks out of "More options", inline title validation instead of a disabled button, Escape closes the open picker before the dialog, one picker open at a time, quiet labels. Dashboard: action center as one list, flat rows instead of cards in cards, priority as text, readable reasons and dates, duplicate role badge removed, chart dates as "2 Dec". Shared formatting in `web-frontend/src/lib/tasks/task-format.ts`.
+- **Fixed**: dashboard and getting-started checklist ignored edits and deletions (listened to creation only); Columns menu never closed on outside click; sort headers showed no direction; status text wrapped onto two lines.
+- **Verification**: web type check, 136/136 unit tests, production build; browser on an isolated database with demo data: 19-step click audit with no console errors or failed requests, a full create with assignee, project, priority, due date, subtasks, attachment and description checked in the database, live update across sessions over the socket, 375 px dark and 1440 px light without horizontal overflow.
+- **Dashboard overdue (DASH-001, resolved)**: overdue and due-today count every date and keep the other filters, in all perspectives; backend `withCurrentDueCounts`, unit test `dashboard-current-due.spec.ts`.
+- **Open**: creating a task took 1.5 to 2.8 s on the server under a machine load of about 22 (PERF-001).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-02 (Master Fixation Part 01 of 03 — Phases 01–06)
+
+## State
+- **Status**: `COMPLETED` & `VERIFIED` (Part 01 Phases 01–06 only; Part 02 Phase 07+ NOT started pending user prompt). `mobile-frontend/` untouched (`.gitkeep` only, `ISSUE-002` `BLOCKED`).
+- **Running Processes**: Pre-existing backend (`node dist/main`, PID `79359` started Dec 1 `22:48`) on `127.0.0.1:4000` (`GET /api/v1/public/site` returns `appName: "IntellixBot"`, `/api/v1/health` HTTP `200`) and `next-server` (PID `26234` started Dec 1 `17:20`) on `:3000`. Note: `backend/dist/` was freshly compiled after all Dec 2 fixes; restart `:4000` when serving those updates on port 4000. All ephemeral verification servers (`:4105`, `:3105`), `.next-phase5`, `.next-verify`, `/tmp/itx-phase5-storage`, and `/tmp/cdp_*` were cleaned up.
+- **Changed / Added in Part 01**:
+  - `REPORT-013` Local Fonts: `web-frontend/src/app/layout.tsx`, bundled SIL `OFL-1.1` `.woff2` weights in `web-frontend/src/app/fonts/`.
+  - `REPORT-014` Subscription Expiration Reminders: `backend/src/modules/notifications/services/{notification-delivery,notification-engine}.service.ts`, `backend/src/modules/saas/core/{metering,subscriptions}.service.ts`, `backend/src/modules/saas/platform/saas-scheduler.service.ts`.
+  - `REPORT-009` Multilingual UTF-8 PDFs: 28 SIL `OFL-1.1` fonts + `SIL-OFL-1.1.txt` in `backend/assets/fonts/`, `backend/src/modules/reports/center/report-pdf.ts`, `backend/src/modules/reports/services/{report-export.helper,reports.service}.ts`, `backend/src/modules/saas/customer/portal.service.ts`.
+  - `REPORT-015` Chrome Audit Fixes & Analytics RBAC: `backend/src/modules/analytics/{analytics.module.ts,dto/analytics.dto.ts,services/analytics.service.ts}` (lower/alias ranges, `workspaceId` time filter, restored `ANALYTICS_READ` + `ProjectAccessService` + `getEffectiveScope`), `web-frontend/src/lib/analytics/normalize.ts`, `web-frontend/src/lib/api/analytics.api.ts`, `web-frontend/src/app/globals.css` (dark `@media print` `--*-rgb` tokens), `web-frontend/src/components/admin/pages/notification-management.tsx` (filter header overflow + dynamic SMTP branding).
+  - Dynamic `IntellixBot` Branding: `backend/src/config/{auth.config,env.validation}.ts` (removed hardcoded `AUTH_MFA_ISSUER` property default), `backend/.env.example`, `backend/src/modules/auth/services/{mfa,account-notice}.service.ts`, `backend/src/modules/notifications/services/{notification-engine,notification-template,notification-delivery,notification-provider}.service.ts`, `web-frontend/src/components/auth/AuthShell.tsx`, `web-frontend/src/app/(auth)/login/page.tsx`, `web-frontend/src/app/settings/page.tsx`, `contracts/api/openapi.json`.
+  - Tests Added/Updated: `backend/test/unit/{report-center,advanced-reports}.spec.ts`, `backend/test/e2e/report-audit-branding.e2e-spec.ts`, `web-frontend/tests/unit/advanced-reports.test.ts`.
+- **Verification (Post-Final-Edit)**:
+  - Backend: `prisma validate` PASS, `tsc --noEmit` (`0`), `nest build` (`0`), `test:unit` `31/31` (`264/264` PASS), `test:integration` `7/7` (`33/33` PASS), OpenAPI exported cleanly, `team-access` + `report-audit-branding` + `report-center` + `report-insights` + `saas-platform` + `notification-management` + `multi-login-http` + `cross-tenant-security` + `auth` = `9/9` E2E suites (`185/185` PASS); pre-existing `app.e2e-spec.ts` `3/4` (`QA-001` line 73 `Phase 1` vs `Phase 3`).
+  - Web Frontend: `tsc --noEmit` (`0`), `node --experimental-strip-types --test tests/unit/*.test.ts` (`30` suites, `136/136` PASS), offline-proxied (`HTTP_PROXY=http://127.0.0.1:1 HTTPS_PROXY=http://127.0.0.1:1`) `NEXT_DIST_DIR=.next-verify npm run build` (`71` routes, `0` errors), `0` Google Fonts URLs in `web-frontend/src/`, Chrome 158 interactive walkthrough (`31/31` checks + Light Mode & Client Portal follow-ups, `0` console/page/network/500 errors).
+- **Handoff Target**: Proceed cleanly with **Part 02 of 03 (Phase 07+)** once authorized.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-01 (Onboarding flow)
+
+## State
+- **Status**: `IMPLEMENTED` (not committed). Migration `20261208000000_user_onboarding` (additive) is applied to development, test and approval test databases. The backend on port 4000 must be restarted to serve the new endpoints.
+- **Added**: server-driven, resumable onboarding with owner, member and personal tracks; join by invitation or link; logo, business, departments, invitations with roles; first task or project; dashboard checklist computed from data; `/me/onboarding` API; `docs/architecture/ONBOARDING.md`.
+- **Changed**: invited and owner-added people get the short member path at first sign-in (before, activation marked onboarding as complete); `POST /users/me/onboarding` creates its workspace through `WorkspacesService`, once; the browser-only dashboard checklist was replaced.
+- **Fixed in existing code**: onboarding created a new workspace on every call, ignored the workspace limit and completed even when creation failed; two first requests could create two personal workspaces; uploaded logos and photos never displayed (private files in plain `<img>`); protected pages flashed before the onboarding redirect; an uploaded photo blocked saving the profile form.
+- **Not built**: mobile app (`mobile-frontend/` is empty and `BLOCKED`); responsive web and the client-neutral API cover it. Live email and WhatsApp delivery was not exercised (no credentials); undelivered invitations offer a link.
+- **Verification**: Backend type check 0 errors; unit and integration 295/295; `onboarding.e2e-spec.ts` 36/36; all other E2E suites pass except QA-001 and QA-002 (4 known checks); web 131/131, type check, production build; browser check on an isolated database (owner, member, link join, accept link; 320, 375, 768, 1360 px; light and dark).
+- Read first: `docs/architecture/ONBOARDING.md`.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-01 (Task approvals and workflow automation)
+
+## State
+- **Status**: `IMPLEMENTED` (not committed). Migration `20261206000000_approval_workflow_automation` applied to development, test and `task_management_approval_test`. Backup before: `~/.atmp-postgres/backups/before-approval-engine-*.json`.
+- **Added**: versioned approval rules (basic levels and visual workflow, one engine), conditions, scopes, 7 checkpoints, approver resolution with fallbacks, votes, delegation, deadlines and escalation, revisions with snapshots, post-approval actions, simulator, templates, inbox, review panel, task section, reports with CSV, audit, organizational hierarchy (department, project and reporting positions), client review through the portal, 16 permissions, task category.
+- **Fixed in existing code**: owners could decide every request; anyone could list all approval requests; concurrent decisions were not locked; a deadline or a missing approver fell back to the owner silently; team approval skipped client approval; tasks could be created, duplicated or moved to a completed status past their approval; bulk assignment skipped checks; approval notifications linked to the task ID; failed outbox handlers were never retried and interrupted ones never resumed; dashboard queues showed everybody's approvals.
+- **Changed policy**: managers no longer hold `approval.manage`. `requiresApproval` on a task is set by hand or on submission; rules are evaluated when work is submitted.
+- **Not built**: mobile app (`mobile-frontend/` is empty and `BLOCKED`); the API and responsive web cover it. Live SMTP, WhatsApp and push sending was not exercised.
+- **Verification**: backend unit 259/259; `approvals.e2e-spec.ts` 54/54; other E2E suites pass except QA-001 and QA-002; web 121/121, type check, production build; browser check on an isolated database (team lead, owner; 1360 and 375 px, dark dialog).
+- Read first: `docs/architecture/APPROVAL_ENGINE.md`.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-01 (Reports Module Audit, Fixes & IntellixBot Dynamic Branding)
+
+## State
+- **Status**: `COMPLETED` & `VERIFIED` (Backend + Web Frontend; not committed). `mobile-frontend/` remains `BLOCKED` pending Mobile Master Prompt.
+- **Database**: Migration `20261207000000_report_branding_snapshot` (`generated_reports.branding_snapshot JSONB`) applied cleanly to both `task_management_dev` and `task_management_test`. `task_management_dev` demo data left intact.
+- **Running Processes**: Freshly built backend (`node dist/main`, PID `15589`, task `task-1126`) running on `127.0.0.1:4000` (`GET /api/v1/public/site` returns `appName: "IntellixBot"`); Next.js dev frontend running on `127.0.0.1:3000`.
+- **Changed**:
+  - Backend Branding & Schema: `backend/prisma/schema.prisma`, `backend/prisma/migrations/20261207000000_report_branding_snapshot/migration.sql`, `backend/src/modules/saas/core/platform-settings.service.ts` (`'branding.appName'` default `'IntellixBot'`), `backend/src/modules/saas/platform/operations.service.ts` (branding validation).
+  - Backend Reports & Security Fixes: `backend/src/modules/reports/center/{report-access.service.ts,report-config.ts,report-summary.service.ts,generated-reports.service.ts,report-generation.service.ts,report-exporters.ts,report-pdf.ts}` and `backend/src/modules/reports/services/{report-export.helper.ts,reports.service.ts,report-query-engine.service.ts}`.
+  - Web Frontend & Contracts: `contracts/api/openapi.json`, `web-frontend/src/lib/api/{saas.api.ts,report-center.api.ts}`, `web-frontend/src/components/admin/pages/operations.tsx`, `web-frontend/src/components/{auth/AuthShell.tsx,public/PublicShell.tsx}`, `web-frontend/src/components/reports/{ReportBuilderModal.tsx,center/ReportCenter.tsx,center/ReportViewer.tsx}`, `web-frontend/src/app/{layout.tsx,globals.css,reports/analytics/page.tsx}`.
+  - Tests: `backend/test/unit/report-center.spec.ts`, `backend/test/e2e/report-audit-branding.e2e-spec.ts`, `web-frontend/tests/unit/report-center.test.ts`.
+- **Verification**: Backend `tsc --noEmit` (0), `nest build` (0), reporting unit `2/2` (`19/19`), E2E `report-audit-branding` `4/4` (`insightsOverviewMs=3440ms`, `xlsx5500Ms=2007ms`), `report-center` `31/31`, `report-insights` `17/17`, `team-access` `14/14`, `saas-platform` `54/55` (1 pre-existing unrelated `SUBSCRIPTION_ENDING` test failure); Web `tsc --noEmit` (0), unit tests `30/30` (`121/121`), `:3000` live HTTP 200 on 6 routes, `:4000` `/health` & `/public/site` live verified.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-01 (Dashboard, Sidebar & Top Navigation Unslop Redesign)
+
+## State
+- **Status**: `IMPLEMENTED` (Web Frontend only; not committed). No backend/Prisma/OpenAPI changes; all existing routes, permissions, APIs, and business logic preserved.
+- **Running Processes**: Compiled backend running on `127.0.0.1:4000` (`/api/v1/health` HTTP 200); Next.js dev server running on `127.0.0.1:3000`.
+- **Changed**:
+  - Design tokens & typography: `web-frontend/src/app/globals.css`, `tailwind.config.js`, `src/app/layout.tsx` (Graphite light/dark ramps, `--*-rgb` triplets for Tailwind opacity modifiers, `IBM Plex Sans` + `JetBrains Mono`, FOUC-free theme init script, accessibility focus/reduced-motion rules) and `src/components/ui/*` + new portal `Tooltip.tsx`.
+  - Navigation shell: `src/components/layout/{AppShell,Header,Sidebar,MobileNav,ModuleSwitcher,WorkspaceSwitcher,CommandPalette,NotificationsPopover,AccountCenterModal}.tsx` and `src/components/admin/AdminShell.tsx`.
+  - Dashboards & charts: `src/app/dashboard/page.tsx`, `src/app/dashboards/page.tsx`, `src/app/analytics/page.tsx`, `src/components/reports/ReportCharts.tsx`, and `src/components/dashboards/{DashboardWidgetShell,DashboardViewSwitcher,DashboardQuickActions,DashboardFilterBar,SmartActionCenterWidget,CustomizableDashboardCanvas,DashboardRoleViews,DashboardCustomizationModals,DashboardCharts}.tsx`.
+- **Verification**: Web `tsc --noEmit` 0 errors, `npm test` `30/30` suites (`117/117` PASS), isolated `NEXT_DIST_DIR=.next-verify npm run build` PASS (`tsconfig.json` kept clean), live `:3000` SSR HTTP `200` on `/dashboard`, `/dashboards`, `/analytics`, `/my-tasks`, `/projects`, `/attendance`, `/super-admin`, `/login`, and `:4000/api/v1/health` `200`. Live GUI Chrome click-through remains pending (`chrome_devtools` MCP timed out in session).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-01 (Centralized Notification Management System)
+
+## State
+- **Status**: `IMPLEMENTED` (Backend + Web Frontend; not committed). `mobile-frontend/` remains `BLOCKED` pending official Mobile Master Prompt.
+- **Database**: Migration `20261205000000_centralized_notification_management_system` applied to `task_management_dev` and `task_management_test`.
+- **Running Processes**: Compiled backend (`node dist/main`) restarted cleanly on `127.0.0.1:4000` (`/api/v1/health` HTTP 200); Next.js dev frontend active on port `3000`.
+- **Added**: 21 Prisma notification models + additive columns; `NotificationEngineService` across `IN_APP`, `EMAIL` (pure-Node RFC 5321/5322 `SmtpTransportService` w/ SSL_TLS/STARTTLS, failover & `ACCEPTED` vs confirmed `DELIVERED` distinction), `WHATSAPP` (existing IntellixAPI `https://crmapi.intellixapi.com/api/meta` w/ configurable `v19.0`, approved templates & monotonic signed webhooks), `WEB_PUSH` (VAPID) & `MOBILE_PUSH` (FCM/APNs guarded disabled until configured + client tokens exist); 78-event extensible registry; 3-level control hierarchy (`Platform -> Workspace -> Rules -> Preferences + Explicit Consent + IANA Quiet Hours`); isolated WhatsApp OTP (`authentication_template`); Super Admin 14-section `/super-admin/notification-management`, Workspace 11-tab `/settings/notifications`, Account `/account?tab=notifications`, upgraded `/notifications`, OpenAPI `contracts/api/openapi.json`, docs `docs/architecture/NOTIFICATION_MANAGEMENT_SYSTEM.md` & `docs/architecture/MOBILE_INTEGRATION_HANDOFF.md`.
+- **Verification**: Backend `nest build` 0 errors; Backend Unit `30/30` (`237/237`); Backend Integration `7/7` (`33/33`); Notification E2E `1/1` (`5/5` real PostgreSQL + live TCP SMTP failover + HTTP IntellixAPI + HMAC webhooks); Web `tsc` 0, `npm test` `30/30` (`117/117`), `next build` clean; live `:4000` & `:3000` SSR HTTP 200.
+- Read first: `docs/architecture/NOTIFICATION_MANAGEMENT_SYSTEM.md`, `docs/architecture/MOBILE_INTEGRATION_HANDOFF.md`.
+
+---
+
+# Note — 2026-12-01: the development database holds demo data
+
+- Added with `npm run demo:seed` to both shared workspaces at the owner's request, to stay. Do not remove it without asking. Tasks carry `sourceModule = DEMO`; demo people cannot sign in. Backup before: `~/.atmp-postgres/backups/before-demo-*.json`.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-01 (Custom fields and default due time)
+
+## State
+- **Status**: `IMPLEMENTED` (not committed). Migration `20261204000000_custom_fields_due_time` applied to the development and test databases; port 4000 restarted. Backup before: `~/.atmp-postgres/backups/before-custom-fields-*.json`.
+- **Added**: custom fields engine (14 types, options with colors, department and project scope, required rules, duplicate, reorder, archive, restore) in settings, task form, task details, table columns, sorting, filters, cards and reports; default due time tab (workspace and Just me) and `TaskDeadlineService`.
+- **Fixed in existing code**: custom values were lost on recurrences (Postgres) and duplicates; times without an offset were read in the server's zone; the personal due time followed a person into every workspace; editing the due or start time in task details failed silently; moving a date reset the time; completion-based series drifted to the completion time; all-day deadlines were midnight UTC; daylight saving gaps; "Reschedule to today" set a time already past.
+- **Changed policy**: managers no longer have `custom_field.manage` by default; `/settings/tasks` opens for anyone who may create tasks, showing only their tabs.
+- **Verification**: backend unit 262/262; full E2E 252/253 (only QA-001; `custom-fields-due-time.e2e-spec.ts` 25/25); web 114/114, type check, production build; browser check on the test database (owner and employee, 1280 and 375 px, light and dark).
+- Read first: `docs/architecture/CUSTOM_FIELDS_AND_DUE_TIME.md`.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-01 (Report Center, Part 02)
+
+## State
+- **Status**: `IMPLEMENTED` (Part 02; not committed). Migration `20261203000000_report_insights` applied to the development and test databases; port 4000 restarted (detached `node dist/main`).
+- **Added**: Team Workload, My Tasks Report, Overview, Employees, Departments, Projects, Time logs, Approvals, Recurring & until done, Deadlines; one metric definition (`report-metrics.ts`) for pages, drill-downs and files; report types UNTIL_DONE, EMPLOYEE/DEPARTMENT/PROJECT_SUMMARY; PDF export (`pdfkit` 0.17.2 and Noto fonts, approved by the owner); summary and details view, print; workspace defaults and personal preferences; View Reports on projects and departments.
+- **Fixed from Part 01**: a shared report with time columns showed everybody's time totals to people who may see only their own sessions; rows, statistics and charts now come from one database moment.
+- **Verification**: backend unit 262/262; full E2E 227/228 (only QA-001; `report-insights.e2e-spec.ts` 17/17, `report-center.e2e-spec.ts` 31/31); web 107/107, type check, production build; browser check as text on the test database (owner and employee, 1440/1280/375 px): figure, list, report, PDF, summary, print. PDFs viewed (landscape, portrait, Arabic, Hindi, Cyrillic, long text).
+- Read first: `docs/architecture/REPORT_CENTER.md`.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-01 (Report Center, Part 01)
+
+## State
+- **Status**: `IMPLEMENTED` (Part 01; not committed). Migration `20261202000000_report_center` applied to the development and test databases; port 4000 restarted (detached `node dist/main`).
+- **Added**: `/reports` center (Task, My, Time, Templates, History), 7-step builder, 8 report types, job queue in PostgreSQL, snapshots, CSV/XLSX, viewer, sharing, templates, settings, audit, client reports. Earlier live analytics moved to `/reports/analytics`.
+- **Fixed in existing code**: live analytics showed administrators and owners rows of private projects and other people's private inbox tasks; export files could be collected by another member with the link.
+- **Changed policy**: employees and viewers now see Reports & Analytics for their own work (new Team access section "My reports", can be turned off). `team-access.e2e-spec.ts` expectations updated for this.
+- **Verification**: backend unit 262/262; `report-center.e2e-spec.ts` 31/31; full E2E 210/211 (only QA-001) after the team-access expectation update; web 103/103, type check, production build; browser check on the test database (owner and employee, 1440 and 375 px, light and dark, generate, view, sort, search, download, private lock, reorder, template).
+- Read first: `docs/architecture/REPORT_CENTER.md`.
+
+---
+
 # AI Agent Handoff Brief — 2026-11-30 (Ideas module)
 
 ## State

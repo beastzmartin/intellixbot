@@ -1,8 +1,11 @@
 'use client';
 
+import { CustomFieldDefinition, FieldMember, customFieldsApi } from '@/lib/api/custom-fields.api';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowDownWideNarrow,
+  ArrowUpNarrowWide,
   Bookmark,
   Calendar as CalendarIcon,
   CheckCircle2,
@@ -17,13 +20,12 @@ import {
   Layers,
   List,
   ListChecks,
-  Loader2,
+  Pencil,
   MapPin,
   Pin,
   Plus,
   Repeat,
   Search,
-  Sparkles,
   Star,
   Table2,
   Trash2,
@@ -40,6 +42,8 @@ import {
   tasksApi,
 } from '@/lib/api/tasks.api';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
+import { useAuth } from '@/lib/auth/AuthContext';
+import { formatDue, humanize, priorityLabel, statsFromCounts } from '@/lib/tasks/task-format';
 import { useRealtimeChannel } from '@/lib/realtime/useRealtime';
 import { useTaskCompletionAction } from '@/hooks/useTaskCompletionAction';
 import { AdvancedAddTaskModal } from './AdvancedAddTaskModal';
@@ -73,54 +77,47 @@ type MineModeType = 'ALL' | 'ASSIGNED_TO_ME' | 'ASSIGNED_BY_ME' | 'CREATED_BY_ME
 const STATUS_CHIPS: Array<{ key: string; label: string }> = [
   { key: 'ALL', label: 'All' },
   { key: 'PENDING', label: 'Pending' },
-  { key: 'IN_PROGRESS', label: 'In Progress' },
+  { key: 'IN_PROGRESS', label: 'In progress' },
   { key: 'COMPLETED', label: 'Completed' },
   { key: 'OVERDUE', label: 'Overdue' },
-  { key: 'AWAITING_APPROVAL', label: 'Awaiting Approval' },
+  { key: 'AWAITING_APPROVAL', label: 'Awaiting approval' },
   { key: 'REPEATING', label: 'Repeating' },
   { key: 'BLOCKED', label: 'Blocked' },
-  { key: 'ON_HOLD', label: 'On Hold' },
-  { key: 'CHANGES_REQUESTED', label: 'Changes Requested' },
+  { key: 'ON_HOLD', label: 'On hold' },
+  { key: 'CHANGES_REQUESTED', label: 'Changes requested' },
   { key: 'CANCELLED', label: 'Cancelled' },
   { key: 'ARCHIVED', label: 'Archived' },
 ];
 
 const SORT_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: 'NEWEST', label: 'Newest Created' },
-  { value: 'OLDEST', label: 'Oldest Created' },
-  { value: 'DUE_DATE', label: 'Due Date' },
+  { value: 'NEWEST', label: 'Newest' },
+  { value: 'OLDEST', label: 'Oldest' },
+  { value: 'DUE_DATE', label: 'Due date' },
   { value: 'PRIORITY', label: 'Priority' },
-  { value: 'RECENTLY_UPDATED', label: 'Recently Updated' },
-  { value: 'RECENTLY_COMPLETED', label: 'Recently Completed' },
-  { value: 'ALPHABETICAL', label: 'Alphabetical (A-Z)' },
-  { value: 'OVERDUE_FIRST', label: 'Overdue First' },
+  { value: 'RECENTLY_UPDATED', label: 'Recently updated' },
+  { value: 'RECENTLY_COMPLETED', label: 'Recently completed' },
+  { value: 'ALPHABETICAL', label: 'Title A–Z' },
+  { value: 'OVERDUE_FIRST', label: 'Overdue first' },
 ];
 
 const GROUP_OPTIONS: Array<{ value: string; label: string; hideInPersonal?: boolean }> = [
-  { value: 'NONE', label: 'No Grouping' },
+  { value: 'NONE', label: 'None' },
   { value: 'STATUS', label: 'Status' },
   { value: 'PRIORITY', label: 'Priority' },
   { value: 'PROJECT', label: 'Project' },
   { value: 'DEPARTMENT', label: 'Department', hideInPersonal: true },
   { value: 'ASSIGNEE', label: 'Assignee' },
-  { value: 'DUE_DATE', label: 'Due Date' },
+  { value: 'DUE_DATE', label: 'Due date' },
 ];
 
 const MINE_MODES: Array<{ key: MineModeType; label: string }> = [
-  { key: 'ALL', label: 'All Mine' },
-  { key: 'ASSIGNED_TO_ME', label: 'Assigned to Me' },
-  { key: 'ASSIGNED_BY_ME', label: 'Assigned by Me' },
-  { key: 'CREATED_BY_ME', label: 'Created by Me' },
+  { key: 'ASSIGNED_TO_ME', label: 'Assigned to me' },
+  { key: 'ASSIGNED_BY_ME', label: 'Assigned by me' },
+  { key: 'CREATED_BY_ME', label: 'Created by me' },
   { key: 'FOLLOWING', label: 'Following' },
+  { key: 'ALL', label: 'All of these' },
 ];
 
-const PRIORITY_BADGE_MAP: Record<string, string> = {
-  URGENT: 'border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400',
-  HIGH: 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400',
-  MEDIUM: 'border-blue-500/40 bg-blue-500/10 text-blue-600 dark:text-blue-400',
-  LOW: 'border-slate-400/40 bg-slate-500/10 text-slate-600 dark:text-slate-300',
-  NONE: 'border-border bg-muted text-muted-foreground',
-};
 
 function normalizeFiltersForQuery(filters: TaskQueryFilter): TaskQueryFilter {
   const clean: TaskQueryFilter = { ...filters };
@@ -137,6 +134,7 @@ export function WorkspaceTasksHub({
   subtitle,
 }: WorkspaceTasksHubProps) {
   const { activeWorkspace, activeWorkspaceId, workspaceEpoch, hasPermission } = useWorkspace();
+  const { user } = useAuth();
   const isPersonalWorkspace = useMemo(
     () => (activeWorkspace?.type || '').toUpperCase() === 'PERSONAL',
     [activeWorkspace?.type],
@@ -144,7 +142,8 @@ export function WorkspaceTasksHub({
 
   // Core navigation/view state
   const [scope, setScope] = useState<'ALL' | 'MINE' | 'DEPT'>(initialScope);
-  const [mineMode, setMineMode] = useState<MineModeType>('ALL');
+  // "My tasks" opens on the work assigned to this person; the wider sets are one click away
+  const [mineMode, setMineMode] = useState<MineModeType>('ASSIGNED_TO_ME');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -177,7 +176,7 @@ export function WorkspaceTasksHub({
   const [departments, setDepartments] = useState<any[]>([]);
   const [projects, setProjects] = useState<any[]>([]);
   const [labels, setLabels] = useState<any[]>([]);
-  const [customFields, setCustomFields] = useState<any[]>([]);
+  const [customFields, setCustomFields] = useState<CustomFieldDefinition[]>([]);
   const [capabilities, setCapabilities] = useState<Record<string, boolean>>({});
   const [collapsedListGroups, setCollapsedListGroups] = useState<Record<string, boolean>>({});
 
@@ -297,10 +296,11 @@ export function WorkspaceTasksHub({
       return;
     }
     try {
-      const [ctx, viewsRes, prefRes] = await Promise.all([
+      const [ctx, viewsRes, prefRes, fieldsRes] = await Promise.all([
         tasksApi.getCreateContext(activeWorkspaceId).catch(() => null),
         tasksApi.getSavedViews(activeWorkspaceId).catch(() => []),
         tasksApi.getTaskTablePreference(activeWorkspaceId, contextKey).catch(() => null),
+        customFieldsApi.list(activeWorkspaceId).catch(() => []),
       ]);
 
       if (ctx) {
@@ -309,9 +309,10 @@ export function WorkspaceTasksHub({
         setDepartments(Array.isArray(ctx.allWorkspaceDepartments) ? ctx.allWorkspaceDepartments : []);
         setMembers(Array.isArray(ctx.allWorkspaceMembers) ? ctx.allWorkspaceMembers : []);
         setLabels(Array.isArray(ctx.labels) ? ctx.labels : []);
-        setCustomFields(Array.isArray(ctx.customFields) ? ctx.customFields : []);
         setCapabilities(ctx.capabilities || {});
       }
+
+      setCustomFields(Array.isArray(fieldsRes) ? fieldsRes : []);
 
       const viewsList = Array.isArray(viewsRes) ? viewsRes : [];
       setSavedViews(viewsList);
@@ -332,7 +333,9 @@ export function WorkspaceTasksHub({
         if (colWidths && typeof colWidths === 'object') {
           setColumnWidths({ ...DEFAULT_TABLE_COLUMN_WIDTHS, ...colWidths });
         }
-        if (prefRes.sortBy) setSortBy(prefRes.sortBy);
+        const knownSort =
+          !prefRes.sortBy?.startsWith('cf_') || (fieldsRes || []).some((f) => `cf_${f.id}` === prefRes.sortBy);
+        if (prefRes.sortBy && knownSort) setSortBy(prefRes.sortBy);
         if (prefRes.sortDirection === 'asc' || prefRes.sortDirection === 'desc') {
           setSortDirection(prefRes.sortDirection);
         }
@@ -353,6 +356,16 @@ export function WorkspaceTasksHub({
   useEffect(() => {
     loadMetadataAndPrefs();
   }, [loadMetadataAndPrefs, workspaceEpoch]);
+
+  const fieldMembers = useMemo<FieldMember[]>(
+    () =>
+      members.map((m: any) => ({
+        id: m.userId,
+        displayName: m.user?.displayName || null,
+        avatarUrl: m.user?.avatarUrl || null,
+      })),
+    [members],
+  );
 
   const persistPreferences = useCallback(
     async (patch: {
@@ -494,7 +507,7 @@ export function WorkspaceTasksHub({
       nextDir = sortDirection === 'asc' ? 'desc' : 'asc';
       setSortDirection(nextDir);
     } else {
-      nextDir = nextSort === 'ALPHABETICAL' || nextSort === 'DUE_DATE' || nextSort === 'OLDEST' || nextSort === 'OVERDUE_FIRST' ? 'asc' : 'desc';
+      nextDir = nextSort === 'ALPHABETICAL' || nextSort === 'DUE_DATE' || nextSort === 'OLDEST' || nextSort === 'OVERDUE_FIRST' || nextSort.startsWith('cf_') ? 'asc' : 'desc';
       setSortBy(nextSort);
       setSortDirection(nextDir);
     }
@@ -736,6 +749,8 @@ export function WorkspaceTasksHub({
     setAddEditModalOpen(true);
   };
 
+  const stats = useMemo(() => statsFromCounts(statusCounts), [statusCounts]);
+
   const openCreateTaskModal = (opts?: { dueDate?: string }) => {
     setEditingTask(null);
     setQuickCreateDueDate(opts?.dueDate);
@@ -787,9 +802,9 @@ export function WorkspaceTasksHub({
           className="shrink-0 text-muted-foreground hover:text-primary transition-colors"
         >
           {isDone ? (
-            <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+            <CheckCircle2 className="h-4 w-4 text-success" strokeWidth={1.75} />
           ) : (
-            <Circle className="h-4 w-4" />
+            <Circle className="h-4 w-4" strokeWidth={1.5} />
           )}
         </button>
 
@@ -806,30 +821,28 @@ export function WorkspaceTasksHub({
               {task.title}
             </span>
             {task.recurrenceRule && (
-              <span title="Recurring Task" className="text-indigo-500 shrink-0">
-                <Repeat className="h-3.5 w-3.5" />
+              <span title="Repeats" className="shrink-0 text-muted-foreground">
+                <Repeat className="h-3.5 w-3.5" strokeWidth={1.5} />
               </span>
             )}
             {task.requiresLocationVerification && (
-              <span title="Location Verification Required" className="text-amber-500 shrink-0">
-                <MapPin className="h-3.5 w-3.5" />
+              <span title="On-site check required" className="shrink-0 text-muted-foreground">
+                <MapPin className="h-3.5 w-3.5" strokeWidth={1.5} />
               </span>
             )}
             {task.untilDone && (
-              <Badge variant="outline" className="text-[10px] py-0 px-1.5 border-amber-500/40 text-amber-600 shrink-0">
-                Until Done
-              </Badge>
+              <span className="shrink-0 text-[11px] text-muted-foreground">Until done</span>
             )}
             {Number((task as any).carriedForwardCount || 0) > 0 && (
-              <Badge variant="warning" className="text-[10px] py-0 px-1.5 shrink-0">
-                +{(task as any).carriedForwardCount}d carried
-              </Badge>
+              <span className="shrink-0 text-[11px] text-amber-700 dark:text-amber-400">
+                Carried {(task as any).carriedForwardCount}d
+              </span>
             )}
             {task.approvalStatus && task.approvalStatus !== 'NONE' && (
-              <Badge variant="outline" className="text-[10px] py-0 px-1.5 shrink-0">
-                <FileCheck2 className="h-3 w-3 mr-1" />
-                {task.approvalStatus}
-              </Badge>
+              <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
+                <FileCheck2 className="h-3 w-3" strokeWidth={1.5} />
+                {humanize(task.approvalStatus)}
+              </span>
             )}
             {(task._count?.subtasks || 0) > 0 && (
               <span className="inline-flex items-center gap-0.5 text-[11px] text-muted-foreground shrink-0">
@@ -841,15 +854,13 @@ export function WorkspaceTasksHub({
 
           <div className="flex flex-wrap items-center gap-1.5 mt-1">
             {task.project?.name && (
-              <Badge variant="outline" className="text-[10px] py-0 px-1.5 font-normal">
-                {task.project.name}
-              </Badge>
+              <span className="text-xs text-muted-foreground">{task.project.name}</span>
             )}
             {!isPersonalWorkspace &&
               deptNames.slice(0, 2).map((dName, idx) => (
-                <Badge key={idx} variant="secondary" className="text-[10px] py-0 px-1.5 font-normal">
-                  {dName}
-                </Badge>
+                <span key={idx} className="text-xs text-muted-foreground">
+                  · {dName}
+                </span>
               ))}
             {task.labels?.slice(0, 3).map((lRel) => {
               const lbl = lRel.label || (lRel as any);
@@ -857,13 +868,9 @@ export function WorkspaceTasksHub({
               return (
                 <span
                   key={lRel.labelId || lbl?.id}
-                  className="inline-flex items-center rounded-full px-2 py-0 text-[10px] font-medium border"
-                  style={{
-                    borderColor: color,
-                    color,
-                    backgroundColor: `${color}15`,
-                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-border px-1.5 text-[11px] text-muted-foreground"
                 >
+                  <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: color }} aria-hidden />
                   {lbl?.name}
                 </span>
               );
@@ -873,38 +880,38 @@ export function WorkspaceTasksHub({
 
         <div className="flex items-center gap-2 shrink-0">
           {checklistTotal > 0 && (
-            <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md bg-muted text-muted-foreground tabular-nums">
-              <ListChecks className="h-3.5 w-3.5" />
+            <span className="hidden items-center gap-1 font-mono text-[11px] tabular-nums text-muted-foreground sm:inline-flex">
+              <ListChecks className="h-3.5 w-3.5" strokeWidth={1.5} />
               {checklistDone}/{checklistTotal}
             </span>
           )}
 
           {task.status && (
-            <span
-              className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium"
-              style={{
-                borderColor: `${task.status.color || '#64748b'}40`,
-                backgroundColor: `${task.status.color || '#64748b'}15`,
-                color: task.status.color || '#64748b',
-              }}
-            >
+            <span className="hidden items-center gap-1.5 whitespace-nowrap text-xs text-foreground md:inline-flex">
+              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: task.status.color || '#71717a' }} aria-hidden />
               {task.status.name}
             </span>
           )}
 
           {task.priority && task.priority !== 'NONE' && (
             <span
-              className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${PRIORITY_BADGE_MAP[task.priority] || PRIORITY_BADGE_MAP.NONE}`}
+              className={`hidden whitespace-nowrap text-xs sm:inline ${
+                task.priority === 'URGENT'
+                  ? 'font-medium text-destructive'
+                  : task.priority === 'HIGH'
+                    ? 'font-medium text-amber-700 dark:text-amber-400'
+                    : 'text-muted-foreground'
+              }`}
             >
-              {task.priority}
+              {priorityLabel(task.priority)}
             </span>
           )}
 
           {task.dueDate && (
             <span
-              className={`text-xs tabular-nums ${isOverdue ? 'text-rose-600 dark:text-rose-400 font-semibold' : 'text-muted-foreground'}`}
+              className={`whitespace-nowrap text-xs tabular-nums ${isOverdue ? 'font-medium text-destructive' : 'text-muted-foreground'}`}
             >
-              {new Date(task.dueDate).toLocaleDateString()}
+              {formatDue(task.dueDate, task.dueTimezone || activeWorkspace?.timezone)}
             </span>
           )}
 
@@ -953,32 +960,28 @@ export function WorkspaceTasksHub({
   return (
     <div className="space-y-4">
       {/* Header Row */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight">
-              {title || (contextKey === 'MY_TASKS' ? 'My Tasks' : 'Tasks')}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0">
+          <div className="flex items-baseline gap-3">
+            <h1 className="text-2xl font-semibold tracking-tight">
+              {title || (contextKey === 'MY_TASKS' ? 'My tasks' : 'Tasks')}
             </h1>
-            <Badge variant="outline" className="text-xs font-medium">
+            <span className="font-mono text-sm tabular-nums text-muted-foreground">
               {total} {total === 1 ? 'task' : 'tasks'}
-            </Badge>
-            {isPersonalWorkspace && (
-              <Badge variant="secondary" className="text-[11px]">
-                Personal Workspace
-              </Badge>
-            )}
+            </span>
           </div>
-          <p className="text-xs text-muted-foreground mt-0.5">
+          <p className="mt-1 text-sm text-muted-foreground">
             {subtitle ||
               (contextKey === 'MY_TASKS'
-                ? 'Focused task workbench with saved views, multi-filters, and live progress.'
-                : 'Centralized workspace task execution hub across all projects, checklists, and approvals.')}
+                ? 'Work assigned to you, delegated by you, or followed by you'
+                : `Every task in ${activeWorkspace?.name || 'this workspace'}`)}
+            {isPersonalWorkspace && ' · Personal workspace'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {/* View Mode Switcher */}
-          <div className="inline-flex items-center rounded-xl border border-border bg-card p-0.5">
+          <div role="tablist" aria-label="Layout" className="inline-flex h-9 items-center rounded-lg border border-border bg-muted p-0.5">
             {(
               [
                 { key: 'TABLE', label: 'Table', icon: Table2 },
@@ -990,38 +993,96 @@ export function WorkspaceTasksHub({
               <button
                 key={key}
                 type="button"
+                role="tab"
+                aria-selected={viewMode === key}
+                aria-label={label}
                 onClick={() => handleViewModeChange(key)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                className={`inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                   viewMode === key
-                    ? 'bg-primary text-primary-foreground shadow-xs'
+                    ? 'bg-surface text-foreground shadow-xs'
                     : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5" />
+                <Icon className="h-3.5 w-3.5" strokeWidth={1.5} />
                 <span className="hidden md:inline">{label}</span>
               </button>
             ))}
           </div>
 
           {canCreateTask && (
-            <Button size="sm" onClick={() => openCreateTaskModal()} className="gap-1.5">
-              <Plus className="h-4 w-4" />
-              Add Task
+            <Button onClick={() => openCreateTaskModal()} className="gap-1.5">
+              <Plus className="h-4 w-4" strokeWidth={1.75} />
+              New task
             </Button>
           )}
         </div>
       </div>
 
+      {/* Headline figures: each one is also the filter that lists those tasks */}
+      {!activeSavedView && (
+        <dl className="grid grid-cols-2 overflow-hidden rounded-xl border border-border bg-surface sm:grid-cols-4">
+          {(
+            [
+              { key: 'PENDING', label: 'Open', value: stats.open, hint: 'Not started or in progress', filter: null },
+              { key: 'OVERDUE', label: 'Overdue', value: stats.overdue, hint: 'Past the due time', filter: 'OVERDUE' },
+              {
+                key: 'AWAITING_APPROVAL',
+                label: 'Awaiting approval',
+                value: stats.awaitingApproval,
+                hint: 'Submitted for review',
+                filter: 'AWAITING_APPROVAL',
+              },
+              { key: 'COMPLETED', label: 'Completed', value: stats.completed, hint: 'Done in this view', filter: 'COMPLETED' },
+            ] as const
+          ).map((f, i) => {
+            const active = Boolean(f.filter) && statusFilter === f.filter;
+            const Tag = f.filter ? 'button' : 'div';
+            return (
+              <Tag
+                key={f.key}
+                {...(f.filter
+                  ? {
+                      type: 'button' as const,
+                      'aria-pressed': active,
+                      title: active ? 'Show all tasks' : `Show only ${f.label.toLowerCase()} tasks`,
+                      onClick: () => {
+                        setActiveSavedView(null);
+                        setStatusFilter(active ? 'ALL' : (f.filter as string));
+                        setOffset(0);
+                      },
+                    }
+                  : {})}
+                className={`group px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
+                  i > 0 ? 'border-l border-border' : ''
+                } ${i === 2 ? 'max-sm:border-l-0 max-sm:border-t' : ''} ${i === 3 ? 'max-sm:border-t' : ''} ${
+                  active ? 'bg-surface-active' : f.filter ? 'hover:bg-surface-hover' : ''
+                }`}
+              >
+                <dt className="text-xs text-muted-foreground">{f.label}</dt>
+                <dd
+                  className={`mt-1 text-2xl font-medium tabular-nums ${
+                    f.key === 'OVERDUE' && f.value > 0 ? 'text-destructive' : 'text-foreground'
+                  }`}
+                >
+                  {isLoading && !Object.keys(statusCounts).length ? '–' : f.value}
+                </dd>
+                <dd className="mt-0.5 truncate text-[11px] text-muted-foreground">{f.hint}</dd>
+              </Tag>
+            );
+          })}
+        </dl>
+      )}
+
       {/* Scope Tabs */}
       <div className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-end justify-between gap-2 border-b border-border">
+          <div role="tablist" aria-label="Scope" className="-mb-px flex flex-wrap items-center gap-4">
             {(
               [
-                { key: 'ALL', label: 'All Tasks', count: scopeCounts.ALL },
-                { key: 'MINE', label: 'My Tasks', count: scopeCounts.MINE },
+                { key: 'ALL', label: 'All tasks', count: scopeCounts.ALL },
+                { key: 'MINE', label: 'Mine', count: scopeCounts.MINE },
                 ...(!isPersonalWorkspace
-                  ? [{ key: 'DEPT' as const, label: 'By Department', count: scopeCounts.DEPT }]
+                  ? [{ key: 'DEPT' as const, label: 'By department', count: scopeCounts.DEPT }]
                   : []),
               ] as Array<{ key: 'ALL' | 'MINE' | 'DEPT'; label: string; count?: number }>
             ).map((tab) => {
@@ -1030,26 +1091,22 @@ export function WorkspaceTasksHub({
                 <button
                   key={tab.key}
                   type="button"
+                  role="tab"
+                  aria-selected={active}
                   onClick={() => {
                     setActiveSavedView(null);
                     setScope(tab.key);
                     setOffset(0);
                   }}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  className={`inline-flex h-10 items-center gap-2 border-b-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     active
-                      ? 'bg-primary text-primary-foreground shadow-xs'
-                      : 'bg-card border border-border text-muted-foreground hover:text-foreground'
+                      ? 'border-foreground font-medium text-foreground'
+                      : 'border-transparent text-muted-foreground hover:text-foreground'
                   }`}
                 >
                   <span>{tab.label}</span>
                   {typeof tab.count === 'number' && (
-                    <span
-                      className={`rounded-full px-1.5 py-0.2 text-[10px] tabular-nums ${
-                        active ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-muted-foreground'
-                      }`}
-                    >
-                      {tab.count}
-                    </span>
+                    <span className="font-mono text-xs tabular-nums text-muted-foreground">{tab.count}</span>
                   )}
                 </button>
               );
@@ -1057,7 +1114,7 @@ export function WorkspaceTasksHub({
           </div>
 
           {/* Saved Views Quick Selector */}
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5 pb-1.5">
             {sortedSavedViews.slice(0, 5).map((view) => {
               const isActive = activeSavedView?.id === view.id;
               return (
@@ -1103,7 +1160,7 @@ export function WorkspaceTasksHub({
                     }}
                     className="px-1 py-1 text-muted-foreground hover:text-foreground"
                   >
-                    <Sparkles className="h-3 w-3" />
+                    <Pencil className="h-3 w-3" />
                   </button>
                   <button
                     type="button"
@@ -1133,10 +1190,10 @@ export function WorkspaceTasksHub({
                 setEditingSavedView(null);
                 setSavedViewModalOpen(true);
               }}
-              className="h-7 text-xs gap-1"
+              className="h-8 gap-1.5 text-xs"
             >
-              <Bookmark className="h-3.5 w-3.5" />
-              Save View
+              <Bookmark className="h-3.5 w-3.5" strokeWidth={1.5} />
+              Save view
             </Button>
           </div>
         </div>
@@ -1152,13 +1209,19 @@ export function WorkspaceTasksHub({
                   setMineMode(m.key);
                   setOffset(0);
                 }}
-                className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                aria-pressed={mineMode === m.key}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs transition-colors ${
                   mineMode === m.key
-                    ? 'bg-secondary text-secondary-foreground font-semibold'
-                    : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+                    ? 'bg-surface-active font-medium text-foreground'
+                    : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground'
                 }`}
               >
                 {m.label}
+                {typeof scopeCounts[m.key === 'ALL' ? 'MINE' : m.key] === 'number' && (
+                  <span className="font-mono tabular-nums text-muted-foreground">
+                    {scopeCounts[m.key === 'ALL' ? 'MINE' : m.key]}
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -1167,7 +1230,7 @@ export function WorkspaceTasksHub({
         {/* Department Focus Pills */}
         {scope === 'DEPT' && !isPersonalWorkspace && !activeSavedView && departments.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-medium text-muted-foreground mr-1">Departments:</span>
+            <span className="mr-1 text-xs text-muted-foreground">Departments</span>
             {departments.map((dept: any) => {
               const selected = (advancedFilters.departmentIds || []).includes(dept.id);
               return (
@@ -1185,10 +1248,11 @@ export function WorkspaceTasksHub({
                     }));
                     setOffset(0);
                   }}
-                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                  aria-pressed={selected}
+                  className={`h-8 rounded-lg border px-2.5 text-xs transition-colors ${
                     selected
-                      ? 'border-primary bg-primary/10 text-primary'
-                      : 'border-border bg-card text-muted-foreground hover:text-foreground'
+                      ? 'border-border-strong bg-surface-active font-medium text-foreground'
+                      : 'border-border bg-surface text-muted-foreground hover:text-foreground'
                   }`}
                 >
                   {dept.name}
@@ -1199,8 +1263,8 @@ export function WorkspaceTasksHub({
         )}
       </div>
 
-      {/* 12 Horizontal Status Filter Chips */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+      {/* Status filter */}
+      <div role="group" aria-label="Status" className="-mx-1 flex items-center gap-1 overflow-x-auto px-1 pb-1">
         {STATUS_CHIPS.map((chip) => {
           const active = statusFilter === chip.key && !activeSavedView;
           const cnt = statusCounts[chip.key];
@@ -1213,17 +1277,16 @@ export function WorkspaceTasksHub({
                 setStatusFilter(chip.key);
                 setOffset(0);
               }}
-              className={`shrink-0 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+              aria-pressed={active}
+              className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                 active
-                  ? 'border-primary bg-primary/15 text-primary font-semibold'
-                  : 'border-border bg-card text-muted-foreground hover:text-foreground'
-              }`}
+                  ? 'bg-surface-active font-medium text-foreground'
+                  : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground'
+              } ${cnt === 0 && !active ? 'opacity-60' : ''}`}
             >
               <span>{chip.label}</span>
               {typeof cnt === 'number' && (
-                <span className="rounded-full bg-background/80 px-1.5 text-[10px] tabular-nums text-foreground/80">
-                  {cnt}
-                </span>
+                <span className="font-mono tabular-nums text-muted-foreground">{cnt}</span>
               )}
             </button>
           );
@@ -1231,15 +1294,16 @@ export function WorkspaceTasksHub({
       </div>
 
       {/* Search, Sort, GroupBy & Advanced Filters Toolbar */}
-      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-card/70 p-2.5">
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-[200px] flex-1">
+          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.5} />
           <input
-            type="text"
+            type="search"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Search tasks by title, key, description, or label..."
-            className="w-full h-8 rounded-xl border border-border bg-background pl-8 pr-7 text-xs focus:outline-none focus:ring-2 focus:ring-primary/30"
+            placeholder="Search tasks"
+            aria-label="Search by title, key, description or label"
+            className="h-9 w-full rounded-lg border border-input-border bg-input pl-9 pr-8 text-[13px] placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring [&::-webkit-search-cancel-button]:hidden"
           />
           {searchInput && (
             <button
@@ -1248,6 +1312,7 @@ export function WorkspaceTasksHub({
                 setSearchInput('');
                 setDebouncedSearch('');
               }}
+              aria-label="Clear search"
               className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
             >
               <X className="h-3.5 w-3.5" />
@@ -1264,7 +1329,7 @@ export function WorkspaceTasksHub({
               const val = e.target.value;
               setSortBy(val);
               const defaultDir =
-                val === 'ALPHABETICAL' || val === 'DUE_DATE' || val === 'OLDEST' || val === 'OVERDUE_FIRST'
+                val === 'ALPHABETICAL' || val === 'DUE_DATE' || val === 'OLDEST' || val === 'OVERDUE_FIRST' || val.startsWith('cf_')
                   ? 'asc'
                   : 'desc';
               setSortDirection(defaultDir);
@@ -1272,38 +1337,48 @@ export function WorkspaceTasksHub({
               setOffset(0);
               persistPreferences({ sortBy: val, sortDirection: defaultDir });
             }}
-            className="h-8 rounded-xl border border-border bg-background px-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-primary/30"
+            className="h-9 rounded-lg border border-input-border bg-input px-2.5 text-[13px] focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring"
           >
             {SORT_OPTIONS.map((opt) => (
               <option key={opt.value} value={opt.value}>
                 Sort: {opt.label}
               </option>
             ))}
+            {customFields.map((f) => (
+              <option key={f.id} value={`cf_${f.id}`}>
+                Sort: {f.name}
+              </option>
+            ))}
           </select>
 
           <button
             type="button"
-            title={`Direction: ${sortDirection.toUpperCase()}`}
+            title={sortDirection === 'asc' ? 'Ascending' : 'Descending'}
+            aria-label={sortDirection === 'asc' ? 'Sorted ascending, switch to descending' : 'Sorted descending, switch to ascending'}
             onClick={() => {
               const nextDir = sortDirection === 'asc' ? 'desc' : 'asc';
               setSortDirection(nextDir);
               setActiveSavedView(null);
               persistPreferences({ sortDirection: nextDir });
             }}
-            className="h-8 px-2 rounded-xl border border-border bg-background text-[11px] font-medium uppercase hover:bg-muted/50"
+            className="flex h-9 w-9 items-center justify-center rounded-lg border border-input-border bg-input text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
           >
-            {sortDirection}
+            {sortDirection === 'asc' ? (
+              <ArrowUpNarrowWide className="h-4 w-4" strokeWidth={1.5} />
+            ) : (
+              <ArrowDownWideNarrow className="h-4 w-4" strokeWidth={1.5} />
+            )}
           </button>
         </div>
 
         {/* Group By Selector */}
         <div className="flex items-center gap-1">
-          <Layers className="h-3.5 w-3.5 text-muted-foreground ml-1" />
+          <Layers className="ml-1 h-4 w-4 text-muted-foreground" strokeWidth={1.5} aria-hidden />
           <select
             aria-label="Group tasks"
             value={groupBy}
             onChange={(e) => handleGroupByChange(e.target.value)}
-            className="h-8 rounded-xl border border-border bg-background px-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-primary/30"
+            className="h-9 rounded-lg border border-input-border bg-input px-2.5 text-[13px] focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring"
           >
             {GROUP_OPTIONS.filter((g) => !(isPersonalWorkspace && g.hideInPersonal)).map((opt) => (
               <option key={opt.value} value={opt.value}>
@@ -1349,14 +1424,19 @@ export function WorkspaceTasksHub({
       {/* Active Filter Summary Chips */}
       {(activeFilterPills.length > 0 || activeAdvancedCount > 0) && (
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] text-muted-foreground">Active filters:</span>
+          <span className="text-xs text-muted-foreground">Filtered by</span>
           {activeFilterPills.map((pill) => (
             <span
               key={pill.key}
-              className="inline-flex items-center gap-1 rounded-full bg-primary/10 text-primary px-2.5 py-0.5 text-[11px] font-medium"
+              className="inline-flex h-7 items-center gap-1 rounded-lg border border-border bg-surface pl-2.5 pr-1 text-xs text-foreground"
             >
               {pill.label}
-              <button type="button" onClick={pill.onClear} className="hover:text-primary/70">
+              <button
+                type="button"
+                onClick={pill.onClear}
+                aria-label={`Remove ${pill.label}`}
+                className="rounded p-1 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+              >
                 <X className="h-3 w-3" />
               </button>
             </span>
@@ -1364,7 +1444,7 @@ export function WorkspaceTasksHub({
           <button
             type="button"
             onClick={handleResetAllFilters}
-            className="text-[11px] font-medium text-muted-foreground hover:text-foreground underline ml-1"
+            className="ml-1 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
           >
             Clear all
           </button>
@@ -1373,9 +1453,13 @@ export function WorkspaceTasksHub({
 
       {/* Notifications & Partial Bulk Error Banner */}
       {toastMessage && (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-primary/30 bg-primary/10 px-3.5 py-2 text-xs text-foreground">
+        <div
+          role="status"
+          className="fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-xl border border-border bg-surface-elevated px-4 py-2.5 text-[13px] text-foreground shadow-popover animate-step-in"
+        >
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-success" strokeWidth={1.75} aria-hidden />
           <span>{toastMessage}</span>
-          <button type="button" onClick={() => setToastMessage(null)}>
+          <button type="button" onClick={() => setToastMessage(null)} aria-label="Dismiss">
             <X className="h-3.5 w-3.5 text-muted-foreground" />
           </button>
         </div>
@@ -1456,39 +1540,80 @@ export function WorkspaceTasksHub({
 
       {/* Error State */}
       {queryError && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-xs text-rose-600 dark:text-rose-400">
-          {queryError}
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-[13px] text-destructive">
+          <span className="inline-flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+            Tasks could not be loaded. {queryError}
+          </span>
+          <Button size="sm" variant="outline" onClick={() => fetchTasks()}>
+            Try again
+          </Button>
         </div>
       )}
 
       {/* Main Content Area */}
-      {isLoading ? (
-        <div className="flex items-center justify-center rounded-2xl border border-border bg-card/50 py-16 text-sm text-muted-foreground gap-2">
-          <Loader2 className="h-4 w-4 animate-spin" />
-          Loading workspace tasks...
+      {isLoading && tasks.length === 0 ? (
+        <div aria-busy="true" aria-label="Loading tasks" className="overflow-hidden rounded-xl border border-border bg-surface">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div key={i} className="flex h-14 items-center gap-4 border-b border-border-subtle px-4 last:border-b-0">
+              <div className="h-4 w-4 rounded-full bg-surface-active" />
+              <div className="h-3 rounded bg-surface-active" style={{ width: `${32 - (i % 3) * 6}%` }} />
+              <div className="ml-auto h-3 w-16 rounded bg-surface-active" />
+              <div className="h-3 w-12 rounded bg-surface-active" />
+            </div>
+          ))}
         </div>
-      ) : tasks.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-border bg-card/40 p-12 text-center space-y-3">
-          <p className="text-sm font-medium text-foreground">No tasks match the current view or filters</p>
-          <p className="text-xs text-muted-foreground">
-            Try clearing active filters, switching scope tabs, or create a new task right here.
-          </p>
-          <div className="flex items-center justify-center gap-2 pt-1">
-            {(activeFilterPills.length > 0 || activeAdvancedCount > 0) && (
-              <Button size="sm" variant="outline" onClick={handleResetAllFilters}>
-                Reset Filters
-              </Button>
-            )}
-            {canCreateTask && (
-              <Button size="sm" onClick={() => openCreateTaskModal()} className="gap-1.5">
-                <Plus className="h-4 w-4" />
-                Create Task
-              </Button>
-            )}
-          </div>
+      ) : tasks.length === 0 && !queryError ? (
+        <div className="rounded-xl border border-dashed border-border-strong bg-surface px-6 py-14 text-center">
+          {(() => {
+            const filtered =
+              activeFilterPills.length > 0 || activeAdvancedCount > 0 || statusFilter !== 'ALL' || Boolean(debouncedSearch);
+            return (
+              <>
+                <ListChecks className="mx-auto h-6 w-6 text-muted-foreground" strokeWidth={1.5} aria-hidden />
+                <p className="mt-3 text-sm font-medium text-foreground">
+                  {filtered
+                    ? 'No tasks match these filters'
+                    : scope === 'MINE'
+                      ? 'Nothing here yet'
+                      : 'No tasks in this workspace yet'}
+                </p>
+                <p className="mx-auto mt-1 max-w-sm text-[13px] text-muted-foreground">
+                  {filtered
+                    ? 'Clear the filters or search to see more.'
+                    : scope === 'MINE'
+                      ? 'Tasks assigned to you, or created or followed by you, will appear here.'
+                      : 'Create the first task to start tracking work.'}
+                </p>
+                <div className="mt-5 flex items-center justify-center gap-2">
+                  {filtered && (
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        handleResetAllFilters();
+                        setStatusFilter('ALL');
+                        setSearchInput('');
+                      }}
+                    >
+                      Clear filters
+                    </Button>
+                  )}
+                  {canCreateTask && (
+                    <Button onClick={() => openCreateTaskModal()} className="gap-1.5">
+                      <Plus className="h-4 w-4" />
+                      New task
+                    </Button>
+                  )}
+                </div>
+              </>
+            );
+          })()}
         </div>
       ) : viewMode === 'TABLE' ? (
         <TaskTableView
+          customFields={customFields}
+          members={fieldMembers}
+          timezone={activeWorkspace?.timezone || 'UTC'}
           tasks={tasks}
           groups={groups}
           statuses={statuses}
@@ -1502,6 +1627,7 @@ export function WorkspaceTasksHub({
           columnWidths={columnWidths}
           onUpdateColumnConfig={handleUpdateColumnConfig}
           sortBy={sortBy}
+          sortDirection={sortDirection}
           onChangeSort={handleSortChange}
           onSelectTask={(t) => setSelectedTaskId(t.id)}
           onOpenEditModal={openEditTaskModal}
@@ -1513,6 +1639,9 @@ export function WorkspaceTasksHub({
         />
       ) : viewMode === 'BOARD' ? (
         <TaskKanbanView
+          customFields={customFields}
+          members={fieldMembers}
+          timezone={activeWorkspace?.timezone || 'UTC'}
           tasks={tasks}
           statuses={statuses}
           workspaceId={activeWorkspaceId}
@@ -1635,7 +1764,20 @@ export function WorkspaceTasksHub({
         initialTask={editingTask}
         defaultDueDate={quickCreateDueDate}
         onCreated={() => emitWorkspaceTaskChanged()}
-        onUpdated={(updated) => emitWorkspaceTaskChanged(updated)}
+        onTaskCreated={(created: TaskItem | undefined) => {
+          if (!created?.title) return;
+          const mineOnly = scope === 'MINE' && mineMode === 'ASSIGNED_TO_ME';
+          const notMine = !(created.assignments || []).some((a) => a.userId === user?.id);
+          notify(
+            mineOnly && notMine
+              ? `Created "${created.title}". It is not assigned to you, so find it under Created by me`
+              : `Created "${created.title}"`,
+          );
+        }}
+        onUpdated={(updated) => {
+          emitWorkspaceTaskChanged(updated);
+          if (updated?.title) notify(`Saved "${updated.title}"`);
+        }}
       />
 
       {duplicateTarget && (

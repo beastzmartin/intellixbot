@@ -1,8 +1,69 @@
 # Prioritized Next Steps Queue
 
+## Unified Authentication & Google Sign-In Complete (2026-12-02)
+- Unified Web + API authentication (`Continue with Google`, `Email + Password`, `Mobile + WhatsApp OTP`), mandatory WhatsApp OTP engine, guided OAuth linking, `/account` + inline `/settings?tab=security`, and Super Admin `/super-admin/authentication` implemented and verified (`:4000` `task-5458` + `:3000` `task-5459`).
+- **Operational Follow-Ups**:
+  1. Sign in as the provisioned `PLATFORM_OWNER` account at `/super-admin/authentication` -> **Providers & Credentials** and save production Google OAuth 2.0 Web/Android/iOS Client IDs + Secret, IntellixAPI WhatsApp token, and Transactional Email SMTP/HTTP credentials, then run **Test Connection** on each.
+  2. Wire native Google Sign-In SDK (`POST /api/v1/auth/google/native`) inside `mobile-frontend/` once Phase 9 is unblocked by the official Mobile Master Prompt (`ISSUE-002`).
+
+## Enterprise Projects Module Redesign Complete (2026-12-02)
+- Projects portfolio (`/projects`), modals/submenus, batched backend metrics/permissions, and project workspace (`/projects/[projectId]`) rebuilt & verified live on `:4000` (`task-4363`) and `:3000` (`task-4431`). Proceed with Release Cutover prerequisites below before public production deployment.
+
+## Workspace Pages Unslop & SVG Polish Complete (2026-12-02)
+- All 16 workspace UI sections verified live on `:3000` (`next start` restarted cleanly paired with `:4000`). See Release Cutover prerequisites below before production rollout.
+
+## IntellixBot Production Cutover & Post-Release Backlog (Part 03B Complete — 2026-12-02)
+- **Release Gate Recommendation**: `CONDITIONALLY READY — LIMITATIONS DOCUMENTED` (`Phases 01–20` complete across Backend + Web Frontend; `mobile-frontend/` strictly `BLOCKED` `ISSUE-002`).
+- **Pre-Cutover Mandatory Operational Actions**:
+  1. Triage and upgrade `SEC-001` (`npm audit --omit=dev`: `17` backend moderate/high, `5` frontend high/critical) in a controlled dependency window and re-run regression tests before public exposure.
+  2. Build container images & verify binary `pg_dump`/`pg_restore` backup/PITR on Docker + PostgreSQL client CI/staging infrastructure (`ENV-001`, `ENV-006`).
+  3. Supply and smoke-test live production credentials (`REPORT-005` Cloudflare R2, `ISSUE-003` SMTP + IntellixAPI templates, `SAAS-001` Razorpay/Stripe) and restart long-running local `:4000`/`:3000` dev daemons if performing manual local browser testing.
+  4. Execute staging multi-node `500`-tenant / `100k+`-row concurrent worker soak test (`REPORT-018`) and align `qa-001`/`app.e2e-spec.ts` line 73 Phase string if approved by owner.
+- **Future Design Backlog (`PROPOSED — NOT IMPLEMENTED`)**:
+  - **Mobile Application (`PHASE 9` / `ISSUE-002`)**: Await official Mobile Master Prompt before scaffolding `mobile-frontend/`.
+  - **Super Admin Release Readiness Control Center (`Section 21`)**: `docs/architecture/SUPER_ADMIN_SYSTEM_HEALTH_PROPOSAL.md`.
+  - **Sketch Idea Canvas (`Sections 14 & 22` / `DEC-073`)**: `docs/architecture/SKETCH_IDEA_CANVAS_PROPOSAL.md` (with AI organization deferred per `DEC-048`/`IDEA-001`).
+
+## IntellixBot Master Fixation — Part 02 & Part 03A Completed History (2026-12-02)
+
+## Dashboard and tasks (2026-12-02)
+- Profile task creation and `/tasks/query` (PERF-001).
+
+
+## Onboarding (2026-12-01)
+- Configure SMTP and the WhatsApp invitation template, then send one real invitation through the team step.
+- Build the native screens on `/me/onboarding` when the mobile master prompt arrives (ISSUE-002).
+
+
+## Approvals (2026-12-01)
+1. Review and commit the uncommitted work (several features share the working tree).
+2. Decided by the owner (2026-12-01): managers do not hold `approval.manage`; only owners, administrators and explicitly permitted members configure approvals.
+3. Update the notification type expectations of QA-002 (`ideas.e2e-spec.ts`).
+4. Mobile inbox once the mobile master prompt exists.
+
+### Next (Reports Audit & Dynamic Website Branding — IntellixBot — Part 01 Completed 2026-12-02):
+1. ~~Investigate `saas-platform.e2e-spec.ts` `SUBSCRIPTION_ENDING` reminder (`REPORT-014`) and replace `next/font/google` build-time fetch (`REPORT-013`)~~ (Done & verified 2026-12-02).
+2. ~~Perform interactive Chrome browser visual & functional walkthrough (`REPORT-015` / `UI-001`)~~ (Done & verified 2026-12-02 in Chrome 158 across dark/light themes and 6 viewports).
+3. Remaining optional desktop verification: inspect generated `.xlsx` workbooks in native desktop Excel / Google Sheets (`REPORT-007`) and test uploaded binary logo rendering in PDF (`REPORT-012`).
+
+### Next (Centralized Notification Management System):
+1. Platform Super Admin: configure production SMTP primary/fallback servers, verify sender DNS/MX, and supply IntellixAPI live bearer token + approved non-OTP notification templates (`task_assigned_util`, reminders, approvals, reports) in `/super-admin/notification-management`.
+2. Platform Super Admin (optional when enabling push): generate/save VAPID keys (`Web Push`) and FCM/APNs credentials (`Mobile Push`) once mobile app push tokens are ready.
+3. Workspace Owner: review `Settings -> Notifications` (`/settings/notifications`) event matrix, branding, quiet hours, rules, and escalation policies.
+4. Mobile phase (when Mobile Master Prompt arrives): integrate `mobile-frontend/` using `/notifications/device-tokens`, `atmp://` deep links, and `docs/architecture/MOBILE_INTEGRATION_HANDOFF.md`.
+
+### Next (Custom fields and default due time):
+1. Owner: create the first real custom fields and set the workspace time and time zone (Main Administrative Workspace is on UTC).
+2. Mobile: the same endpoints serve it once the mobile prompt is supplied.
+
+### Next (Report Center):
+1. Open an exported workbook in Excel and Google Sheets.
+2. Look at the report pages in light and dark, and at a PDF with the workspace logo.
+3. Owner: save a working calendar if capacity should appear in Team Workload.
+
 ### Next (Ideas):
 1. Sign in on port 3000 and check Ideas with real workspace data.
-2. Merge `feature/ideas-innovation-module` into `main`.
+2. Check the Backend CI run for `bd34ce5` (expected to fail at the formatting step).
 3. Owner: decide on an AI provider before AI assistance is built.
 
 ### Next (Team access):

@@ -1,35 +1,35 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   Building2,
-  Plus,
-  Search,
-  Filter,
+  CheckCircle2,
   LayoutGrid,
   List,
-  Users,
-  CheckCircle2,
-  Clock,
+  Plus,
+  Search,
   UserX,
-  ArrowUpDown,
-  Layers,
-  Sparkles,
+  Users,
 } from 'lucide-react';
-import { Department, DepartmentSummaryStats, DepartmentStatus } from '@/types/department';
+import { OrgChart } from '@/components/hierarchy/Hierarchy';
+import { Department, DepartmentStatus, DepartmentSummaryStats } from '@/types/department';
 import { DepartmentCard } from '@/components/departments/DepartmentCard';
 import {
-  CreateDepartmentModal,
-  EditDepartmentModal,
-  DeleteDepartmentModal,
-  ChangeManagerModal,
   AddMemberModal,
+  ChangeManagerModal,
+  CreateDepartmentModal,
+  DeleteDepartmentModal,
+  EditDepartmentModal,
 } from '@/components/departments/DepartmentModals';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { apiClient } from '@/lib/api/client';
-import { workspacesApi, WorkspaceMember } from '@/lib/api/workspaces.api';
+import { WorkspaceMember, workspacesApi } from '@/lib/api/workspaces.api';
 import { AdvancedAddTaskModal } from '@/components/tasks/AdvancedAddTaskModal';
 import { AddPersonModal } from '@/components/people/AddPersonModal';
+import { Button } from '@/components/ui/Button';
+import { EmptyStatePanel } from '@/components/ui/EmptyIllustration';
+import { Skeleton } from '@/components/ui/Skeleton';
 import { cn } from '@/lib/utils';
 
 export default function DepartmentsPage() {
@@ -37,6 +37,8 @@ export default function DepartmentsPage() {
   const canAddPerson = hasPermission('invitation.create');
   const [departments, setDepartments] = useState<Department[]>([]);
   const [workspaceMembers, setWorkspaceMembers] = useState<WorkspaceMember[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [taskDeptId, setTaskDeptId] = useState<string | null>(null);
   const [createTaskOpen, setCreateTaskOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -45,19 +47,21 @@ export default function DepartmentsPage() {
   const [sortBy, setSortBy] = useState<'name' | 'tasks' | 'completion' | 'members'>('name');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
 
-  // Modals state
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [editingDept, setEditingDept] = useState<Department | null>(null);
   const [deletingDept, setDeletingDept] = useState<Department | null>(null);
   const [changingHeadDept, setChangingHeadDept] = useState<Department | null>(null);
   const [addingMemberDept, setAddingMemberDept] = useState<Department | null>(null);
 
-  const loadDepartments = async () => {
+  const loadDepartments = useCallback(async () => {
     if (!activeWorkspaceId) {
       setDepartments([]);
       setWorkspaceMembers([]);
+      setLoading(false);
       return;
     }
+    setLoading(true);
+    setError(null);
     try {
       const [list, mems] = await Promise.all([
         workspacesApi.getDepartments(activeWorkspaceId),
@@ -65,30 +69,30 @@ export default function DepartmentsPage() {
       ]);
       setDepartments(Array.isArray(list) ? list : []);
       setWorkspaceMembers(Array.isArray(mems) ? mems : []);
-    } catch {
+    } catch (err: any) {
+      setError(err?.message || 'Unable to load departments.');
       setDepartments([]);
+    } finally {
+      setLoading(false);
     }
-  };
+  }, [activeWorkspaceId]);
 
   useEffect(() => {
-    loadDepartments();
-  }, [activeWorkspaceId, workspaceEpoch]);
+    void loadDepartments();
+  }, [loadDepartments, workspaceEpoch]);
 
-  // Summary statistics calculation
   const stats: DepartmentSummaryStats = useMemo(() => {
     const totalDepartments = departments.length;
     const activeDepartments = departments.filter((d) => d.status === 'ACTIVE').length;
     const totalMembers = departments.reduce((acc, curr) => acc + (curr.memberCount || 0), 0);
-    const unassignedEmployees = 0;
     return {
       totalDepartments,
       activeDepartments,
       totalMembers,
-      unassignedEmployees,
+      unassignedEmployees: 0,
     };
   }, [departments]);
 
-  // Filtering and sorting
   const filteredDepartments = useMemo(() => {
     return departments
       .filter((dept) => {
@@ -109,7 +113,6 @@ export default function DepartmentsPage() {
       });
   }, [departments, search, statusFilter, sortBy]);
 
-  // Handlers backed by real API
   const handleCreate = async (payload: any) => {
     if (!activeWorkspaceId) return;
     await apiClient(`/workspaces/${activeWorkspaceId}/departments`, {
@@ -148,7 +151,7 @@ export default function DepartmentsPage() {
 
   const handleAddMember = async (
     departmentId: string,
-    payload: { userId: string; departmentRole?: string }
+    payload: { userId: string; departmentRole?: string },
   ) => {
     await apiClient(`/departments/${departmentId}/members`, {
       method: 'POST',
@@ -159,158 +162,194 @@ export default function DepartmentsPage() {
 
   return (
     <div className="space-y-6">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2">
+      {/* Page header */}
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight flex items-center space-x-2.5">
-            <Building2 className="w-6 h-6 text-indigo-600" />
-            <span>Departments</span>
-          </h1>
-          <p className="text-sm text-slate-500 mt-1">
-            Group people into teams to assign and track work together
+          <div className="flex items-center gap-2.5">
+            <Building2 className="h-5 w-5 text-primary-ink" aria-hidden="true" />
+            <h1 className="text-xl font-medium tracking-tight text-foreground">Departments</h1>
+          </div>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Group people into functional teams to assign and track work together.
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           {canAddPerson && (
-            <button
-            onClick={() => setInviteOpen(true)}
-            className="inline-flex items-center justify-center space-x-2 px-3.5 py-2.5 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 rounded-xl text-sm font-semibold shadow-xs transition-colors"
-          >
-            <Users className="w-4 h-4 text-indigo-600" />
-            <span>Add Person</span>
-          </button>
+            <Button type="button" variant="outline" size="sm" onClick={() => setInviteOpen(true)}>
+              <Users className="h-3.5 w-3.5" aria-hidden="true" />
+              Add person
+            </Button>
           )}
-          <button
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
             onClick={() => {
               setTaskDeptId(null);
               setCreateTaskOpen(true);
             }}
-            className="inline-flex items-center justify-center space-x-2 px-3.5 py-2.5 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 rounded-xl text-sm font-semibold shadow-xs transition-colors"
           >
-            <Plus className="w-4 h-4 text-indigo-600" />
-            <span>Add Task</span>
-          </button>
-          <button
-            onClick={() => setIsCreateOpen(true)}
-            className="inline-flex items-center justify-center space-x-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-semibold shadow-xs transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            <span>New department</span>
-          </button>
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            Add task
+          </Button>
+          <Button type="button" size="sm" onClick={() => setIsCreateOpen(true)}>
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            New department
+          </Button>
         </div>
       </div>
 
-      {/* Summary Statistics Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
-          <div className="flex items-center justify-between text-slate-500 mb-2">
-            <span className="text-xs font-medium uppercase tracking-wider">Total Departments</span>
-            <Building2 className="w-4 h-4 text-slate-400" />
+      {/* Hairline KPI ledger */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="rounded-xl border border-border bg-surface p-4">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>Total departments</span>
+            <Building2 className="h-3.5 w-3.5" aria-hidden="true" />
           </div>
-          <div className="text-2xl font-bold text-slate-900">{stats.totalDepartments}</div>
-          <p className="text-[11px] text-slate-400 mt-1">Across this workspace</p>
+          <div className="mt-1.5 text-xl font-semibold text-foreground tabular-nums">
+            {stats.totalDepartments}
+          </div>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">Across this workspace</p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
-          <div className="flex items-center justify-between text-slate-500 mb-2">
-            <span className="text-xs font-medium uppercase tracking-wider">Active Departments</span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+        <div className="rounded-xl border border-border bg-surface p-4">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>Active</span>
+            <CheckCircle2 className="h-3.5 w-3.5 text-success" aria-hidden="true" />
           </div>
-          <div className="text-2xl font-bold text-emerald-600">{stats.activeDepartments}</div>
-          <p className="text-[11px] text-slate-400 mt-1">In active production</p>
+          <div className="mt-1.5 text-xl font-semibold text-success tabular-nums">
+            {stats.activeDepartments}
+          </div>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">Currently active teams</p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
-          <div className="flex items-center justify-between text-slate-500 mb-2">
-            <span className="text-xs font-medium uppercase tracking-wider">Total Members</span>
-            <Users className="w-4 h-4 text-indigo-500" />
+        <div className="rounded-xl border border-border bg-surface p-4">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>Assigned members</span>
+            <Users className="h-3.5 w-3.5 text-primary-ink" aria-hidden="true" />
           </div>
-          <div className="text-2xl font-bold text-indigo-600">{stats.totalMembers}</div>
-          <p className="text-[11px] text-slate-400 mt-1">Assigned across departments</p>
+          <div className="mt-1.5 text-xl font-semibold text-primary-ink tabular-nums">
+            {stats.totalMembers}
+          </div>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">Across all departments</p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
-          <div className="flex items-center justify-between text-slate-500 mb-2">
-            <span className="text-xs font-medium uppercase tracking-wider">Unassigned Employees</span>
-            <UserX className="w-4 h-4 text-amber-500" />
+        <div className="rounded-xl border border-border bg-surface p-4">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>Unassigned</span>
+            <UserX className="h-3.5 w-3.5 text-warning" aria-hidden="true" />
           </div>
-          <div className="text-2xl font-bold text-amber-600">{stats.unassignedEmployees}</div>
-          <p className="text-[11px] text-slate-400 mt-1">Available for team assignment</p>
+          <div className="mt-1.5 text-xl font-semibold text-warning tabular-nums">
+            {stats.unassignedEmployees}
+          </div>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">Available for placement</p>
         </div>
       </div>
 
-      {/* Filter and Search Bar */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        {/* Search */}
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+      {error && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/25 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+        >
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+          <Button type="button" variant="outline" size="sm" onClick={() => void loadDepartments()}>
+            Retry
+          </Button>
+        </div>
+      )}
+
+      {/* Toolbar */}
+      <div className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-surface p-3 sm:flex-row sm:items-center">
+        <div className="relative min-w-[200px] flex-1">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
           <input
-            type="text"
+            type="search"
+            aria-label="Search departments"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search departments by name or code..."
-            className="w-full pl-9 pr-4 py-2 border border-slate-200 rounded-xl text-sm focus:outline-hidden focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 bg-slate-50/50"
+            className="h-8 w-full rounded-lg border border-input-border bg-input pl-9 pr-3 text-[13px] text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:border-primary"
           />
         </div>
 
-        {/* Filters and View Controls */}
-        <div className="flex items-center space-x-2">
-          {/* Status Filter */}
+        <div className="flex flex-wrap items-center gap-2">
           <select
+            aria-label="Filter by department status"
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as any)}
-            className="px-3 py-2 border border-slate-200 rounded-xl text-xs font-medium text-slate-700 bg-white focus:outline-hidden focus:ring-2 focus:ring-indigo-500"
+            onChange={(e) => setStatusFilter(e.target.value as 'ALL' | DepartmentStatus)}
+            className="h-8 rounded-lg border border-input-border bg-input px-2.5 text-xs font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
           >
-            <option value="ALL">All Statuses</option>
+            <option value="ALL">All statuses</option>
             <option value="ACTIVE">Active</option>
             <option value="INACTIVE">Inactive</option>
             <option value="ARCHIVED">Archived</option>
           </select>
 
-          {/* Sort By */}
           <select
+            aria-label="Sort departments"
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as any)}
-            className="px-3 py-2 border border-slate-200 rounded-xl text-xs font-medium text-slate-700 bg-white focus:outline-hidden focus:ring-2 focus:ring-indigo-500"
+            onChange={(e) => setSortBy(e.target.value as 'name' | 'tasks' | 'completion' | 'members')}
+            className="h-8 rounded-lg border border-input-border bg-input px-2.5 text-xs font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
           >
-            <option value="name">Sort by Name</option>
-            <option value="tasks">Sort by Tasks</option>
-            <option value="completion">Sort by Completion</option>
-            <option value="members">Sort by Members</option>
+            <option value="name">Sort by name</option>
+            <option value="tasks">Sort by tasks</option>
+            <option value="completion">Sort by completion</option>
+            <option value="members">Sort by members</option>
           </select>
 
-          {/* Grid/List View Toggle */}
-          <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
+          <div className="flex items-center rounded-lg border border-border bg-muted p-0.5">
             <button
+              type="button"
               onClick={() => setViewMode('grid')}
+              aria-pressed={viewMode === 'grid'}
+              aria-label="Grid view"
               className={cn(
-                'p-1.5 rounded-lg transition-colors',
-                viewMode === 'grid' ? 'bg-white shadow-xs text-indigo-600' : 'text-slate-500 hover:text-slate-900'
+                'flex h-7 w-7 items-center justify-center rounded-md transition-colors',
+                viewMode === 'grid'
+                  ? 'bg-surface text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground',
               )}
-              title="Grid View"
+              title="Grid view"
             >
-              <LayoutGrid className="w-4 h-4" />
+              <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
             <button
+              type="button"
               onClick={() => setViewMode('list')}
+              aria-pressed={viewMode === 'list'}
+              aria-label="List view"
               className={cn(
-                'p-1.5 rounded-lg transition-colors',
-                viewMode === 'list' ? 'bg-white shadow-xs text-indigo-600' : 'text-slate-500 hover:text-slate-900'
+                'flex h-7 w-7 items-center justify-center rounded-md transition-colors',
+                viewMode === 'list'
+                  ? 'bg-surface text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground',
               )}
-              title="List View"
+              title="List view"
             >
-              <List className="w-4 h-4" />
+              <List className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
         </div>
       </div>
 
-      {/* Department Cards Grid / List */}
-      {filteredDepartments.length > 0 ? (
+      {/* Department cards */}
+      {loading ? (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          <Skeleton className="h-52 rounded-xl" />
+          <Skeleton className="h-52 rounded-xl" />
+          <Skeleton className="h-52 rounded-xl" />
+        </div>
+      ) : filteredDepartments.length > 0 ? (
         <div
           className={cn(
-            viewMode === 'grid' ? 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5' : 'space-y-3'
+            viewMode === 'grid' ? 'grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3' : 'space-y-2.5',
           )}
         >
           {filteredDepartments.map((dept) => (
@@ -327,25 +366,21 @@ export default function DepartmentsPage() {
           ))}
         </div>
       ) : (
-        /* Empty State */
-        <div className="bg-white border border-slate-200 rounded-3xl p-12 text-center shadow-xs">
-          <div className="w-16 h-16 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto mb-4">
-            <Building2 className="w-8 h-8" />
-          </div>
-          <h3 className="text-lg font-bold text-slate-900">No departments found</h3>
-          <p className="text-sm text-slate-500 mt-1 max-w-sm mx-auto">
-            {search || statusFilter !== 'ALL'
-              ? 'No departments match your filter criteria. Try adjusting your search query.'
-              : 'Create your first organizational department to group team members and assign tasks together.'}
-          </p>
-          <button
-            onClick={() => setIsCreateOpen(true)}
-            className="mt-6 inline-flex items-center space-x-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-semibold shadow-xs transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Create Department</span>
-          </button>
-        </div>
+        <EmptyStatePanel
+          variant="people"
+          title="No departments found"
+          description={
+            search || statusFilter !== 'ALL'
+              ? 'No departments match your current search or status filter.'
+              : 'Create your first department to organize members and assign work by team.'
+          }
+          action={
+            <Button type="button" size="sm" onClick={() => setIsCreateOpen(true)}>
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              Create department
+            </Button>
+          }
+        />
       )}
 
       {/* Modals */}
@@ -372,6 +407,8 @@ export default function DepartmentsPage() {
         onConfirm={handleDelete}
       />
 
+      {activeWorkspaceId && <OrgChart workspaceId={activeWorkspaceId} />}
+
       <ChangeManagerModal
         isOpen={!!changingHeadDept}
         onClose={() => setChangingHeadDept(null)}
@@ -395,7 +432,7 @@ export default function DepartmentsPage() {
         defaultDepartmentId={taskDeptId}
         sourceModule="DEPARTMENTS"
         sourceRecordId={taskDeptId || undefined}
-        onTaskCreated={() => loadDepartments()}
+        onTaskCreated={() => void loadDepartments()}
       />
 
       {activeWorkspaceId && (
@@ -406,7 +443,7 @@ export default function DepartmentsPage() {
           departments={departments}
           members={workspaceMembers}
           defaultInvitationType="DEPARTMENT_MEMBER"
-          onInvited={() => loadDepartments()}
+          onInvited={() => void loadDepartments()}
         />
       )}
     </div>

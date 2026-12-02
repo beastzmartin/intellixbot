@@ -1,17 +1,13 @@
 import { apiClient } from './client';
+import {
+  mapAnalyticsRangePreset,
+  normalizeOperationalInsights,
+  normalizePersonalAnalytics,
+  OperationalInsight,
+  PersonalAnalytics,
+} from '../analytics/normalize';
 
-export interface PersonalAnalytics {
-  totalTasks: number;
-  completedCount: number;
-  activeCount: number;
-  overdueCount: number;
-  dueTodayCount: number;
-  completionRate: number;
-  totalTrackedSeconds: number;
-  trackedHours: number;
-  priorityDistribution: Record<string, number>;
-  statusCategoryBreakdown: Record<string, number>;
-}
+export type { PersonalAnalytics, OperationalInsight };
 
 export interface ProjectAnalytics {
   projectId: string;
@@ -57,22 +53,12 @@ export interface OrganizationAnalytics {
   overallCompletionRate: number;
 }
 
-export interface OperationalInsight {
-  id: string;
-  type: 'DEADLINES_SOON' | 'OVERDUE_URGENT' | 'UNASSIGNED_HIGH' | 'STALE_APPROVALS';
-  severity: 'INFO' | 'WARNING' | 'CRITICAL';
-  title: string;
-  description: string;
-  count: number;
-  suggestedAction: string;
-  affectedIds: string[];
-}
-
 export const analyticsApi = {
   async getMyAnalytics(workspaceId: string, range?: string): Promise<PersonalAnalytics> {
-    const url = `/me/analytics?workspaceId=${workspaceId}${range ? `&range=${range}` : ''}`;
-    const res = await apiClient.get<PersonalAnalytics>(url);
-    return res.data;
+    const mappedRange = mapAnalyticsRangePreset(range);
+    const url = `/me/analytics?workspaceId=${workspaceId}${mappedRange ? `&range=${encodeURIComponent(mappedRange)}` : ''}`;
+    const res = await apiClient.get<any>(url);
+    return normalizePersonalAnalytics(res.data);
   },
 
   async getProjectAnalytics(projectId: string): Promise<ProjectAnalytics> {
@@ -93,9 +79,9 @@ export const analyticsApi = {
   },
 
   async getOperationalInsights(workspaceId: string): Promise<OperationalInsight[]> {
-    const res = await apiClient.get<OperationalInsight[]>(
+    const res = await apiClient.get<any>(
       `/workspaces/${workspaceId}/analytics/insights`,
     );
-    return res.data;
+    return normalizeOperationalInsights(res.data);
   },
 };

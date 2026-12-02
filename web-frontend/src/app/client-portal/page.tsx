@@ -29,6 +29,7 @@ import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Input } from '@/components/ui/Input';
 import { Avatar } from '@/components/ui/Avatar';
+import { AssetImage } from '@/components/ui/AssetImage';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/Dialog';
 import { clientsApi } from '@/lib/api/clients.api';
 import { dashboardsApi, type SmartActionCenterResponse } from '@/lib/api/dashboards.api';
@@ -278,7 +279,12 @@ function ClientPortalContent() {
             style={{ backgroundColor: brandColor }}
           >
             {project?.workspace?.logoUrl ? (
-              <img src={project.workspace.logoUrl} alt="" className="w-9 h-9 rounded-xl object-cover" />
+              <AssetImage
+                src={project.workspace.logoUrl}
+                alt=""
+                className="w-9 h-9 rounded-xl object-cover"
+                fallback={<Briefcase className="w-4 h-4" />}
+              />
             ) : (
               <Briefcase className="w-4 h-4" />
             )}
@@ -556,6 +562,20 @@ function ClientPortalContent() {
                       </button>
                     );
                   })}
+                {perms.viewSharedTasks && (project?.workspaceId || project?.workspace?.id) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      router.push(
+                        `/client-portal/reports?workspaceId=${encodeURIComponent(project?.workspaceId || project?.workspace?.id)}&name=${encodeURIComponent(project?.workspace?.name || '')}`,
+                      )
+                    }
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold whitespace-nowrap text-muted-foreground hover:text-foreground hover:bg-muted/60"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Reports</span>
+                  </button>
+                )}
               </div>
             </Card>
 

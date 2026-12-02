@@ -19,6 +19,17 @@ import {
 } from './integration-crypto.util';
 import { CloudflareR2Config, CloudflareR2Driver } from './cloudflare-r2.driver';
 import { LocalStorageDriver } from './local-storage.driver';
+import { SmtpEncryptionMode, SmtpTransportService } from '../notifications/services/smtp-transport.service';
+import { isDatabaseConnectionError, isLocalDevEnvironment } from '../auth/auth.constants';
+
+export const ALLOWED_MANAGED_INTEGRATIONS = [
+  'LOCAL_STORAGE',
+  'CLOUDFLARE_R2',
+  'GOOGLE_MAPS',
+  'GOOGLE_OAUTH',
+  'INTELLIX_WHATSAPP',
+  'TRANSACTIONAL_EMAIL_SMTP',
+] as const;
 
 export const ALLOWED_GOOGLE_MAPS_SERVICES = [
   'MAPS_JS',
@@ -63,6 +74,7 @@ export interface IntegrationConfigUpdateInput {
 export class PlatformIntegrationsService {
   private readonly logger = new Logger(PlatformIntegrationsService.name);
   private readonly aadPrefix = 'platform-integration:';
+  private readonly smtpTransport = new SmtpTransportService();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -151,11 +163,48 @@ export class PlatformIntegrationsService {
         ['serverApiKey', Boolean(String(creds.serverApiKey || '').trim())],
         ['enabledServices', services.length > 0],
       ];
-      const missingFields = checks.filter(([, ok]) => !ok).map(([name]) => name);
-      const completenessPercent = Math.round(((checks.length - missingFields.length) / checks.length) * 100);
-      return { isConfigured: missingFields.length === 0, completenessPercent, missingFields };
+      return this.scoreChecks(checks);
+    }
+    if (key === 'GOOGLE_OAUTH') {
+      const checks: Array<[string, boolean]> = [
+        ['clientId', Boolean(String(config.clientId || '').trim())],
+        ['redirectUri', Boolean(String(config.redirectUri || '').trim())],
+        ['clientSecret', Boolean(String(creds.clientSecret || '').trim())],
+      ];
+      return this.scoreChecks(checks);
+    }
+    if (key === 'INTELLIX_WHATSAPP') {
+      const checks: Array<[string, boolean]> = [
+        ['apiUrl', Boolean(String(config.apiUrl || '').trim())],
+        ['phoneNumberId', Boolean(String(config.phoneNumberId || '').trim())],
+        ['authTemplate', Boolean(String(config.authTemplate || '').trim())],
+        ['accessToken', Boolean(String(creds.accessToken || '').trim())],
+      ];
+      return this.scoreChecks(checks);
+    }
+    if (key === 'TRANSACTIONAL_EMAIL_SMTP') {
+      const mode = String(config.transportMode || 'SMTP').toUpperCase();
+      const checks: Array<[string, boolean]> =
+        mode === 'HTTP_API'
+          ? [
+              ['apiUrl', Boolean(String(config.apiUrl || '').trim())],
+              ['senderEmail', Boolean(String(config.senderEmail || '').trim())],
+              ['apiKey', Boolean(String(creds.apiKey || '').trim())],
+            ]
+          : [
+              ['smtpHost', Boolean(String(config.smtpHost || '').trim())],
+              ['smtpPort', Boolean(Number(config.smtpPort || 0) > 0)],
+              ['senderEmail', Boolean(String(config.senderEmail || '').trim())],
+            ];
+      return this.scoreChecks(checks);
     }
     return { isConfigured: false, completenessPercent: 0, missingFields: ['Unsupported provider'] };
+  }
+
+  private scoreChecks(checks: Array<[string, boolean]>) {
+    const missingFields = checks.filter(([, ok]) => !ok).map(([name]) => name);
+    const completenessPercent = Math.round(((checks.length - missingFields.length) / checks.length) * 100);
+    return { isConfigured: missingFields.length === 0, completenessPercent, missingFields };
   }
 
   private defaultSeeds(): Array<{
@@ -220,6 +269,63 @@ export class PlatformIntegrationsService {
           integrationName: 'Google Maps Platform',
           projectId: '',
           enabledServices: ['GEOCODING', 'MAPS_JS', 'PLACES'],
+        }),
+      },
+      {
+        key: 'GOOGLE_OAUTH',
+        category: 'AUTH',
+        providerType: 'GOOGLE_OAUTH',
+        name: 'Google OAuth 2.0 / OpenID Connect',
+        isEnabled: Boolean(process.env.GOOGLE_OAUTH_CLIENT_ID && process.env.GOOGLE_OAUTH_CLIENT_SECRET),
+        isConfigured: false,
+        isDefault: false,
+        status: 'DISABLED',
+        configJson: JSON.stringify({
+          clientId: '',
+          redirectUri: process.env.GOOGLE_OAUTH_REDIRECT_URI || '',
+          androidClientId: process.env.GOOGLE_OAUTH_ANDROID_CLIENT_ID || '',
+          iosClientId: process.env.GOOGLE_OAUTH_IOS_CLIENT_ID || '',
+          scopes: 'openid email profile',
+        }),
+      },
+      {
+        key: 'INTELLIX_WHATSAPP',
+        category: 'MESSAGING',
+        providerType: 'INTELLIX_WHATSAPP',
+        name: 'IntellixAPI WhatsApp OTP',
+        isEnabled: true,
+        isConfigured: false,
+        isDefault: false,
+        status: 'DISABLED',
+        configJson: JSON.stringify({
+          apiUrl: process.env.INTELLIX_API_URL || 'https://crmapi.intellixapi.com/api/meta',
+          apiVersion: process.env.INTELLIX_API_VERSION || 'v19.0',
+          phoneNumberId: process.env.INTELLIX_PHONE_NUMBER_ID || '1394502523753822',
+          authTemplate: process.env.INTELLIX_AUTH_TEMPLATE || 'authentication_template',
+          templateLanguage: process.env.INTELLIX_TEMPLATE_LANGUAGE || 'en',
+          timeoutMs: 10000,
+        }),
+      },
+      {
+        key: 'TRANSACTIONAL_EMAIL_SMTP',
+        category: 'MESSAGING',
+        providerType: 'TRANSACTIONAL_EMAIL_SMTP',
+        name: 'Transactional Email / SMTP',
+        isEnabled: false,
+        isConfigured: false,
+        isDefault: false,
+        status: 'DISABLED',
+        configJson: JSON.stringify({
+          transportMode: 'SMTP',
+          smtpHost: '',
+          smtpPort: 587,
+          encryptionMode: 'STARTTLS',
+          username: '',
+          senderEmail: process.env.EMAIL_FROM || 'noreply@intellixbot.com',
+          senderName: 'IntellixBot',
+          replyToEmail: '',
+          apiUrl: '',
+          rejectUnauthorized: true,
         }),
       },
     ];
@@ -445,7 +551,7 @@ export class PlatformIntegrationsService {
   }
 
   async updateIntegration(key: string, actor: PlatformActor, input: IntegrationConfigUpdateInput) {
-    if (!['LOCAL_STORAGE', 'CLOUDFLARE_R2', 'GOOGLE_MAPS'].includes(key)) {
+    if (!(ALLOWED_MANAGED_INTEGRATIONS as readonly string[]).includes(key)) {
       throw new BadRequestException({
         code: 'INTEGRATION_READ_ONLY_OR_UNKNOWN',
         message: `Integration "${key}" cannot be configured here.`,
@@ -515,6 +621,64 @@ export class PlatformIntegrationsService {
           )
         : currentConfig.enabledServices || [];
       mergedConfig.enabledServices = enabledServices;
+    }
+
+    if (key === 'GOOGLE_OAUTH') {
+      mergedConfig.clientId = String(mergedConfig.clientId || '').trim();
+      mergedConfig.androidClientId = String(mergedConfig.androidClientId || '').trim();
+      mergedConfig.iosClientId = String(mergedConfig.iosClientId || '').trim();
+      mergedConfig.scopes = String(mergedConfig.scopes || 'openid email profile').trim() || 'openid email profile';
+      const redirectUri = String(mergedConfig.redirectUri || '').trim();
+      if (redirectUri) {
+        try {
+          const parsed = new URL(redirectUri);
+          if (parsed.protocol !== 'https:' && process.env.NODE_ENV === 'production') {
+            throw new Error('OAuth callback redirect URI must use HTTPS in production.');
+          }
+          mergedConfig.redirectUri = redirectUri;
+        } catch (err: any) {
+          throw new BadRequestException({
+            code: 'INVALID_REDIRECT_URI',
+            message: err?.message || 'Enter a valid Google OAuth redirect URI.',
+          });
+        }
+      } else {
+        mergedConfig.redirectUri = '';
+      }
+    }
+
+    if (key === 'INTELLIX_WHATSAPP') {
+      const rawUrl = String(mergedConfig.apiUrl || 'https://crmapi.intellixapi.com/api/meta').trim().replace(/\/+$/, '');
+      try {
+        const parsed = new URL(rawUrl);
+        if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('Invalid protocol');
+      } catch {
+        throw new BadRequestException({ code: 'INVALID_API_URL', message: 'Enter a valid IntellixAPI base URL.' });
+      }
+      mergedConfig.apiUrl = rawUrl;
+      mergedConfig.apiVersion = String(mergedConfig.apiVersion || 'v19.0').trim() || 'v19.0';
+      mergedConfig.phoneNumberId = String(mergedConfig.phoneNumberId || '').trim();
+      mergedConfig.authTemplate = String(mergedConfig.authTemplate || 'authentication_template').trim() || 'authentication_template';
+      mergedConfig.templateLanguage = String(mergedConfig.templateLanguage || 'en').trim() || 'en';
+      mergedConfig.timeoutMs = Math.max(2000, Math.min(30000, Number(mergedConfig.timeoutMs || 10000)));
+    }
+
+    if (key === 'TRANSACTIONAL_EMAIL_SMTP') {
+      const mode = String(mergedConfig.transportMode || 'SMTP').toUpperCase();
+      if (!['SMTP', 'HTTP_API'].includes(mode)) {
+        throw new BadRequestException({ code: 'INVALID_TRANSPORT_MODE', message: 'Choose SMTP or HTTP_API transport.' });
+      }
+      mergedConfig.transportMode = mode;
+      mergedConfig.smtpHost = String(mergedConfig.smtpHost || '').trim();
+      mergedConfig.smtpPort = Math.max(1, Math.min(65535, Number(mergedConfig.smtpPort || 587)));
+      const enc = String(mergedConfig.encryptionMode || 'STARTTLS').toUpperCase();
+      mergedConfig.encryptionMode = ['SSL_TLS', 'STARTTLS', 'NONE'].includes(enc) ? enc : 'STARTTLS';
+      mergedConfig.username = String(mergedConfig.username || '').trim();
+      mergedConfig.senderEmail = String(mergedConfig.senderEmail || '').trim();
+      mergedConfig.senderName = String(mergedConfig.senderName || 'IntellixBot').trim();
+      mergedConfig.replyToEmail = String(mergedConfig.replyToEmail || '').trim();
+      mergedConfig.apiUrl = String(mergedConfig.apiUrl || '').trim();
+      mergedConfig.rejectUnauthorized = mergedConfig.rejectUnauthorized !== false;
     }
 
     const existingCreds = this.openCredentials(key, row.credentialsEncrypted);
@@ -846,6 +1010,66 @@ export class PlatformIntegrationsService {
           ok = true;
           detail = `Google Maps server key verified (${json?.status || 'OK'}).`;
         }
+      } else if (key === 'GOOGLE_OAUTH') {
+        new URL(String(config.redirectUri || ''));
+        const disc = await fetch('https://accounts.google.com/.well-known/openid-configuration', {
+          signal: AbortSignal.timeout(8_000),
+        });
+        if (!disc.ok) {
+          throw new Error(`Google OIDC discovery returned HTTP ${disc.status}`);
+        }
+        const meta = (await disc.json().catch(() => ({}))) as { jwks_uri?: string };
+        const jwksRes = await fetch(meta.jwks_uri || 'https://www.googleapis.com/oauth2/v3/certs', {
+          signal: AbortSignal.timeout(8_000),
+        });
+        if (!jwksRes.ok) {
+          throw new Error(`Google JWKS endpoint returned HTTP ${jwksRes.status}`);
+        }
+        ok = true;
+        detail = `Google OAuth credentials present (${String(config.clientId).slice(0, 12)}…) and Google OIDC discovery/JWKS reachable.`;
+      } else if (key === 'INTELLIX_WHATSAPP') {
+        const base = String(config.apiUrl || '').replace(/\/+$/, '');
+        const ver = String(config.apiVersion || 'v19.0');
+        const pid = String(config.phoneNumberId || '').trim();
+        const res = await fetch(`${base}/${ver}/${encodeURIComponent(pid)}`, {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${creds.accessToken}` },
+          signal: AbortSignal.timeout(Number(config.timeoutMs || 10_000)),
+        });
+        if (res.status === 401 || res.status === 403) {
+          throw new Error(`IntellixAPI rejected credentials with HTTP ${res.status}. Verify access token and phoneNumberId.`);
+        }
+        if (res.status >= 500) {
+          throw new Error(`IntellixAPI upstream error (HTTP ${res.status}).`);
+        }
+        ok = true;
+        detail = res.ok
+          ? `IntellixAPI WhatsApp phone ID ${pid} verified.`
+          : `IntellixAPI endpoint reachable (HTTP ${res.status}) with configured credentials and template "${config.authTemplate}".`;
+      } else if (key === 'TRANSACTIONAL_EMAIL_SMTP') {
+        const mode = String(config.transportMode || 'SMTP').toUpperCase();
+        if (mode === 'HTTP_API') {
+          new URL(String(config.apiUrl || ''));
+          ok = true;
+          detail = `HTTP email endpoint configured for sender "${config.senderEmail}".`;
+        } else {
+          const smtpRes = await this.smtpTransport.testConnection({
+            host: String(config.smtpHost || ''),
+            port: Number(config.smtpPort || 587),
+            username: String(config.username || '') || undefined,
+            password: creds.smtpPassword || undefined,
+            encryptionMode: (config.encryptionMode || 'STARTTLS') as SmtpEncryptionMode,
+            senderEmail: String(config.senderEmail || ''),
+            senderName: String(config.senderName || '') || undefined,
+            replyToEmail: String(config.replyToEmail || '') || undefined,
+            rejectUnauthorized: config.rejectUnauthorized !== false,
+          });
+          if (!smtpRes.ok) {
+            throw new Error(smtpRes.message);
+          }
+          ok = true;
+          detail = smtpRes.message;
+        }
       } else {
         throw new Error(`Connection testing is not implemented for "${key}".`);
       }
@@ -957,7 +1181,7 @@ export class PlatformIntegrationsService {
     };
   }
 
-  /** Server-internal only: returns decrypted provider credentials and config for storage/maps services. */
+  /** Server-internal only: returns decrypted provider credentials and config for storage/maps/auth services. */
   async getInternalProvider(key: string): Promise<{
     key: string;
     isEnabled: boolean;
@@ -966,23 +1190,28 @@ export class PlatformIntegrationsService {
     config: Record<string, any>;
     credentials: Record<string, string>;
   } | null> {
-    const mode = await this.ensureSeeded();
-    const row =
-      mode === 'DEV'
-        ? this.devStore!.platformIntegrations.get(key)
-        : await this.prisma.platformIntegration.findUnique({ where: { key } });
-    if (!row) return null;
-    const config = this.parseJson<Record<string, any>>(row.configJson, {});
-    const credentials = this.openCredentials(key, row.credentialsEncrypted);
-    const completeness = this.computeCompleteness(key, config, credentials);
-    return {
-      key: row.key,
-      isEnabled: Boolean(row.isEnabled),
-      isConfigured: completeness.isConfigured,
-      isDefault: Boolean(row.isDefault),
-      config,
-      credentials,
-    };
+    try {
+      const mode = await this.ensureSeeded();
+      const row =
+        mode === 'DEV'
+          ? this.devStore!.platformIntegrations.get(key)
+          : await this.prisma.platformIntegration.findUnique({ where: { key } });
+      if (!row) return null;
+      const config = this.parseJson<Record<string, any>>(row.configJson, {});
+      const credentials = this.openCredentials(key, row.credentialsEncrypted);
+      const completeness = this.computeCompleteness(key, config, credentials);
+      return {
+        key: row.key,
+        isEnabled: Boolean(row.isEnabled),
+        isConfigured: completeness.isConfigured,
+        isDefault: Boolean(row.isDefault),
+        config,
+        credentials,
+      };
+    } catch (err) {
+      if (isLocalDevEnvironment() && isDatabaseConnectionError(err)) return null;
+      throw err;
+    }
   }
 
   /** Server-internal only: resolves the active default storage provider. */

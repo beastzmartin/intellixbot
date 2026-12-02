@@ -162,6 +162,7 @@ export interface TaskItem {
   status: TaskStatus;
   priority: 'URGENT' | 'HIGH' | 'MEDIUM' | 'LOW' | 'NONE';
   taskType?: string;
+  category?: string | null;
   departmentId?: string | null;
   department?: {
     id: string;
@@ -284,6 +285,7 @@ export interface CreateUnifiedTaskPayload {
   requiresLocationVerification?: boolean;
   locationVerificationConfig?: Record<string, any> | null;
   priority?: 'URGENT' | 'HIGH' | 'MEDIUM' | 'LOW' | 'NONE' | string;
+  category?: string | null;
   taskType?: 'TASK' | 'BUG' | 'FEATURE' | 'STORY' | 'MILESTONE' | 'REQUEST' | string;
   dueDate?: string | null;
   startDate?: string | null;
@@ -1219,56 +1221,6 @@ export const tasksApi = {
       ? `/workspaces/${workspaceId}/task-statuses?projectId=${projectId}`
       : `/workspaces/${workspaceId}/task-statuses`;
     return apiClient<TaskStatus[]>(url);
-  },
-
-  getWorkspaceCustomFields: async (
-    workspaceId: string,
-    filters?: string | { projectId?: string; departmentId?: string; taskType?: string; includeArchived?: boolean },
-  ): Promise<any[]> => {
-    const params = new URLSearchParams();
-    if (typeof filters === 'string') {
-      params.set('projectId', filters);
-    } else if (filters) {
-      if (filters.projectId) params.set('projectId', filters.projectId);
-      if (filters.departmentId) params.set('departmentId', filters.departmentId);
-      if (filters.taskType) params.set('taskType', filters.taskType);
-      if (filters.includeArchived) params.set('includeArchived', 'true');
-    }
-    const qs = params.toString();
-    return apiClient<any[]>(`/workspaces/${workspaceId}/custom-fields${qs ? `?${qs}` : ''}`);
-  },
-
-  createCustomField: async (workspaceId: string, payload: any): Promise<any> => {
-    return apiClient(`/workspaces/${workspaceId}/custom-fields`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  },
-
-  updateCustomField: async (fieldId: string, payload: any): Promise<any> => {
-    return apiClient(`/custom-fields/${fieldId}`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    });
-  },
-
-  archiveCustomField: async (fieldId: string): Promise<any> => {
-    return apiClient(`/custom-fields/${fieldId}/archive`, { method: 'POST' });
-  },
-
-  restoreCustomField: async (fieldId: string): Promise<any> => {
-    return apiClient(`/custom-fields/${fieldId}/restore`, { method: 'POST' });
-  },
-
-  deleteCustomField: async (fieldId: string): Promise<{ success: boolean }> => {
-    return apiClient(`/custom-fields/${fieldId}`, { method: 'DELETE' });
-  },
-
-  setTaskCustomFieldValue: async (taskId: string, fieldId: string, value: string): Promise<any> => {
-    return apiClient(`/tasks/${taskId}/custom-fields/${fieldId}/value`, {
-      method: 'POST',
-      body: JSON.stringify({ value }),
-    });
   },
 
   getTaskRecurrence: async (taskId: string): Promise<any | null> => {

@@ -1,6 +1,8 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { forwardRef, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { MessageLogService } from '../../../saas/core/message-log.service';
+import { PlatformIntegrationsService } from '../../../integrations/platform-integrations.service';
+import { NotificationProviderService } from '../../../notifications/services/notification-provider.service';
 import { IntellixSendResult, IntellixWhatsAppTemplateRequest } from './intellix.types';
 
 @Injectable()
@@ -23,6 +25,12 @@ export class IntellixService {
   constructor(
     private readonly configService: ConfigService,
     @Optional() private readonly messageLog?: MessageLogService,
+    @Optional()
+    @Inject(forwardRef(() => NotificationProviderService))
+    private readonly notificationProviders?: NotificationProviderService,
+    @Optional()
+    @Inject(forwardRef(() => PlatformIntegrationsService))
+    private readonly platformIntegrations?: PlatformIntegrationsService,
   ) {
     this.apiUrl = this.configService.get<string>(
       'intellix.apiUrl',
@@ -65,9 +73,73 @@ export class IntellixService {
     return `${this.apiUrl}/${this.apiVersion}/${this.phoneNumberId}/messages`;
   }
 
-  /** True when live WhatsApp OTP delivery is possible. */
+  /** True when live WhatsApp OTP delivery is possible via .env configuration. */
   isOtpDeliveryConfigured(): boolean {
     return Boolean(this.accessToken?.trim());
+  }
+
+  /** Checks runtime Platform Integration overrides, .env, and NotificationProvider config. */
+  async isOtpDeliveryConfiguredAsync(): Promise<boolean> {
+    const rt = await this.resolveOtpRuntimeConfig();
+    return Boolean(rt.accessToken?.trim() && rt.phoneNumberId?.trim());
+  }
+
+  private async resolveOtpRuntimeConfig(): Promise<{
+    endpoint: string;
+    accessToken: string;
+    authTemplate: string;
+    templateLanguage: string;
+    timeoutMs: number;
+    phoneNumberId: string;
+  }> {
+    const plat = await this.platformIntegrations?.getInternalProvider('INTELLIX_WHATSAPP').catch(() => null);
+    if (plat && plat.isEnabled && plat.isConfigured && plat.credentials.accessToken?.trim()) {
+      const apiUrl = String(plat.config.apiUrl || this.apiUrl).replace(/\/+$/, '');
+      const apiVersion = String(plat.config.apiVersion || this.apiVersion);
+      const phoneNumberId = String(plat.config.phoneNumberId || this.phoneNumberId);
+      return {
+        endpoint: `${apiUrl}/${apiVersion}/${phoneNumberId}/messages`,
+        accessToken: plat.credentials.accessToken.trim(),
+        authTemplate: String(plat.config.authTemplate || this.authTemplate),
+        templateLanguage: String(plat.config.templateLanguage || this.templateLanguage),
+        timeoutMs: Number(plat.config.timeoutMs || this.timeoutMs),
+        phoneNumberId,
+      };
+    }
+
+    if (this.accessToken?.trim()) {
+      return {
+        endpoint: this.getEndpointUrl(),
+        accessToken: this.accessToken.trim(),
+        authTemplate: this.authTemplate,
+        templateLanguage: this.templateLanguage,
+        timeoutMs: this.timeoutMs,
+        phoneNumberId: this.phoneNumberId,
+      };
+    }
+
+    if (this.notificationProviders) {
+      const rt = await this.notificationProviders.getActiveWhatsAppRuntimeConfig().catch(() => null);
+      if (rt?.accessToken?.trim()) {
+        return {
+          endpoint: `${rt.apiBaseUrl.replace(/\/+$/, '')}/${rt.apiVersion}/${rt.phoneNumberId}/messages`,
+          accessToken: rt.accessToken.trim(),
+          authTemplate: this.authTemplate,
+          templateLanguage: this.templateLanguage,
+          timeoutMs: this.timeoutMs,
+          phoneNumberId: rt.phoneNumberId,
+        };
+      }
+    }
+
+    return {
+      endpoint: this.getEndpointUrl(),
+      accessToken: '',
+      authTemplate: this.authTemplate,
+      templateLanguage: this.templateLanguage,
+      timeoutMs: this.timeoutMs,
+      phoneNumberId: this.phoneNumberId,
+    };
   }
 
   /**
@@ -184,17 +256,15 @@ export class IntellixService {
 
   /**
    * Dispatches WhatsApp authentication template to customer phone number via IntellixAPI.
-   * Reports CONFIGURATION_ERROR (never a simulated success) when INTELLIX_ACCESS_TOKEN is missing.
+   * Reports CONFIGURATION_ERROR (never a simulated success) when no token is configured.
    */
   async sendAuthenticationOtp(
     recipientPhoneNumber: string,
     otp: string,
     correlationId = 'no-id',
   ): Promise<IntellixSendResult> {
-    const endpoint = this.getEndpointUrl();
-    const payload = this.buildTemplatePayload(recipientPhoneNumber, otp);
-
-    if (!this.isOtpDeliveryConfigured()) {
+    const rt = await this.resolveOtpRuntimeConfig();
+    if (!rt.accessToken) {
       this.logger.warn(
         `[${correlationId}] INTELLIX_ACCESS_TOKEN is not configured. WhatsApp OTP was NOT sent.`,
       );
@@ -206,7 +276,23 @@ export class IntellixService {
       };
     }
 
-    return this.dispatchTemplateRequest(endpoint, payload, recipientPhoneNumber, correlationId);
+    const payload: IntellixWhatsAppTemplateRequest = {
+      ...this.buildTemplatePayload(recipientPhoneNumber, otp),
+      template: {
+        ...this.buildTemplatePayload(recipientPhoneNumber, otp).template,
+        language: { policy: 'deterministic', code: rt.templateLanguage },
+        name: rt.authTemplate,
+      },
+    };
+
+    return this.dispatchTemplateRequest(
+      rt.endpoint,
+      payload,
+      recipientPhoneNumber,
+      correlationId,
+      rt.accessToken,
+      rt.timeoutMs,
+    );
   }
 
   /**
@@ -586,6 +672,8 @@ export class IntellixService {
     payload: IntellixWhatsAppTemplateRequest,
     recipientPhoneNumber: string,
     correlationId: string,
+    tokenOverride?: string,
+    timeoutMsOverride?: number,
   ): Promise<IntellixSendResult> {
     const category = this.categoryOf(payload.template.name);
     const workspaceId = this.messageLog?.currentWorkspace() || null;
@@ -600,7 +688,14 @@ export class IntellixService {
               ? 'WhatsApp credits are used up. Recharge the wallet to send more messages.'
               : 'The monthly WhatsApp message limit of this plan is reached.',
         }
-      : await this.sendTemplateRequest(endpoint, payload, recipientPhoneNumber, correlationId);
+      : await this.sendTemplateRequest(
+          endpoint,
+          payload,
+          recipientPhoneNumber,
+          correlationId,
+          tokenOverride,
+          timeoutMsOverride,
+        );
     await this.messageLog?.record({
       channel: 'WHATSAPP',
       category,
@@ -620,9 +715,12 @@ export class IntellixService {
     payload: IntellixWhatsAppTemplateRequest,
     recipientPhoneNumber: string,
     correlationId: string,
+    tokenOverride?: string,
+    timeoutMsOverride?: number,
   ): Promise<IntellixSendResult> {
+    const effectiveTimeout = timeoutMsOverride || this.timeoutMs;
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
+    const timeout = setTimeout(() => controller.abort(), effectiveTimeout);
 
     try {
       this.logger.log(
@@ -632,7 +730,7 @@ export class IntellixService {
       const response = await fetch(endpoint, {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${this.accessToken}`,
+          Authorization: `Bearer ${tokenOverride || this.accessToken}`,
           'Content-Type': 'application/json',
         },
         // The provider accepts digits only; a leading + is rejected

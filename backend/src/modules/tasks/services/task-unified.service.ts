@@ -20,6 +20,7 @@ import { DepartmentsService } from '../../departments/services/departments.servi
 import { TaskListsService } from '../../task-lists/services/task-lists.service';
 import { TaskStatusesService } from '../../task-statuses/services/task-statuses.service';
 import { LabelsService } from '../../labels/services/labels.service';
+import { DUE_TIME_PATTERN } from '../../task-settings/services/task-deadline.service';
 import { CustomFieldsService } from '../../custom-fields/services/custom-fields.service';
 import { ClientsService } from '../../clients/services/clients.service';
 import { TaskConfigurationService } from '../../task-settings/services/task-configuration.service';
@@ -288,7 +289,11 @@ export class TaskUnifiedService {
         canManageProjectMembers: isOwner || Boolean(perms[PermissionKey.PROJECT_UPDATE]?.granted),
         canManageDepartments: isOwner || Boolean(perms[PermissionKey.DEPARTMENT_UPDATE]?.granted),
         canConfigureApproval: isOwner || Boolean(perms[PermissionKey.APPROVAL_MANAGE]?.granted),
-        canManageCustomFields: isOwner || Boolean(perms[PermissionKey.CUSTOM_FIELD_MANAGE]?.granted),
+        canManageCustomFields:
+          isOwner ||
+          Boolean(
+            perms[PermissionKey.CUSTOM_FIELD_MANAGE]?.granted || perms[PermissionKey.CUSTOM_FIELD_CREATE]?.granted,
+          ),
         canCreateLabels: isOwner || Boolean(perms[PermissionKey.LABEL_CREATE]?.granted),
       },
     };
@@ -691,6 +696,26 @@ export class TaskUnifiedService {
       eligibleDeptSet.has(did),
     );
 
+    // Only answers of fields that apply here and that this person may fill in
+    const saved: Record<string, unknown> =
+      raw.customFieldValues && typeof raw.customFieldValues === 'object' ? raw.customFieldValues : {};
+    let customFieldValues: Record<string, string> = {};
+    if (Object.keys(saved).length > 0 && this.customFieldsService) {
+      const form = await this.customFieldsService
+        .applicable(userId, workspaceId, {
+          projectId: validProject ? targetProjectId : null,
+          departmentIds: filteredDepts,
+          taskType: raw.taskType || 'TASK',
+        })
+        .catch(() => null);
+      const usable = new Set((form?.fields || []).filter((f: any) => f.canEdit).map((f: any) => f.id));
+      customFieldValues = Object.fromEntries(
+        Object.entries(saved)
+          .filter(([id, v]) => usable.has(id) && typeof v === 'string' && v !== '')
+          .map(([id, v]) => [id, String(v)]),
+      );
+    }
+
     const warnings: string[] = [];
     if (targetProjectId && !validProject) {
       warnings.push('Template project is unavailable or archived; cleared project selection.');
@@ -719,6 +744,8 @@ export class TaskUnifiedService {
         requiresCompletionProof: Boolean(raw.requiresCompletionProof),
         completionProofType: raw.completionProofType || null,
         completionProofPrompt: raw.completionProofPrompt || null,
+        customFieldValues,
+        dueTime: DUE_TIME_PATTERN.test(raw.dueTime || '') ? raw.dueTime : null,
       },
       warnings,
     };

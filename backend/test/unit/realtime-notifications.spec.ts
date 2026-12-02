@@ -88,6 +88,51 @@ describe('Realtime & Notifications Unit Tests', () => {
       await (outboxService as any).dispatchToHandlers(mockEvent);
       expect(handler).toHaveBeenCalledWith(mockEvent);
     });
+
+    it('serializes concurrent processPendingEvents callers so later callers wait for in-flight dispatch', async () => {
+      let releaseHandler!: () => void;
+      const gate = new Promise<void>((r) => { releaseHandler = r; });
+      let handled = false;
+
+      prisma.outboxEvent.findMany
+        .mockResolvedValueOnce([
+          {
+            id: 'evt-race-1',
+            attempts: 0,
+            payload: JSON.stringify({
+              eventId: 'evt-race-1',
+              eventType: 'approval.requested',
+              eventVersion: 1,
+              occurredAt: new Date().toISOString(),
+              workspaceId: 'ws-1',
+              resourceType: 'approval_request',
+              resourceId: 'req-1',
+              resourceVersion: 1,
+              data: {},
+            }),
+          },
+        ])
+        .mockResolvedValue([]);
+
+      outboxService.subscribe('approval.requested', async () => {
+        await gate;
+        handled = true;
+      });
+
+      const first = outboxService.processPendingEvents();
+      await new Promise((r) => setTimeout(r, 15));
+      const second = outboxService.processPendingEvents();
+
+      let secondSettled = false;
+      void second.then(() => { secondSettled = true; });
+      await new Promise((r) => setTimeout(r, 15));
+      expect(secondSettled).toBe(false);
+
+      releaseHandler();
+      await expect(first).resolves.toBe(1);
+      await expect(second).resolves.toBe(0);
+      expect(handled).toBe(true);
+    });
   });
 
   describe('SubscriptionService', () => {

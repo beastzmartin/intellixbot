@@ -1,180 +1,72 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
+import { autoLayout, closesCircle, deadline, duration, emptyDefinition, emptyLevel, graphFromLevels, historyOf, move, patchCondition, ports, push, redo, toneOf, undo } from '../../src/lib/approvals/helpers.ts';
 
-interface StageRequirement {
-  policy: 'ANY_ONE' | 'ALL_MUST_APPROVE' | 'MINIMUM_COUNT';
-  minApprovals?: number;
-  approvedUserIds: string[];
-  eligibleApproverIds: string[];
-}
-
-function evaluateStageCompletion(stage: StageRequirement): boolean {
-  if (stage.approvedUserIds.length === 0) return false;
-
-  switch (stage.policy) {
-    case 'ANY_ONE':
-      return stage.approvedUserIds.some((id) => stage.eligibleApproverIds.includes(id));
-    case 'ALL_MUST_APPROVE':
-      return (
-        stage.eligibleApproverIds.length > 0 &&
-        stage.eligibleApproverIds.every((id) => stage.approvedUserIds.includes(id))
-      );
-    case 'MINIMUM_COUNT': {
-      const required = stage.minApprovals ?? 1;
-      const validApprovedCount = stage.approvedUserIds.filter((id) =>
-        stage.eligibleApproverIds.includes(id)
-      ).length;
-      return validApprovedCount >= required;
-    }
-    default:
-      return false;
-  }
-}
-
-function canUserApprove(params: {
-  userId: string;
-  requesterId: string;
-  allowSelfApproval: boolean;
-  isWorkspaceOwner: boolean;
-  eligibleApproverIds: string[];
-}): { allowed: boolean; reason?: string } {
-  const { userId, requesterId, allowSelfApproval, isWorkspaceOwner, eligibleApproverIds } = params;
-
-  if (userId === requesterId && !allowSelfApproval && !isWorkspaceOwner) {
-    return {
-      allowed: false,
-      reason: 'Self-approval is forbidden by workspace governance policy',
-    };
-  }
-
-  if (!eligibleApproverIds.includes(userId) && !isWorkspaceOwner) {
-    return {
-      allowed: false,
-      reason: 'User is not an authorized approver for this stage',
-    };
-  }
-
-  return { allowed: true };
-}
-
-function validateDecisionPayload(decision: 'APPROVE' | 'REJECT' | 'REQUEST_CHANGES', comment?: string): {
-  valid: boolean;
-  error?: string;
-} {
-  if (decision === 'REJECT') {
-    if (!comment || comment.trim().length === 0) {
-      return { valid: false, error: 'Rejection reason is mandatory' };
-    }
-  }
-
-  if (decision === 'REQUEST_CHANGES') {
-    if (!comment || comment.trim().length === 0) {
-      return { valid: false, error: 'Revision instructions are mandatory' };
-    }
-  }
-
-  return { valid: true };
-}
-
-function calculateAverageTurnaroundHours(durationsMinutes: number[]): number {
-  if (durationsMinutes.length === 0) return 0;
-  const total = durationsMinutes.reduce((sum, d) => sum + d, 0);
-  const avgMinutes = total / durationsMinutes.length;
-  return Math.round((avgMinutes / 60) * 10) / 10;
-}
-
-function checkOverdueStatus(requestedAtIso: string, deadlineHours: number): boolean {
-  const requestedAt = new Date(requestedAtIso).getTime();
-  const deadlineMs = deadlineHours * 60 * 60 * 1000;
-  return Date.now() > requestedAt + deadlineMs;
-}
-
-describe('Approvals Management Engine', () => {
-  it('correctly evaluates ANY_ONE approval stage policy', () => {
-    const stage: StageRequirement = {
-      policy: 'ANY_ONE',
-      eligibleApproverIds: ['usr_1', 'usr_2', 'usr_3'],
-      approvedUserIds: ['usr_2'],
-    };
-    assert.strictEqual(evaluateStageCompletion(stage), true);
-
-    const emptyStage: StageRequirement = {
-      policy: 'ANY_ONE',
-      eligibleApproverIds: ['usr_1', 'usr_2'],
-      approvedUserIds: [],
-    };
-    assert.strictEqual(evaluateStageCompletion(emptyStage), false);
+describe('Approval helpers', () => {
+  it('describes deadlines', () => {
+    const now = Date.parse('2026-12-01T10:00:00Z');
+    assert.deepStrictEqual(deadline('2026-12-01T12:30:00Z', now), { text: 'due in 2 h 30 min', late: false, soon: true });
+    assert.deepStrictEqual(deadline('2026-11-29T10:00:00Z', now), { text: '2 days overdue', late: true, soon: false });
+    assert.strictEqual(deadline(null), null);
+    assert.strictEqual(duration(45), '45 min');
+    assert.strictEqual(duration(1500), '1 day 1 h');
   });
-
-  it('correctly evaluates ALL_MUST_APPROVE policy', () => {
-    const stage: StageRequirement = {
-      policy: 'ALL_MUST_APPROVE',
-      eligibleApproverIds: ['mgr_1', 'lead_2'],
-      approvedUserIds: ['mgr_1'],
-    };
-    assert.strictEqual(evaluateStageCompletion(stage), false);
-
-    stage.approvedUserIds.push('lead_2');
-    assert.strictEqual(evaluateStageCompletion(stage), true);
+  it('changes one part of a nested condition', () => {
+    const g = { op: 'AND' as const, items: [{ field: 'a', operator: 'equals', value: 1 }, { op: 'OR' as const, items: [{ field: 'b', operator: 'empty' }, { field: 'c', operator: 'empty' }] }] };
+    const changed = patchCondition(g, [1, 0], { field: 'z', operator: 'empty' });
+    assert.strictEqual((changed.items[1] as any).items[0].field, 'z');
+    assert.strictEqual((g.items[1] as any).items[0].field, 'b');
+    assert.strictEqual((patchCondition(g, [1, 1], null).items[1] as any).items.length, 1);
+    assert.strictEqual(patchCondition(g, [0], null).items.length, 1);
   });
-
-  it('correctly evaluates MINIMUM_COUNT policy', () => {
-    const stage: StageRequirement = {
-      policy: 'MINIMUM_COUNT',
-      minApprovals: 2,
-      eligibleApproverIds: ['vp_1', 'vp_2', 'vp_3'],
-      approvedUserIds: ['vp_1'],
-    };
-    assert.strictEqual(evaluateStageCompletion(stage), false);
-
-    stage.approvedUserIds.push('vp_3');
-    assert.strictEqual(evaluateStageCompletion(stage), true);
+  it('moves entries and ignores impossible moves', () => {
+    assert.deepStrictEqual(move([1, 2, 3], 0, 2), [2, 3, 1]);
+    assert.deepStrictEqual(move([1, 2, 3], 2, 0), [3, 1, 2]);
+    const l = [1];
+    assert.strictEqual(move(l, 0, 5), l);
   });
-
-  it('enforces self-approval guardrails', () => {
-    const normalUser = canUserApprove({
-      userId: 'usr_emp1',
-      requesterId: 'usr_emp1',
-      allowSelfApproval: false,
-      isWorkspaceOwner: false,
-      eligibleApproverIds: ['usr_emp1', 'usr_emp2'],
-    });
-    assert.strictEqual(normalUser.allowed, false);
-    assert.match(normalUser.reason || '', /Self-approval is forbidden/);
-
-    const ownerBypass = canUserApprove({
-      userId: 'usr_owner',
-      requesterId: 'usr_owner',
-      allowSelfApproval: false,
-      isWorkspaceOwner: true,
-      eligibleApproverIds: ['usr_owner'],
-    });
-    assert.strictEqual(ownerBypass.allowed, true);
+  it('draws levels as a chain or in parallel', () => {
+    const levels = [{ ...emptyLevel(1), id: 'a' }, { ...emptyLevel(2), id: 'b' }];
+    const chain = graphFromLevels(levels, false);
+    assert.deepStrictEqual(chain.edges.map((e) => `${e.from}>${e.to}`), ['start>a', 'a>b', 'b>end']);
+    const xs = chain.nodes.map((n) => n.x!);
+    assert.ok(xs.every((x, i) => i === 0 || x > xs[i - 1]));
+    assert.ok(graphFromLevels(levels, true).nodes.some((n) => n.type === 'MERGE'));
   });
-
-  it('validates mandatory comments for rejections and change requests', () => {
-    const rejectNoReason = validateDecisionPayload('REJECT');
-    assert.strictEqual(rejectNoReason.valid, false);
-    assert.strictEqual(rejectNoReason.error, 'Rejection reason is mandatory');
-
-    const rejectWithReason = validateDecisionPayload('REJECT', 'Missing code coverage metrics');
-    assert.strictEqual(rejectWithReason.valid, true);
-
-    const changeRequestNoNotes = validateDecisionPayload('REQUEST_CHANGES', '  ');
-    assert.strictEqual(changeRequestNoNotes.valid, false);
-
-    const approveWithoutComment = validateDecisionPayload('APPROVE');
-    assert.strictEqual(approveWithoutComment.valid, true);
+  it('refuses connections that close a circle', () => {
+    const edges = [{ id: '1', from: 'a', to: 'b' }, { id: '2', from: 'b', to: 'c' }];
+    assert.strictEqual(closesCircle(edges, 'c', 'a'), true);
+    assert.strictEqual(closesCircle(edges, 'a', 'c'), false);
+    assert.strictEqual(closesCircle(edges, 'a', 'a'), true);
   });
-
-  it('computes turnaround hours and overdue status accurately', () => {
-    const turnaround = calculateAverageTurnaroundHours([120, 180, 240]); // 2h, 3h, 4h = 3h avg
-    assert.strictEqual(turnaround, 3.0);
-
-    const pastDate = new Date(Date.now() - 72 * 3600 * 1000).toISOString();
-    assert.strictEqual(checkOverdueStatus(pastDate, 48), true);
-
-    const recentDate = new Date(Date.now() - 12 * 3600 * 1000).toISOString();
-    assert.strictEqual(checkOverdueStatus(recentDate, 48), false);
+  it('arranges steps without overlaps and survives circles', () => {
+    const nodes = ['a', 'b', 'c', 'd'].map((id) => ({ id, type: 'WAIT' }));
+    const laid = autoLayout(nodes, [{ id: '1', from: 'a', to: 'b' }, { id: '2', from: 'a', to: 'c' }, { id: '3', from: 'b', to: 'd' }, { id: '4', from: 'c', to: 'd' }]);
+    assert.strictEqual(new Set(laid.map((n) => `${n.x}:${n.y}`)).size, 4);
+    assert.strictEqual(autoLayout(nodes, [{ id: '1', from: 'a', to: 'b' }, { id: '2', from: 'b', to: 'a' }]).length, 4);
+  });
+  it('knows the outlets of every step', () => {
+    assert.deepStrictEqual(ports({ id: 'x', type: 'CONDITION' }).map((p) => p.id), ['yes', 'no']);
+    assert.deepStrictEqual(ports({ id: 'x', type: 'BRANCH', config: { branches: [{ id: 'b1' }] } }).map((p) => p.id), ['b1', 'else']);
+    assert.deepStrictEqual(ports({ id: 'x', type: 'APPROVAL' }).map((p) => p.id), ['approved', 'rejected']);
+    assert.deepStrictEqual(ports({ id: 'x', type: 'END' }), []);
+  });
+  it('undoes and redoes', () => {
+    let h = push(push(historyOf(1), 2), 3);
+    h = undo(undo(h));
+    assert.strictEqual(h.now, 1);
+    h = redo(h);
+    assert.strictEqual(h.now, 2);
+    assert.strictEqual(push(h, 9).future.length, 0);
+    assert.strictEqual(undo(historyOf('x')).now, 'x');
+  });
+  it('starts a new rule as an unpublished, safe definition', () => {
+    const d = emptyDefinition();
+    assert.strictEqual(d.trigger.type, 'COMPLETION');
+    assert.strictEqual(d.allowSelf, false);
+    assert.strictEqual(d.allowBulk, false);
+    assert.strictEqual(d.levels.length, 1);
+    assert.strictEqual(toneOf('REJECTED'), 'bad');
+    assert.strictEqual(toneOf('SOMETHING'), 'neutral');
   });
 });

@@ -72,7 +72,7 @@ const get = <T>(path: string): Promise<T> => apiClient<T>(path, { method: 'GET' 
 
 /** Public reads never wait for a session, so marketing pages render for visitors. */
 async function open<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_CONFIG.baseUrl}${path}`);
+  const res = await fetch(`${API_CONFIG.baseUrl}${path}`, { cache: 'no-store' });
   if (!res.ok) throw new Error('Not available right now.');
   return (await res.json()).data as T;
 }
@@ -80,7 +80,11 @@ async function open<T>(path: string): Promise<T> {
 let site: Promise<Site> | null = null;
 
 export const saasApi = {
-  site(): Promise<Site> {
+  invalidateSiteCache(): void {
+    site = null;
+  },
+  site(fresh = false): Promise<Site> {
+    if (fresh) site = null;
     site = site || open<Site>('/public/site').catch((e) => {
       site = null;
       throw e;

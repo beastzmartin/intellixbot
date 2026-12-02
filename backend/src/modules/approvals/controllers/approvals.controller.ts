@@ -191,41 +191,9 @@ export class ApprovalsController {
   }
 
   @Get('workspaces/:workspaceId/approvals')
-  @ApiOperation({ summary: 'List approval requests with filtering and search' })
-  @ApiParam({ name: 'workspaceId', description: 'Workspace UUID' })
-  @ApiQuery({ name: 'tab', required: false })
-  @ApiQuery({ name: 'module', required: false })
-  @ApiQuery({ name: 'status', required: false })
-  @ApiQuery({ name: 'priority', required: false })
-  @ApiQuery({ name: 'projectId', required: false })
-  @ApiQuery({ name: 'departmentId', required: false })
-  @ApiQuery({ name: 'search', required: false })
-  @ApiQuery({ name: 'page', required: false })
-  @ApiQuery({ name: 'limit', required: false })
-  async listRequests(
-    @CurrentUser('id') userId: string,
-    @Param('workspaceId') workspaceId: string,
-    @Query('tab') tab?: string,
-    @Query('module') module?: string,
-    @Query('status') status?: string,
-    @Query('priority') priority?: string,
-    @Query('projectId') projectId?: string,
-    @Query('departmentId') departmentId?: string,
-    @Query('search') search?: string,
-    @Query('page') page?: number,
-    @Query('limit') limit?: number,
-  ) {
-    return this.approvalsService.listRequests(userId, workspaceId, {
-      tab,
-      module,
-      status,
-      priority,
-      projectId,
-      departmentId,
-      search,
-      page,
-      limit,
-    });
+  @ApiOperation({ summary: 'Approval inbox: search, filter, sort and page through the requests the caller may see' })
+  async listRequests(@CurrentUser('id') userId: string, @Param('workspaceId') workspaceId: string, @Query() query: Record<string, string>) {
+    return this.approvalsService.listRequests(userId, workspaceId, query);
   }
 
   @Get('approvals/:approvalId')

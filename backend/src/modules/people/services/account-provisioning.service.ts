@@ -782,7 +782,8 @@ export class AccountProvisioningService {
     }
     await this.prisma.user.updateMany({
       where: { id: userId, status: 'PENDING_ACTIVATION' },
-      data: { status: 'ACTIVE', phoneNumber: phone, onboardingCompletedAt: new Date() },
+      // Their own first sign-in starts the short member onboarding
+      data: { status: 'ACTIVE', phoneNumber: phone },
     });
     const res = (await this.invitations.acceptInvitation(userId, phone, invitationId, rawToken)) as {
       membershipId?: string;

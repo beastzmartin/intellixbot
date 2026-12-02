@@ -4,6 +4,8 @@ import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundEx
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
+import { CustomFieldsService } from '../../custom-fields/services/custom-fields.service';
+import { TaskDeadlineService } from '../../task-settings/services/task-deadline.service';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 import { OutboxService } from '../../events/services/outbox.service';
@@ -32,6 +34,9 @@ export class ClientPortalService {
 
   @Optional() @Inject(EntitlementsService) private readonly entitlements?: EntitlementsService;
   @Optional() @Inject(PlatformStorageService) private readonly platformStorage?: PlatformStorageService;
+
+  @Optional() @Inject(TaskDeadlineService) private readonly deadlines?: TaskDeadlineService;
+  @Optional() @Inject(CustomFieldsService) private readonly customFields?: CustomFieldsService;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -505,6 +510,18 @@ export class ClientPortalService {
       select: { identifierPrefix: true, taskCounter: true },
     });
 
+    // A client is not a member: the request follows the workspace's due time, and internal fields start with their defaults
+    const due = await this.deadlines?.resolve({
+      workspaceId: project.workspaceId,
+      creatorId: null,
+      dueDate: dto.dueDate,
+      projectId,
+    });
+    const fieldChanges =
+      (await this.customFields?.prepareForCreate(null, project.workspaceId, { projectId, taskType: 'REQUEST' }, [], {
+        enforceRequired: false,
+      })) || [];
+
     const created = await this.prisma.task.create({
       data: {
         workspaceId: project.workspaceId,
@@ -517,7 +534,9 @@ export class ClientPortalService {
         taskType: 'REQUEST',
         priority: dto.priority || 'MEDIUM',
         statusId: defaultStatus.id,
-        dueDate: dto.dueDate ? new Date(dto.dueDate) : null,
+        dueDate: due ? due.dueDate : dto.dueDate ? new Date(dto.dueDate) : null,
+        dueTimezone: due?.dueTimezone ?? null,
+        defaultDueTimeApplied: due?.defaultApplied ?? false,
         visibility: 'CLIENT_VISIBLE',
         visibleClientIds: JSON.stringify([client.id]),
         isClientRequest: true,
@@ -527,6 +546,11 @@ export class ClientPortalService {
       },
       include: { status: true },
     });
+    await this.customFields?.writeChanges(
+      this.prisma,
+      { workspaceId: project.workspaceId, taskId: created.id, userId: null, history: false },
+      fieldChanges,
+    );
 
     await this.projectCollaboration?.logProjectActivity({
       workspaceId: project.workspaceId,

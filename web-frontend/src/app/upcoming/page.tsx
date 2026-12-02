@@ -1,66 +1,74 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { CalendarRange, CheckCircle2, Circle, Plus } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { CalendarRange, CheckCircle2, Circle, Plus, RefreshCw } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
+import { Skeleton } from '@/components/ui/Skeleton';
+import { EmptyStatePanel } from '@/components/ui/EmptyIllustration';
 import { tasksApi, TaskItem } from '@/lib/api/tasks.api';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { TaskDetailDrawer } from '@/components/tasks/TaskDetailDrawer';
 import { AdvancedAddTaskModal } from '@/components/tasks/AdvancedAddTaskModal';
 import { useRealtimeChannel } from '@/lib/realtime/useRealtime';
 import { useTaskCompletionAction } from '@/hooks/useTaskCompletionAction';
+import { formatDue, priorityLabel } from '@/lib/tasks/task-format';
+import { cn } from '@/lib/utils';
 
 export default function UpcomingPage() {
   const { activeWorkspace: workspace, activeWorkspaceId, workspaceEpoch } = useWorkspace();
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [addTaskOpen, setAddTaskOpen] = useState(false);
 
-  const fetchTasks = async () => {
+  const fetchTasks = useCallback(async () => {
     if (!activeWorkspaceId) {
       setTasks([]);
+      setError(null);
       setIsLoading(false);
       return;
     }
     try {
       setIsLoading(true);
+      setError(null);
       const list = await tasksApi.getMyTasks('upcoming', activeWorkspaceId);
       setTasks(list);
-    } catch {
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Unable to load upcoming tasks');
       setTasks([]);
     } finally {
       setIsLoading(false);
     }
-  };
-
-  useEffect(() => {
-    fetchTasks();
   }, [activeWorkspaceId, workspaceEpoch]);
 
   useEffect(() => {
+    void fetchTasks();
+  }, [fetchTasks]);
+
+  useEffect(() => {
     if (typeof window === 'undefined') return;
-    const onChanged = () => fetchTasks();
+    const onChanged = () => void fetchTasks();
     window.addEventListener('task:created', onChanged);
     window.addEventListener('task:updated', onChanged);
     return () => {
       window.removeEventListener('task:created', onChanged);
       window.removeEventListener('task:updated', onChanged);
     };
-  }, [activeWorkspaceId]);
+  }, [fetchTasks]);
 
   useRealtimeChannel(activeWorkspaceId ? `workspace:${activeWorkspaceId}` : null, {
-    'task.created': () => fetchTasks(),
-    'task.updated': () => fetchTasks(),
-    'task.deleted': () => fetchTasks(),
-    'task.status.changed': () => fetchTasks(),
-    'checklist.updated': () => fetchTasks(),
+    'task.created': () => void fetchTasks(),
+    'task.updated': () => void fetchTasks(),
+    'task.deleted': () => void fetchTasks(),
+    'task.status.changed': () => void fetchTasks(),
+    'checklist.updated': () => void fetchTasks(),
   });
 
   const completionGate = useTaskCompletionAction({
-    onCompleted: () => fetchTasks(),
-    onTaskUpdated: () => fetchTasks(),
+    onCompleted: () => void fetchTasks(),
+    onTaskUpdated: () => void fetchTasks(),
     onOpenTaskDetail: (t) => setSelectedTaskId(t.id),
   });
 
@@ -73,8 +81,10 @@ export default function UpcomingPage() {
     }
   };
 
-  // Group tasks by horizon
   const now = new Date();
+  const todayStart = new Date(now);
+  todayStart.setHours(0, 0, 0, 0);
+
   const tomorrow = new Date(now);
   tomorrow.setDate(tomorrow.getDate() + 1);
   tomorrow.setHours(23, 59, 59, 999);
@@ -86,7 +96,7 @@ export default function UpcomingPage() {
   const tomorrowTasks = tasks.filter((t) => {
     if (!t.dueDate) return false;
     const d = new Date(t.dueDate);
-    return d <= tomorrow && d >= new Date(new Date().setHours(0, 0, 0, 0));
+    return d <= tomorrow && d >= todayStart;
   });
 
   const thisWeekTasks = tasks.filter((t) => {
@@ -96,97 +106,116 @@ export default function UpcomingPage() {
   });
 
   const laterTasks = tasks.filter((t) => {
-    if (!t.dueDate) return true; // tasks without due date also fall here
+    if (!t.dueDate) return true;
     const d = new Date(t.dueDate);
     return d > thisWeekEnd;
   });
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="mx-auto w-full max-w-5xl space-y-6">
+      <header className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-extrabold text-foreground tracking-tight flex items-center space-x-2.5">
-            <CalendarRange className="w-6 h-6 text-primary" />
-            <span>Upcoming Tasks</span>
+          <h1 className="flex items-center gap-2 text-xl font-medium tracking-tight text-foreground">
+            <CalendarRange className="h-5 w-5 text-primary" strokeWidth={1.5} aria-hidden />
+            <span>Upcoming</span>
           </h1>
-          <p className="text-xs text-muted-foreground mt-1">
-            Review upcoming deadlines grouped by time horizons to plan ahead.
+          <p className="mt-1 text-xs text-muted-foreground">
+            Deadlines grouped by horizon so work ahead stays balanced
           </p>
         </div>
 
-        <Button size="sm" onClick={() => setAddTaskOpen(true)} className="gap-1.5 text-xs font-semibold shrink-0">
-          <Plus className="w-4 h-4" />
-          <span>Schedule Task</span>
+        <Button size="sm" onClick={() => setAddTaskOpen(true)} className="self-start sm:self-auto">
+          <Plus className="h-4 w-4" strokeWidth={1.5} />
+          <span>Schedule task</span>
         </Button>
-      </div>
+      </header>
+
+      {error && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-xs text-destructive"
+        >
+          <span>{error}</span>
+          <Button size="sm" variant="outline" onClick={() => void fetchTasks()}>
+            <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
+            Retry
+          </Button>
+        </div>
+      )}
 
       {isLoading ? (
-        <div className="p-8 text-center text-xs text-muted-foreground">Loading upcoming schedule...</div>
-      ) : tasks.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-border p-12 text-center bg-card/40">
-          <CalendarRange className="w-10 h-10 text-muted-foreground mx-auto mb-2 opacity-50" />
-          <h3 className="text-sm font-semibold text-foreground">No upcoming tasks scheduled</h3>
-          <p className="text-xs text-muted-foreground mt-1">
-            You don't have any future deadlines on your radar.
-          </p>
+        <div className="space-y-2" aria-busy="true" aria-label="Loading upcoming tasks">
+          {[1, 2, 3, 4].map((i) => (
+            <Skeleton key={i} className="h-12 w-full rounded-xl" />
+          ))}
         </div>
+      ) : tasks.length === 0 ? (
+        <EmptyStatePanel
+          variant="upcoming"
+          title="No upcoming tasks scheduled"
+          description="Tasks scheduled for tomorrow, this week, or later will appear here"
+          action={
+            <Button size="sm" variant="outline" onClick={() => setAddTaskOpen(true)}>
+              <Plus className="h-4 w-4" strokeWidth={1.5} />
+              Schedule a task
+            </Button>
+          }
+        />
       ) : (
         <div className="space-y-6">
-          {/* Tomorrow Group */}
           {tomorrowTasks.length > 0 && (
-            <div className="space-y-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Tomorrow ({tomorrowTasks.length})
-              </h3>
-              <div className="rounded-xl border border-border bg-card divide-y divide-border overflow-hidden">
+            <section className="space-y-2">
+              <h2 className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                <span>Tomorrow</span>
+                <span className="font-mono tabular-nums">{tomorrowTasks.length}</span>
+              </h2>
+              <div className="overflow-hidden rounded-xl border border-border bg-surface divide-y divide-border">
                 {tomorrowTasks.map((t) => renderTaskRow(t))}
               </div>
-            </div>
+            </section>
           )}
 
-          {/* This Week Group */}
           {thisWeekTasks.length > 0 && (
-            <div className="space-y-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Later This Week ({thisWeekTasks.length})
-              </h3>
-              <div className="rounded-xl border border-border bg-card divide-y divide-border overflow-hidden">
+            <section className="space-y-2">
+              <h2 className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                <span>Later this week</span>
+                <span className="font-mono tabular-nums">{thisWeekTasks.length}</span>
+              </h2>
+              <div className="overflow-hidden rounded-xl border border-border bg-surface divide-y divide-border">
                 {thisWeekTasks.map((t) => renderTaskRow(t))}
               </div>
-            </div>
+            </section>
           )}
 
-          {/* Later / Next Horizon */}
           {laterTasks.length > 0 && (
-            <div className="space-y-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Next Week & Later ({laterTasks.length})
-              </h3>
-              <div className="rounded-xl border border-border bg-card divide-y divide-border overflow-hidden">
+            <section className="space-y-2">
+              <h2 className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                <span>Next week and later</span>
+                <span className="font-mono tabular-nums">{laterTasks.length}</span>
+              </h2>
+              <div className="overflow-hidden rounded-xl border border-border bg-surface divide-y divide-border">
                 {laterTasks.map((t) => renderTaskRow(t))}
               </div>
-            </div>
+            </section>
           )}
         </div>
       )}
 
-      {/* Task Detail Drawer */}
       <TaskDetailDrawer
         taskId={selectedTaskId}
         isOpen={Boolean(selectedTaskId)}
         onClose={() => setSelectedTaskId(null)}
         workspaceId={workspace?.id || ''}
-        onTaskUpdated={() => fetchTasks()}
+        onTaskUpdated={() => void fetchTasks()}
       />
 
       <AdvancedAddTaskModal
         isOpen={addTaskOpen}
         onClose={() => setAddTaskOpen(false)}
         workspaceId={activeWorkspaceId || undefined}
-        defaultDueDate={new Date(Date.now() + 86400000).toISOString().slice(0, 10)}
+        defaultDueDate={new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)}
         sourceModule="UPCOMING"
-        onTaskCreated={() => fetchTasks()}
+        onTaskCreated={() => void fetchTasks()}
       />
       {completionGate.renderGateModals()}
     </div>
@@ -197,43 +226,47 @@ export default function UpcomingPage() {
     return (
       <div
         key={task.id}
-        onClick={() => setSelectedTaskId(task.id)}
-        className="group flex items-center justify-between p-3.5 hover:bg-muted/40 transition-colors cursor-pointer"
+        className="group flex items-center justify-between gap-3 px-4 py-3 transition-colors duration-150 hover:bg-surface-hover"
       >
-        <div className="flex items-center gap-3 flex-1 min-w-0">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
           <button
-            onClick={(e) => {
-              e.stopPropagation();
-              handleToggle(task);
-            }}
-            className="text-muted-foreground hover:text-primary transition-colors shrink-0"
+            type="button"
+            aria-label={isDone ? `Reopen ${task.title}` : `Complete ${task.title}`}
+            aria-pressed={isDone}
+            onClick={() => void handleToggle(task)}
+            className="shrink-0 rounded text-muted-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {isDone ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-500 fill-emerald-500/20" />
+              <CheckCircle2 className="h-4 w-4 text-success" strokeWidth={1.5} />
             ) : (
-              <Circle className="w-4 h-4" />
+              <Circle className="h-4 w-4" strokeWidth={1.5} />
             )}
           </button>
-          <span className="font-mono text-xs font-semibold text-muted-foreground shrink-0">
+          <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
             {task.taskKey}
           </span>
-          <span className={`text-sm font-medium text-foreground truncate ${isDone ? 'line-through text-muted-foreground' : ''}`}>
+          <button
+            type="button"
+            onClick={() => setSelectedTaskId(task.id)}
+            className={cn(
+              'min-w-0 truncate text-left text-sm font-medium transition-colors hover:text-primary focus-visible:outline-none focus-visible:underline',
+              isDone ? 'text-muted-foreground line-through' : 'text-foreground',
+            )}
+          >
             {task.title}
-          </span>
+          </button>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex shrink-0 items-center gap-3">
           {task.dueDate && (
-            <span className="text-xs text-muted-foreground font-mono">
-              {new Date(task.dueDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+            <span className="font-mono text-xs tabular-nums text-muted-foreground">
+              {formatDue(task.dueDate, workspace?.timezone)}
             </span>
           )}
-          <Badge variant="outline" className="text-[10px] px-2 py-0.5 uppercase">
-            {task.priority}
-          </Badge>
-          <Badge variant="secondary" className="text-[10px] px-2 py-0.5">
-            {task.status.name}
-          </Badge>
+          <span className="hidden text-xs text-muted-foreground sm:inline">
+            {priorityLabel(task.priority)}
+          </span>
+          <Badge variant="secondary">{task.status.name}</Badge>
         </div>
       </div>
     );

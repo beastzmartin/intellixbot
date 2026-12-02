@@ -92,6 +92,21 @@ export class DepartmentsService {
   /**
    * Creates a new department.
    */
+  /** The department's manager holds the head position; approvals resolve from there. */
+  private async syncHead(tx: any, workspaceId: string, departmentId: string, previous: string | null | undefined, next: string | null, role = 'HEAD', actorId?: string) {
+    if (!tx.departmentRoleAssignment) return;
+    if (previous && previous !== next) {
+      await tx.departmentRoleAssignment.deleteMany({ where: { departmentId, userId: previous, role: { in: ['HEAD', 'MANAGER'] } } });
+      await tx.departmentMember.updateMany({ where: { departmentId, userId: previous }, data: { departmentRole: 'MEMBER' } });
+    }
+    if (next)
+      await tx.departmentRoleAssignment.upsert({
+        where: { departmentId_userId_role: { departmentId, userId: next, role } },
+        create: { workspaceId, departmentId, userId: next, role, assignedById: actorId },
+        update: {},
+      });
+  }
+
   async createDepartment(userId: string, workspaceId: string, dto: CreateDepartmentDto) {
     await this.authz.assertPermission(userId, PermissionKey.DEPARTMENT_CREATE, {
       workspaceId,
@@ -171,6 +186,7 @@ export class DepartmentsService {
       });
 
       // If manager specified, add as department member with role HEAD
+      await this.syncHead(tx, workspaceId, created.id, null, dto.managerId || null, 'HEAD', userId);
       if (dto.managerId) {
         await tx.departmentMember.create({
           data: {
@@ -607,6 +623,7 @@ export class DepartmentsService {
         },
       });
 
+      if (dto.managerId !== undefined) await this.syncHead(tx, dept.workspaceId, departmentId, dept.managerId, dto.managerId || null, 'HEAD', userId);
       // If new manager assigned, ensure they are in department with role HEAD
       if (dto.managerId) {
         await tx.departmentMember.upsert({
@@ -904,6 +921,7 @@ export class DepartmentsService {
         metadata: JSON.stringify({ userId: dto.userId, role: member.departmentRole }),
       },
     });
+    if (['HEAD', 'MANAGER'].includes(member.departmentRole)) await this.syncHead(this.prisma, dept.workspaceId, departmentId, null, dto.userId, member.departmentRole, userId);
 
     await this.audit.logEvent({
       userId,
@@ -940,6 +958,7 @@ export class DepartmentsService {
         where: { departmentId, userId: targetUserId },
       });
 
+      if (tx.departmentRoleAssignment) await tx.departmentRoleAssignment.deleteMany({ where: { departmentId, userId: targetUserId } });
       // If removed member was manager, clear managerId
       if (dept.managerId === targetUserId) {
         await tx.department.update({
@@ -993,6 +1012,9 @@ export class DepartmentsService {
       },
     });
 
+    await this.prisma.departmentRoleAssignment?.deleteMany({ where: { departmentId, userId: targetUserId, role: { in: ['HEAD', 'MANAGER'] } } });
+    if (['HEAD', 'MANAGER'].includes(dto.departmentRole)) await this.syncHead(this.prisma, dept.workspaceId, departmentId, null, targetUserId, dto.departmentRole, userId);
+
     await this.prisma.departmentActivity.create({
       data: {
         workspaceId: dept.workspaceId,
@@ -1043,6 +1065,7 @@ export class DepartmentsService {
         },
       });
 
+      await this.syncHead(tx, dept.workspaceId, departmentId, dept.managerId, dto.managerId || null, dto.departmentRole || 'HEAD', userId);
       if (dto.managerId) {
         await tx.departmentMember.upsert({
           where: { departmentId_userId: { departmentId, userId: dto.managerId } },

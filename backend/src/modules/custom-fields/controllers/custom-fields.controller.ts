@@ -3,6 +3,7 @@ import {
   Get,
   Post,
   Patch,
+  Put,
   Delete,
   Param,
   Query,
@@ -18,7 +19,9 @@ import { CustomFieldsService } from '../services/custom-fields.service';
 import {
   CreateCustomFieldDto,
   UpdateCustomFieldDto,
+  ReorderCustomFieldsDto,
   SetCustomFieldValueDto,
+  SetTaskFieldValuesDto,
 } from '../dto/custom-field.dto';
 
 @ApiTags('Custom Fields')
@@ -64,6 +67,64 @@ export class CustomFieldsController {
     });
   }
 
+  @Get('workspaces/:workspaceId/custom-fields/context')
+  @ApiOperation({ summary: 'What this person may do with custom fields, and how many tasks answer each field' })
+  async managementContext(@CurrentUser('id') userId: string, @Param('workspaceId') workspaceId: string) {
+    return this.customFieldsService.managementContext(userId, workspaceId);
+  }
+
+  @Get('workspaces/:workspaceId/custom-fields/applicable')
+  @ApiOperation({ summary: 'Fields of the task form for a project, departments and task type, with their starting values' })
+  @ApiQuery({ name: 'projectId', required: false })
+  @ApiQuery({ name: 'departmentIds', required: false, description: 'Comma-separated department IDs' })
+  @ApiQuery({ name: 'taskType', required: false })
+  async applicableFields(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query('projectId') projectId?: string,
+    @Query('departmentIds') departmentIds?: string,
+    @Query('taskType') taskType?: string,
+  ) {
+    return this.customFieldsService.applicable(userId, workspaceId, {
+      projectId: projectId || null,
+      departmentIds: (departmentIds || '').split(',').filter(Boolean).slice(0, 100),
+      taskType: taskType || 'TASK',
+    });
+  }
+
+  @Put('workspaces/:workspaceId/custom-fields/order')
+  @ApiOperation({ summary: 'Reorder custom fields' })
+  async reorderCustomFields(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: ReorderCustomFieldsDto,
+  ) {
+    return this.customFieldsService.reorderCustomFields(userId, workspaceId, dto.fieldIds);
+  }
+
+  @Post('custom-fields/:fieldId/duplicate')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Duplicate a custom field without its answers' })
+  async duplicateCustomField(@CurrentUser('id') userId: string, @Param('fieldId') fieldId: string) {
+    return this.customFieldsService.duplicateCustomField(userId, fieldId);
+  }
+
+  @Get('tasks/:taskId/custom-field-form')
+  @ApiOperation({ summary: 'Custom fields that apply to a task with answers, and earlier answers of fields that no longer apply' })
+  async getTaskFieldForm(@CurrentUser('id') userId: string, @Param('taskId') taskId: string) {
+    return this.customFieldsService.getTaskFieldForm(userId, taskId);
+  }
+
+  @Put('tasks/:taskId/custom-fields')
+  @ApiOperation({ summary: 'Save several custom field answers of a task together' })
+  async setTaskFieldValues(
+    @CurrentUser('id') userId: string,
+    @Param('taskId') taskId: string,
+    @Body() dto: SetTaskFieldValuesDto,
+  ) {
+    return this.customFieldsService.setTaskFieldValues(userId, taskId, dto.values);
+  }
+
   @Patch('custom-fields/:fieldId')
   @ApiOperation({ summary: 'Update custom field definition' })
   @ApiParam({ name: 'fieldId', description: 'Custom Field UUID' })
@@ -97,7 +158,7 @@ export class CustomFieldsController {
 
   @Delete('custom-fields/:fieldId')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Delete custom field and associated task values permanently' })
+  @ApiOperation({ summary: 'Delete a custom field that no task has answered' })
   @ApiParam({ name: 'fieldId', description: 'Custom Field UUID' })
   async deleteCustomField(
     @CurrentUser('id') userId: string,

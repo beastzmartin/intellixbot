@@ -8,6 +8,7 @@ import {
   generateSanitizedCsv,
   generateSanitizedExcel,
   generateStructuredPdf,
+  generateStructuredPdfUnicode,
   sanitizeSpreadsheetCell,
 } from '../../src/modules/reports/services/report-export.helper';
 import { ReportCategory, ReportExportFormat } from '../../src/modules/reports/dto/report.dto';
@@ -452,6 +453,21 @@ describe('Advanced Reports & Analytics Module', () => {
       expect(pdfText).toContain('Executive Delivery');
       expect(pdfText).toContain('Acme Corp');
       expect(pdfText.trim().endsWith('%%EOF')).toBe(true);
+
+      const unicodePdfBuf = await generateStructuredPdfUnicode(
+        headers,
+        [
+          {
+            title: 'অসমীয়া প্ৰতিবেদন • বাংলা ক্ষ • தமிழ் • മലയാളം • 日本語 • دוח • تقرير 🚀',
+            assignee: 'Muzammil — অৰ্ণৱ',
+          },
+        ],
+        meta,
+      );
+      const unicodeText = unicodePdfBuf.toString('latin1');
+      expect(unicodeText.startsWith('%PDF-')).toBe(true);
+      expect(unicodeText.trim().endsWith('%%EOF')).toBe(true);
+      expect((unicodeText.match(/\/Type \/Font\b/g) || []).length).toBeGreaterThanOrEqual(6);
     });
 
     it('enforces export permissions and prevents cross-workspace download token hijacking', async () => {

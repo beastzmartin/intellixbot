@@ -680,9 +680,6 @@ export class ProjectsService {
           ],
         });
       }
-      if (andConditions.length > 0) {
-        where.AND = andConditions;
-      }
       if (query?.ownerId) where.ownerId = query.ownerId;
       if (query?.priority) where.priority = query.priority;
       if (query?.status) where.status = query.status;
@@ -691,6 +688,11 @@ export class ProjectsService {
           query.visibility === 'PUBLIC'
             ? { in: ['PUBLIC', 'WORKSPACE'] }
             : query.visibility;
+      }
+      if (query?.projectType === 'CLIENT') {
+        andConditions.push({ projectClients: { some: { status: { in: ['ACTIVE', 'INVITED'] } } } });
+      } else if (query?.projectType === 'INTERNAL') {
+        andConditions.push({ projectClients: { none: { status: { in: ['ACTIVE', 'INVITED'] } } } });
       }
       if (query?.departmentId) {
         where.departments = { some: { departmentId: query.departmentId } };
@@ -708,6 +710,9 @@ export class ProjectsService {
       }
       if (query?.dueDateTo) {
         where.dueDate = { lte: new Date(query.dueDateTo) };
+      }
+      if (andConditions.length > 0) {
+        where.AND = andConditions;
       }
 
       const sortField = query?.sortBy || 'createdAt';
@@ -729,6 +734,7 @@ export class ProjectsService {
             take: 6,
             include: { client: { select: { id: true, name: true, companyName: true, logoUrl: true } } },
           },
+          accessRoles: { select: { roleId: true } },
           bookmarks: { where: { userId }, select: { id: true } },
           recentViews: { where: { userId }, select: { viewedAt: true } },
           labels: { include: { label: true } },
@@ -746,32 +752,110 @@ export class ProjectsService {
           ...p,
           taskCount: p._count?.tasks ?? 0,
           completedTaskCount: 0,
+          activeTaskCount: p._count?.tasks ?? 0,
+          overdueTaskCount: 0,
+          pendingApprovalCount: 0,
+          milestoneCount: p._count?.milestones ?? 0,
+          completedMilestoneCount: 0,
+          nextMilestone: null,
+          milestones: [],
+          latestActivity: null,
         }));
       }
 
       const projectIds = projects.map((p) => p.id);
-      const doneStatuses = await this.prisma.taskStatus.findMany({
-        where: { workspaceId, category: 'DONE' },
-        select: { id: true },
-      });
-      const cancelledStatuses = await this.prisma.taskStatus.findMany({
-        where: { workspaceId, category: 'CANCELLED' },
-        select: { id: true },
-      });
+      const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const [doneStatuses, cancelledStatuses] = await Promise.all([
+        this.prisma.taskStatus.findMany({ where: { workspaceId, category: 'DONE' }, select: { id: true } }),
+        this.prisma.taskStatus.findMany({ where: { workspaceId, category: 'CANCELLED' }, select: { id: true } }),
+      ]);
       const doneStatusIds = new Set(doneStatuses.map((s) => s.id));
       const cancelledStatusIds = new Set(cancelledStatuses.map((s) => s.id));
+      const excludedOpenStatusIds = [...doneStatusIds, ...cancelledStatusIds];
 
-      const groupedCounts = await this.prisma.task.groupBy({
-        by: ['projectId', 'statusId'],
-        where: {
-          workspaceId,
-          projectId: { in: projectIds },
-          deletedAt: null,
-          isArchived: false,
-          parentTaskId: null,
-        },
-        _count: { _all: true },
-      });
+      const [
+        groupedCounts,
+        overdueGrouped,
+        approvalTasks,
+        clientApprovalGrouped,
+        allMilestones,
+        latestActivities,
+        accessMap,
+      ] = await Promise.all([
+        this.prisma.task.groupBy({
+          by: ['projectId', 'statusId'],
+          where: {
+            workspaceId,
+            projectId: { in: projectIds },
+            deletedAt: null,
+            isArchived: false,
+            parentTaskId: null,
+          },
+          _count: { _all: true },
+        }),
+        this.prisma.task.groupBy({
+          by: ['projectId'],
+          where: {
+            workspaceId,
+            projectId: { in: projectIds },
+            deletedAt: null,
+            isArchived: false,
+            parentTaskId: null,
+            dueDate: { lt: startOfToday },
+            ...(excludedOpenStatusIds.length > 0 ? { statusId: { notIn: excludedOpenStatusIds } } : {}),
+          },
+          _count: { _all: true },
+        }),
+        typeof this.prisma.task?.findMany === 'function'
+          ? this.prisma.task.findMany({
+              where: {
+                workspaceId,
+                projectId: { in: projectIds },
+                deletedAt: null,
+                isArchived: false,
+                parentTaskId: null,
+                OR: [
+                  { approvalRequests: { some: { status: { in: ['PENDING', 'IN_REVIEW', 'CHANGES_REQUESTED'] } } } },
+                  { requiresClientApproval: true, clientApprovalStatus: 'AWAITING_CLIENT_APPROVAL' },
+                ],
+              },
+              select: { id: true, projectId: true },
+            })
+          : Promise.resolve([]),
+        typeof (this.prisma as any).clientApproval?.groupBy === 'function'
+          ? (this.prisma as any).clientApproval.groupBy({
+              by: ['projectId'],
+              where: { projectId: { in: projectIds }, status: 'AWAITING_CLIENT_APPROVAL' },
+              _count: { _all: true },
+            })
+          : Promise.resolve([]),
+        typeof this.prisma.milestone?.findMany === 'function'
+          ? this.prisma.milestone.findMany({
+              where: { projectId: { in: projectIds } },
+              orderBy: { targetDate: 'asc' },
+              select: { id: true, projectId: true, title: true, status: true, targetDate: true, progress: true },
+            })
+          : Promise.resolve([]),
+        typeof this.prisma.projectActivity?.findMany === 'function'
+          ? this.prisma.projectActivity.findMany({
+              where: { projectId: { in: projectIds } },
+              distinct: ['projectId'],
+              orderBy: { createdAt: 'desc' },
+              select: {
+                projectId: true,
+                activityType: true,
+                fieldChanged: true,
+                previousValue: true,
+                newValue: true,
+                createdAt: true,
+                actor: { select: { id: true, displayName: true } },
+              },
+            })
+          : Promise.resolve([]),
+        typeof this.accessService.evaluateBatchPermissions === 'function'
+          ? this.accessService.evaluateBatchPermissions(userId, workspaceId, projects)
+          : Promise.resolve(new Map()),
+      ]);
 
       const statsMap = new Map<string, { total: number; completed: number }>();
       for (const row of groupedCounts) {
@@ -785,22 +869,81 @@ export class ProjectsService {
         statsMap.set(row.projectId, entry);
       }
 
+      const overdueMap = new Map<string, number>();
+      for (const row of overdueGrouped) {
+        if (row.projectId) overdueMap.set(row.projectId, row._count._all);
+      }
+
+      const pendingApprovalMap = new Map<string, number>();
+      for (const t of approvalTasks as Array<{ id: string; projectId: string | null }>) {
+        if (t.projectId) {
+          pendingApprovalMap.set(t.projectId, (pendingApprovalMap.get(t.projectId) || 0) + 1);
+        }
+      }
+      for (const row of clientApprovalGrouped as Array<{ projectId: string | null; _count: { _all: number } }>) {
+        if (row.projectId) {
+          pendingApprovalMap.set(row.projectId, (pendingApprovalMap.get(row.projectId) || 0) + row._count._all);
+        }
+      }
+
+      const milestonesByProject = new Map<string, any[]>();
+      for (const ms of allMilestones as any[]) {
+        const list = milestonesByProject.get(ms.projectId) || [];
+        list.push({
+          ...ms,
+          isOverdue: !['COMPLETED', 'ACHIEVED', 'CANCELLED'].includes(ms.status) && new Date(ms.targetDate) < startOfToday,
+        });
+        milestonesByProject.set(ms.projectId, list);
+      }
+
+      const latestActivityByProject = new Map<string, any>();
+      for (const act of latestActivities as any[]) {
+        if (act.projectId && !latestActivityByProject.has(act.projectId)) {
+          latestActivityByProject.set(act.projectId, act);
+        }
+      }
+
       return projects.map((p: any) => {
         const stats = statsMap.get(p.id) || { total: 0, completed: 0 };
+        const activeCount = Math.max(0, stats.total - stats.completed);
         const computedProgress =
-          p.progress > 0 || stats.total === 0
-            ? p.progress
-            : Math.round((stats.completed / stats.total) * 100);
+          stats.total === 0
+            ? (p.progressCalculationMode === 'MANUAL' ? p.progress : 0)
+            : p.progress > 0
+              ? p.progress
+              : Math.round((stats.completed / stats.total) * 100);
+        const projMilestones = milestonesByProject.get(p.id) || [];
+        const completedMilestones = projMilestones.filter((m) =>
+          ['COMPLETED', 'ACHIEVED'].includes(m.status),
+        ).length;
+        const nextMilestone =
+          projMilestones.find((m) => !['COMPLETED', 'ACHIEVED', 'CANCELLED'].includes(m.status)) || null;
+        const evaluatedAccess = accessMap.get(p.id);
+
         return {
           ...p,
           visibility: this.accessService.normalizeVisibility(p.visibility),
           taskCount: stats.total,
           completedTaskCount: stats.completed,
+          activeTaskCount: activeCount,
+          overdueTaskCount: overdueMap.get(p.id) || 0,
+          pendingApprovalCount: pendingApprovalMap.get(p.id) || 0,
           progress: computedProgress,
+          milestoneCount: projMilestones.length || p._count?.milestones || 0,
+          completedMilestoneCount: completedMilestones,
+          nextMilestone,
+          milestones: projMilestones.slice(0, 8),
+          latestActivity: latestActivityByProject.get(p.id) || null,
           memberCount: p._count?.members ?? p.members?.length ?? 0,
           clientCount: p.projectClients?.length ?? p._count?.projectClients ?? 0,
           isBookmarked: Boolean(p.bookmarks?.length),
           lastViewedAt: p.recentViews?.[0]?.viewedAt || null,
+          ...(evaluatedAccess
+            ? {
+                currentUserRole: evaluatedAccess.projectRole,
+                currentUserPermissions: evaluatedAccess.permissions,
+              }
+            : {}),
         };
       });
     } catch (dbError: any) {
@@ -822,6 +965,14 @@ export class ProjectsService {
             visibility: this.accessService.normalizeVisibility(p.visibility),
             taskCount: p.taskCount ?? 0,
             completedTaskCount: p.completedTaskCount ?? 0,
+            activeTaskCount: p.activeTaskCount ?? 0,
+            overdueTaskCount: 0,
+            pendingApprovalCount: 0,
+            milestoneCount: 0,
+            completedMilestoneCount: 0,
+            nextMilestone: null,
+            milestones: [],
+            latestActivity: null,
             memberCount: p.members?.length ?? 1,
             clientCount: 0,
             isBookmarked: false,

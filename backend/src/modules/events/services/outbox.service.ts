@@ -12,14 +12,17 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
   private handlers: Map<string, EventHandler[]> = new Map();
   private pollInterval: NodeJS.Timeout | null = null;
   private isProcessing = false;
+  private inFlight: Promise<number> | null = null;
   private devModeLogged = false;
   private dispatchedEventIds = new Set<string>();
+  private lastRecovery = 0;
 
   constructor(private readonly prisma: PrismaService) {}
 
   onModuleInit() {
-    // Start background poller every 1000ms
+    // Start background poller every 1000ms without queuing overlapping timer ticks
     this.pollInterval = setInterval(() => {
+      if (this.inFlight) return;
       this.processPendingEvents().catch((err) => {
         this.logger.error(`Outbox processing failed: ${err.message}`, err.stack);
       });
@@ -96,6 +99,8 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
         },
       });
     } catch (err: any) {
+      // Inside a transaction the change and its event belong together
+      if (prismaTx) throw err;
       this.logger.warn(`Failed to persist outbox event: ${err.message}`);
     }
 
@@ -103,14 +108,37 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Poll and process pending outbox events with exponential backoff and concurrency control.
+   * Poll and process pending outbox events with exponential backoff and single-flight concurrency control.
    */
   async processPendingEvents(): Promise<number> {
+    while (this.inFlight) {
+      await this.inFlight;
+    }
+    const run = this.executePendingBatch();
+    this.inFlight = run;
+    try {
+      return await run;
+    } finally {
+      if (this.inFlight === run) {
+        this.inFlight = null;
+      }
+    }
+  }
+
+  private async executePendingBatch(): Promise<number> {
     if (this.isProcessing) return 0;
     this.isProcessing = true;
 
     try {
       const now = new Date();
+      // Events a stopped server left half-way
+      if (now.getTime() - this.lastRecovery > 60_000 && typeof this.prisma.outboxEvent.updateMany === 'function') {
+        this.lastRecovery = now.getTime();
+        await this.prisma.outboxEvent.updateMany({
+          where: { status: 'PROCESSING', updatedAt: { lt: new Date(now.getTime() - 300_000) } },
+          data: { status: 'FAILED' },
+        });
+      }
       const events = await this.prisma.outboxEvent.findMany({
         where: {
           status: { in: ['PENDING', 'FAILED'] },
@@ -185,8 +213,14 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
     const wildcardHandlers = this.handlers.get('*') || [];
     const allHandlers = [...specificHandlers, ...wildcardHandlers];
 
-    for (const handler of allHandlers) {
-      await handler(event);
+    try {
+      for (const handler of allHandlers) {
+        await handler(event);
+      }
+    } catch (err) {
+      // A retry has to reach the handlers again
+      if (event.eventId) this.dispatchedEventIds.delete(event.eventId);
+      throw err;
     }
   }
 }

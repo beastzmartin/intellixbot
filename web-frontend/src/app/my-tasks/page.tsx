@@ -8,8 +8,7 @@ export default function MyTasksPage() {
     <WorkspaceTasksHub
       initialScope="MINE"
       contextKey="MY_TASKS"
-      title="My Tasks"
-      subtitle="Your personalized task queue across assignments, delegated work, authored items, and followed tasks."
+      title="My tasks"
     />
   );
 }

@@ -22,11 +22,15 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { notificationsApi, QuietHours } from '@/lib/api/notifications.api';
+import { saasApi } from '@/lib/api/saas.api';
 import { workspacesApi } from '@/lib/api/workspaces.api';
+import { WorkspaceNotificationSettings } from '@/components/settings/WorkspaceNotificationSettings';
+import { NotificationPreferencesTab } from '@/components/account/NotificationPreferencesTab';
 import { WORKSPACE_MODULE_CATALOG } from '@/lib/workspace/module-visibility';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { useTheme } from '@/components/theme/ThemeProvider';
 import { AccountSettingsLink, WorkspaceSignInPolicy } from '@/components/settings/WorkspaceSignInPolicy';
+import { PersonalAccountSecurityPanel } from '@/components/account/PersonalAccountSecurityPanel';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Input } from '@/components/ui/Input';
@@ -46,6 +50,10 @@ export default function SettingsPage() {
   const { activeWorkspace, activeWorkspaceId, hasPermission, refreshContext } = useWorkspace();
   const { theme, setTheme, resolvedTheme } = useTheme();
   const [activeTab, setActiveTab] = useState<SettingsTabId>('profile');
+  const [siteName, setSiteName] = useState('IntellixBot');
+  useEffect(() => {
+    saasApi.site().then((s) => s?.appName && setSiteName(s.appName), () => undefined);
+  }, []);
   const [quietHours, setQuietHours] = useState<QuietHours>({
     enabled: false,
     startTime: '22:00',
@@ -62,6 +70,7 @@ export default function SettingsPage() {
     DEPARTMENT_UPDATE: true,
     REMINDER: true,
   });
+  const [notifSubView, setNotifSubView] = useState<'workspace' | 'personal'>('workspace');
   const [notificationSaved, setNotificationSaved] = useState(false);
 
   // Workspace Settings, Branding, Modules, Integrations, Billing state
@@ -144,10 +153,10 @@ export default function SettingsPage() {
           timeFormat: (ws.timeFormat || '12H').toUpperCase(),
           workingDays: Array.isArray(st.workingDays)
             ? st.workingDays.map((d: any) =>
-                typeof d === 'number'
-                  ? d
-                  : ({ MON: 1, TUE: 2, WED: 3, THU: 4, FRI: 5, SAT: 6, SUN: 0 }[String(d).toUpperCase()] ?? 1),
-              )
+              typeof d === 'number'
+                ? d
+                : ({ MON: 1, TUE: 2, WED: 3, THU: 4, FRI: 5, SAT: 6, SUN: 0 }[String(d).toUpperCase()] ?? 1),
+            )
             : [1, 2, 3, 4, 5],
           workStartTime: st.workStartTime || '09:00',
           workEndTime: st.workEndTime || '18:00',
@@ -173,11 +182,12 @@ export default function SettingsPage() {
     Boolean(activeWorkspace?.isOwner) ||
     hasPermission('settings.update') ||
     hasPermission('workspace.update');
+  const canManageNotifications = canManageWorkspace || hasPermission('notifications.manage');
 
   const isPersonalWorkspace = (activeWorkspace?.type || '').toUpperCase() === 'PERSONAL';
 
   return (
-    <div className="space-y-6 max-w-4xl">
+    <div className={`space-y-6 ${activeTab === 'notifications' ? 'max-w-6xl' : 'max-w-4xl'}`}>
       <div>
         <h1 className="text-2xl font-extrabold text-foreground tracking-tight flex items-center space-x-2.5">
           <Settings className="w-6 h-6 text-primary" />
@@ -197,15 +207,15 @@ export default function SettingsPage() {
           { id: 'security', label: 'Sign-in & Security', icon: Shield },
           ...(canManageWorkspace
             ? [
-                { id: 'workspace', label: 'Workspace & Branding', icon: Building },
-                { id: 'modules', label: 'Modules & Features', icon: Layers },
-              ]
+              { id: 'workspace', label: 'Workspace & Branding', icon: Building },
+              { id: 'modules', label: 'Modules & Features', icon: Layers },
+            ]
             : []),
           ...(canManageWorkspace && !isPersonalWorkspace
             ? [
-                { id: 'integrations', label: 'Integrations', icon: Plug },
-                { id: 'billing', label: 'Billing & Plan', icon: CreditCard },
-              ]
+              { id: 'integrations', label: 'Integrations', icon: Plug },
+              { id: 'billing', label: 'Billing & Plan', icon: CreditCard },
+            ]
             : []),
         ].map((tab) => {
           const Icon = tab.icon;
@@ -226,155 +236,58 @@ export default function SettingsPage() {
       </div>
 
       {/* Tab: Profile */}
-      {activeTab === 'profile' && <AccountSettingsLink />}
+      {activeTab === 'profile' && (
+        <div className="space-y-4">
+          <AccountSettingsLink />
+          {activeWorkspaceId && hasPermission('task.create') && (
+            <Link
+              href="/settings/tasks?tab=due-time"
+              className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-card p-5 hover:bg-surface-hover"
+            >
+              <span>
+                <span className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                  <Clock className="h-4 w-4 text-primary" /> Default due time
+                </span>
+                <span className="mt-0.5 block text-xs text-muted-foreground">When your new tasks are due if you pick only a date</span>
+              </span>
+              <ArrowRight className="h-4 w-4 text-muted-foreground" />
+            </Link>
+          )}
+        </div>
+      )}
 
       {/* Tab: Notifications */}
       {activeTab === 'notifications' && (
-        <div className="space-y-6">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Notification Categories</CardTitle>
-              <CardDescription>
-                Choose which collaborative events and team updates trigger in-app notifications.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              {[
-                { key: 'TASK_ASSIGNED', title: 'Task Assignments', desc: 'When you are added or assigned to a task' },
-                { key: 'MENTION', title: 'Mentions (@you)', desc: 'When another collaborator mentions you in comments or descriptions' },
-                { key: 'COMMENT', title: 'Task Comments', desc: 'When new comments are posted on tasks you created or participate in' },
-                { key: 'STATUS_CHANGE', title: 'Status & State Changes', desc: 'When task statuses change or dependencies update' },
-                { key: 'DEPARTMENT_UPDATE', title: 'Department Updates', desc: 'When you are added or leadership changes in your department' },
-                { key: 'REMINDER', title: 'Due Date Reminders', desc: 'When upcoming task deadlines approach' },
-              ].map((item) => (
-                <div
-                  key={item.key}
-                  className="flex items-center justify-between p-3.5 rounded-xl border border-border bg-surface hover:bg-surface-hover transition-colors"
-                >
-                  <div>
-                    <p className="text-xs font-bold text-foreground">{item.title}</p>
-                    <p className="text-[11px] text-muted-foreground">{item.desc}</p>
-                  </div>
-                  <label className="relative inline-flex items-center cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={(catPreferences as any)[item.key]}
-                      onChange={(e) => {
-                        const next = { ...catPreferences, [item.key]: e.target.checked };
-                        setCatPreferences(next);
-                        notificationsApi.updatePreferences([
-                          { category: item.key, channel: 'IN_APP', enabled: e.target.checked },
-                        ]).catch(() => { });
-                      }}
-                      className="sr-only peer"
-                    />
-                    <div className="w-9 h-5 bg-muted peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-primary"></div>
-                  </label>
+        <div className="space-y-4">
+          {canManageNotifications && activeWorkspaceId ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface p-2">
+                <div className="flex gap-1.5">
+                  <button
+                    onClick={() => setNotifSubView('workspace')}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${notifSubView === 'workspace' ? 'bg-primary text-white' : 'text-muted-foreground hover:text-foreground'
+                      }`}
+                  >
+                    Workspace Notifications Policy
+                  </button>
+                  <button
+                    onClick={() => setNotifSubView('personal')}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${notifSubView === 'personal' ? 'bg-primary text-white' : 'text-muted-foreground hover:text-foreground'
+                      }`}
+                  >
+                    My Personal Preferences & Quiet Hours
+                  </button>
                 </div>
-              ))}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base flex items-center space-x-2">
-                <Clock className="w-4 h-4 text-primary" />
-                <span>Quiet Hours & Do Not Disturb</span>
-              </CardTitle>
-              <CardDescription>
-                Mute push notifications and non-critical sound alerts during your focus or sleeping hours.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex items-center justify-between p-3.5 rounded-xl border border-border bg-muted/20">
-                <div>
-                  <p className="text-xs font-bold text-foreground">Enable Scheduled Quiet Hours</p>
-                  <p className="text-[11px] text-muted-foreground">Automatically suppress sound and push alerts during set times</p>
-                </div>
-                <label className="relative inline-flex items-center cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={quietHours.enabled}
-                    onChange={(e) => {
-                      const enabled = e.target.checked;
-                      setQuietHours((prev) => ({ ...prev, enabled }));
-                      notificationsApi.updateQuietHours({ enabled }).catch(() => { });
-                    }}
-                    className="sr-only peer"
-                  />
-                  <div className="w-9 h-5 bg-muted peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-primary"></div>
-                </label>
               </div>
-
-              {quietHours.enabled && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 rounded-xl border border-border bg-surface">
-                  <div>
-                    <label className="block text-xs font-semibold text-foreground mb-1.5">Start Time</label>
-                    <input
-                      type="time"
-                      value={quietHours.startTime}
-                      onChange={(e) => {
-                        const startTime = e.target.value;
-                        setQuietHours((prev) => ({ ...prev, startTime }));
-                        notificationsApi.updateQuietHours({ startTime }).catch(() => { });
-                      }}
-                      className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-foreground text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-foreground mb-1.5">End Time</label>
-                    <input
-                      type="time"
-                      value={quietHours.endTime}
-                      onChange={(e) => {
-                        const endTime = e.target.value;
-                        setQuietHours((prev) => ({ ...prev, endTime }));
-                        notificationsApi.updateQuietHours({ endTime }).catch(() => { });
-                      }}
-                      className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-foreground text-xs"
-                    />
-                  </div>
-                </div>
+              {notifSubView === 'workspace' ? (
+                <WorkspaceNotificationSettings workspaceId={activeWorkspaceId} />
+              ) : (
+                <NotificationPreferencesTab workspaceId={activeWorkspaceId} />
               )}
-
-              <div className="pt-2 flex items-center justify-between">
-                <div>
-                  <p className="text-xs font-bold text-foreground">Do Not Disturb (DND)</p>
-                  <p className="text-[11px] text-muted-foreground">
-                    {quietHours.dndUntil && new Date(quietHours.dndUntil) > new Date()
-                      ? `Active until ${new Date(quietHours.dndUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-                      : 'Temporarily mute all incoming notifications'}
-                  </p>
-                </div>
-                {quietHours.dndUntil && new Date(quietHours.dndUntil) > new Date() ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      setQuietHours((prev) => ({ ...prev, dndUntil: null }));
-                      notificationsApi.updateQuietHours({ dndUntil: null }).catch(() => { });
-                    }}
-                    className="text-xs"
-                  >
-                    Turn Off DND
-                  </Button>
-                ) : (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      const dndUntil = new Date(Date.now() + 60 * 60 * 1000).toISOString();
-                      setQuietHours((prev) => ({ ...prev, dndUntil }));
-                      notificationsApi.updateQuietHours({ dndUntil }).catch(() => { });
-                    }}
-                    className="text-xs"
-                  >
-                    Mute for 1 Hour
-                  </Button>
-                )}
-              </div>
-            </CardContent>
-          </Card>
+            </>
+          ) : (
+            <NotificationPreferencesTab workspaceId={activeWorkspaceId || undefined} />
+          )}
         </div>
       )}
 
@@ -384,7 +297,7 @@ export default function SettingsPage() {
           <CardHeader>
             <CardTitle className="text-base">Appearance & Themes</CardTitle>
             <CardDescription>
-              Customize how TaskFlow looks on your device. Themes adapt immediately without reloading.
+              Customize how {siteName} looks on your device. Themes adapt immediately without reloading.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -431,8 +344,8 @@ export default function SettingsPage() {
 
       {/* Tab: Security */}
       {activeTab === 'security' && (
-        <div className="space-y-4">
-          <AccountSettingsLink />
+        <div className="space-y-6">
+          <PersonalAccountSecurityPanel />
           {activeWorkspaceId && !isPersonalWorkspace && hasPermission('settings.security') && (
             <WorkspaceSignInPolicy workspaceId={activeWorkspaceId} workspaceName={activeWorkspace?.name || ''} />
           )}
@@ -444,11 +357,10 @@ export default function SettingsPage() {
         <div className="space-y-4">
           {wsStatusMsg && (
             <div
-              className={`rounded-xl border p-3 text-xs font-medium ${
-                wsStatusMsg.type === 'success'
-                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                  : 'border-rose-500/30 bg-rose-500/10 text-rose-600'
-              }`}
+              className={`rounded-xl border p-3 text-xs font-medium ${wsStatusMsg.type === 'success'
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                : 'border-rose-500/30 bg-rose-500/10 text-rose-600'
+                }`}
             >
               {wsStatusMsg.text}
             </div>
@@ -617,11 +529,10 @@ export default function SettingsPage() {
                                 : [...prev.workingDays, day.id],
                             }))
                           }
-                          className={`rounded-lg border px-2.5 py-1 text-xs font-semibold ${
-                            active
-                              ? 'border-primary bg-primary/10 text-primary'
-                              : 'border-border bg-surface text-muted-foreground'
-                          }`}
+                          className={`rounded-lg border px-2.5 py-1 text-xs font-semibold ${active
+                            ? 'border-primary bg-primary/10 text-primary'
+                            : 'border-border bg-surface text-muted-foreground'
+                            }`}
                         >
                           {day.label}
                         </button>
@@ -690,10 +601,11 @@ export default function SettingsPage() {
                   { tab: 'reminders', label: 'Reminders' },
                   { tab: 'approval', label: 'Approval' },
                   { tab: 'checklists', label: 'Checklists' },
-                  { tab: 'filters', label: 'Filters & Defaults' },
+                  { tab: 'filters', label: 'Filters' },
                   { tab: 'workload', label: 'Workload' },
                   { tab: 'time-tracking', label: 'Time Tracking' },
                   { tab: 'fields', label: 'Fields' },
+                  { tab: 'due-time', label: 'Default due time' },
                 ].map((t) => (
                   <Link
                     key={t.tab}
@@ -720,11 +632,10 @@ export default function SettingsPage() {
         <div className="space-y-4">
           {wsStatusMsg && (
             <div
-              className={`rounded-xl border p-3 text-xs font-medium ${
-                wsStatusMsg.type === 'success'
-                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                  : 'border-rose-500/30 bg-rose-500/10 text-rose-600'
-              }`}
+              className={`rounded-xl border p-3 text-xs font-medium ${wsStatusMsg.type === 'success'
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                : 'border-rose-500/30 bg-rose-500/10 text-rose-600'
+                }`}
             >
               {wsStatusMsg.text}
             </div>
@@ -784,9 +695,8 @@ export default function SettingsPage() {
                   return (
                     <label
                       key={mod.key}
-                      className={`flex items-start justify-between gap-3 rounded-xl border p-3 ${
-                        active ? 'border-primary/40 bg-primary/5' : 'border-border bg-background opacity-75'
-                      } ${locked || !canManageWorkspace ? 'cursor-not-allowed' : 'cursor-pointer'}`}
+                      className={`flex items-start justify-between gap-3 rounded-xl border p-3 ${active ? 'border-primary/40 bg-primary/5' : 'border-border bg-background opacity-75'
+                        } ${locked || !canManageWorkspace ? 'cursor-not-allowed' : 'cursor-pointer'}`}
                     >
                       <div>
                         <div className="text-xs font-bold text-foreground">
@@ -981,7 +891,7 @@ export default function SettingsPage() {
                     Math.max(
                       0,
                       (subscriptionData?.usage?.memberLimit ?? 10) -
-                        (subscriptionData?.usage?.activeMembers ?? 1),
+                      (subscriptionData?.usage?.activeMembers ?? 1),
                     )}{' '}
                   seat(s) available
                 </p>

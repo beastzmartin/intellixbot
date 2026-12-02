@@ -21,7 +21,10 @@ import { TaskRemindersService } from '../services/task-reminders.service';
 import {
   CreateTaskApprovalRuleDto,
   CreateTimeTrackingRuleDto,
+  PreviewDeadlineDto,
   ReorderApprovalRulesDto,
+  SetPersonalDueTimeDto,
+  SetWorkspaceDueTimeDto,
   SimulateApprovalRuleDto,
   UpdateApprovalPolicyDto,
   UpdateChecklistPolicyDto,
@@ -202,6 +205,42 @@ export class TaskSettingsController {
   }
 
   // TAB 04 — FILTERS & DEFAULTS
+  @Get('workspaces/:workspaceId/task-settings/due-time')
+  @ApiOperation({ summary: 'Workspace default due time, own override and the time a new task gets' })
+  async getDueTime(@CurrentUser('id') userId: string, @Param('workspaceId') workspaceId: string) {
+    return this.taskSettingsService.getDueTimeSettings(userId, workspaceId);
+  }
+
+  @Put('workspaces/:workspaceId/task-settings/due-time/workspace')
+  @ApiOperation({ summary: 'Change the default due time for everyone. Existing tasks do not change' })
+  async setWorkspaceDueTime(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: SetWorkspaceDueTimeDto,
+  ) {
+    return this.taskSettingsService.setWorkspaceDueTime(userId, workspaceId, dto);
+  }
+
+  @Put('workspaces/:workspaceId/task-settings/due-time/personal')
+  @ApiOperation({ summary: 'Change only your own default due time in this workspace; null follows the workspace' })
+  async setPersonalDueTime(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: SetPersonalDueTimeDto,
+  ) {
+    return this.taskSettingsService.setPersonalDueTime(userId, workspaceId, dto.time);
+  }
+
+  @Get('workspaces/:workspaceId/task-settings/due-time/resolve')
+  @ApiOperation({ summary: 'Resolve a date, with or without a time, to the exact deadline a new task would get' })
+  async previewDeadline(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query() q: PreviewDeadlineDto,
+  ) {
+    return this.taskSettingsService.previewDeadline(userId, workspaceId, q);
+  }
+
   @Get('workspaces/:workspaceId/task-settings/predefined-filters')
   @ApiOperation({ summary: 'List dynamic predefined task filter definitions' })
   async getPredefinedFilters() {

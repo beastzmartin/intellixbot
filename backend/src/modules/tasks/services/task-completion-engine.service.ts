@@ -8,6 +8,7 @@ import {
   Optional,
   forwardRef,
 } from '@nestjs/common';
+import { CustomFieldsService } from '../../custom-fields/services/custom-fields.service';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
@@ -21,6 +22,7 @@ import { TaskSettingsService } from '../../task-settings/services/task-settings.
 import { TaskRemindersService } from '../../task-settings/services/task-reminders.service';
 import { TimeTrackingService } from '../../time-tracking/services/time-tracking.service';
 import { ApprovalsService } from '../../approvals/services/approvals.service';
+import { ApprovalGateService } from '../../approvals/services/approval-gate.service';
 import { TasksService } from './tasks.service';
 
 export interface CompletionBlocker {
@@ -86,6 +88,9 @@ export class TaskCompletionEngineService {
   private readonly logger = new Logger(TaskCompletionEngineService.name);
   // Short-window guard against concurrent duplicate side-effect execution
   private readonly activeCompletions = new Set<string>();
+
+  @Optional() @Inject(CustomFieldsService) private readonly customFields?: CustomFieldsService;
+  @Optional() @Inject(forwardRef(() => ApprovalGateService)) private readonly approvalGate?: ApprovalGateService;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -507,7 +512,7 @@ export class TaskCompletionEngineService {
     const cfValues = task.customValues || [];
     for (const cf of requiredFields) {
       const val = cfValues.find((v: any) => v.customFieldId === cf.id);
-      const hasVal = val && String(val.value ?? '').trim() !== '';
+      const hasVal = isDev && val && String(val.value ?? '').trim() !== '';
       if (!hasVal) {
         missingCustomFields++;
         blockers.push({
@@ -523,7 +528,8 @@ export class TaskCompletionEngineService {
 
     // 8. Whole-Task Approval & Client Approval
     let matchedRule: any = null;
-    if (!task.requiresApproval && this.taskSettingsService) {
+    const gate = !isDev && this.approvalGate ? await this.approvalGate.completion(taskId) : null;
+    if (!gate && !task.requiresApproval && this.taskSettingsService) {
       matchedRule = await this.taskSettingsService
         .findMatchingApprovalRuleForTask(task.workspaceId, {
           projectId: task.projectId,
@@ -544,11 +550,27 @@ export class TaskCompletionEngineService {
         .catch(() => null);
     }
 
-    const requiresApprovalFlow = Boolean(task.requiresApproval || matchedRule);
-    const approvalStatus = task.approvalStatus || 'NONE';
+    const requiresApprovalFlow = gate ? gate.required : Boolean(task.requiresApproval || matchedRule);
+    const approvalStatus = gate
+      ? gate.satisfied
+        ? gate.required
+          ? 'APPROVED'
+          : 'NONE'
+        : gate.status === 'PENDING' ? 'SUBMITTED' : gate.status
+      : task.approvalStatus || 'NONE';
     const clientApprovalStatus = task.clientApprovalStatus || 'NOT_REQUESTED';
 
     if (!options?.bypassWholeTaskApprovalCheck) {
+      if (gate?.hold) {
+        blockers.push({
+          code: 'TASK_APPROVAL_PENDING',
+          category: 'APPROVAL',
+          title: 'The task itself awaits approval',
+          message: 'This task is not released yet: its creation is waiting for approval.',
+          nextAction: 'AWAIT_APPROVAL',
+          metadata: { hold: gate.hold },
+        });
+      }
       if (requiresApprovalFlow && approvalStatus !== 'APPROVED') {
         const alreadyInReview = ['PENDING', 'SUBMITTED', 'IN_REVIEW'].includes(approvalStatus);
         blockers.push({
@@ -561,22 +583,26 @@ export class TaskCompletionEngineService {
           nextAction: alreadyInReview ? 'AWAIT_APPROVAL' : 'SUBMIT_FOR_APPROVAL',
           metadata: {
             approvalStatus,
-            workflowId: task.approvalWorkflowId || matchedRule?.workflowId || null,
+            workflowId: gate?.request?.workflowId || task.approvalWorkflowId || matchedRule?.workflowId || null,
             ruleId: matchedRule?.id || null,
+            ruleName: gate?.ruleName || null,
+            approvalRequestId: gate?.request?.id || null,
+            automatic: gate?.method === 'AUTOMATIC',
           },
         });
       }
+    }
 
-      if (task.requiresClientApproval && clientApprovalStatus !== 'APPROVED') {
-        blockers.push({
-          code: 'CLIENT_APPROVAL_REQUIRED',
-          category: 'CLIENT_APPROVAL',
-          title: 'Client Approval Required',
-          message: `Client deliverable approval is currently "${clientApprovalStatus}" and must be approved before completion.`,
-          nextAction: 'AWAIT_CLIENT_APPROVAL',
-          metadata: { clientApprovalStatus },
-        });
-      }
+    // The team's approval does not replace the client's
+    if (task.requiresClientApproval && clientApprovalStatus !== 'APPROVED') {
+      blockers.push({
+        code: 'CLIENT_APPROVAL_REQUIRED',
+        category: 'CLIENT_APPROVAL',
+        title: 'Client Approval Required',
+        message: `Client deliverable approval is currently "${clientApprovalStatus}" and must be approved before completion.`,
+        nextAction: 'AWAIT_CLIENT_APPROVAL',
+        metadata: { clientApprovalStatus },
+      });
     }
 
     const nonApprovalBlockers = blockers.filter((b) => b.category !== 'APPROVAL');
@@ -584,6 +610,7 @@ export class TaskCompletionEngineService {
       requiresApprovalFlow &&
       approvalStatus !== 'APPROVED' &&
       nonApprovalBlockers.length === 0 &&
+      !gate?.hold &&
       !['PENDING', 'SUBMITTED', 'IN_REVIEW'].includes(approvalStatus);
 
     const canComplete = blockers.length === 0;
@@ -641,13 +668,8 @@ export class TaskCompletionEngineService {
       return filterFields(this.devStore?.customFields.get(task.workspaceId) || []);
     }
 
-    if (typeof (this.prisma as any).customField?.findMany !== 'function') return [];
-    const fields = await this.prisma.customField
-      .findMany({
-        where: { workspaceId: task.workspaceId, isRequired: true, isArchived: false },
-      })
-      .catch(() => []);
-    return filterFields(fields);
+    // Already reduced to the fields that apply and are still empty
+    return (await this.customFields?.missingRequired(task)) ?? [];
   }
 
   /** A comment or link can be the whole proof: only file-based proof needs attachments. */
@@ -727,11 +749,20 @@ export class TaskCompletionEngineService {
         return this.tasksService ? this.tasksService.getTask(userId, taskId) : task;
       }
 
-      const readiness = await this.evaluateCompletionReadiness(userId, taskId, {
+      let readiness = await this.evaluateCompletionReadiness(userId, taskId, {
         skipPermissionCheck: options?.skipPermissionCheck,
-        bypassWholeTaskApprovalCheck: options?.bypassWholeTaskApprovalCheck,
+        // Only the mocked or offline store knows no approval requests; PostgreSQL always checks them
+        bypassWholeTaskApprovalCheck: this.approvalGate && !isDev ? false : options?.bypassWholeTaskApprovalCheck,
         isAutoCompleteFromChecklist: options?.source === 'CHECKLIST_AUTO',
       });
+
+      // A rule that approves on its conditions alone: record the approval, then complete
+      const automatic = readiness.canSubmitForApproval && readiness.blockers.every((b) => b.category === 'APPROVAL' && b.metadata?.automatic);
+      if (automatic && !isDev && this.approvalsService) {
+        await this.approvalsService.createApprovalRequest(userId, task.workspaceId, { taskId });
+        readiness = await this.evaluateCompletionReadiness(userId, taskId, { skipPermissionCheck: options?.skipPermissionCheck });
+        if (readiness.actionRequired === 'ALREADY_DONE') return this.tasksService ? this.tasksService.getTask(userId, taskId) : task;
+      }
 
       if (!readiness.canComplete) {
         // Check Permission blocker first -> ForbiddenException
@@ -811,17 +842,22 @@ export class TaskCompletionEngineService {
         });
         this.devStore!.taskActivities.set(taskId, acts);
       } else {
-        const updated = await this.prisma.task.update({
-          where: { id: taskId },
-          data: {
-            statusId: doneStatus.id,
-            completedAt: now,
-            progress: 100,
-            ...(options?.isChecklistAutoCompleted ? { checklistAutoCompleted: true } : {}),
-            version: { increment: 1 },
-          },
-        });
-        updatedVersion = updated.version;
+        const data = {
+          statusId: doneStatus.id,
+          completedAt: now,
+          progress: 100,
+          ...(options?.isChecklistAutoCompleted ? { checklistAutoCompleted: true } : {}),
+          version: { increment: 1 },
+        };
+        if (typeof this.prisma.task.updateMany === 'function' && this.approvalGate) {
+          // Whoever gets here second, on this server or another one, finds the task completed already
+          const won = await this.prisma.task.updateMany({ where: { id: taskId, status: { category: { not: 'DONE' } } }, data });
+          if (!won.count) return this.tasksService ? this.tasksService.getTask(userId, taskId) : task;
+          updatedVersion = (task.version || 1) + 1;
+        } else {
+          updatedVersion = (await this.prisma.task.update({ where: { id: taskId }, data })).version;
+        }
+        if (!task.workCompletedAt && this.approvalGate) await this.prisma.task.update({ where: { id: taskId }, data: { workCompletedAt: now } });
 
         await this.prisma.taskActivity
           .create({

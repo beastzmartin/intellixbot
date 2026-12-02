@@ -994,6 +994,8 @@ export class SmartActionCenterService {
           workspaceId: secCtx.workspaceId,
           module: { not: 'IDEA' },
           status: { in: ['PENDING', 'IN_REVIEW'] },
+          // An action is only an action for the people it waits for
+          stages: { some: { status: 'ACTIVE', approvers: { some: { userId: secCtx.userId, status: 'PENDING' } } } },
           ...(query.projectId ? { projectId: query.projectId } : {}),
           ...(query.departmentId ? { departmentId: query.departmentId } : {}),
         },

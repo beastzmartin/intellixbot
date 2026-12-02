@@ -7,9 +7,8 @@ import {
   ArrowDown,
   ArrowUp,
   Briefcase,
-  Building2,
   Check,
-  ChevronDown,
+  ChevronsUpDown,
   ExternalLink,
   FolderKanban,
   Loader2,
@@ -22,14 +21,15 @@ import {
   Star,
   User,
   UserPlus,
-  Users,
 } from 'lucide-react';
+import { AssetImage } from '@/components/ui/AssetImage';
 import { cn } from '@/lib/utils';
 import { Workspace } from '@/lib/api/workspaces.api';
 import { notificationsApi } from '@/lib/api/notifications.api';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { resolveWorkspaceTypeLabel } from '@/lib/workspace/module-visibility';
 import { CreateWorkspaceWizardModal } from '@/components/workspaces/CreateWorkspaceWizardModal';
+import { Tooltip } from '@/components/ui/Tooltip';
 
 export interface WorkspaceSwitcherProps {
   collapsed?: boolean;
@@ -39,17 +39,6 @@ function getWorkspaceInitials(name?: string | null): string {
   const words = (name || 'WS').trim().split(/\s+/).filter(Boolean);
   if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
   return `${words[0][0] || ''}${words[1][0] || ''}`.toUpperCase();
-}
-
-function getWorkspaceTypeBadgeClass(type?: string | null): string {
-  const label = resolveWorkspaceTypeLabel(type);
-  if (label === 'Personal') {
-    return 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20';
-  }
-  if (label === 'Team') {
-    return 'bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20';
-  }
-  return 'bg-primary/10 text-primary border-primary/20';
 }
 
 function getWorkspaceRoleLabel(ws?: Workspace | null): string {
@@ -182,6 +171,19 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
     [activeWorkspaceId, switchWorkspace],
   );
 
+  const canInviteInActive =
+    Boolean(activeWorkspace) &&
+    (activeWorkspace?.type || '').toUpperCase() !== 'PERSONAL' &&
+    (activeWorkspace?.isOwner || hasPermission('invitation.create'));
+
+  const canManageSettings =
+    Boolean(activeWorkspace) &&
+    (activeWorkspace?.isOwner ||
+      hasPermission('settings.read') ||
+      hasPermission('workspace.update'));
+
+  const canOpen = canUseWorkspaces || orgWorkspaces.length > 1 || (clientPortalAccess || []).length > 0;
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (!canOpen) return;
     if (!open) {
@@ -228,21 +230,6 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
     await reorderWorkspaces(orderedAll);
   };
 
-  const canInviteInActive =
-    Boolean(activeWorkspace) &&
-    (activeWorkspace?.type || '').toUpperCase() !== 'PERSONAL' &&
-    (activeWorkspace?.isOwner ||
-      hasPermission('invitation.create'));
-
-  const canManageSettings =
-    Boolean(activeWorkspace) &&
-    (activeWorkspace?.isOwner ||
-      hasPermission('settings.read') ||
-      hasPermission('workspace.update'));
-
-  // Team members see where they work; they only get a list when they were added to more than one company
-  const canOpen = canUseWorkspaces || orgWorkspaces.length > 1 || (clientPortalAccess || []).length > 0;
-
   const activeColor = activeWorkspace?.brandColor || '#4f46e5';
   const activeTypeLabel = resolveWorkspaceTypeLabel(activeWorkspace?.type);
   const clientWorkspaces = Array.isArray(clientPortalAccess) ? clientPortalAccess : [];
@@ -251,8 +238,9 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
     const isActive = ws.id === activeWorkspaceId;
     const isPersonal = (ws.type || '').toUpperCase() === 'PERSONAL';
     const typeLabel = resolveWorkspaceTypeLabel(ws.type);
-    const color = ws.brandColor || (isPersonal ? '#10b981' : '#4f46e5');
+    const color = ws.brandColor || (isPersonal ? '#16a34a' : '#4f46e5');
     const isHighlighted = flatSelectable[highlightedIdx]?.id === ws.id;
+    const unread = unreadByWorkspace[ws.id] || 0;
 
     return (
       <div
@@ -261,22 +249,27 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
         aria-selected={isActive}
         onClick={() => void handleSelectWorkspace(ws)}
         className={cn(
-          'group flex cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 transition-colors',
+          'group flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 transition-colors duration-150',
           isActive
-            ? 'bg-primary/10 text-foreground'
+            ? 'bg-surface-active text-foreground border border-border'
             : isHighlighted
-              ? 'bg-surface-hover text-foreground'
-              : 'hover:bg-surface-hover text-foreground',
+              ? 'bg-surface-hover text-foreground border border-transparent'
+              : 'hover:bg-surface-hover text-foreground border border-transparent',
         )}
       >
         <div
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs font-bold text-white shadow-xs"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[11px] font-medium text-white"
           style={{ backgroundColor: color }}
         >
           {ws.logoUrl ? (
-            <img src={ws.logoUrl} alt={ws.name} className="h-full w-full rounded-lg object-cover" />
+            <AssetImage
+              src={ws.logoUrl}
+              alt={ws.name}
+              className="h-full w-full rounded-md object-cover"
+              fallback={getWorkspaceInitials(ws.name)}
+            />
           ) : isPersonal ? (
-            <Lock className="h-3.5 w-3.5" />
+            <Lock className="h-3.5 w-3.5" strokeWidth={1.5} />
           ) : (
             getWorkspaceInitials(ws.name)
           )}
@@ -284,29 +277,28 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
 
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
-            <span className="truncate text-xs font-semibold text-foreground">{ws.name}</span>
-            {isActive && <Check className="h-3.5 w-3.5 shrink-0 text-primary" />}
-            {(unreadByWorkspace[ws.id] || 0) > 0 && (
+            <span className="truncate text-[13px] font-medium text-foreground">{ws.name}</span>
+            {isActive && <Check className="h-3.5 w-3.5 shrink-0 text-primary-ink" strokeWidth={1.5} />}
+            {unread > 0 && (
               <span
-                className="ml-auto rounded-full bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-bold text-rose-600 dark:text-rose-400 tabular-nums"
-                title={`${unreadByWorkspace[ws.id]} unread notifications`}
+                className="ml-auto font-mono text-[11px] tabular-nums text-muted-foreground"
+                title={`${unread} unread notifications`}
               >
-                {unreadByWorkspace[ws.id] > 99 ? '99+' : unreadByWorkspace[ws.id]}
+                {unread > 99 ? '99+' : unread}
               </span>
             )}
           </div>
-          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
-            <span className={cn('rounded border px-1 py-0 font-medium', getWorkspaceTypeBadgeClass(ws.type))}>
-              {typeLabel}
-            </span>
+          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+            <span>{typeLabel}</span>
+            <span>·</span>
             <span>{getWorkspaceRoleLabel(ws)}</span>
             {!isPersonal && typeof ws.memberCount === 'number' && ws.memberType !== 'EXTERNAL_CLIENT' && (
-              <span>· {ws.memberCount} members</span>
+              <span className="tabular-nums">· {ws.memberCount} members</span>
             )}
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-0.5 opacity-80 group-hover:opacity-100">
+        <div className="flex shrink-0 items-center gap-0.5 opacity-75 group-hover:opacity-100">
           {showReorder && !query && orgWorkspaces.length > 1 && (
             <>
               <button
@@ -317,7 +309,7 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
                 title="Move up"
                 aria-label={`Move ${ws.name} up`}
               >
-                <ArrowUp className="h-3 w-3" />
+                <ArrowUp className="h-3 w-3" strokeWidth={1.5} />
               </button>
               <button
                 type="button"
@@ -327,7 +319,7 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
                 title="Move down"
                 aria-label={`Move ${ws.name} down`}
               >
-                <ArrowDown className="h-3 w-3" />
+                <ArrowDown className="h-3 w-3" strokeWidth={1.5} />
               </button>
             </>
           )}
@@ -339,12 +331,12 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
             }}
             className={cn(
               'rounded p-1 transition-colors hover:bg-background',
-              ws.isFavorite ? 'text-amber-500' : 'text-muted-foreground hover:text-amber-500',
+              ws.isFavorite ? 'text-warning' : 'text-muted-foreground hover:text-foreground',
             )}
             title={ws.isFavorite ? 'Remove favorite' : 'Favorite workspace'}
             aria-label={`Favorite ${ws.name}`}
           >
-            <Star className={cn('h-3.5 w-3.5', ws.isFavorite && 'fill-amber-500')} />
+            <Star className={cn('h-3.5 w-3.5', ws.isFavorite && 'fill-current')} strokeWidth={1.5} />
           </button>
           <button
             type="button"
@@ -354,12 +346,12 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
             }}
             className={cn(
               'rounded p-1 transition-colors hover:bg-background',
-              ws.isPinned ? 'text-primary' : 'text-muted-foreground hover:text-primary',
+              ws.isPinned ? 'text-primary-ink' : 'text-muted-foreground hover:text-foreground',
             )}
             title={ws.isPinned ? 'Unpin workspace' : 'Pin workspace'}
             aria-label={`Pin ${ws.name}`}
           >
-            <Pin className={cn('h-3.5 w-3.5', ws.isPinned && 'fill-primary/20')} />
+            <Pin className={cn('h-3.5 w-3.5', ws.isPinned && 'fill-current/20')} strokeWidth={1.5} />
           </button>
         </div>
       </div>
@@ -370,31 +362,36 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
     <>
       <div ref={containerRef} className="relative w-full" onKeyDown={handleKeyDown}>
         {collapsed ? (
-          <button
-            type="button"
-            onClick={() => canOpen && setOpen((v) => !v)}
-            disabled={!canOpen}
-            aria-expanded={canOpen ? open : undefined}
-            aria-haspopup={canOpen ? 'listbox' : undefined}
-            aria-label={canOpen ? 'Switch workspace' : activeWorkspace?.name || 'Workspace'}
-            title={activeWorkspace ? `${activeWorkspace.name} (${activeTypeLabel})` : 'Switch Workspace'}
-            className="mx-auto flex h-9 w-9 items-center justify-center rounded-xl text-xs font-bold text-white shadow-xs transition-transform hover:scale-105 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary"
-            style={{ backgroundColor: activeColor }}
+          <Tooltip
+            label={activeWorkspace?.name || 'Workspace'}
+            meta={activeTypeLabel}
+            side="right"
+            disabled={open}
           >
-            {isSwitching ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : activeWorkspace?.logoUrl ? (
-              <img
-                src={activeWorkspace.logoUrl}
-                alt={activeWorkspace.name}
-                className="h-full w-full rounded-xl object-cover"
-              />
-            ) : (activeWorkspace?.type || '').toUpperCase() === 'PERSONAL' ? (
-              <User className="h-4 w-4" />
-            ) : (
-              getWorkspaceInitials(activeWorkspace?.name)
-            )}
-          </button>
+            <button
+              type="button"
+              onClick={() => canOpen && setOpen((v) => !v)}
+              disabled={!canOpen}
+              aria-expanded={canOpen ? open : undefined}
+              aria-haspopup={canOpen ? 'listbox' : undefined}
+              aria-label={canOpen ? 'Switch workspace' : activeWorkspace?.name || 'Workspace'}
+              className="mx-auto flex h-9 w-9 items-center justify-center rounded-lg text-xs font-medium text-white transition-opacity duration-150 hover:opacity-90 disabled:cursor-default cursor-pointer"
+              style={{ backgroundColor: activeColor }}
+            >
+              {isSwitching ? (
+                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.5} />
+              ) : activeWorkspace?.logoUrl ? (
+                <AssetImage
+                  src={activeWorkspace.logoUrl}
+                  alt={activeWorkspace.name}
+                  className="h-full w-full rounded-lg object-cover" fallback={getWorkspaceInitials(activeWorkspace.name)} />
+              ) : (activeWorkspace?.type || '').toUpperCase() === 'PERSONAL' ? (
+                <User className="h-4 w-4" strokeWidth={1.5} />
+              ) : (
+                getWorkspaceInitials(activeWorkspace?.name)
+              )}
+            </button>
+          </Tooltip>
         ) : (
           <button
             type="button"
@@ -402,22 +399,21 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
             disabled={!canOpen}
             aria-expanded={canOpen ? open : undefined}
             aria-haspopup={canOpen ? 'listbox' : undefined}
-            className="flex w-full min-w-0 items-center gap-2.5 rounded-xl border border-sidebar-border/70 bg-background/60 px-2.5 py-1.5 text-left transition-colors enabled:hover:bg-surface-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary"
+            className="flex w-full min-w-0 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors duration-150 enabled:hover:bg-sidebar-hover enabled:cursor-pointer"
           >
             <div
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs font-bold text-white shadow-xs"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[11px] font-medium text-white"
               style={{ backgroundColor: activeColor }}
             >
               {isSwitching ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.5} />
               ) : activeWorkspace?.logoUrl ? (
-                <img
+                <AssetImage
                   src={activeWorkspace.logoUrl}
                   alt={activeWorkspace.name}
-                  className="h-full w-full rounded-lg object-cover"
-                />
+                  className="h-full w-full rounded-md object-cover" fallback={getWorkspaceInitials(activeWorkspace.name)} />
               ) : (activeWorkspace?.type || '').toUpperCase() === 'PERSONAL' ? (
-                <User className="h-4 w-4" />
+                <User className="h-3.5 w-3.5" strokeWidth={1.5} />
               ) : (
                 getWorkspaceInitials(activeWorkspace?.name)
               )}
@@ -425,30 +421,27 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
 
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
-                <span className="truncate text-xs font-semibold text-foreground">
-                  {activeWorkspace?.name || 'Select Workspace'}
+                <span className="truncate text-[13px] font-semibold text-foreground leading-tight">
+                  {activeWorkspace?.name || 'Select workspace'}
                 </span>
                 {canUseWorkspaces && pendingInvitations.length > 0 && (
-                  <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold text-white">
-                    {pendingInvitations.length}
-                  </span>
+                  <span
+                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning"
+                    aria-label={`${pendingInvitations.length} pending invitations`}
+                  />
                 )}
               </div>
-              <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+              <div className="mt-0.5 flex items-center gap-1 text-[11px] text-muted-foreground leading-none">
                 <span>{activeTypeLabel}</span>
                 <span>·</span>
-                <span className="truncate">
-                  {getWorkspaceRoleLabel(activeWorkspace)}
-                </span>
+                <span className="truncate">{getWorkspaceRoleLabel(activeWorkspace)}</span>
               </div>
             </div>
 
             {canOpen && (
-              <ChevronDown
-                className={cn(
-                  'h-4 w-4 shrink-0 text-muted-foreground transition-transform',
-                  open && 'rotate-180',
-                )}
+              <ChevronsUpDown
+                className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+                strokeWidth={1.5}
               />
             )}
           </button>
@@ -459,13 +452,18 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
             role="listbox"
             aria-label="Workspaces"
             className={cn(
-              'z-50 overflow-hidden rounded-2xl border border-border bg-surface text-foreground shadow-2xl',
-              collapsed ? 'fixed left-16 top-3 w-80' : 'absolute left-0 right-0 top-full mt-2 min-w-[300px]',
+              'z-50 overflow-hidden rounded-xl border border-border bg-surface-elevated text-foreground shadow-popover',
+              collapsed
+                ? 'fixed left-[72px] top-3 w-80'
+                : 'absolute left-0 right-0 top-full mt-1.5 min-w-[300px]',
             )}
           >
-            <div className="border-b border-border p-2.5">
+            <div className="border-b border-border p-2">
               <div className="relative">
-                <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+                <Search
+                  className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground"
+                  strokeWidth={1.5}
+                />
                 <input
                   ref={searchInputRef}
                   type="text"
@@ -474,17 +472,18 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
                     setSearch(e.target.value);
                     setHighlightedIdx(0);
                   }}
-                  placeholder="Search workspaces..."
-                  className="h-8 w-full rounded-lg border border-border bg-background pl-8 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-2 focus:ring-primary/40"
+                  placeholder="Search workspaces"
+                  aria-label="Search workspaces"
+                  className="h-8 w-full rounded-lg border border-border bg-input pl-8 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                 />
               </div>
             </div>
 
-            <div className="max-h-[360px] space-y-3 overflow-y-auto p-2">
+            <div className="max-h-[360px] space-y-4 overflow-y-auto p-2">
               {showPersonalInSearch && personalWorkspace && (
                 <div>
-                  <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    Personal Workspace (Private)
+                  <div className="px-2 pb-1 text-xs font-medium text-muted-foreground">
+                    Personal workspace
                   </div>
                   {renderWorkspaceRow(personalWorkspace, false, 0)}
                 </div>
@@ -492,8 +491,8 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
 
               {favoriteAndPinnedWorkspaces.length > 0 && (
                 <div>
-                  <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    Pinned & Favorites
+                  <div className="px-2 pb-1 text-xs font-medium text-muted-foreground">
+                    Pinned & favorites
                   </div>
                   <div className="space-y-0.5">
                     {favoriteAndPinnedWorkspaces.map((ws) => renderWorkspaceRow(ws, false, 0))}
@@ -503,8 +502,8 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
 
               {!query && recentWorkspaces.length > 0 && (
                 <div>
-                  <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    Recent Workspaces
+                  <div className="px-2 pb-1 text-xs font-medium text-muted-foreground">
+                    Recent
                   </div>
                   <div className="space-y-0.5">
                     {recentWorkspaces.map((ws) => renderWorkspaceRow(ws, false, 0))}
@@ -513,12 +512,13 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
               )}
 
               <div>
-                <div className="flex items-center justify-between px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  <span>Workspaces ({filteredOrgWorkspaces.length})</span>
+                <div className="flex items-center justify-between px-2 pb-1 text-xs font-medium text-muted-foreground">
+                  <span>Workspaces</span>
+                  <span className="font-mono text-[11px] tabular-nums">{filteredOrgWorkspaces.length}</span>
                 </div>
                 {filteredOrgWorkspaces.length === 0 ? (
                   <p className="px-2 py-3 text-center text-xs text-muted-foreground">
-                    No matching business or team workspaces.
+                    No matching workspaces
                   </p>
                 ) : (
                   <div className="space-y-0.5">
@@ -532,13 +532,16 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
                   <Link
                     href="/client-portal"
                     onClick={() => setOpen(false)}
-                    className="flex items-center justify-between rounded-xl px-2.5 py-2 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover"
+                    className="flex items-center justify-between rounded-lg px-2 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover"
                   >
                     <span className="flex items-center gap-2">
-                      <FolderKanban className="h-4 w-4 text-primary" />
-                      <span>Client Portal ({clientWorkspaces.length || 1})</span>
+                      <FolderKanban className="h-4 w-4 text-muted-foreground" strokeWidth={1.5} />
+                      <span>Client portal</span>
+                      <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                        {clientWorkspaces.length || 1}
+                      </span>
                     </span>
-                    <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" />
+                    <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.5} />
                   </Link>
                 </div>
               )}
@@ -548,13 +551,13 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
                   <Link
                     href="/account?tab=invitations"
                     onClick={() => setOpen(false)}
-                    className="flex items-center justify-between rounded-xl bg-amber-500/10 px-2.5 py-2 text-xs font-medium text-amber-700 transition-colors hover:bg-amber-500/15 dark:text-amber-300"
+                    className="flex items-center justify-between rounded-lg border border-warning/25 bg-warning/10 px-2.5 py-2 text-xs font-medium text-foreground transition-colors hover:bg-warning/15"
                   >
                     <span className="flex items-center gap-2">
-                      <MailCheck className="h-4 w-4" />
-                      <span>Pending Invitations</span>
+                      <MailCheck className="h-4 w-4 text-warning" strokeWidth={1.5} />
+                      <span>Pending invitations</span>
                     </span>
-                    <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                    <span className="font-mono text-xs font-medium tabular-nums text-warning">
                       {pendingInvitations.length}
                     </span>
                   </Link>
@@ -562,7 +565,7 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
               )}
             </div>
 
-            <div className="space-y-1 border-t border-border bg-background/50 p-2">
+            <div className="space-y-0.5 border-t border-border bg-muted/40 p-2">
               {canInviteInActive && (
                 <button
                   type="button"
@@ -570,25 +573,25 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
                     setOpen(false);
                     window.dispatchEvent(new CustomEvent('workspace:open-invite'));
                   }}
-                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-primary transition-colors hover:bg-primary/10"
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover"
                 >
-                  <UserPlus className="h-3.5 w-3.5" />
-                  Add Person to {activeWorkspace?.name}
+                  <UserPlus className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.5} />
+                  <span className="truncate">Add person to {activeWorkspace?.name}</span>
                 </button>
               )}
 
               {canUseWorkspaces && (
-              <button
-                type="button"
-                onClick={() => {
-                  setOpen(false);
-                  setWizardOpen(true);
-                }}
-                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover"
-              >
-                <Plus className="h-3.5 w-3.5 text-primary" />
-                Create New Workspace
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    setWizardOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover"
+                >
+                  <Plus className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.5} />
+                  <span>New workspace</span>
+                </button>
               )}
 
               <div className="grid grid-cols-2 gap-1 pt-0.5">
@@ -596,20 +599,20 @@ export function WorkspaceSwitcher({ collapsed = false }: WorkspaceSwitcherProps)
                   <Link
                     href="/workspaces"
                     onClick={() => setOpen(false)}
-                    className="flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+                    className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
                   >
-                    <Briefcase className="h-3.5 w-3.5" />
-                    Manage All
+                    <Briefcase className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    <span>All workspaces</span>
                   </Link>
                 )}
                 {canManageSettings && (
                   <Link
                     href="/settings"
                     onClick={() => setOpen(false)}
-                    className="flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+                    className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
                   >
-                    <Settings className="h-3.5 w-3.5" />
-                    Settings
+                    <Settings className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    <span>Settings</span>
                   </Link>
                 )}
               </div>

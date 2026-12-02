@@ -15,7 +15,7 @@ function AcceptInvitationContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const token = searchParams.get('token') || '';
-  const { isAuthenticated, isLoading: authLoading } = useAuth();
+  const { isAuthenticated, isLoading: authLoading, refreshProfile } = useAuth();
   const { refreshContext, switchWorkspace } = useWorkspace();
 
   const [preview, setPreview] = useState<any>(null);
@@ -57,7 +57,9 @@ function AcceptInvitationContent() {
       const nextRoute =
         (res as any).clientPortalRedirect || preview?.invitationType === 'EXTERNAL_CLIENT'
           ? '/client-portal'
-          : '/dashboard';
+          : (await refreshProfile())?.onboardingCompleted === false
+            ? '/onboarding'
+            : '/dashboard';
       setTimeout(() => router.push(nextRoute), 1200);
     } catch (err: any) {
       setError(err?.message || 'Failed to accept invitation');
@@ -71,7 +73,7 @@ function AcceptInvitationContent() {
     if (!preview) return;
     try {
       await invitationsApi.declineInvitation(preview.id);
-      router.push('/dashboard');
+      router.push((await refreshProfile())?.onboardingCompleted === false ? '/onboarding' : '/dashboard');
     } catch (err: any) {
       setError(err?.message || 'Failed to decline invitation');
     }
@@ -123,7 +125,7 @@ function AcceptInvitationContent() {
             <div className="p-4 rounded-xl bg-success/10 border border-success/20 text-success text-center space-y-2">
               <CheckCircle2 className="w-8 h-8 mx-auto" />
               <div className="font-bold text-sm">Welcome aboard!</div>
-              <p className="text-xs">Redirecting to your workspace dashboard...</p>
+              <p className="text-xs">Opening your workspace...</p>
             </div>
           ) : preview ? (
             <>

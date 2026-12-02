@@ -54,6 +54,12 @@ export function ProjectMilestonesTab({
   const [responsibleUserId, setResponsibleUserId] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [completePrompt, setCompletePrompt] = useState<{
+    ms: ProjectMilestone;
+    message: string;
+  } | null>(null);
+  const [deletingMs, setDeletingMs] = useState<ProjectMilestone | null>(null);
 
   const loadMilestones = async () => {
     try {
@@ -133,27 +139,23 @@ export function ProjectMilestonesTab({
     }
   };
 
-  const handleCompleteMilestone = async (ms: ProjectMilestone) => {
+  const handleCompleteMilestone = async (ms: ProjectMilestone, forceCompleteWithPendingTasks = false) => {
+    setActionError(null);
     try {
-      await projectsApi.updateMilestone(projectId, ms.id, { status: 'COMPLETED' });
+      await projectsApi.updateMilestone(projectId, ms.id, {
+        status: 'COMPLETED',
+        ...(forceCompleteWithPendingTasks ? { forceCompleteWithPendingTasks: true } : {}),
+      });
       await loadMilestones();
       onRefresh();
     } catch (err: any) {
-      if (err?.code === 'MILESTONE_HAS_INCOMPLETE_TASKS') {
-        if (
-          confirm(
-            `${err.message}\n\nClick OK to manually complete this milestone without closing those unfinished tasks.`,
-          )
-        ) {
-          await projectsApi.updateMilestone(projectId, ms.id, {
-            status: 'COMPLETED',
-            forceCompleteWithPendingTasks: true,
-          });
-          await loadMilestones();
-          onRefresh();
-        }
+      if (err?.code === 'MILESTONE_HAS_INCOMPLETE_TASKS' && !forceCompleteWithPendingTasks) {
+        setCompletePrompt({
+          ms,
+          message: err?.message || 'This milestone still has unfinished tasks.',
+        });
       } else {
-        alert(err?.message || 'Unable to complete milestone');
+        setActionError(err?.message || 'Unable to complete milestone');
       }
     }
   };
@@ -193,10 +195,16 @@ export function ProjectMilestonesTab({
         )}
       </div>
 
+      {actionError && (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+          {actionError}
+        </div>
+      )}
+
       {loading ? (
         <div className="p-8 text-center text-xs text-muted-foreground">Loading milestones...</div>
       ) : milestones.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-border p-10 text-center bg-card/40">
+        <div className="rounded-xl border border-dashed border-border p-10 text-center bg-surface">
           <Flag className="w-8 h-8 text-muted-foreground mx-auto mb-2 opacity-50" />
           <p className="text-xs text-muted-foreground">No milestones defined for this project yet.</p>
         </div>
@@ -297,12 +305,7 @@ export function ProjectMilestonesTab({
                       </button>
                       <button
                         type="button"
-                        onClick={async () => {
-                          if (!confirm(`Delete milestone "${ms.title}"? Connected tasks will be kept.`)) return;
-                          await projectsApi.deleteMilestone(projectId, ms.id);
-                          loadMilestones();
-                          onRefresh();
-                        }}
+                        onClick={() => setDeletingMs(ms)}
                         className="p-1 rounded hover:bg-destructive/10 text-destructive"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -493,6 +496,68 @@ export function ProjectMilestonesTab({
             </Button>
             <Button type="button" size="sm" onClick={handleAssignTasks}>
               Save Task Links
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(completePrompt)} onOpenChange={(o) => !o && setCompletePrompt(null)} className="max-w-md">
+        <DialogContent className="bg-surface border border-border rounded-xl">
+          <DialogHeader>
+            <DialogTitle className="text-base font-semibold">Complete milestone with open tasks?</DialogTitle>
+          </DialogHeader>
+          <p className="text-xs text-muted-foreground leading-relaxed mt-2">
+            {completePrompt?.message} Confirming marks &ldquo;{completePrompt?.ms.title}&rdquo; as completed while leaving unfinished linked tasks open.
+          </p>
+          <DialogFooter className="mt-4">
+            <Button type="button" variant="outline" size="sm" onClick={() => setCompletePrompt(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={async () => {
+                const target = completePrompt?.ms;
+                setCompletePrompt(null);
+                if (target) await handleCompleteMilestone(target, true);
+              }}
+            >
+              Mark milestone completed
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(deletingMs)} onOpenChange={(o) => !o && setDeletingMs(null)} className="max-w-sm">
+        <DialogContent className="bg-surface border border-border rounded-xl">
+          <DialogHeader>
+            <DialogTitle className="text-base font-semibold text-destructive">Delete milestone</DialogTitle>
+          </DialogHeader>
+          <p className="text-xs text-muted-foreground leading-relaxed mt-2">
+            Delete &ldquo;{deletingMs?.title}&rdquo;? Linked tasks stay in the project and remain intact.
+          </p>
+          <DialogFooter className="mt-4">
+            <Button type="button" variant="outline" size="sm" onClick={() => setDeletingMs(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              onClick={async () => {
+                if (!deletingMs) return;
+                try {
+                  await projectsApi.deleteMilestone(projectId, deletingMs.id);
+                  setDeletingMs(null);
+                  await loadMilestones();
+                  onRefresh();
+                } catch (err: any) {
+                  setDeletingMs(null);
+                  setActionError(err?.message || 'Unable to delete milestone');
+                }
+              }}
+            >
+              Delete milestone
             </Button>
           </DialogFooter>
         </DialogContent>

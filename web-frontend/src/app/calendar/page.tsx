@@ -9,15 +9,17 @@ import {
   ChevronRight,
   Clock,
   Plus,
+  RefreshCw,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
-import { Badge } from '@/components/ui/Badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Skeleton } from '@/components/ui/Skeleton';
+import { EmptyIllustration } from '@/components/ui/EmptyIllustration';
 import { AdvancedAddTaskModal } from '@/components/tasks/AdvancedAddTaskModal';
 import { tasksApi, TaskItem } from '@/lib/api/tasks.api';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { useRealtimeChannel } from '@/lib/realtime/useRealtime';
+import { formatDue, priorityLabel } from '@/lib/tasks/task-format';
 import { cn } from '@/lib/utils';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -29,11 +31,11 @@ function formatDateKey(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
-function getPriorityColor(priority?: string): string {
-  if (priority === 'URGENT') return 'border-l-rose-500 bg-rose-500/10 text-rose-700 dark:text-rose-300';
-  if (priority === 'HIGH') return 'border-l-amber-500 bg-amber-500/10 text-amber-700 dark:text-amber-300';
-  if (priority === 'MEDIUM') return 'border-l-sky-500 bg-sky-500/10 text-sky-700 dark:text-sky-300';
-  return 'border-l-slate-400 bg-muted text-foreground';
+function getPriorityTone(priority?: string): string {
+  if (priority === 'URGENT') return 'border-l-destructive bg-destructive/8 text-foreground';
+  if (priority === 'HIGH') return 'border-l-warning bg-warning/10 text-foreground';
+  if (priority === 'MEDIUM') return 'border-l-primary bg-primary/8 text-foreground';
+  return 'border-l-border-strong bg-muted/60 text-muted-foreground';
 }
 
 export default function CalendarPage() {
@@ -46,24 +48,25 @@ export default function CalendarPage() {
   const [scope, setScope] = useState<'my' | 'workspace'>('workspace');
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [selectedDateStr, setSelectedDateStr] = useState<string | null>(null);
 
   const loadTasks = useCallback(async () => {
     if (!activeWorkspaceId) {
       setTasks([]);
+      setError(null);
       setLoading(false);
       return;
     }
     setLoading(true);
+    setError(null);
     try {
       if (scope === 'my') {
-        const my = await tasksApi.getMyTasks('all', activeWorkspaceId).catch(() => []);
+        const my = await tasksApi.getMyTasks('all', activeWorkspaceId);
         setTasks(Array.isArray(my) ? my : []);
       } else {
-        const res = await tasksApi
-          .queryTasks({ workspaceId: activeWorkspaceId, limit: 250 })
-          .catch(() => ({ data: [] }));
+        const res = await tasksApi.queryTasks({ workspaceId: activeWorkspaceId, limit: 250 });
         const list = Array.isArray(res?.data) ? res.data : [];
         if (list.length > 0) {
           setTasks(list);
@@ -72,6 +75,9 @@ export default function CalendarPage() {
           setTasks(Array.isArray(my) ? my : []);
         }
       }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Unable to load calendar schedule');
+      setTasks([]);
     } finally {
       setLoading(false);
     }
@@ -140,40 +146,41 @@ export default function CalendarPage() {
   const todayKey = formatDateKey(new Date());
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+    <div className="mx-auto w-full max-w-[1440px] space-y-6">
+      <header className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="flex items-center gap-2 text-2xl font-extrabold tracking-tight text-foreground">
-            <CalendarDays className="h-6 w-6 text-primary" />
-            <span>Calendar & Deadlines</span>
+          <h1 className="flex items-center gap-2 text-xl font-medium tracking-tight text-foreground">
+            <CalendarDays className="h-5 w-5 text-primary" strokeWidth={1.5} aria-hidden />
+            <span>Calendar</span>
           </h1>
           <p className="mt-1 text-xs text-muted-foreground">
-            Schedule view for tasks and milestones in{' '}
-            <span className="font-semibold text-foreground">{activeWorkspace?.name || 'workspace'}</span>.
+            Due dates and deadlines in <span className="font-medium text-foreground">{activeWorkspace?.name || 'workspace'}</span>
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-xl border border-border bg-surface p-0.5">
+          <div role="group" aria-label="Calendar scope" className="inline-flex rounded-lg border border-border bg-surface p-0.5">
             <button
               type="button"
+              aria-pressed={scope === 'workspace'}
               onClick={() => setScope('workspace')}
               className={cn(
-                'rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
+                'rounded-md px-3 py-1 text-xs font-medium transition-colors',
                 scope === 'workspace' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              Workspace Tasks
+              Workspace
             </button>
             <button
               type="button"
+              aria-pressed={scope === 'my'}
               onClick={() => setScope('my')}
               className={cn(
-                'rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
+                'rounded-md px-3 py-1 text-xs font-medium transition-colors',
                 scope === 'my' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              My Tasks Only
+              Assigned to me
             </button>
           </div>
 
@@ -183,26 +190,38 @@ export default function CalendarPage() {
               setSelectedDateStr(todayKey);
               setAddModalOpen(true);
             }}
-            className="gap-1.5"
           >
-            <Plus className="h-4 w-4" />
-            New Task
+            <Plus className="h-4 w-4" strokeWidth={1.5} />
+            <span>New task</span>
           </Button>
         </div>
-      </div>
+      </header>
 
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-4">
+      {error && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-xs text-destructive"
+        >
+          <span>{error}</span>
+          <Button size="sm" variant="outline" onClick={() => void loadTasks()}>
+            <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
+            Retry
+          </Button>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-4">
         <Card className="xl:col-span-3">
-          <CardHeader className="flex flex-row items-center justify-between border-b border-border p-4">
-            <CardTitle className="text-base font-bold">{monthLabel}</CardTitle>
+          <CardHeader className="flex flex-row items-center justify-between border-b border-border px-4 py-3">
+            <CardTitle className="text-sm font-medium text-foreground">{monthLabel}</CardTitle>
             <div className="flex items-center gap-1.5">
               <Button
-                size="sm"
+                size="icon"
                 variant="outline"
                 onClick={() => setCursorDate(new Date(year, month - 1, 1))}
                 aria-label="Previous month"
               >
-                <ChevronLeft className="h-4 w-4" />
+                <ChevronLeft className="h-4 w-4" strokeWidth={1.5} />
               </Button>
               <Button
                 size="sm"
@@ -215,12 +234,12 @@ export default function CalendarPage() {
                 Today
               </Button>
               <Button
-                size="sm"
+                size="icon"
                 variant="outline"
                 onClick={() => setCursorDate(new Date(year, month + 1, 1))}
                 aria-label="Next month"
               >
-                <ChevronRight className="h-4 w-4" />
+                <ChevronRight className="h-4 w-4" strokeWidth={1.5} />
               </Button>
             </div>
           </CardHeader>
@@ -230,7 +249,7 @@ export default function CalendarPage() {
               <Skeleton className="h-[460px] w-full rounded-xl" />
             ) : (
               <div>
-                <div className="grid grid-cols-7 border-b border-border pb-2 text-center text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                <div className="grid grid-cols-7 border-b border-border pb-2 text-center text-xs font-medium text-muted-foreground">
                   {WEEKDAYS.map((day) => (
                     <div key={day}>{day}</div>
                   ))}
@@ -245,16 +264,16 @@ export default function CalendarPage() {
                       <div
                         key={key}
                         className={cn(
-                          'group min-h-[96px] rounded-xl border p-1.5 transition-colors',
-                          inMonth ? 'border-border bg-background' : 'border-border/40 bg-muted/20 opacity-60',
-                          isToday && 'border-primary/60 ring-1 ring-primary/30',
+                          'group min-h-[92px] rounded-lg border p-1.5 transition-colors duration-150',
+                          inMonth ? 'border-border bg-background' : 'border-border-subtle bg-muted/25 opacity-60',
+                          isToday && 'border-primary/60',
                         )}
                       >
-                        <div className="flex items-center justify-between px-1">
+                        <div className="flex items-center justify-between px-0.5">
                           <span
                             className={cn(
-                              'inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-semibold',
-                              isToday ? 'bg-primary text-primary-foreground' : 'text-muted-foreground',
+                              'inline-flex h-5 min-w-5 items-center justify-center rounded-md px-1 font-mono text-xs tabular-nums',
+                              isToday ? 'bg-primary font-medium text-primary-foreground' : 'text-muted-foreground',
                             )}
                           >
                             {cellDate.getDate()}
@@ -265,10 +284,11 @@ export default function CalendarPage() {
                               setSelectedDateStr(key);
                               setAddModalOpen(true);
                             }}
-                            className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-surface-hover hover:text-foreground group-hover:opacity-100"
+                            aria-label={`Add task due ${key}`}
+                            className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-surface-hover hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100"
                             title={`Add task due ${key}`}
                           >
-                            <Plus className="h-3 w-3" />
+                            <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
                           </button>
                         </div>
 
@@ -278,8 +298,8 @@ export default function CalendarPage() {
                               key={task.id}
                               href={`/tasks/${task.id}`}
                               className={cn(
-                                'block truncate rounded border-l-2 px-1.5 py-0.5 text-[10px] font-medium hover:opacity-85',
-                                getPriorityColor(task.priority),
+                                'block truncate rounded border-l-2 px-1.5 py-0.5 text-xs transition-opacity hover:opacity-85',
+                                getPriorityTone(task.priority),
                                 task.status?.category === 'DONE' && 'line-through opacity-60',
                               )}
                               title={task.title}
@@ -288,7 +308,7 @@ export default function CalendarPage() {
                             </Link>
                           ))}
                           {dayTasks.length > 3 && (
-                            <div className="px-1 text-[10px] font-medium text-muted-foreground">
+                            <div className="px-1 font-mono text-xs tabular-nums text-muted-foreground">
                               +{dayTasks.length - 3} more
                             </div>
                           )}
@@ -303,16 +323,19 @@ export default function CalendarPage() {
         </Card>
 
         <Card>
-          <CardHeader className="border-b border-border p-4">
-            <CardTitle className="flex items-center gap-2 text-sm font-bold">
-              <Clock className="h-4 w-4 text-primary" />
-              <span>Upcoming Deadlines</span>
+          <CardHeader className="border-b border-border px-4 py-3">
+            <CardTitle className="flex items-center gap-2 text-sm font-medium text-foreground">
+              <Clock className="h-4 w-4 text-primary" strokeWidth={1.5} aria-hidden />
+              <span>Upcoming deadlines</span>
             </CardTitle>
           </CardHeader>
-          <CardContent className="p-4 space-y-2.5">
+          <CardContent className="space-y-2.5 p-3">
             {upcomingDeadlines.length === 0 ? (
-              <div className="py-8 text-center text-xs text-muted-foreground">
-                No pending deadlines scheduled in this workspace.
+              <div className="py-8 text-center">
+                <EmptyIllustration variant="calendar" className="h-14 w-20" />
+                <p className="mt-3 text-xs text-muted-foreground">
+                  No pending deadlines in this workspace
+                </p>
               </div>
             ) : (
               upcomingDeadlines.map((t) => {
@@ -321,19 +344,26 @@ export default function CalendarPage() {
                   <Link
                     key={t.id}
                     href={`/tasks/${t.id}`}
-                    className="block rounded-xl border border-border bg-background p-3 hover:bg-surface-hover transition-colors"
+                    className="block rounded-lg border border-border bg-background p-3 transition-colors duration-150 hover:bg-surface-hover"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span className="line-clamp-2 text-xs font-semibold text-foreground">{t.title}</span>
-                      <Badge variant={overdue ? 'destructive' : 'secondary'} className="shrink-0 text-[10px]">
-                        {t.priority}
-                      </Badge>
+                      <span className="line-clamp-2 text-xs font-medium text-foreground">{t.title}</span>
+                      <span
+                        className={cn(
+                          'shrink-0 text-xs',
+                          overdue ? 'text-destructive font-medium' : 'text-muted-foreground',
+                        )}
+                      >
+                        {priorityLabel(t.priority)}
+                      </span>
                     </div>
-                    <div className="mt-1.5 flex items-center justify-between text-[11px] text-muted-foreground">
-                      <span>{t.dueDate ? new Date(t.dueDate).toLocaleDateString() : 'No due date'}</span>
+                    <div className="mt-2 flex items-center justify-between text-xs text-muted-foreground">
+                      <span className="font-mono tabular-nums">
+                        {t.dueDate ? formatDue(t.dueDate, activeWorkspace?.timezone) : 'No due date'}
+                      </span>
                       {t.status?.name && (
                         <span className="inline-flex items-center gap-1">
-                          <CheckCircle2 className="h-3 w-3 text-primary" />
+                          <CheckCircle2 className="h-3 w-3 text-primary" strokeWidth={1.5} aria-hidden />
                           {t.status.name}
                         </span>
                       )}

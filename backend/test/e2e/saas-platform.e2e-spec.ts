@@ -508,11 +508,76 @@ describe('SaaS platform (PostgreSQL)', () => {
     });
     it('reminds the owner once per step before a period ends', async () => {
       const { SaasSchedulerService } = await import('../../src/modules/saas/platform/saas-scheduler.service');
-      await setSub(b.ws, { currentPeriodEnd: new Date(Date.now() + 5 * 86400e3) });
+      const endsAt = new Date(Date.now() + 5 * 86400e3);
+      await setSub(b.ws, { currentPeriodEnd: endsAt, cancelAtPeriodEnd: false });
       const s = app.get(SaasSchedulerService);
+      await Promise.all([s.remind(), s.remind()]);
       await s.remind();
-      await s.remind();
-      expect(await prisma.notification.count({ where: { recipientUserId: b.userId, type: 'SUBSCRIPTION_ENDING' } })).toBe(1);
+      const notes = await prisma.notification.findMany({
+        where: { recipientUserId: b.userId, type: 'SUBSCRIPTION_ENDING' },
+      });
+      expect(notes).toHaveLength(1);
+      expect(notes[0].body).toContain(endsAt.toISOString().slice(0, 10));
+      expect(notes[0].body).not.toContain('  ');
+
+      // Moving to the 1-day step issues the second step reminder, still deduplicated under concurrent calls
+      const step1Clock = new Date(endsAt.getTime() - 12 * 3600e3);
+      await Promise.all([s.remind(step1Clock), s.remind(step1Clock)]);
+      expect(
+        await prisma.notification.count({
+          where: { recipientUserId: b.userId, workspaceId: b.ws, type: 'SUBSCRIPTION_ENDING' },
+        }),
+      ).toBe(2);
+      // Owner of workspace A never receives workspace B's reminder
+      expect(
+        await prisma.notification.count({
+          where: { recipientUserId: a.userId, workspaceId: b.ws, type: 'SUBSCRIPTION_ENDING' },
+        }),
+      ).toBe(0);
+    });
+    it('enforces timezone boundaries, skips cancelled/expired/renewed subs, and suppresses obsolete deferred reminders', async () => {
+      const { SaasSchedulerService } = await import('../../src/modules/saas/platform/saas-scheduler.service');
+      const { NotificationEngineService } = await import('../../src/modules/notifications/services/notification-engine.service');
+      const s = app.get(SaasSchedulerService);
+      const engine = app.get(NotificationEngineService);
+      const tzWs = await customer('+14155570088', 'Zoe Zone', 'Zone Co');
+      const targetEnd = new Date('2030-05-10T20:00:00.000Z'); // 2030-05-11 01:30 IST
+      await prisma.workspace.update({ where: { id: tzWs.ws }, data: { timezone: 'Asia/Kolkata' } });
+      await setSub(tzWs.ws, { status: 'ACTIVE', cancelAtPeriodEnd: false, currentPeriodEnd: targetEnd });
+
+      // Clock 3 days before expiry in UTC (2030-05-07T20:00Z -> local expiry date must resolve as 2030-05-11 in Asia/Kolkata)
+      await s.remind(new Date('2030-05-07T20:00:00.000Z'));
+      const tzNotes = await prisma.notification.findMany({
+        where: { recipientUserId: tzWs.userId, workspaceId: tzWs.ws, type: 'SUBSCRIPTION_ENDING' },
+      });
+      expect(tzNotes).toHaveLength(1);
+      expect(tzNotes[0].body).toContain('2030-05-11');
+
+      // Deferred replay for an older period end must be suppressed once renewed
+      const renewedEnd = new Date('2030-06-15T20:00:00.000Z');
+      await setSub(tzWs.ws, { status: 'ACTIVE', cancelAtPeriodEnd: false, currentPeriodEnd: renewedEnd });
+      const suppressedRenewed = await engine.dispatch({
+        eventKey: 'subscription.expiring',
+        workspaceId: tzWs.ws,
+        targetUserId: tzWs.userId,
+        recipientUserIds: [tzWs.userId],
+        resourceType: 'WORKSPACE',
+        resourceId: tzWs.ws,
+        occurrenceKey: `ending:${tzWs.ws}:2030-05-11:7:qh`,
+        metadata: { isDeferredReplay: true, expectedEndsAt: targetEnd.toISOString(), legacyType: 'SUBSCRIPTION_ENDING' },
+      });
+      expect(suppressedRenewed).toMatchObject({ dispatched: 0, suppressed: 1 });
+
+      // Cancelled-at-period-end and EXPIRED subscriptions must not emit renewal reminders
+      await setSub(tzWs.ws, { cancelAtPeriodEnd: true, currentPeriodEnd: new Date('2030-05-15T00:00:00.000Z') });
+      await s.remind(new Date('2030-05-12T00:00:00.000Z'));
+      await setSub(tzWs.ws, { status: 'EXPIRED', currentPeriodEnd: new Date('2030-05-15T00:00:00.000Z') });
+      await s.remind(new Date('2030-05-12T00:00:00.000Z'));
+      expect(
+        await prisma.notification.count({
+          where: { recipientUserId: tzWs.userId, workspaceId: tzWs.ws, type: 'SUBSCRIPTION_ENDING' },
+        }),
+      ).toBe(1);
     });
     it('refuses a change based on stale state', async () => {
       const s = await prisma.workspaceSubscription.findUniqueOrThrow({ where: { workspaceId: a.ws } });

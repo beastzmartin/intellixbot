@@ -5,6 +5,7 @@ import { AlertTriangle, CheckCircle2, Circle, Calendar, Clock, Plus } from 'luci
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { tasksApi, TaskItem } from '@/lib/api/tasks.api';
+import { formatDateInTimezone } from '@/lib/tasks/scheduling-helpers';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { TaskDetailDrawer } from '@/components/tasks/TaskDetailDrawer';
 import { AdvancedAddTaskModal } from '@/components/tasks/AdvancedAddTaskModal';
@@ -76,7 +77,8 @@ export default function OverduePage() {
   const handleRescheduleToday = async (e: React.MouseEvent, taskId: string) => {
     e.stopPropagation();
     try {
-      const today = new Date().toISOString();
+      // Today in the workspace; the task keeps its time of day
+      const today = formatDateInTimezone(new Date(), workspace?.timezone || 'UTC');
       await tasksApi.updateTask(taskId, { dueDate: today });
       fetchTasks();
     } catch {

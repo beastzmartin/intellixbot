@@ -21,6 +21,7 @@ import { ProfileTab } from '@/components/account/ProfileTab';
 import { LoginMethodsTab } from '@/components/account/LoginMethodsTab';
 import { ConnectedTab, MfaTab, PasswordTab } from '@/components/account/SecurityTabs';
 import { ActivityTab, InvitationsTab, SessionsTab, WorkspacesTab } from '@/components/account/AccessTabs';
+import { NotificationPreferencesTab } from '@/components/account/NotificationPreferencesTab';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { cn } from '@/lib/utils';
 
@@ -132,19 +133,7 @@ export default function AccountPage() {
           {tab === 'connected' && props && <ConnectedTab {...props} />}
           {tab === 'workspaces' && canUseWorkspaces && <WorkspacesTab />}
           {tab === 'invitations' && <InvitationsTab />}
-          {tab === 'notifications' && (
-            <div className="rounded-2xl border border-border bg-surface p-6">
-              <h2 className="text-base font-semibold">Notification preferences</h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Choose which updates reach you and when. Security alerts are always sent to your verified contacts.
-              </p>
-              <Link href="/settings?tab=notifications">
-                <Button className="mt-4" size="sm" variant="outline">
-                  Manage notifications
-                </Button>
-              </Link>
-            </div>
-          )}
+          {tab === 'notifications' && <NotificationPreferencesTab />}
           {tab === 'activity' && <ActivityTab />}
         </div>
       </div>

@@ -1,7 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
 import { isLocalDevEnvironment } from '../auth.constants';
+import { PlatformSettingsService } from '../../saas/core/platform-settings.service';
 
 export interface OtpGenerationResult {
   otp: string; // Plaintext OTP (transiently in memory only)
@@ -18,7 +19,10 @@ export class OtpCryptoService {
   private readonly resendSeconds: number;
   private readonly defaultTestOtp?: string;
 
-  constructor(private readonly configService: ConfigService) {
+  constructor(
+    private readonly configService: ConfigService,
+    @Optional() @Inject(PlatformSettingsService) private readonly settings?: PlatformSettingsService,
+  ) {
     this.hashSecret = this.configService.get<string>(
       'auth.otp.hashSecret',
       'dev_test_otp_hash_secret_strictly_32_characters_long',
@@ -43,6 +47,16 @@ export class OtpCryptoService {
 
   get resendInSeconds(): number {
     return this.resendSeconds;
+  }
+
+  async getRuntimeTimings(): Promise<{ expirySeconds: number; resendSeconds: number }> {
+    const all = await this.settings?.all().catch(() => null);
+    const rawExp = Number(all?.['auth.otp.expirySeconds'] ?? this.expirySeconds);
+    const rawResend = Number(all?.['auth.otp.resendCooldownSeconds'] ?? this.resendSeconds);
+    return {
+      expirySeconds: Number.isFinite(rawExp) ? Math.max(60, Math.min(1800, rawExp)) : this.expirySeconds,
+      resendSeconds: Number.isFinite(rawResend) ? Math.max(15, Math.min(600, rawResend)) : this.resendSeconds,
+    };
   }
 
   /**
@@ -108,7 +122,7 @@ export class OtpCryptoService {
     challengeId: string,
     canonicalPhone: string,
     purpose = 'LOGIN',
-    options: { useDevTestOtp?: boolean } = {},
+    options: { useDevTestOtp?: boolean; expirySeconds?: number; resendSeconds?: number } = {},
   ): OtpGenerationResult {
     const otp =
       options.useDevTestOtp && this.isDevTestOtpEnabled()
@@ -116,12 +130,14 @@ export class OtpCryptoService {
         : this.generateSecureOtp();
     const otpHash = this.computeKeyedHash(challengeId, canonicalPhone, purpose, otp);
     const now = Date.now();
+    const expirySeconds = options.expirySeconds ?? this.expirySeconds;
+    const resendSeconds = options.resendSeconds ?? this.resendSeconds;
 
     return {
       otp,
       otpHash,
-      expiresAt: new Date(now + this.expirySeconds * 1000),
-      resendAvailableAt: new Date(now + this.resendSeconds * 1000),
+      expiresAt: new Date(now + expirySeconds * 1000),
+      resendAvailableAt: new Date(now + resendSeconds * 1000),
     };
   }
 }

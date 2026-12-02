@@ -49,7 +49,7 @@ export class ActivationController {
   ) {
     const meta = { ...requestMeta(req), deviceToken: ensureDeviceCookie(req, res) };
     const { result, invitationId } = await this.activation.verify(dto, meta);
-    if (result.mfaRequired) return { ...result, invitationId };
+    if (!('tokens' in result)) return { ...result, invitationId };
     setAuthCookies(res, result.tokens, dto.rememberMe !== false);
     return { ...result, tokens: publicTokens(result.tokens), invitationId };
   }

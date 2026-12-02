@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { saasApi, Site } from '@/lib/api/saas.api';
 import { AlertCircle, CheckCircle2, Info } from 'lucide-react';
 
-function useSite(): Site | null {
+export function useSite(): Site | null {
   const [site, setSite] = useState<Site | null>(null);
   useEffect(() => {
     saasApi.site().then(setSite, () => undefined);
@@ -16,7 +16,7 @@ function useSite(): Site | null {
 }
 
 export function BrandMark({ className = '' }: { className?: string }) {
-  const name = useSite()?.appName || 'TaskFlow';
+  const name = useSite()?.appName || 'IntellixBot';
   return (
     <span className={`inline-flex items-center gap-2.5 ${className}`}>
       <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-sm font-bold text-primary-foreground">

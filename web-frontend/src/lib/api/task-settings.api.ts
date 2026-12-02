@@ -109,6 +109,20 @@ export interface WorkspaceTaskSettingsBundle {
   predefinedFilters: Array<{ key: string; label: string; description: string }>;
 }
 
+export interface DueTimeSettings {
+  timezone: string;
+  workspace: {
+    time: string;
+    preset: string;
+    allowPersonal: boolean;
+    updatedAt: string | null;
+    updatedBy: string | null;
+    canManage: boolean;
+  };
+  personal: { time: string | null; preset: string | null };
+  effective: { time: string; source: string };
+}
+
 export interface TaskApprovalRule {
   id: string;
   workspaceId: string;
@@ -271,6 +285,24 @@ export const taskSettingsApi = {
       body: JSON.stringify(payload),
     });
   },
+
+  getDueTime: async (workspaceId: string): Promise<DueTimeSettings> =>
+    apiClient(`/workspaces/${workspaceId}/task-settings/due-time`),
+
+  setWorkspaceDueTime: async (
+    workspaceId: string,
+    payload: { time?: string; allowPersonal?: boolean },
+  ): Promise<DueTimeSettings> =>
+    apiClient(`/workspaces/${workspaceId}/task-settings/due-time/workspace`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  setPersonalDueTime: async (workspaceId: string, time: string | null): Promise<DueTimeSettings> =>
+    apiClient(`/workspaces/${workspaceId}/task-settings/due-time/personal`, {
+      method: 'PUT',
+      body: JSON.stringify({ time }),
+    }),
 
   updatePersonalPreferences: async (
     workspaceId: string,

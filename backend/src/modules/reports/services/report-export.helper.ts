@@ -1,4 +1,6 @@
 import * as ExcelJS from 'exceljs';
+import { neutraliseFormula } from '../center/report-exporters';
+import { generateUnicodeReportPdfBuffer } from '../center/report-pdf';
 
 export interface ReportColumnHeader {
   key: string;
@@ -9,6 +11,7 @@ export interface ReportColumnHeader {
 export interface ReportExportMetadata {
   reportName: string;
   reportType: string;
+  siteName?: string;
   workspaceName: string;
   dateRangeLabel: string;
   appliedFiltersSummary: string;
@@ -18,7 +21,7 @@ export interface ReportExportMetadata {
 }
 
 /**
- * Guards against Spreadsheet Formula Injection (`=`, `+`, `-`, `@`, `\t`, `\r`).
+ * Guards against Spreadsheet Formula Injection (`=`, `+`, `-`, `@`, `\t`, `\r`, `\n`, leading whitespace, full-width operators).
  */
 export function sanitizeSpreadsheetCell(value: any): any {
   if (value === null || value === undefined) return '';
@@ -26,10 +29,8 @@ export function sanitizeSpreadsheetCell(value: any): any {
   if (value instanceof Date) return value.toISOString();
 
   const str = String(value);
-  if (/^[=+\-@\t\r]/.test(str)) {
-    return `'${str}`;
-  }
-  return str.trim();
+  const safe = neutraliseFormula(str);
+  return safe === str ? str.trim() : safe;
 }
 
 function escapeCsvValue(val: any): string {
@@ -51,6 +52,7 @@ export function generateSanitizedCsv(
   const csvLines: string[] = [];
 
   if (metadata) {
+    csvLines.push(`"Website","${String(sanitizeSpreadsheetCell(metadata.siteName || 'IntellixBot')).replace(/"/g, '""')}"`);
     csvLines.push(`"Report","${String(sanitizeSpreadsheetCell(metadata.reportName)).replace(/"/g, '""')}"`);
     csvLines.push(`"Workspace","${String(sanitizeSpreadsheetCell(metadata.workspaceName)).replace(/"/g, '""')}"`);
     csvLines.push(`"Date Range","${String(sanitizeSpreadsheetCell(metadata.dateRangeLabel)).replace(/"/g, '""')}"`);
@@ -81,8 +83,10 @@ export async function generateSanitizedExcel(
   rows: Record<string, any>[],
   metadata?: ReportExportMetadata,
 ): Promise<Buffer> {
+  const siteName = metadata?.siteName || 'IntellixBot';
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = 'Advanced Task Management Platform';
+  workbook.creator = siteName;
+  workbook.company = metadata?.workspaceName || 'Workspace';
   workbook.created = new Date();
 
   const worksheet = workbook.addWorksheet(sheetName.substring(0, 31) || 'Report');
@@ -90,7 +94,7 @@ export async function generateSanitizedExcel(
   if (metadata) {
     worksheet.addRow([`Report: ${sanitizeSpreadsheetCell(metadata.reportName)}`]);
     worksheet.getRow(1).font = { bold: true, size: 13 };
-    worksheet.addRow([`Workspace: ${sanitizeSpreadsheetCell(metadata.workspaceName)} | Date Range: ${sanitizeSpreadsheetCell(metadata.dateRangeLabel)}`]);
+    worksheet.addRow([`Website: ${sanitizeSpreadsheetCell(siteName)} | Workspace: ${sanitizeSpreadsheetCell(metadata.workspaceName)} | Date Range: ${sanitizeSpreadsheetCell(metadata.dateRangeLabel)}`]);
     worksheet.addRow([`Applied Filters: ${sanitizeSpreadsheetCell(metadata.appliedFiltersSummary)} | Generated: ${metadata.generatedAt}`]);
     worksheet.addRow([]);
   }
@@ -131,6 +135,17 @@ function escapePdfText(input: string): string {
     .replace(/\(/g, '\\(')
     .replace(/\)/g, '\\)');
   return ascii;
+}
+
+/**
+ * Full Unicode multi-script tabular PDF generator backed by `PdfWriter` and bundled Noto/Anek fonts.
+ */
+export async function generateStructuredPdfUnicode(
+  headers: ReportColumnHeader[],
+  rows: Record<string, any>[],
+  metadata: ReportExportMetadata,
+): Promise<Buffer> {
+  return generateUnicodeReportPdfBuffer(headers, rows, metadata);
 }
 
 /**
@@ -182,11 +197,12 @@ export function generateStructuredPdf(
     cmds.push(`(${escapePdfText(metadata.reportName.slice(0, 70))}) Tj`);
     cmds.push('ET');
 
+    const siteName = metadata.siteName || 'IntellixBot';
     cmds.push('BT');
     cmds.push('/F1 8 Tf');
     cmds.push('0.85 0.88 0.94 rg');
-    cmds.push(`${pageWidth - margin - 180} ${pageHeight - 49} Td`);
-    cmds.push(`(${escapePdfText(metadata.workspaceName.slice(0, 32))}) Tj`);
+    cmds.push(`${pageWidth - margin - 230} ${pageHeight - 49} Td`);
+    cmds.push(`(${escapePdfText(`${siteName} | ${metadata.workspaceName}`.slice(0, 44))}) Tj`);
     cmds.push('ET');
 
     let cursorY = pageHeight - 78;
@@ -279,7 +295,7 @@ export function generateStructuredPdf(
     cmds.push('0.5 0.55 0.62 rg');
     cmds.push(`${margin} 22 Td`);
     cmds.push(
-      `(${escapePdfText(`ATMP Reports & Analytics  |  Page ${pageIndex + 1} of ${totalPages}`)}) Tj`,
+      `(${escapePdfText(`${metadata.siteName || 'IntellixBot'} Reports & Analytics  |  Page ${pageIndex + 1} of ${totalPages}`)}) Tj`,
     );
     cmds.push('ET');
 

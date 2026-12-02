@@ -358,20 +358,52 @@ export class SubscriptionsService {
   }
 
   /** Trials and paid periods that end within a reminder step (7 and 1 days before). */
-  async endingSoon(now = new Date()): Promise<Array<{ workspaceId: string; endsAt: Date; trial: boolean; step: number }>> {
-    const rows = await this.prisma.workspaceSubscription.findMany({
-      where: {
-        OR: [
-          { status: 'TRIAL', trialEndsAt: { gt: now, lte: new Date(now.getTime() + 7 * 86_400_000) } },
-          { status: 'ACTIVE', currentPeriodEnd: { gt: now, lte: new Date(now.getTime() + 7 * 86_400_000) } },
-        ],
-      },
-      take: 500,
-    });
-    return rows.map((s) => {
-      const endsAt = (s.status === 'TRIAL' ? s.trialEndsAt : s.currentPeriodEnd) as Date;
-      return { workspaceId: s.workspaceId, endsAt, trial: s.status === 'TRIAL', step: endsAt.getTime() - now.getTime() <= 86_400_000 ? 1 : 7 };
-    });
+  async endingSoon(
+    now = new Date(),
+  ): Promise<Array<{ workspaceId: string; endsAt: Date; trial: boolean; step: number; planName: string; timezone: string }>> {
+    const horizon = new Date(now.getTime() + 7 * 86_400_000);
+    const out: Array<{
+      workspaceId: string;
+      endsAt: Date;
+      trial: boolean;
+      step: number;
+      planName: string;
+      timezone: string;
+    }> = [];
+    let cursor: string | undefined;
+
+    while (true) {
+      const batch = await this.prisma.workspaceSubscription.findMany({
+        where: {
+          workspace: { deletedAt: null },
+          OR: [
+            { status: 'TRIAL', trialEndsAt: { gt: now, lte: horizon } },
+            { status: 'ACTIVE', cancelAtPeriodEnd: false, currentPeriodEnd: { gt: now, lte: horizon } },
+          ],
+        },
+        include: { workspace: { select: { timezone: true } } },
+        orderBy: { id: 'asc' },
+        take: 500,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      });
+      if (!batch.length) break;
+
+      for (const s of batch) {
+        const endsAt = (s.status === 'TRIAL' ? s.trialEndsAt : s.currentPeriodEnd) as Date;
+        if (!endsAt) continue;
+        out.push({
+          workspaceId: s.workspaceId,
+          endsAt,
+          trial: s.status === 'TRIAL',
+          step: endsAt.getTime() - now.getTime() <= 86_400_000 ? 1 : 7,
+          planName: s.planName || (s.status === 'TRIAL' ? 'Trial Plan' : 'Subscription'),
+          timezone: s.workspace?.timezone || 'UTC',
+        });
+      }
+      if (batch.length < 500) break;
+      cursor = batch[batch.length - 1].id;
+    }
+    return out;
   }
 
   /** Scheduled downgrades take effect here. A change to a paid plan waits for its renewal payment. */

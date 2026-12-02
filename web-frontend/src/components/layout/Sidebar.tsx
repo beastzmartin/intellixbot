@@ -4,44 +4,17 @@ import React, { useCallback, useMemo, useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
-  Activity,
-  Archive,
-  BarChart3,
-  Bell,
-  Briefcase,
-  Building2,
-  CalendarDays,
-  CalendarOff,
-  CalendarRange,
-  CheckCircle2,
-  CheckSquare,
-  ChevronLeft,
-  ChevronRight,
-  Clock,
-  FileEdit,
-  Fingerprint,
-  FolderKanban,
-  Globe,
-  Inbox,
-  Layers,
-  LayoutDashboard,
-  LayoutTemplate,
-  Lightbulb,
-  Settings,
-  SlidersHorizontal,
-  Sun,
-  Trash2,
-  UserCheck,
+  ChevronDown,
+  PanelLeftClose,
+  PanelLeftOpen,
   UserPlus,
-  Users,
-  Zap,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { useModule } from '@/lib/module/ModuleContext';
-import type { WorkspaceModuleKey } from '@/lib/workspace/module-visibility';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import { ModuleSwitcher } from './ModuleSwitcher';
+import { Tooltip } from '@/components/ui/Tooltip';
 import { notificationsApi } from '@/lib/api/notifications.api';
 import { tasksApi } from '@/lib/api/tasks.api';
 import { projectsApi } from '@/lib/api/projects.api';
@@ -51,12 +24,24 @@ import {
   resolveFallbackNavigationGroups,
   resolveNavIcon,
 } from '@/lib/navigation/navigation-registry';
-import { ChevronDown } from 'lucide-react';
 import { useRealtimeChannel } from '@/lib/realtime/useRealtime';
 
 interface SidebarProps {
   collapsed: boolean;
   onToggleCollapse: () => void;
+}
+
+const PRESERVED_ACRONYMS = new Set(['HR', 'AI', 'UI', 'QA']);
+
+function formatGroupLabel(label: string): string {
+  const words = label.trim().split(/\s+/);
+  return words
+    .map((word, idx) => {
+      if (PRESERVED_ACRONYMS.has(word)) return word;
+      if (idx === 0) return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+      return word.toLowerCase();
+    })
+    .join(' ');
 }
 
 export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
@@ -124,19 +109,24 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
     };
     window.addEventListener('task:created', onRefresh);
     window.addEventListener('task:updated', onRefresh);
+    window.addEventListener('atmp:notifications-updated', onRefresh);
     return () => {
       window.removeEventListener('task:created', onRefresh);
       window.removeEventListener('task:updated', onRefresh);
+      window.removeEventListener('atmp:notifications-updated', onRefresh);
     };
   }, [activeWorkspaceId, isExternalClientOnly, loadCounts]);
 
-  useRealtimeChannel(activeWorkspaceId && !isExternalClientOnly ? `workspace:${activeWorkspaceId}` : null, {
-    'task.created': () => void loadCounts(),
-    'task.updated': () => void loadCounts(),
-    'task.deleted': () => void loadCounts(),
-    'task.status.changed': () => void loadCounts(),
-    'checklist.updated': () => void loadCounts(),
-  });
+  useRealtimeChannel(
+    activeWorkspaceId && !isExternalClientOnly ? `workspace:${activeWorkspaceId}` : null,
+    {
+      'task.created': () => void loadCounts(),
+      'task.updated': () => void loadCounts(),
+      'task.deleted': () => void loadCounts(),
+      'task.status.changed': () => void loadCounts(),
+      'checklist.updated': () => void loadCounts(),
+    },
+  );
 
   const isPersonal = (activeWorkspace?.type || '').toUpperCase() === 'PERSONAL';
 
@@ -144,24 +134,25 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
     !isExternalClientOnly &&
     Boolean(activeWorkspace) &&
     !isPersonal &&
-    (activeWorkspace?.isOwner ||
-      hasPermission('invitation.create'));
+    (activeWorkspace?.isOwner || hasPermission('invitation.create'));
 
   const visibleGroups = useMemo(() => {
     const groups =
       navigationGroups && navigationGroups.length > 0
         ? navigationGroups
         : resolveFallbackNavigationGroups({
-          workspaceType: activeWorkspace?.type,
-          isOwner: Boolean(activeWorkspace?.isOwner || activePermissionMatrix?.isOwner),
-          isExternalClientOnly,
-          memberType: activePermissionMatrix?.memberType,
-          enabledModules:
-            activeWorkspace?.enabledModules || activePermissionMatrix?.enabledModules || null,
-          memberModuleAccess:
-            activeWorkspace?.memberModuleAccess || activePermissionMatrix?.memberModuleAccess || null,
-          hasPermission,
-        });
+            workspaceType: activeWorkspace?.type,
+            isOwner: Boolean(activeWorkspace?.isOwner || activePermissionMatrix?.isOwner),
+            isExternalClientOnly,
+            memberType: activePermissionMatrix?.memberType,
+            enabledModules:
+              activeWorkspace?.enabledModules || activePermissionMatrix?.enabledModules || null,
+            memberModuleAccess:
+              activeWorkspace?.memberModuleAccess ||
+              activePermissionMatrix?.memberModuleAccess ||
+              null,
+            hasPermission,
+          });
 
     const targetModGroup =
       activeModule === 'attendance' && attendanceAvailable ? 'attendance' : 'tasks';
@@ -183,50 +174,112 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
     attendanceAvailable,
   ]);
 
+  const activePerspectiveShort =
+    dashboardContext?.eligibleDashboards.find(
+      (d) => d.key === dashboardContext?.activeDashboard,
+    )?.shortLabel || 'Work';
+
   const renderLink = (item: NavigationRegistryItem) => {
     const Icon = resolveNavIcon(item.icon);
-    const active = pathname === item.href || (item.href !== '/' && pathname?.startsWith(`${item.href}/`));
-    return (
+    const active =
+      pathname === item.href || (item.href !== '/' && pathname?.startsWith(`${item.href}/`));
+    const count = navCounts[item.href];
+    const hasCount = typeof count === 'number' && count > 0;
+    const countLabel = hasCount ? (count > 99 ? '99+' : String(count)) : undefined;
+
+    const linkEl = (
       <Link
-        key={item.id}
         href={item.href}
-        title={collapsed ? item.label : undefined}
+        aria-current={active ? 'page' : undefined}
+        aria-label={
+          collapsed
+            ? hasCount
+              ? `${item.label} (${countLabel})`
+              : item.label
+            : undefined
+        }
         className={cn(
-          'flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium transition-colors',
-          collapsed && 'justify-center px-0',
+          'group relative flex items-center rounded-lg border text-[13px] transition-colors duration-150 ease-unslop',
+          collapsed ? 'mx-auto h-9 w-9 justify-center px-0' : 'h-8 gap-2.5 px-2',
           active
-            ? 'bg-primary text-primary-foreground shadow-xs font-semibold'
-            : 'text-sidebar-foreground/80 hover:bg-sidebar-hover hover:text-foreground',
+            ? 'bg-sidebar-active border-border text-foreground font-medium shadow-card dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+            : 'border-transparent text-muted-foreground hover:bg-sidebar-hover hover:text-foreground font-normal',
         )}
       >
-        <Icon className="h-4 w-4 shrink-0" />
+        {active && (
+          <span
+            aria-hidden="true"
+            className={cn(
+              'absolute left-0 w-0.5 rounded-full bg-primary',
+              collapsed ? 'top-2 bottom-2' : 'top-1.5 bottom-1.5',
+            )}
+          />
+        )}
+        <span className="flex h-4 w-4 shrink-0 items-center justify-center [&_svg]:stroke-[1.5]">
+          <Icon
+            className={cn(
+              'h-4 w-4 transition-colors duration-150',
+              active ? 'text-foreground' : 'text-muted-foreground group-hover:text-foreground',
+            )}
+            aria-hidden
+          />
+        </span>
         {!collapsed && <span className="truncate flex-1">{item.label}</span>}
-        {!collapsed && typeof navCounts[item.href] === 'number' && navCounts[item.href] > 0 && (
-          <span className="ml-auto rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold text-primary tabular-nums">
-            {navCounts[item.href] > 99 ? '99+' : navCounts[item.href]}
+        {!collapsed && hasCount && (
+          <span className="ml-auto font-mono text-xs tabular-nums text-muted-foreground">
+            {countLabel}
           </span>
         )}
+        {collapsed && hasCount && (
+          <span
+            aria-hidden="true"
+            className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-primary"
+          />
+        )}
       </Link>
+    );
+
+    return (
+      <li key={item.id}>
+        <Tooltip label={item.label} meta={countLabel} side="right" disabled={!collapsed}>
+          {linkEl}
+        </Tooltip>
+      </li>
     );
   };
 
   return (
     <aside
+      aria-label="Primary sidebar"
       className={cn(
-        'fixed inset-y-0 left-0 z-40 hidden md:flex flex-col border-r border-sidebar-border bg-sidebar transition-all duration-300',
-        collapsed ? 'w-16' : 'w-64',
+        'fixed inset-y-0 left-0 z-40 hidden md:flex flex-col border-r border-sidebar-border bg-sidebar',
+        collapsed ? 'w-16' : 'w-[248px]',
       )}
     >
       {/* Workspace Switcher Header */}
-      <div className="h-14 flex items-center px-3 border-b border-sidebar-border">
+      <div
+        className={cn(
+          'flex h-14 shrink-0 items-center border-b border-sidebar-border',
+          collapsed ? 'px-2 justify-center' : 'px-3',
+        )}
+      >
         {isExternalClientOnly ? (
-          <Link
-            href="/client-portal"
-            className="mx-auto flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-primary-foreground font-bold text-sm shadow-xs"
-            title="Client Portal"
-          >
-            CP
-          </Link>
+          <Tooltip label="Client portal" side="right" disabled={!collapsed}>
+            <Link
+              href="/client-portal"
+              className={cn(
+                'flex items-center gap-2.5 rounded-lg text-foreground transition-colors hover:bg-sidebar-hover',
+                collapsed ? 'h-9 w-9 justify-center' : 'w-full px-2 py-1.5',
+              )}
+            >
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-primary text-xs font-medium text-primary-foreground">
+                CP
+              </span>
+              {!collapsed && (
+                <span className="truncate text-[13px] font-medium">Client portal</span>
+              )}
+            </Link>
+          </Tooltip>
         ) : (
           <div className="w-full min-w-0">
             <WorkspaceSwitcher collapsed={collapsed} />
@@ -234,16 +287,16 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
         )}
       </div>
 
-      {/* Role & Responsibility Indicator */}
+      {/* Role & Perspective Sub-header */}
       {!collapsed && activeWorkspace && (
-        <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-sidebar-border bg-muted/20 text-[11px] text-muted-foreground">
-          <span className="truncate font-semibold text-foreground/80">
+        <div className="flex items-center justify-between gap-2 border-b border-sidebar-border px-4 py-2 text-xs">
+          <span className="truncate font-medium text-muted-foreground">
             {securityContext?.role?.name ||
               (activeWorkspace.isOwner ? 'Workspace Owner' : 'Member')}
           </span>
           {dashboardContext?.activeDashboard && (
-            <span className="truncate rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-              {dashboardContext.eligibleDashboards.find((d) => d.key === dashboardContext.activeDashboard)?.shortLabel || 'Work'}
+            <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+              {activePerspectiveShort}
             </span>
           )}
         </div>
@@ -251,84 +304,128 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
 
       {/* Module Switcher (Tasks vs Attendance) */}
       {attendanceAvailable && (
-        <div className={cn('border-b border-sidebar-border', collapsed ? 'px-2 py-2' : 'px-3 py-2.5')}>
+        <div
+          className={cn(
+            'border-b border-sidebar-border',
+            collapsed ? 'px-2 py-2' : 'px-3 py-2.5',
+          )}
+        >
           <ModuleSwitcher collapsed={collapsed} />
         </div>
       )}
 
-      {/* Navigation */}
-      <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4">
+      {/* Navigation Groups */}
+      <nav
+        aria-label="Workspace navigation"
+        className={cn('flex-1 overflow-y-auto py-3', collapsed ? 'px-2' : 'px-2')}
+      >
         {isLoading && visibleGroups.length === 0 ? (
           <div className="space-y-2 px-2">
             {[1, 2, 3, 4, 5].map((i) => (
-              <div key={i} className="h-8 rounded-xl bg-muted/50 animate-pulse" />
+              <div key={i} className="h-8 rounded-lg bg-muted/60 animate-pulse" />
             ))}
           </div>
         ) : visibleGroups.length === 0 ? (
           <div className="px-2 py-4 text-xs text-muted-foreground">
-            No authorized navigation available for this workspace.
+            {!collapsed && 'No authorized navigation available.'}
           </div>
         ) : (
-          visibleGroups.map((group, idx) => {
-            const isGroupCollapsed = Boolean(collapsedSections[group.key]);
-            return (
-              <div
-                key={group.key}
-                className={cn('space-y-1', idx > 0 && 'border-t border-sidebar-border pt-3')}
-              >
-                {!collapsed && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setCollapsedSections((prev) => ({ ...prev, [group.key]: !prev[group.key] }))
-                    }
-                    className="flex w-full items-center justify-between px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground hover:text-foreground transition-colors"
-                  >
-                    <span>{group.label}</span>
-                    <ChevronDown
-                      className={cn(
-                        'h-3 w-3 transition-transform',
-                        isGroupCollapsed && '-rotate-90',
-                      )}
-                    />
-                  </button>
-                )}
-                {!isGroupCollapsed && group.items.map(renderLink)}
-              </div>
-            );
-          })
-        )}
-      </div>
+          <div>
+            {visibleGroups.map((group, idx) => {
+              const isGroupCollapsed = Boolean(collapsedSections[group.key]);
+              const listId = `sidebar-group-${group.key}`;
+              return (
+                <div key={group.key} className={cn(idx > 0 && (collapsed ? 'mt-2' : 'mt-5'))}>
+                  {collapsed ? (
+                    idx > 0 && (
+                      <div
+                        aria-hidden="true"
+                        className="mx-auto mb-2 h-px w-6 bg-sidebar-border"
+                      />
+                    )
+                  ) : (
+                    <button
+                      type="button"
+                      aria-expanded={!isGroupCollapsed}
+                      aria-controls={listId}
+                      onClick={() =>
+                        setCollapsedSections((prev) => ({
+                          ...prev,
+                          [group.key]: !prev[group.key],
+                        }))
+                      }
+                      className="mb-1.5 flex w-full items-center justify-between px-2 py-0.5 text-xs font-medium text-muted-foreground transition-colors duration-150 hover:text-foreground cursor-pointer"
+                    >
+                      <span>{formatGroupLabel(group.label)}</span>
+                      <ChevronDown
+                        className={cn(
+                          'h-3.5 w-3.5 transition-transform duration-150 ease-unslop',
+                          isGroupCollapsed && '-rotate-90',
+                        )}
+                        strokeWidth={1.5}
+                        aria-hidden
+                      />
+                    </button>
+                  )}
 
-      {/* Footer Quick Actions */}
-      <div className="border-t border-sidebar-border p-2.5 space-y-1.5">
+                  {(collapsed || !isGroupCollapsed) && (
+                    <ul id={listId} className="space-y-0.5">
+                      {group.items.map(renderLink)}
+                    </ul>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </nav>
+
+      {/* Footer Actions */}
+      <div className="border-t border-sidebar-border p-2 space-y-0.5">
         {canInviteInActive && (
+          <Tooltip label="Add person" side="right" disabled={!collapsed}>
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent('workspace:open-invite'))}
+              aria-label={collapsed ? 'Add person' : undefined}
+              className={cn(
+                'flex items-center rounded-lg text-[13px] font-medium text-muted-foreground transition-colors duration-150 hover:bg-sidebar-hover hover:text-foreground cursor-pointer',
+                collapsed ? 'mx-auto h-9 w-9 justify-center px-0' : 'h-8 w-full gap-2.5 px-2',
+              )}
+            >
+              <span className="flex h-4 w-4 shrink-0 items-center justify-center">
+                <UserPlus className="h-4 w-4" strokeWidth={1.5} aria-hidden />
+              </span>
+              {!collapsed && <span className="truncate">Add person</span>}
+            </button>
+          </Tooltip>
+        )}
+
+        <Tooltip
+          label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          side="right"
+          disabled={!collapsed}
+        >
           <button
             type="button"
-            onClick={() => window.dispatchEvent(new CustomEvent('workspace:open-invite'))}
-            title={collapsed ? 'Add Person' : undefined}
+            onClick={onToggleCollapse}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-expanded={!collapsed}
             className={cn(
-              'flex w-full items-center gap-2 rounded-xl bg-primary/10 px-2.5 py-2 text-xs font-semibold text-primary transition-colors hover:bg-primary/15',
-              collapsed && 'justify-center px-0',
+              'flex items-center rounded-lg text-[13px] font-normal text-muted-foreground transition-colors duration-150 hover:bg-sidebar-hover hover:text-foreground cursor-pointer',
+              collapsed ? 'mx-auto h-9 w-9 justify-center px-0' : 'h-8 w-full gap-2.5 px-2',
             )}
           >
-            <UserPlus className="h-4 w-4 shrink-0" />
-            {!collapsed && <span>Add Person</span>}
+            <span className="flex h-4 w-4 shrink-0 items-center justify-center">
+              {collapsed ? (
+                <PanelLeftOpen className="h-4 w-4" strokeWidth={1.5} aria-hidden />
+              ) : (
+                <PanelLeftClose className="h-4 w-4" strokeWidth={1.5} aria-hidden />
+              )}
+            </span>
+            {!collapsed && <span className="truncate">Collapse sidebar</span>}
           </button>
-        )}
-
-        <button
-          type="button"
-          onClick={onToggleCollapse}
-          className={cn(
-            'flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-hover hover:text-foreground',
-            collapsed && 'justify-center px-0',
-          )}
-          title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-        >
-          {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
-          {!collapsed && <span>Collapse Sidebar</span>}
-        </button>
+        </Tooltip>
       </div>
     </aside>
   );

@@ -1,0 +1,429 @@
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { PrismaService } from '../../../core/database/prisma.service';
+import { RedisService } from '../../../core/cache/redis.service';
+
+export interface QuotaCheckResult {
+  allowed: boolean;
+  reason?: 'DAILY_LIMIT_EXCEEDED' | 'MONTHLY_LIMIT_EXCEEDED' | 'RATE_LIMIT_EXCEEDED';
+  exhaustedAction?: 'BLOCK' | 'FALLBACK_IN_APP' | 'NOTIFY_ADMIN';
+  dailyUsed: number;
+  dailyLimit: number | null;
+  monthlyUsed: number;
+  monthlyLimit: number | null;
+  warningTriggeredPct?: number;
+}
+
+@Injectable()
+export class NotificationUsageService {
+  private readonly logger = new Logger(NotificationUsageService.name);
+  private readonly memoryRateBuckets = new Map<string, number[]>();
+
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly redis?: RedisService,
+  ) {}
+
+  private periodKeys(now = new Date()) {
+    const iso = now.toISOString();
+    return {
+      dayKey: iso.slice(0, 10),
+      monthKey: iso.slice(0, 7),
+    };
+  }
+
+  /**
+   * Sliding-window per-minute rate limit check across provider & workspace scopes.
+   */
+  async checkAndConsumeRateLimit(scopeKey: string, limitPerMinute: number): Promise<boolean> {
+    if (!limitPerMinute || limitPerMinute <= 0) return true;
+
+    const redisKey = `notif:rl:${scopeKey}:${Math.floor(Date.now() / 60_000)}`;
+    if (this.redis) {
+      try {
+        const health = await this.redis.checkHealth().catch(() => ({ isHealthy: false }));
+        if (health.isHealthy) {
+          const client = this.redis.getClient();
+          const current = await client.incr(redisKey);
+          if (current === 1) await client.expire(redisKey, 90);
+          return current <= limitPerMinute;
+        }
+      } catch {
+        // Fall through to in-memory sliding window
+      }
+    }
+
+    const now = Date.now();
+    const cutoff = now - 60_000;
+    const prev = (this.memoryRateBuckets.get(scopeKey) || []).filter((ts) => ts > cutoff);
+    if (prev.length >= limitPerMinute) {
+      this.memoryRateBuckets.set(scopeKey, prev);
+      return false;
+    }
+    prev.push(now);
+    this.memoryRateBuckets.set(scopeKey, prev);
+    if (this.memoryRateBuckets.size > 5000) this.memoryRateBuckets.clear();
+    return true;
+  }
+
+  /**
+   * Atomic quota check + reservation using PostgreSQL row locking / transaction.
+   * Ensures concurrent delivery workers cannot race past daily or monthly workspace quotas.
+   */
+  async checkAndReserveQuota(params: {
+    workspaceId?: string | null;
+    channel: string;
+    dailyLimit: number | null;
+    monthlyLimit: number | null;
+    warningThresholdPct?: number;
+    exhaustedAction?: 'BLOCK' | 'FALLBACK_IN_APP' | 'NOTIFY_ADMIN';
+    bypassQuota?: boolean;
+  }): Promise<QuotaCheckResult> {
+    if (params.channel === 'IN_APP' || params.bypassQuota || !params.workspaceId) {
+      return {
+        allowed: true,
+        dailyUsed: 0,
+        dailyLimit: params.dailyLimit,
+        monthlyUsed: 0,
+        monthlyLimit: params.monthlyLimit,
+      };
+    }
+
+    const { dayKey, monthKey } = this.periodKeys();
+    const scopeKey = params.workspaceId;
+    const warningPct = params.warningThresholdPct ?? 80;
+    const exhaustedAction = params.exhaustedAction || 'BLOCK';
+
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        await tx.notificationUsage.upsert({
+          where: {
+            scopeKey_periodType_periodKey_channel: {
+              scopeKey,
+              periodType: 'DAILY',
+              periodKey: dayKey,
+              channel: params.channel,
+            },
+          },
+          create: {
+            scopeKey,
+            workspaceId: scopeKey,
+            periodType: 'DAILY',
+            periodKey: dayKey,
+            channel: params.channel,
+            limitValue: params.dailyLimit,
+          },
+          update: {
+            ...(params.dailyLimit !== null ? { limitValue: params.dailyLimit } : {}),
+          },
+        });
+
+        await tx.notificationUsage.upsert({
+          where: {
+            scopeKey_periodType_periodKey_channel: {
+              scopeKey,
+              periodType: 'MONTHLY',
+              periodKey: monthKey,
+              channel: params.channel,
+            },
+          },
+          create: {
+            scopeKey,
+            workspaceId: scopeKey,
+            periodType: 'MONTHLY',
+            periodKey: monthKey,
+            channel: params.channel,
+            limitValue: params.monthlyLimit,
+          },
+          update: {
+            ...(params.monthlyLimit !== null ? { limitValue: params.monthlyLimit } : {}),
+          },
+        });
+
+        // Atomic conditional increments enforce limits strictly under parallel workers
+        if (params.dailyLimit !== null) {
+          const dayUpdated = await tx.$executeRaw`
+            UPDATE notification_usage
+            SET sent_count = sent_count + 1, updated_at = now()
+            WHERE scope_key = ${scopeKey}
+              AND period_type = 'DAILY'
+              AND period_key = ${dayKey}
+              AND channel = ${params.channel}
+              AND sent_count < ${params.dailyLimit}
+          `;
+          if (dayUpdated === 0) {
+            const curDay = await tx.notificationUsage.findUnique({
+              where: {
+                scopeKey_periodType_periodKey_channel: {
+                  scopeKey,
+                  periodType: 'DAILY',
+                  periodKey: dayKey,
+                  channel: params.channel,
+                },
+              },
+            });
+            const curMonth = await tx.notificationUsage.findUnique({
+              where: {
+                scopeKey_periodType_periodKey_channel: {
+                  scopeKey,
+                  periodType: 'MONTHLY',
+                  periodKey: monthKey,
+                  channel: params.channel,
+                },
+              },
+            });
+            return {
+              allowed: false,
+              reason: 'DAILY_LIMIT_EXCEEDED' as const,
+              exhaustedAction,
+              dailyUsed: curDay?.sentCount || params.dailyLimit,
+              dailyLimit: params.dailyLimit,
+              monthlyUsed: curMonth?.sentCount || 0,
+              monthlyLimit: params.monthlyLimit,
+            };
+          }
+        } else {
+          await tx.notificationUsage.update({
+            where: {
+              scopeKey_periodType_periodKey_channel: {
+                scopeKey,
+                periodType: 'DAILY',
+                periodKey: dayKey,
+                channel: params.channel,
+              },
+            },
+            data: { sentCount: { increment: 1 } },
+          });
+        }
+
+        if (params.monthlyLimit !== null) {
+          const monthUpdated = await tx.$executeRaw`
+            UPDATE notification_usage
+            SET sent_count = sent_count + 1, updated_at = now()
+            WHERE scope_key = ${scopeKey}
+              AND period_type = 'MONTHLY'
+              AND period_key = ${monthKey}
+              AND channel = ${params.channel}
+              AND sent_count < ${params.monthlyLimit}
+          `;
+          if (monthUpdated === 0) {
+            // Roll back the daily increment inside this transaction by throwing or explicitly decrementing
+            await tx.notificationUsage.update({
+              where: {
+                scopeKey_periodType_periodKey_channel: {
+                  scopeKey,
+                  periodType: 'DAILY',
+                  periodKey: dayKey,
+                  channel: params.channel,
+                },
+              },
+              data: { sentCount: { decrement: 1 } },
+            });
+            const curDay = await tx.notificationUsage.findUnique({
+              where: {
+                scopeKey_periodType_periodKey_channel: {
+                  scopeKey,
+                  periodType: 'DAILY',
+                  periodKey: dayKey,
+                  channel: params.channel,
+                },
+              },
+            });
+            const curMonth = await tx.notificationUsage.findUnique({
+              where: {
+                scopeKey_periodType_periodKey_channel: {
+                  scopeKey,
+                  periodType: 'MONTHLY',
+                  periodKey: monthKey,
+                  channel: params.channel,
+                },
+              },
+            });
+            return {
+              allowed: false,
+              reason: 'MONTHLY_LIMIT_EXCEEDED' as const,
+              exhaustedAction,
+              dailyUsed: curDay?.sentCount || 0,
+              dailyLimit: params.dailyLimit,
+              monthlyUsed: curMonth?.sentCount || params.monthlyLimit,
+              monthlyLimit: params.monthlyLimit,
+            };
+          }
+        } else {
+          await tx.notificationUsage.update({
+            where: {
+              scopeKey_periodType_periodKey_channel: {
+                scopeKey,
+                periodType: 'MONTHLY',
+                periodKey: monthKey,
+                channel: params.channel,
+              },
+            },
+            data: { sentCount: { increment: 1 } },
+          });
+        }
+
+        const [dayRow, monthRow] = await Promise.all([
+          tx.notificationUsage.findUnique({
+            where: {
+              scopeKey_periodType_periodKey_channel: {
+                scopeKey,
+                periodType: 'DAILY',
+                periodKey: dayKey,
+                channel: params.channel,
+              },
+            },
+          }),
+          tx.notificationUsage.findUnique({
+            where: {
+              scopeKey_periodType_periodKey_channel: {
+                scopeKey,
+                periodType: 'MONTHLY',
+                periodKey: monthKey,
+                channel: params.channel,
+              },
+            },
+          }),
+        ]);
+
+        let warningTriggeredPct: number | undefined;
+        if (params.monthlyLimit && monthRow) {
+          const pct = Math.floor((monthRow.sentCount / params.monthlyLimit) * 100);
+          if (pct >= warningPct && !monthRow.alerted80At) {
+            await tx.notificationUsage.update({
+              where: { id: monthRow.id },
+              data: { alerted80At: new Date() },
+            });
+            warningTriggeredPct = pct;
+          }
+        }
+
+        return {
+          allowed: true,
+          dailyUsed: dayRow?.sentCount || 0,
+          dailyLimit: params.dailyLimit,
+          monthlyUsed: monthRow?.sentCount || 0,
+          monthlyLimit: params.monthlyLimit,
+          warningTriggeredPct,
+        };
+      });
+    } catch (err) {
+      this.logger.warn(`Quota accounting skipped: ${(err as Error).message}`);
+      return {
+        allowed: true,
+        dailyUsed: 0,
+        dailyLimit: params.dailyLimit,
+        monthlyUsed: 0,
+        monthlyLimit: params.monthlyLimit,
+      };
+    }
+  }
+
+  async recordOutcomeCounter(
+    workspaceId: string | null | undefined,
+    channel: string,
+    outcome: 'DELIVERED' | 'FAILED' | 'SUPPRESSED',
+  ) {
+    if (!workspaceId) return;
+    const { dayKey, monthKey } = this.periodKeys();
+    const incField =
+      outcome === 'DELIVERED'
+        ? { deliveredCount: { increment: 1 } }
+        : outcome === 'FAILED'
+          ? { failedCount: { increment: 1 } }
+          : { suppressedCount: { increment: 1 } };
+
+    for (const [periodType, periodKey] of [
+      ['DAILY', dayKey],
+      ['MONTHLY', monthKey],
+    ] as const) {
+      await this.prisma.notificationUsage
+        .upsert({
+          where: {
+            scopeKey_periodType_periodKey_channel: {
+              scopeKey: workspaceId,
+              periodType,
+              periodKey,
+              channel,
+            },
+          },
+          create: {
+            scopeKey: workspaceId,
+            workspaceId,
+            periodType,
+            periodKey,
+            channel,
+            deliveredCount: outcome === 'DELIVERED' ? 1 : 0,
+            failedCount: outcome === 'FAILED' ? 1 : 0,
+            suppressedCount: outcome === 'SUPPRESSED' ? 1 : 0,
+          },
+          update: incField,
+        })
+        .catch(() => null);
+    }
+  }
+
+  async getWorkspaceUsageSummary(workspaceId: string) {
+    const { dayKey, monthKey } = this.periodKeys();
+    const [daily, monthly, channelConfigs] = await Promise.all([
+      this.prisma.notificationUsage.findMany({
+        where: { workspaceId, periodType: 'DAILY', periodKey: dayKey },
+      }),
+      this.prisma.notificationUsage.findMany({
+        where: { workspaceId, periodType: 'MONTHLY', periodKey: monthKey },
+      }),
+      this.prisma.notificationChannelConfig.findMany({
+        where: { scopeKey: { in: ['PLATFORM', workspaceId] } },
+      }),
+    ]);
+
+    const channels = ['IN_APP', 'EMAIL', 'WHATSAPP', 'WEB_PUSH', 'MOBILE_PUSH'];
+    return {
+      dayKey,
+      monthKey,
+      channels: channels.map((channel) => {
+        const d = daily.find((x) => x.channel === channel);
+        const m = monthly.find((x) => x.channel === channel);
+        const wsCfg = channelConfigs.find((c) => c.scopeKey === workspaceId && c.channel === channel);
+        const platCfg = channelConfigs.find((c) => c.scopeKey === 'PLATFORM' && c.channel === channel);
+        return {
+          channel,
+          daily: {
+            sent: d?.sentCount || 0,
+            delivered: d?.deliveredCount || 0,
+            failed: d?.failedCount || 0,
+            suppressed: d?.suppressedCount || 0,
+            limit: wsCfg?.dailyLimit ?? platCfg?.dailyLimit ?? d?.limitValue ?? null,
+          },
+          monthly: {
+            sent: m?.sentCount || 0,
+            delivered: m?.deliveredCount || 0,
+            failed: m?.failedCount || 0,
+            suppressed: m?.suppressedCount || 0,
+            limit: wsCfg?.monthlyLimit ?? platCfg?.monthlyLimit ?? m?.limitValue ?? null,
+          },
+        };
+      }),
+    };
+  }
+
+  async getPlatformUsageOverview(params?: { workspaceId?: string; periodKey?: string }) {
+    const { dayKey, monthKey } = this.periodKeys();
+    const rows = await this.prisma.notificationUsage.findMany({
+      where: {
+        ...(params?.workspaceId ? { workspaceId: params.workspaceId } : {}),
+        periodKey: params?.periodKey || { in: [dayKey, monthKey] },
+      },
+      include: { workspace: { select: { id: true, name: true, type: true } } },
+      orderBy: [{ sentCount: 'desc' }],
+      take: 200,
+    });
+    return {
+      dayKey,
+      monthKey,
+      items: rows.map((r) => ({
+        ...r,
+        workspaceName: r.workspace?.type === 'PERSONAL' ? 'Personal workspace' : r.workspace?.name || r.scopeKey,
+      })),
+    };
+  }
+}

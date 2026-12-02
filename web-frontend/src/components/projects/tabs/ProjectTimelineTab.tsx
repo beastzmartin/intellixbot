@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Project, ProjectMilestone, ProjectTaskGroup, projectsApi } from '@/lib/api/projects.api';
 import { TaskItem, tasksApi } from '@/lib/api/tasks.api';
+import { ProjectEmblem } from '@/components/projects/ProjectEmblem';
 
 interface ProjectTimelineTabProps {
   project: Project;
@@ -95,13 +96,13 @@ export function ProjectTimelineTab({
   const now = new Date();
 
   return (
-    <div className="rounded-2xl border border-border bg-card p-4 sm:p-5 space-y-4">
+    <div className="rounded-xl border border-border bg-surface p-4 sm:p-5 space-y-4">
       {/* Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
         <div className="flex items-center gap-2">
           <Calendar className="w-4 h-4 text-primary" />
-          <span className="text-xs font-bold uppercase tracking-wider text-foreground">
-            Interactive Project Timeline (Gantt)
+          <span className="text-xs font-semibold text-foreground">
+            Interactive project timeline
           </span>
         </div>
 
@@ -157,7 +158,10 @@ export function ProjectTimelineTab({
       {/* Project Span Bar */}
       {(project.startDate || project.dueDate) && (
         <div className="flex items-center gap-4 text-xs">
-          <div className="w-48 shrink-0 font-bold truncate">{project.icon || '📁'} {project.name} (Span)</div>
+          <div className="w-48 shrink-0 font-semibold flex items-center gap-2 min-w-0">
+            <ProjectEmblem icon={project.icon} color={project.color} name={project.name} size="xs" />
+            <span className="truncate">{project.name} (Span)</span>
+          </div>
           <div className="flex-1 bg-muted/30 h-6 rounded relative overflow-hidden">
             {(() => {
               const { left, width } = calcBar(project.startDate, project.dueDate);

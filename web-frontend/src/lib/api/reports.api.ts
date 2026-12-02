@@ -3,11 +3,19 @@ import { apiClient, API_CONFIG, getAccessToken } from './client';
 export type ReportDatePreset =
   | 'TODAY'
   | 'YESTERDAY'
+  | 'LAST_7_DAYS'
+  | 'LAST_14_DAYS'
+  | 'LAST_30_DAYS'
   | 'THIS_WEEK'
   | 'LAST_WEEK'
   | 'THIS_MONTH'
   | 'LAST_MONTH'
+  | 'THIS_QUARTER'
+  | 'LAST_QUARTER'
+  | 'THIS_YEAR'
+  | 'LAST_YEAR'
   | 'CUSTOM'
+  | 'ALL_TIME'
   | 'ALL';
 
 export type ReportType =
@@ -208,7 +216,7 @@ function toQueryString(filters: ReportFilterParams = {}): string {
 }
 
 export const reportsApi = {
-  async getMetadata(workspaceId: string): Promise<{
+  async getMetadata(workspaceId: string, signal?: AbortSignal): Promise<{
     employees: Array<{ id: string; displayName: string; email?: string | null; roleKey: string }>;
     departments: Array<{ id: string; name: string; code?: string | null; color?: string }>;
     projects: Array<{ id: string; name: string; identifierPrefix: string; status: string }>;
@@ -216,44 +224,44 @@ export const reportsApi = {
     tags: Array<{ id: string; name: string; color: string }>;
     customFields: Array<{ id: string; name: string; fieldType: string; visibility: string }>;
   }> {
-    return apiClient(`/workspaces/${workspaceId}/reports/metadata`);
+    return apiClient(`/workspaces/${workspaceId}/reports/metadata`, { signal });
   },
 
-  async getOverview(workspaceId: string, filters: ReportFilterParams = {}): Promise<any> {
-    return apiClient(`/workspaces/${workspaceId}/reports/overview${toQueryString(filters)}`);
+  async getOverview(workspaceId: string, filters: ReportFilterParams = {}, signal?: AbortSignal): Promise<any> {
+    return apiClient(`/workspaces/${workspaceId}/reports/overview${toQueryString(filters)}`, { signal });
   },
 
-  async getTaskReports(workspaceId: string, filters: ReportFilterParams = {}): Promise<any> {
-    return apiClient(`/workspaces/${workspaceId}/reports/tasks${toQueryString(filters)}`);
+  async getTaskReports(workspaceId: string, filters: ReportFilterParams = {}, signal?: AbortSignal): Promise<any> {
+    return apiClient(`/workspaces/${workspaceId}/reports/tasks${toQueryString(filters)}`, { signal });
   },
 
-  async getEmployeeReports(workspaceId: string, filters: ReportFilterParams = {}): Promise<any> {
-    return apiClient(`/workspaces/${workspaceId}/reports/employees${toQueryString(filters)}`);
+  async getEmployeeReports(workspaceId: string, filters: ReportFilterParams = {}, signal?: AbortSignal): Promise<any> {
+    return apiClient(`/workspaces/${workspaceId}/reports/employees${toQueryString(filters)}`, { signal });
   },
 
-  async getDepartmentReports(workspaceId: string, filters: ReportFilterParams = {}): Promise<any> {
-    return apiClient(`/workspaces/${workspaceId}/reports/departments${toQueryString(filters)}`);
+  async getDepartmentReports(workspaceId: string, filters: ReportFilterParams = {}, signal?: AbortSignal): Promise<any> {
+    return apiClient(`/workspaces/${workspaceId}/reports/departments${toQueryString(filters)}`, { signal });
   },
 
-  async getProjectReports(workspaceId: string, filters: ReportFilterParams = {}): Promise<any> {
-    return apiClient(`/workspaces/${workspaceId}/reports/projects${toQueryString(filters)}`);
+  async getProjectReports(workspaceId: string, filters: ReportFilterParams = {}, signal?: AbortSignal): Promise<any> {
+    return apiClient(`/workspaces/${workspaceId}/reports/projects${toQueryString(filters)}`, { signal });
   },
 
-  async getTimeLogReports(workspaceId: string, filters: ReportFilterParams = {}): Promise<any> {
-    return apiClient(`/workspaces/${workspaceId}/reports/time-logs${toQueryString(filters)}`);
+  async getTimeLogReports(workspaceId: string, filters: ReportFilterParams = {}, signal?: AbortSignal): Promise<any> {
+    return apiClient(`/workspaces/${workspaceId}/reports/time-logs${toQueryString(filters)}`, { signal });
   },
 
-  async getApprovalReports(workspaceId: string, filters: ReportFilterParams = {}): Promise<any> {
-    return apiClient(`/workspaces/${workspaceId}/reports/approvals${toQueryString(filters)}`);
+  async getApprovalReports(workspaceId: string, filters: ReportFilterParams = {}, signal?: AbortSignal): Promise<any> {
+    return apiClient(`/workspaces/${workspaceId}/reports/approvals${toQueryString(filters)}`, { signal });
   },
 
-  async listReports(workspaceId: string, category?: string): Promise<ReportDefinition[]> {
+  async listReports(workspaceId: string, category?: string, signal?: AbortSignal): Promise<ReportDefinition[]> {
     const url = `/workspaces/${workspaceId}/reports${category ? `?category=${category}` : ''}`;
-    return apiClient(url);
+    return apiClient(url, { signal });
   },
 
-  async getStandardReports(workspaceId: string): Promise<ReportDefinition[]> {
-    return apiClient(`/workspaces/${workspaceId}/reports/standard`);
+  async getStandardReports(workspaceId: string, signal?: AbortSignal): Promise<ReportDefinition[]> {
+    return apiClient(`/workspaces/${workspaceId}/reports/standard`, { signal });
   },
 
   async getReport(workspaceId: string, reportId: string): Promise<ReportDefinition> {

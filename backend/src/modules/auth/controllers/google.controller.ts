@@ -15,13 +15,19 @@ import { ConfigService } from '@nestjs/config';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Session, User } from '@prisma/client';
 import { Request, Response } from 'express';
-import { ensureDeviceCookie, requestMeta, setAuthCookies } from '../auth-cookies';
+import { ensureDeviceCookie, publicTokens, requestMeta, setAuthCookies } from '../auth-cookies';
 import { CurrentSession } from '../decorators/current-session.decorator';
 import { CurrentUser } from '../decorators/current-user.decorator';
-import { GoogleStartDto } from '../dto/multi-login.dto';
+import {
+  GoogleLinkChallengeDto,
+  GoogleLinkConfirmDto,
+  GoogleNativeDto,
+  GoogleStartDto,
+} from '../dto/multi-login.dto';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { RequireRecentAuth } from '../guards/recent-auth.guard';
 import { GoogleOAuthService } from '../services/google-oauth.service';
+import { LoginResult } from '../services/login.service';
 
 const STATE_COOKIE = 'oauth_state';
 
@@ -87,6 +93,55 @@ export class GoogleController {
     return { authorizationUrl };
   }
 
+  private formatLoginResult(
+    res: Response,
+    result: LoginResult,
+    opts: { clientPlatform?: string; rememberMe?: boolean },
+  ) {
+    if ('tokens' in result) {
+      setAuthCookies(res, result.tokens, opts.rememberMe !== false);
+      return { ...result, tokens: publicTokens(result.tokens, opts.clientPlatform) };
+    }
+    return result;
+  }
+
+  @Post('native')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Mobile Native / One-Tap Google Sign-In (ID token verification)' })
+  async nativeLogin(
+    @Body() dto: GoogleNativeDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const meta = { ...requestMeta(req), deviceToken: ensureDeviceCookie(req, res) };
+    const out = await this.google.nativeLogin(dto, meta);
+    if (out.kind === 'LOGIN') {
+      return this.formatLoginResult(res, out.result, dto);
+    }
+    return out;
+  }
+
+  @Post('link/challenge')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Send Verification OTP to Confirm Guided Google Account Linking' })
+  async sendLinkChallenge(@Body() dto: GoogleLinkChallengeDto, @Req() req: Request) {
+    return this.google.sendLinkChallenge(dto, requestMeta(req));
+  }
+
+  @Post('link/confirm')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Verify Ownership and Connect Google Account to Existing Account' })
+  async confirmLink(
+    @Body() dto: GoogleLinkConfirmDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const meta = { ...requestMeta(req), deviceToken: ensureDeviceCookie(req, res) };
+    const { result, redirect } = await this.google.confirmLink(dto, meta);
+    const body = this.formatLoginResult(res, result, dto);
+    return { ...body, redirect };
+  }
+
   @Get('callback')
   @ApiOperation({ summary: 'Google OAuth Callback (browser redirect)' })
   async callback(
@@ -107,16 +162,46 @@ export class GoogleController {
       const out = await this.google.callback({ code, state, cookieState }, meta);
       if (out.kind === 'LINKED') return go('/account', { tab: 'connected', connected: 'google' });
       const redirect: Record<string, string> = out.redirect ? { redirect: out.redirect } : {};
+      if (out.kind === 'LINK_REQUIRED') {
+        return go('/login', {
+          error: out.errorCode,
+          linkToken: out.linkToken,
+          email: out.maskedEmail,
+          ...(out.maskedPhoneNumber ? { phone: out.maskedPhoneNumber } : {}),
+          ...(out.displayName ? { displayName: out.displayName } : {}),
+          methods: out.availableMethods.join(','),
+          hasMfa: String(out.hasMfa),
+          ...redirect,
+        });
+      }
       if (out.kind === 'REGISTER') {
         return go('/register', {
           registrationToken: out.result.registrationToken,
           displayName: out.displayName,
+          email: out.email,
+          ...(out.avatarUrl ? { avatarUrl: out.avatarUrl } : {}),
+          provider: 'GOOGLE',
           ...redirect,
         });
       }
-      if (out.result.mfaRequired)
+      if ('mfaRequired' in out.result && out.result.mfaRequired) {
         return go('/login', { mfaToken: out.result.mfaToken, ...redirect });
-      setAuthCookies(res, out.result.tokens, true);
+      }
+      if ('phoneVerificationRequired' in out.result && out.result.phoneVerificationRequired) {
+        return go('/login', {
+          phoneVerificationToken: out.result.phoneVerificationToken,
+          hasPhone: String(out.result.hasPhoneOnFile),
+          ...(out.result.maskedPhoneNumber ? { phone: out.result.maskedPhoneNumber } : {}),
+          ...(out.result.userPreview.email ? { email: out.result.userPreview.email } : {}),
+          ...(out.result.userPreview.displayName
+            ? { displayName: out.result.userPreview.displayName }
+            : {}),
+          ...redirect,
+        });
+      }
+      if ('tokens' in out.result) {
+        setAuthCookies(res, out.result.tokens, true);
+      }
       return go('/auth/callback', redirect);
     } catch (err) {
       const body = (err as { getResponse?: () => { code?: string } }).getResponse?.();

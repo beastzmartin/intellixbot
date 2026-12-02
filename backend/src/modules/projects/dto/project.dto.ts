@@ -471,6 +471,10 @@ export class ProjectListQueryDto {
   quickFilter?: string;
 
   @IsOptional()
+  @IsIn(['ALL', 'CLIENT', 'INTERNAL'])
+  projectType?: string;
+
+  @IsOptional()
   @Type(() => Number)
   @IsNumber()
   minProgress?: number;

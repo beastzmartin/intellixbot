@@ -1,4 +1,5 @@
 import React from 'react';
+import { AssetImage } from './AssetImage';
 import { cn } from '@/lib/utils';
 
 export interface AvatarProps extends React.HTMLAttributes<HTMLDivElement> {
@@ -9,29 +10,31 @@ export interface AvatarProps extends React.HTMLAttributes<HTMLDivElement> {
 
 export function Avatar({ src, name = 'User', size = 'md', className, ...props }: AvatarProps) {
   const sizes = {
-    sm: 'w-7 h-7 text-xs',
-    md: 'w-9 h-9 text-sm',
-    lg: 'w-12 h-12 text-base',
+    sm: 'w-7 h-7 text-[11px]',
+    md: 'w-9 h-9 text-xs',
+    lg: 'w-12 h-12 text-sm',
   };
 
   const initials = name
-    .split(' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
     .map((n) => n[0])
     .join('')
     .substring(0, 2)
-    .toUpperCase();
+    .toUpperCase() || 'U';
 
   return (
     <div
       className={cn(
-        'relative rounded-full overflow-hidden bg-primary/10 text-primary flex items-center justify-center font-bold select-none shrink-0 border border-border',
+        'relative rounded-full overflow-hidden bg-surface-active text-foreground flex items-center justify-center font-medium select-none shrink-0 border border-border',
         sizes[size],
-        className
+        className,
       )}
       {...props}
     >
       {src ? (
-        <img src={src} alt={name} className="w-full h-full object-cover" />
+        <AssetImage src={src} alt={name} className="w-full h-full object-cover" fallback={<span>{initials}</span>} />
       ) : (
         <span>{initials}</span>
       )}

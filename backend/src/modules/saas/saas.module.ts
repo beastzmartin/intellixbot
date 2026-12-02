@@ -14,6 +14,7 @@ import { CommerceService } from './platform/commerce.service';
 import { PlatformDirectoryService } from './platform/directory.service';
 import { OperationsService } from './platform/operations.service';
 import { PlatformAdminController } from './platform/platform.controller';
+import { PlatformNotificationsController } from './platform/platform-notifications.controller';
 import { PlatformAdminGuard } from './platform/platform-admin.guard';
 import { SaasSchedulerService } from './platform/saas-scheduler.service';
 import { SupportService } from './platform/support.service';
@@ -22,7 +23,7 @@ import { PlatformTeamService } from './platform/team.service';
 @Module({
   imports: [WorkspacesModule],
   controllers: [
-    PlatformAdminController, BillingController, SupportController, SupportAccessController, AffiliateController,
+    PlatformAdminController, PlatformNotificationsController, BillingController, SupportController, SupportAccessController, AffiliateController,
     AnnouncementsController, PublicController, PaymentWebhookController,
   ],
   providers: [

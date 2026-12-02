@@ -1,5 +1,7 @@
+import { ApprovalGateService } from '../../approvals/services/approval-gate.service';
 import { MeteringService } from '../../saas/core/metering.service';
 import { EntitlementsService } from '../../saas/core/entitlements.service';
+import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
 import { BadRequestException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, OnModuleInit, Optional, forwardRef } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
@@ -17,12 +19,14 @@ import { v4 as uuidv4 } from 'uuid';
 
 @Injectable()
 export class AutomationsService implements OnModuleInit {
+  @Optional() @Inject(forwardRef(() => ApprovalGateService)) private readonly approvalGate?: ApprovalGateService;
   private readonly logger = new Logger(AutomationsService.name);
   private recentExecutions = new Map<string, number>();
   private processedEventIds = new Set<string>();
 
   @Optional() @Inject(EntitlementsService) private readonly entitlements?: EntitlementsService;
   @Optional() @Inject(MeteringService) private readonly metering?: MeteringService;
+  @Optional() @Inject(NotificationEngineService) private readonly notificationEngine?: NotificationEngineService;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -297,6 +301,25 @@ export class AutomationsService implements OnModuleInit {
   /**
    * Handles asynchronous domain events and triggers active automation rules.
    */
+  /** Runs one active rule for a task, as the step of an approval workflow. `key` makes a retry harmless. */
+  async runForTask(ruleId: string, workspaceId: string, taskId: string, key: string) {
+    const rule = await this.prisma.automationRule.findFirst({
+      where: { id: ruleId, workspaceId, status: 'ACTIVE' },
+      include: { versions: { orderBy: { version: 'desc' }, take: 1 } },
+    });
+    if (!rule?.versions[0]) return { skipped: 'The automation is not active.' };
+    if (await this.prisma.automationExecution.findFirst({ where: { ruleId, correlationId: key } })) return { skipped: 'Already run.' };
+    const task = await this.prisma.task.findFirst({ where: { id: taskId, workspaceId, deletedAt: null }, include: { status: true, assignments: true, departments: true } });
+    if (!task) return { skipped: 'The task is gone.' };
+    const version: any = rule.versions[0];
+    const actions = JSON.parse(version.actionConfig || '[]');
+    await this.executeActions(rule, version, actions, task, {
+      eventId: key, eventType: 'approval.workflow', eventVersion: 1, occurredAt: new Date().toISOString(), workspaceId,
+      resourceType: 'task', resourceId: taskId, resourceVersion: 1, correlationId: key, data: {},
+    } as any, 1);
+    return { ruleId };
+  }
+
   async handleDomainEvent(event: DomainEvent) {
     if (!event.workspaceId || event.workspaceId === 'global') return;
 
@@ -624,6 +647,7 @@ export class AutomationsService implements OnModuleInit {
           );
           return { updatedStatus: config.statusId, completedAuthoritatively: true };
         }
+        if (targetStatus) await this.approvalGate?.status(rule.createdById, task, targetStatus);
 
         await this.prisma.task.update({
           where: { id: task.id },
@@ -724,6 +748,31 @@ export class AutomationsService implements OnModuleInit {
           },
         });
         return { commentId: comment.id };
+      }
+
+      case 'SEND_NOTIFICATION': {
+        if (!this.notificationEngine) return { skipped: true };
+        const res = await this.notificationEngine.dispatch({
+          eventKey: config.eventKey || 'task.updated',
+          workspaceId: task.workspaceId,
+          actorId: rule.createdById || null,
+          resourceType: 'TASK',
+          resourceId: task.id,
+          projectId: task.projectId || null,
+          departmentId: task.departmentId || null,
+          recipientUserIds: Array.isArray(config.recipientUserIds) ? config.recipientUserIds : undefined,
+          variables: {
+            task_key: task.taskKey,
+            task_title: task.title,
+            custom_message: config.message || config.body || '',
+            automation_name: rule.name,
+          },
+          metadata: {
+            overrideChannels: Array.isArray(config.channels) ? config.channels : undefined,
+            overrideRecipientTypes: Array.isArray(config.recipientTypes) ? config.recipientTypes : undefined,
+          },
+        });
+        return { notificationDispatched: res.dispatched, deliveryIds: res.deliveryIds };
       }
 
       default:

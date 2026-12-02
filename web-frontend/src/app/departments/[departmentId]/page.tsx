@@ -1,5 +1,6 @@
 'use client';
 
+import { DepartmentStructure } from '@/components/hierarchy/Hierarchy';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
@@ -243,6 +244,15 @@ export default function DepartmentDetailPage() {
         </div>
 
         <div className="flex items-center space-x-2.5 shrink-0">
+          {hasPermission('reports.view') && (
+            <Link
+              href={`/reports?tab=tasks&view=departments&departmentId=${dept.id}`}
+              className="inline-flex items-center space-x-1.5 px-3.5 py-2 border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-sm font-semibold transition-colors"
+            >
+              <BarChart3 className="w-4 h-4" />
+              <span>View Reports</span>
+            </Link>
+          )}
           {canAddPerson && (
             <button
             onClick={() => setIsInviteModalOpen(true)}
@@ -697,6 +707,7 @@ export default function DepartmentDetailPage() {
       {/* Tab 6: Settings */}
       {activeTab === 'settings' && (
         <div className="space-y-6">
+          <DepartmentStructure departmentId={dept.id} workspaceId={activeWorkspaceId || dept.workspaceId} />
           <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs">
             <h3 className="font-bold text-slate-900 text-base mb-4">Department Configuration</h3>
             <div className="space-y-4 max-w-xl">

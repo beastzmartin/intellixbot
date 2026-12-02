@@ -1,14 +1,24 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
 import { COMMON_PASSWORDS } from '../common-passwords.constant';
+import { PlatformSettingsService } from '../../saas/core/platform-settings.service';
 
 const LOG_N = 17;
 const R = 8;
 const P = 1;
 const KEY_LEN = 32;
-const MIN_LENGTH = 10;
+const DEFAULT_MIN_LENGTH = 10;
 const MAX_LENGTH = 128;
+
+export interface PasswordPolicy {
+  minLength: number;
+  maxLength: number;
+  requireUppercase: boolean;
+  requireNumber: boolean;
+  requireSpecial: boolean;
+  breachCheckEnabled: boolean;
+}
 
 /**
  * Password hashing and policy.
@@ -23,8 +33,27 @@ export class PasswordService {
   private readonly breachCheckEnabled: boolean;
   private dummyHash?: Promise<string>;
 
-  constructor(private readonly config: ConfigService) {
+  constructor(
+    private readonly config: ConfigService,
+    @Optional() @Inject(PlatformSettingsService) private readonly settings?: PlatformSettingsService,
+  ) {
     this.breachCheckEnabled = this.config.get<boolean>('auth.password.breachCheckEnabled', false);
+  }
+
+  async getPolicy(): Promise<PasswordPolicy> {
+    const all = await this.settings?.all().catch(() => null);
+    const minLen = Number(all?.['auth.password.minLength'] ?? DEFAULT_MIN_LENGTH);
+    return {
+      minLength: Number.isFinite(minLen) ? Math.max(8, Math.min(64, minLen)) : DEFAULT_MIN_LENGTH,
+      maxLength: MAX_LENGTH,
+      requireUppercase: Boolean(all?.['auth.password.requireUppercase']),
+      requireNumber: Boolean(all?.['auth.password.requireNumber']),
+      requireSpecial: Boolean(all?.['auth.password.requireSpecial']),
+      breachCheckEnabled:
+        typeof all?.['auth.password.breachCheckEnabled'] === 'boolean'
+          ? all['auth.password.breachCheckEnabled'] || this.breachCheckEnabled
+          : this.breachCheckEnabled,
+    };
   }
 
   private derive(
@@ -84,13 +113,23 @@ export class PasswordService {
     password: string,
     personal: Array<string | null | undefined> = [],
   ): Promise<void> {
+    const policy = await this.getPolicy();
     const reject = (message: string) => {
       throw new BadRequestException({ code: 'PASSWORD_NOT_ACCEPTABLE', message });
     };
     const length = [...password].length;
-    if (length < MIN_LENGTH)
-      reject(`Use at least ${MIN_LENGTH} characters. A short phrase works well.`);
-    if (length > MAX_LENGTH) reject(`Use at most ${MAX_LENGTH} characters.`);
+    if (length < policy.minLength)
+      reject(`Use at least ${policy.minLength} characters. A short phrase works well.`);
+    if (length > policy.maxLength) reject(`Use at most ${policy.maxLength} characters.`);
+    if (policy.requireUppercase && !/[A-Z]/.test(password)) {
+      reject('Include at least one uppercase letter.');
+    }
+    if (policy.requireNumber && !/\d/.test(password)) {
+      reject('Include at least one number.');
+    }
+    if (policy.requireSpecial && !/[^A-Za-z0-9\s]/.test(password)) {
+      reject('Include at least one symbol (such as ! @ # $ %).');
+    }
 
     const lower = password.normalize('NFKC').toLowerCase();
     if (new Set(lower).size < 5) reject('This password repeats too few characters.');
@@ -114,7 +153,7 @@ export class PasswordService {
         }
       }
     }
-    if (this.breachCheckEnabled && (await this.isBreached(password))) {
+    if (policy.breachCheckEnabled && (await this.isBreached(password))) {
       reject('This password appeared in a known data breach. Choose a different one.');
     }
   }

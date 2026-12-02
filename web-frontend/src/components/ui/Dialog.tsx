@@ -103,11 +103,10 @@ export function Dialog({
   return createPortal(
     <div
       className={cn(
-        'fixed inset-0 z-50 flex bg-black/50 animate-in fade-in duration-200',
+        'fixed inset-0 z-50 flex bg-black/50',
         side ? 'justify-end' : 'items-center justify-center p-4',
       )}
       onMouseDown={(e) => side && e.target === e.currentTarget && close.current()}
-      // React events bubble through portals; the page underneath must not react to them
       onClick={(e) => e.stopPropagation()}
     >
       <div
@@ -117,26 +116,26 @@ export function Dialog({
         aria-label={ariaLabel || title}
         tabIndex={-1}
         className={cn(
-          'z-10 bg-surface text-foreground shadow-2xl outline-none',
+          'z-10 bg-surface-elevated text-foreground shadow-popover outline-none',
           side
-            ? 'flex h-full w-full flex-col border-l border-border animate-in slide-in-from-right duration-200'
+            ? 'flex h-full w-full flex-col border-l border-border'
             : 'max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-border',
           className,
         )}
       >
         {(title || description) && (
-          <div className="flex shrink-0 items-center justify-between border-b border-border p-6">
-            <div>
-              {title && <h2 className="text-lg font-bold text-foreground">{title}</h2>}
+          <div className="flex shrink-0 items-center justify-between border-b border-border px-5 py-4">
+            <div className="min-w-0 pr-3">
+              {title && <h2 className="text-base font-medium text-foreground tracking-tight">{title}</h2>}
               {description && <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>}
             </div>
             <button
               type="button"
               aria-label="Close"
               onClick={() => close.current()}
-              className="rounded-lg p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors duration-150 hover:bg-surface-hover hover:text-foreground"
             >
-              <X className="h-5 w-5" />
+              <X className="h-4 w-4" strokeWidth={1.5} />
             </button>
           </div>
         )}
@@ -148,7 +147,7 @@ export function Dialog({
 }
 
 export function DialogContent({ children, className }: { children: React.ReactNode; className?: string }) {
-  return <div className={cn('p-6', className)}>{children}</div>;
+  return <div className={cn('p-5', className)}>{children}</div>;
 }
 
 export function DialogHeader({ children, className }: { children: React.ReactNode; className?: string }) {
@@ -156,7 +155,7 @@ export function DialogHeader({ children, className }: { children: React.ReactNod
 }
 
 export function DialogTitle({ children, className }: { children: React.ReactNode; className?: string }) {
-  return <h2 className={cn('text-lg font-bold text-foreground', className)}>{children}</h2>;
+  return <h2 className={cn('text-base font-medium text-foreground tracking-tight', className)}>{children}</h2>;
 }
 
 export function DialogFooter({ children, className }: { children: React.ReactNode; className?: string }) {

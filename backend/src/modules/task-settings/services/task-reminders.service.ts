@@ -6,6 +6,8 @@ import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { IntellixService } from '../../auth/providers/intellix/intellix.service';
 import { NotificationsService } from '../../notifications/services/notifications.service';
+import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
+import { NotificationChannelType } from '../../notifications/constants/notification.types';
 import { TaskConfigurationService } from './task-configuration.service';
 import {
   PLATFORM_DEFAULT_TASK_POLICY,
@@ -37,6 +39,7 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
     private readonly intellixService: IntellixService,
     private readonly notificationsService: NotificationsService,
     @Optional() private readonly devStore?: DevFallbackStore,
+    @Optional() private readonly notificationEngine?: NotificationEngineService,
   ) {}
 
   onModuleInit() {
@@ -887,113 +890,175 @@ export class TaskRemindersService implements OnModuleInit, OnModuleDestroy {
         const taskUrl = `${appUrl.replace(/\/$/, '')}/tasks/${task.id}`;
         const label = rem.intervalLabel || formatReminderOffsetLabel(rem.offsetMinutes);
 
-        // In-app notification with deduplicationKey so retries never duplicate alerts
-        if (channels.includes('IN_APP') && wsSettings?.inAppNotifications !== false) {
-          await this.notificationsService
-            .createNotification({
-              workspaceId: task.workspaceId,
-              recipientUserId: rem.userId,
-              type: 'TASK_REMINDER',
-              category: 'REMINDERS',
-              resourceType: 'TASK',
-              resourceId: task.id,
-              title: `Reminder: ${task.title}`,
-              body: `${task.taskKey} is due (${label}).`,
-              metadata: { deepLinkUrl: `/tasks/${task.id}`, offsetMinutes: rem.offsetMinutes },
-              deduplicationKey: `trem_inapp:${rem.id}`,
-            })
-            .catch(() => null);
-        }
-
         let terminalFailed = false;
         let lastFailureMessage: string | null = null;
 
-        // WhatsApp delivery via Intellix dedicated task reminder template
-        if (channels.includes('WHATSAPP')) {
-          if (wsSettings?.whatsappNotifications === false || !membership.user.phoneNumber) {
-            await this.prisma.reminderDeliveryLog.create({
-              data: {
-                workspaceId: task.workspaceId,
-                reminderId: rem.id,
-                taskId: task.id,
-                userId: rem.userId,
-                channel: 'WHATSAPP',
-                status: 'SKIPPED',
-                attempt: rem.retryCount + 1,
-                errorMessage:
-                  wsSettings?.whatsappNotifications === false
-                    ? 'WhatsApp reminders disabled in workspace settings'
-                    : 'Recipient mobile phone number not configured',
-              },
-            });
-          } else {
-            const formattedDue = task.dueDate
-              ? new Intl.DateTimeFormat('en-US', {
-                  timeZone: rem.timezone || task.workspace?.timezone || 'UTC',
-                  dateStyle: 'medium',
-                  timeStyle: 'short',
-                }).format(task.dueDate)
-              : 'Scheduled';
+        if (this.notificationEngine) {
+          const formattedDue = task.dueDate
+            ? new Intl.DateTimeFormat('en-US', {
+                timeZone: rem.timezone || task.workspace?.timezone || 'UTC',
+                dateStyle: 'medium',
+                timeStyle: 'short',
+              }).format(task.dueDate)
+            : 'Scheduled';
+          const engineChannels = channels.filter((c): c is NotificationChannelType =>
+            ['IN_APP', 'EMAIL', 'WHATSAPP', 'WEB_PUSH', 'MOBILE_PUSH'].includes(c),
+          );
+          if (engineChannels.includes('IN_APP') && !engineChannels.includes('EMAIL')) {
+            engineChannels.push('EMAIL');
+          }
+          const evKey =
+            rem.offsetMinutes < 0
+              ? 'task.overdue'
+              : rem.offsetMinutes === 0
+              ? 'task.due_today'
+              : 'task.reminder_triggered';
 
-            const allowed = (await this.entitlements?.hasFeature(rem.workspaceId, 'whatsapp_reminders')) ?? true;
-            const waRes: IntellixSendResult = !allowed
-              ? {
-                  success: false,
-                  status: 'REJECTED',
-                  errorCode: 'FEATURE_NOT_AVAILABLE',
-                  errorMessage: 'WhatsApp reminders are not available on this plan.',
+          const dispatchRes = await this.notificationEngine
+            .dispatch({
+              eventKey: evKey,
+              workspaceId: task.workspaceId,
+              targetUserId: rem.userId,
+              recipientUserIds: [rem.userId],
+              resourceType: 'TASK',
+              resourceId: task.id,
+              projectId: task.projectId || null,
+              departmentId: task.departmentId || null,
+              occurrenceKey: `trem:${rem.id}`,
+              suppressSelf: false,
+              variables: {
+                task_key: task.taskKey,
+                task_title: task.title,
+                due_at: formattedDue,
+                reminder_label: label,
+                project_name: task.project?.name || task.workspace?.name || 'Workspace',
+                task_url: taskUrl,
+              },
+              metadata: {
+                overrideRecipientTypes: ['TARGET_USER'],
+                overrideChannels: engineChannels,
+              },
+            })
+            .catch(() => ({ dispatched: 0, deferred: 0, suppressed: 0, deliveryIds: [] }));
+
+          await this.prisma.reminderDeliveryLog.create({
+            data: {
+              workspaceId: task.workspaceId,
+              reminderId: rem.id,
+              taskId: task.id,
+              userId: rem.userId,
+              channel: channels.includes('WHATSAPP') ? 'WHATSAPP' : 'IN_APP',
+              status: dispatchRes.dispatched > 0 || dispatchRes.deferred > 0 ? 'SENT' : 'SKIPPED',
+              attempt: rem.retryCount + 1,
+              metadata: JSON.stringify({ deliveryIds: dispatchRes.deliveryIds, engineRouted: true }),
+              deliveredAt: dispatchRes.dispatched > 0 ? new Date() : null,
+            },
+          });
+        } else {
+          // Legacy fallback path when notificationEngine is omitted (isolated unit tests)
+          if (channels.includes('IN_APP') && wsSettings?.inAppNotifications !== false) {
+            await this.notificationsService
+              .createNotification({
+                workspaceId: task.workspaceId,
+                recipientUserId: rem.userId,
+                type: 'TASK_REMINDER',
+                category: 'REMINDERS',
+                resourceType: 'TASK',
+                resourceId: task.id,
+                title: `Reminder: ${task.title}`,
+                body: `${task.taskKey} is due (${label}).`,
+                metadata: { deepLinkUrl: `/tasks/${task.id}`, offsetMinutes: rem.offsetMinutes },
+                deduplicationKey: `trem_inapp:${rem.id}`,
+              })
+              .catch(() => null);
+          }
+
+          if (channels.includes('WHATSAPP')) {
+            if (wsSettings?.whatsappNotifications === false || !membership.user.phoneNumber) {
+              await this.prisma.reminderDeliveryLog.create({
+                data: {
+                  workspaceId: task.workspaceId,
+                  reminderId: rem.id,
+                  taskId: task.id,
+                  userId: rem.userId,
+                  channel: 'WHATSAPP',
+                  status: 'SKIPPED',
+                  attempt: rem.retryCount + 1,
+                  errorMessage:
+                    wsSettings?.whatsappNotifications === false
+                      ? 'WhatsApp reminders disabled in workspace settings'
+                      : 'Recipient mobile phone number not configured',
+                },
+              });
+            } else {
+              const formattedDue = task.dueDate
+                ? new Intl.DateTimeFormat('en-US', {
+                    timeZone: rem.timezone || task.workspace?.timezone || 'UTC',
+                    dateStyle: 'medium',
+                    timeStyle: 'short',
+                  }).format(task.dueDate)
+                : 'Scheduled';
+
+              const allowed = (await this.entitlements?.hasFeature(rem.workspaceId, 'whatsapp_reminders')) ?? true;
+              const waRes: IntellixSendResult = !allowed
+                ? {
+                    success: false,
+                    status: 'REJECTED',
+                    errorCode: 'FEATURE_NOT_AVAILABLE',
+                    errorMessage: 'WhatsApp reminders are not available on this plan.',
+                  }
+                : await requestAuthContext.run({ workspaceId: rem.workspaceId }, () =>
+                    this.intellixService.sendTaskReminderTemplate(
+                      {
+                        recipientPhoneNumber: membership.user.phoneNumber as string,
+                        recipientName: membership.user.displayName || 'Team Member',
+                        taskKey: task.taskKey,
+                        taskTitle: task.title,
+                        dueDateFormatted: formattedDue,
+                        intervalLabel: label,
+                        projectOrWorkspaceName: task.project?.name || task.workspace?.name || 'Workspace',
+                        taskUrl,
+                      },
+                      `reminder-${rem.id}`,
+                    ),
+                  );
+
+              await this.prisma.reminderDeliveryLog.create({
+                data: {
+                  workspaceId: task.workspaceId,
+                  reminderId: rem.id,
+                  taskId: task.id,
+                  userId: rem.userId,
+                  channel: 'WHATSAPP',
+                  status: waRes.success ? 'SENT' : waRes.status === 'CONFIGURATION_ERROR' ? 'BLOCKED' : 'FAILED',
+                  attempt: rem.retryCount + 1,
+                  errorMessage: waRes.errorMessage || null,
+                  metadata: JSON.stringify({
+                    providerMessageId: waRes.providerMessageId,
+                    errorCode: waRes.errorCode,
+                    status: waRes.status,
+                  }),
+                  deliveredAt: waRes.success ? new Date() : null,
+                },
+              });
+
+              if (!waRes.success) {
+                const nextRetryCount = rem.retryCount + 1;
+                if (waRes.status !== 'CONFIGURATION_ERROR' && nextRetryCount < rem.maxRetries) {
+                  await this.prisma.taskReminder.update({
+                    where: { id: rem.id },
+                    data: {
+                      retryCount: nextRetryCount,
+                      nextRetryAt: new Date(Date.now() + nextRetryCount * 60_000),
+                      lastError: waRes.errorMessage || waRes.errorCode || 'DELIVERY_FAILED',
+                    },
+                  });
+                  failed++;
+                  continue;
                 }
-              : await requestAuthContext.run({ workspaceId: rem.workspaceId }, () =>
-                  this.intellixService.sendTaskReminderTemplate(
-              {
-                recipientPhoneNumber: membership.user.phoneNumber as string,
-                recipientName: membership.user.displayName || 'Team Member',
-                taskKey: task.taskKey,
-                taskTitle: task.title,
-                dueDateFormatted: formattedDue,
-                intervalLabel: label,
-                projectOrWorkspaceName: task.project?.name || task.workspace?.name || 'Workspace',
-                taskUrl,
-              },
-              `reminder-${rem.id}`,
-                  ),
-                );
-
-            await this.prisma.reminderDeliveryLog.create({
-              data: {
-                workspaceId: task.workspaceId,
-                reminderId: rem.id,
-                taskId: task.id,
-                userId: rem.userId,
-                channel: 'WHATSAPP',
-                status: waRes.success ? 'SENT' : waRes.status === 'CONFIGURATION_ERROR' ? 'BLOCKED' : 'FAILED',
-                attempt: rem.retryCount + 1,
-                errorMessage: waRes.errorMessage || null,
-                metadata: JSON.stringify({
-                  providerMessageId: waRes.providerMessageId,
-                  errorCode: waRes.errorCode,
-                  status: waRes.status,
-                }),
-                deliveredAt: waRes.success ? new Date() : null,
-              },
-            });
-
-            if (!waRes.success) {
-              const nextRetryCount = rem.retryCount + 1;
-              if (waRes.status !== 'CONFIGURATION_ERROR' && nextRetryCount < rem.maxRetries) {
-                await this.prisma.taskReminder.update({
-                  where: { id: rem.id },
-                  data: {
-                    retryCount: nextRetryCount,
-                    nextRetryAt: new Date(Date.now() + nextRetryCount * 60_000),
-                    lastError: waRes.errorMessage || waRes.errorCode || 'DELIVERY_FAILED',
-                  },
-                });
-                failed++;
-                continue;
+                terminalFailed = true;
+                lastFailureMessage = waRes.errorMessage || waRes.errorCode || 'WHATSAPP_DELIVERY_FAILED';
               }
-              terminalFailed = true;
-              lastFailureMessage = waRes.errorMessage || waRes.errorCode || 'WHATSAPP_DELIVERY_FAILED';
             }
           }
         }

@@ -3,35 +3,44 @@ import {
   Get,
   Post,
   Patch,
+  Put,
   Delete,
   Param,
   Query,
   Body,
   UseGuards,
-  HttpCode,
-  HttpStatus,
+  Req,
+  ParseUUIDPipe,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiParam, ApiQuery } from '@nestjs/swagger';
+import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { NotificationsService } from '../services/notifications.service';
+import { NotificationDeviceService } from '../services/notification-device.service';
+import { NotificationPolicyService } from '../services/notification-policy.service';
 import {
   NotificationQueryDto,
   SnoozeNotificationDto,
   UpdateNotificationPreferencesDto,
   UpdateQuietHoursDto,
   RegisterPushSubscriptionDto,
+  RegisterDeviceTokenDto,
+  UpdateConsentDto,
 } from '../dto/notification.dto';
 
-@ApiTags('Notifications & Collaboration')
-@Controller()
+@ApiTags('Notifications')
+@ApiBearerAuth('access-token')
 @UseGuards(JwtAuthGuard)
-@ApiBearerAuth('JWT-Auth')
+@Controller()
 export class NotificationsController {
-  constructor(private readonly notificationsService: NotificationsService) {}
+  constructor(
+    private readonly notificationsService: NotificationsService,
+    private readonly deviceService: NotificationDeviceService,
+    private readonly policyService: NotificationPolicyService,
+  ) {}
 
   @Get('notifications')
-  @ApiOperation({ summary: 'Get paginated notifications for current user' })
+  @ApiOperation({ summary: 'List notifications for the authenticated user' })
   async getNotifications(
     @CurrentUser('id') userId: string,
     @Query() query: NotificationQueryDto,
@@ -40,8 +49,7 @@ export class NotificationsController {
   }
 
   @Get('notifications/unread-count')
-  @ApiOperation({ summary: 'Get unread notification count badge (optionally workspace-scoped)' })
-  @ApiQuery({ name: 'workspaceId', required: false, description: 'Optional workspace ID filter' })
+  @ApiOperation({ summary: 'Get unread notification badge count' })
   async getUnreadCount(
     @CurrentUser('id') userId: string,
     @Query('workspaceId') workspaceId?: string,
@@ -50,92 +58,77 @@ export class NotificationsController {
   }
 
   @Get('notifications/unread-by-workspace')
-  @ApiOperation({ summary: 'Get unread notification counts grouped by workspace ID' })
+  @ApiOperation({ summary: 'Get unread notification counts segmented by workspace' })
   async getUnreadByWorkspace(@CurrentUser('id') userId: string) {
     return this.notificationsService.getUnreadCountsByWorkspace(userId);
   }
 
   @Post('notifications/:id/read')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Mark a notification as read' })
-  @ApiParam({ name: 'id', description: 'Notification UUID' })
+  @ApiOperation({ summary: 'Mark single notification as read' })
   async markAsRead(
     @CurrentUser('id') userId: string,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.notificationsService.markAsRead(userId, id);
   }
 
   @Post('notifications/:id/unread')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Mark a notification as unread' })
-  @ApiParam({ name: 'id', description: 'Notification UUID' })
+  @ApiOperation({ summary: 'Mark single notification as unread' })
   async markAsUnread(
     @CurrentUser('id') userId: string,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.notificationsService.markAsUnread(userId, id);
   }
 
   @Post('notifications/read-all')
-  @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Mark all unread notifications as read' })
-  @ApiQuery({ name: 'workspaceId', required: false, description: 'Optional workspace filter' })
   async markAllAsRead(
     @CurrentUser('id') userId: string,
-    @Query('workspaceId') workspaceId?: string,
+    @Body('workspaceId') workspaceId?: string,
   ) {
     return this.notificationsService.markAllAsRead(userId, workspaceId);
   }
 
   @Post('notifications/:id/archive')
-  @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Archive a notification' })
-  @ApiParam({ name: 'id', description: 'Notification UUID' })
   async archiveNotification(
     @CurrentUser('id') userId: string,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.notificationsService.archiveNotification(userId, id);
   }
 
   @Post('notifications/:id/restore')
-  @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Restore an archived notification' })
-  @ApiParam({ name: 'id', description: 'Notification UUID' })
   async restoreNotification(
     @CurrentUser('id') userId: string,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.notificationsService.restoreNotification(userId, id);
   }
 
   @Post('notifications/:id/snooze')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Snooze notification until a future time' })
-  @ApiParam({ name: 'id', description: 'Notification UUID' })
+  @ApiOperation({ summary: 'Snooze notification until target timestamp' })
   async snoozeNotification(
     @CurrentUser('id') userId: string,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: SnoozeNotificationDto,
   ) {
     return this.notificationsService.snoozeNotification(userId, id, dto);
   }
 
   @Delete('notifications/:id/snooze')
-  @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Cancel notification snooze' })
-  @ApiParam({ name: 'id', description: 'Notification UUID' })
   async cancelSnooze(
     @CurrentUser('id') userId: string,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.notificationsService.cancelSnooze(userId, id);
   }
 
   @Get('notifications/preferences')
-  @ApiOperation({ summary: 'Get user notification preferences' })
-  @ApiQuery({ name: 'workspaceId', required: false, description: 'Optional workspace override filter' })
+  @ApiOperation({ summary: 'Get personal notification preferences matrix and effective policy locks' })
   async getPreferences(
     @CurrentUser('id') userId: string,
     @Query('workspaceId') workspaceId?: string,
@@ -144,7 +137,7 @@ export class NotificationsController {
   }
 
   @Patch('notifications/preferences')
-  @ApiOperation({ summary: 'Update or set notification preferences' })
+  @ApiOperation({ summary: 'Update personal notification preferences within platform and workspace bounds' })
   async updatePreferences(
     @CurrentUser('id') userId: string,
     @Body() dto: UpdateNotificationPreferencesDto,
@@ -153,13 +146,13 @@ export class NotificationsController {
   }
 
   @Get('notifications/quiet-hours')
-  @ApiOperation({ summary: 'Get quiet hours and DND settings' })
+  @ApiOperation({ summary: 'Get interruption quiet hours and DND settings' })
   async getQuietHours(@CurrentUser('id') userId: string) {
     return this.notificationsService.getQuietHours(userId);
   }
 
   @Patch('notifications/quiet-hours')
-  @ApiOperation({ summary: 'Update quiet hours and DND settings' })
+  @ApiOperation({ summary: 'Update interruption quiet hours and DND settings' })
   async updateQuietHours(
     @CurrentUser('id') userId: string,
     @Body() dto: UpdateQuietHoursDto,
@@ -167,9 +160,64 @@ export class NotificationsController {
     return this.notificationsService.updateQuietHours(userId, dto);
   }
 
+  @Get('notifications/consents')
+  @ApiOperation({ summary: 'List user channel consent records (WhatsApp, Email, Push)' })
+  async listConsents(
+    @CurrentUser('id') userId: string,
+    @Query('workspaceId') workspaceId?: string,
+  ) {
+    return this.notificationsService.listConsents(userId, workspaceId);
+  }
+
+  @Put('notifications/consents')
+  @ApiOperation({ summary: 'Opt in or opt out of external notification channels' })
+  async updateConsent(
+    @CurrentUser('id') userId: string,
+    @Body() dto: UpdateConsentDto,
+    @Req() req: any,
+  ) {
+    return this.notificationsService.updateConsent(userId, dto, req.ip);
+  }
+
+  @Get('notifications/push-status')
+  @ApiOperation({ summary: 'Check public push channel availability & VAPID public key if enabled' })
+  async getPushAvailability() {
+    const configs = await this.policyService.getPlatformChannelConfigs();
+    const web = configs.find((c) => c.channel === 'WEB_PUSH');
+    const mobile = configs.find((c) => c.channel === 'MOBILE_PUSH');
+    return {
+      webPushEnabled: Boolean(web?.isEnabled && !web?.isForcedDisabled && web?.providerConfigured),
+      mobilePushEnabled: Boolean(mobile?.isEnabled && !mobile?.isForcedDisabled && mobile?.providerConfigured),
+    };
+  }
+
+  @Post('notifications/devices')
+  @ApiOperation({ summary: 'Register Web or Mobile push device token (FCM, APNs, Web Push)' })
+  async registerDevice(
+    @CurrentUser('id') userId: string,
+    @Body() dto: RegisterDeviceTokenDto,
+    @Req() req: any,
+  ) {
+    return this.deviceService.registerDevice(userId, { ...dto, sessionId: req.user?.sessionId });
+  }
+
+  @Get('notifications/devices')
+  @ApiOperation({ summary: 'List registered push devices for authenticated user' })
+  async listDevices(@CurrentUser('id') userId: string) {
+    return this.deviceService.listUserDevices(userId);
+  }
+
+  @Delete('notifications/devices/:id')
+  @ApiOperation({ summary: 'Revoke registered push device token' })
+  async removeDevice(
+    @CurrentUser('id') userId: string,
+    @Param('id') id: string,
+  ) {
+    return this.deviceService.removeUserDevice(userId, id);
+  }
+
   @Post('push/subscriptions')
-  @HttpCode(HttpStatus.CREATED)
-  @ApiOperation({ summary: 'Register a web or device push subscription' })
+  @ApiOperation({ summary: 'Register browser web push subscription' })
   async registerPushSubscription(
     @CurrentUser('id') userId: string,
     @Body() dto: RegisterPushSubscriptionDto,
@@ -178,18 +226,16 @@ export class NotificationsController {
   }
 
   @Get('push/subscriptions')
-  @ApiOperation({ summary: 'List active push subscriptions' })
+  @ApiOperation({ summary: 'List active push subscriptions for user' })
   async getPushSubscriptions(@CurrentUser('id') userId: string) {
     return this.notificationsService.getPushSubscriptions(userId);
   }
 
   @Delete('push/subscriptions/:id')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Revoke a push subscription' })
-  @ApiParam({ name: 'id', description: 'Push Subscription UUID' })
+  @ApiOperation({ summary: 'Remove push subscription' })
   async deletePushSubscription(
     @CurrentUser('id') userId: string,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.notificationsService.deletePushSubscription(userId, id);
   }

@@ -5,6 +5,7 @@ import { Inbox, Plus, CheckCircle2, Circle, Calendar, AlertCircle } from 'lucide
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { tasksApi, TaskItem } from '@/lib/api/tasks.api';
+import { fieldIssues } from '@/lib/api/custom-fields.api';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { TaskDetailDrawer } from '@/components/tasks/TaskDetailDrawer';
 import { AdvancedAddTaskModal } from '@/components/tasks/AdvancedAddTaskModal';
@@ -80,7 +81,7 @@ export default function InboxPage() {
       setTasks([created, ...tasks]);
       setNewTaskTitle('');
     } catch (err: any) {
-      setInboxNotice('Failed to capture task: ' + (err?.message || 'Error'));
+      setInboxNotice(`${err?.message || 'The task was not created.'}${Object.keys(fieldIssues(err)).length > 0 ? ' Use Create Task to fill it in.' : ''}`);
     } finally {
       setIsCreating(false);
     }

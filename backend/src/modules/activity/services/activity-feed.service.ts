@@ -1,4 +1,5 @@
 import { Injectable, Logger, NotFoundException, ForbiddenException, Optional, Inject } from '@nestjs/common';
+import { maskFieldActivity } from '../../custom-fields/custom-field-visibility';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
@@ -383,7 +384,7 @@ export class ActivityFeedService {
         );
       } else {
       // In production with working DB, query taskActivity and projectActivity
-      const dbTaskActivities = await this.prisma.taskActivity.findMany({
+      const taskRows = await this.prisma.taskActivity.findMany({
         where: { workspaceId },
         include: {
           actor: { select: { id: true, displayName: true, phoneNumber: true } },
@@ -392,6 +393,8 @@ export class ActivityFeedService {
         orderBy: { createdAt: 'desc' },
         take: 200,
       });
+
+      const dbTaskActivities = await maskFieldActivity(this.prisma, userId, workspaceId, taskRows);
 
       const dbProjectActivities = await this.prisma.projectActivity.findMany({
         where: { workspaceId },

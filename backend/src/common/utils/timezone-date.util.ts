@@ -88,37 +88,17 @@ export function zonedWallClockToUtc(
   timeZone: string,
 ): Date {
   const tz = normalizeTimeZone(timeZone);
-  const utcGuess = Date.UTC(year, month - 1, day, hour, minute, second, 0);
-  const probe = new Date(utcGuess);
-  const parts = getZonedParts(probe, tz);
-  const actualAsUtc = Date.UTC(
-    parts.year,
-    parts.month - 1,
-    parts.day,
-    parts.hour,
-    parts.minute,
-    parts.second,
-    0,
-  );
-  const diffMs = actualAsUtc - utcGuess;
-  let result = new Date(utcGuess - diffMs);
-
-  // Second pass to handle DST transition boundaries
-  const verify = getZonedParts(result, tz);
-  const verifyAsUtc = Date.UTC(
-    verify.year,
-    verify.month - 1,
-    verify.day,
-    verify.hour,
-    verify.minute,
-    verify.second,
-    0,
-  );
-  const remainingDiff = verifyAsUtc - utcGuess;
-  if (remainingDiff !== 0) {
-    result = new Date(result.getTime() - remainingDiff);
-  }
-  return result;
+  const wall = Date.UTC(year, month - 1, day, hour, minute, second, 0);
+  const offsetAt = (at: number) => {
+    const p = getZonedParts(new Date(at), tz);
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second, 0) - at;
+  };
+  // The zone's offset shortly before and shortly after the wanted time
+  const before = offsetAt(wall - 24 * 3_600_000);
+  const after = offsetAt(wall + 24 * 3_600_000);
+  const exact = [wall - before, wall - after].filter((at) => offsetAt(at) === wall - at);
+  // A time that occurs twice means the first; a time skipped by daylight saving moves forward by the gap
+  return new Date(exact.length ? Math.min(...exact) : wall - before);
 }
 
 /**

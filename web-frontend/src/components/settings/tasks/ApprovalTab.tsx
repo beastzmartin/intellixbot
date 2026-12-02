@@ -1,516 +1,252 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
-import {
-  FileCheck2,
-  Plus,
-  Play,
-  Archive,
-  ArrowUp,
-  ArrowDown,
-  ExternalLink,
-  CheckCircle2,
-  AlertCircle,
-} from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Archive, ArrowDown, ArrowUp, ChevronDown, Copy, GripVertical, Pencil, Plus, Power, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
-import { Badge } from '@/components/ui/Badge';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/Dialog';
-import { Input } from '@/components/ui/Input';
-import {
-  WorkspaceTaskSettingsBundle,
-  TaskApprovalRule,
-  ORIGIN_LABELS,
-  taskSettingsApi,
-} from '@/lib/api/task-settings.api';
-import { approvalsApi, ApprovalWorkflow } from '@/lib/api/approvals.api';
-import { projectsApi } from '@/lib/api/projects.api';
-import { workspacesApi } from '@/lib/api/workspaces.api';
+import { Dialog } from '@/components/ui/Dialog';
+import { Skeleton } from '@/components/ui/Skeleton';
+import { RuleEditor } from '@/components/approvals/RuleEditor';
+import { RuleSimulator } from '@/components/approvals/RuleSimulator';
+import { Confirm, field, iconButton, Label, Note, Picker, Status, Toggle } from '@/components/approvals/shared';
+import { ApprovalPermissions, ApprovalRule, approvalsApi, ApprovalSettings, RuleOptions, RuleTemplate } from '@/lib/api/approvals.api';
+import { CHECKPOINT_SHORT, emptyDefinition, MODE_TEXT, move, PART_TEXT, SCOPE_TEXT } from '@/lib/approvals/helpers';
+import { cn } from '@/lib/utils';
 
-interface ApprovalTabProps {
+interface Props {
   workspaceId: string;
-  bundle: WorkspaceTaskSettingsBundle;
-  onUpdated: (bundle: WorkspaceTaskSettingsBundle, msg?: string) => void;
   onStatusChange: (status: 'idle' | 'saving' | 'saved' | 'error', msg?: string) => void;
 }
+const VIEWS = [['rules', 'Rules'], ['settings', 'Settings'], ['test', 'Test'], ['history', 'Rule history'], ['audit', 'Audit']] as const;
 
-export function ApprovalTab({ workspaceId, bundle, onUpdated, onStatusChange }: ApprovalTabProps) {
-  const router = useRouter();
-  const canManage = bundle.capabilities?.canManageApprovals ?? false;
+export function ApprovalTab({ workspaceId, onStatusChange }: Props) {
+  const [view, setView] = useState<(typeof VIEWS)[number][0]>('rules');
+  const [can, setCan] = useState<ApprovalPermissions | null>(null);
+  const [rules, setRules] = useState<ApprovalRule[] | null>(null);
+  const [archived, setArchived] = useState(false);
+  const [options, setOptions] = useState<RuleOptions | null>(null);
+  const [settings, setSettings] = useState<ApprovalSettings | null>(null);
+  const [templates, setTemplates] = useState<RuleTemplate[]>([]);
+  const [editing, setEditing] = useState<ApprovalRule | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [open, setOpen] = useState<string | null>(null);
+  const [archiving, setArchiving] = useState<ApprovalRule | null>(null);
+  const [turningOff, setTurningOff] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState('');
+  const [drag, setDrag] = useState<number | null>(null);
+  const [over, setOver] = useState<number | null>(null);
 
-  const [masterEnabled, setMasterEnabled] = useState(bundle.effective.approvalMasterEnabled);
-  const [defaultWorkflowId, setDefaultWorkflowId] = useState<string>(
-    bundle.effective.defaultApprovalWorkflowId || '',
-  );
-  const [requireCommentApprove, setRequireCommentApprove] = useState(
-    bundle.effective.requireCommentOnApprove,
-  );
-  const [requireCommentReject, setRequireCommentReject] = useState(
-    bundle.effective.requireCommentOnReject,
-  );
-  const [blockPending, setBlockPending] = useState(bundle.effective.blockCompletionOnPendingApproval);
-
-  const [rules, setRules] = useState<TaskApprovalRule[]>([]);
-  const [workflows, setWorkflows] = useState<ApprovalWorkflow[]>([]);
-  const [projects, setProjects] = useState<any[]>([]);
-  const [departments, setDepartments] = useState<any[]>([]);
-  const [members, setMembers] = useState<any[]>([]);
-
-  const [showRuleModal, setShowRuleModal] = useState(false);
-  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
-  const [ruleName, setRuleName] = useState('');
-  const [ruleDescription, setRuleDescription] = useState('');
-  const [ruleTriggerMode, setRuleTriggerMode] = useState<'ON_COMPLETION' | 'ON_STATUS_CHANGE' | 'MANUAL_SUBMIT'>('ON_COMPLETION');
-  const [ruleWorkflowId, setRuleWorkflowId] = useState('');
-  const [ruleProjectIds, setRuleProjectIds] = useState<string[]>([]);
-  const [ruleDeptIds, setRuleDeptIds] = useState<string[]>([]);
-  const [rulePriorities, setRulePriorities] = useState<string[]>([]);
-  const [ruleRecurringOnly, setRuleRecurringOnly] = useState(false);
-  const [ruleApproverType, setRuleApproverType] = useState('WORKSPACE_OWNER');
-  const [ruleAllowSelf, setRuleAllowSelf] = useState(false);
-
-  const [simResult, setSimResult] = useState<any>(null);
-
-  useEffect(() => {
-    setMasterEnabled(bundle.effective.approvalMasterEnabled);
-    setDefaultWorkflowId(bundle.effective.defaultApprovalWorkflowId || '');
-    setRequireCommentApprove(bundle.effective.requireCommentOnApprove);
-    setRequireCommentReject(bundle.effective.requireCommentOnReject);
-    setBlockPending(bundle.effective.blockCompletionOnPendingApproval);
-  }, [bundle]);
-
-  const loadRulesAndMeta = async () => {
-    const [ruleList, wfList, projList, deptList, memList] = await Promise.all([
-      taskSettingsApi.listApprovalRules(workspaceId).catch(() => []),
-      approvalsApi.listWorkflows(workspaceId).catch(() => []),
-      projectsApi.getProjects(workspaceId).catch(() => []),
-      workspacesApi.getDepartments(workspaceId).catch(() => []),
-      workspacesApi.getMembers(workspaceId).catch(() => []),
-    ]);
-    setRules(ruleList);
-    setWorkflows(wfList);
-    setProjects(projList);
-    setDepartments(deptList);
-    setMembers(memList);
-  };
-
-  useEffect(() => {
-    loadRulesAndMeta();
-  }, [workspaceId]);
-
-  const savePolicy = async (overrides?: Partial<{
-    approvalMasterEnabled: boolean;
-    defaultApprovalWorkflowId: string | null;
-    requireCommentOnApprove: boolean;
-    requireCommentOnReject: boolean;
-    blockCompletionOnPendingApproval: boolean;
-  }>) => {
+  const load = useCallback(async () => {
     try {
-      onStatusChange('saving');
-      const updated = await taskSettingsApi.updateApprovalPolicy(workspaceId, {
-        approvalMasterEnabled: overrides?.approvalMasterEnabled ?? masterEnabled,
-        defaultApprovalWorkflowId:
-          overrides?.defaultApprovalWorkflowId !== undefined
-            ? overrides.defaultApprovalWorkflowId
-            : defaultWorkflowId || null,
-        requireCommentOnApprove: overrides?.requireCommentOnApprove ?? requireCommentApprove,
-        requireCommentOnReject: overrides?.requireCommentOnReject ?? requireCommentReject,
-        blockCompletionOnPendingApproval: overrides?.blockCompletionOnPendingApproval ?? blockPending,
-      });
-      onUpdated(updated, 'Approval workflow policy saved');
-      onStatusChange('saved');
-    } catch (err: any) {
-      onStatusChange('error', err?.message || 'Failed to update approval policy');
+      const [p, r, o, s, t] = await Promise.all([approvalsApi.permissions(workspaceId), approvalsApi.rules(workspaceId, archived), approvalsApi.ruleOptions(workspaceId), approvalsApi.getSettings(workspaceId), approvalsApi.templates(workspaceId)]);
+      setCan(p);
+      setRules(r);
+      setOptions(o);
+      setSettings(s);
+      setTemplates(t);
+      setError('');
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, [workspaceId, archived]);
+  useEffect(() => { setRules(null); load(); }, [load]);
+
+  const run = async (id: string, fn: () => Promise<unknown>, done: string) => {
+    if (busy) return;
+    setBusy(id);
+    onStatusChange('saving');
+    try {
+      await fn();
+      await load();
+      onStatusChange('saved', done);
+    } catch (e) {
+      onStatusChange('error', (e as Error).message);
+      setError((e as Error).message);
+    } finally {
+      setBusy('');
     }
   };
-
-  const openCreateModal = () => {
-    setEditingRuleId(null);
-    setRuleName('');
-    setRuleDescription('');
-    setRuleTriggerMode('ON_COMPLETION');
-    setRuleWorkflowId('');
-    setRuleProjectIds([]);
-    setRuleDeptIds([]);
-    setRulePriorities([]);
-    setRuleRecurringOnly(false);
-    setRuleApproverType('DEPARTMENT_MANAGER');
-    setRuleAllowSelf(false);
-    setShowRuleModal(true);
+  const order = (from: number, to: number) => {
+    if (!rules || to < 0 || to >= rules.length || from === to) return;
+    const next = move(rules, from, to);
+    setRules(next);
+    run('order', () => approvalsApi.orderRules(workspaceId, next.map((r) => r.id)), 'Order saved');
   };
+  const create = (templateKey?: string, name = 'New approval rule') => run('create', async () => {
+    const r = await approvalsApi.createRule(workspaceId, { name, templateKey, definition: templateKey ? undefined : emptyDefinition() });
+    setAdding(false);
+    setEditing(r);
+  }, 'Draft created');
+  const save = (n: Partial<ApprovalSettings>) => run('settings', () => approvalsApi.updateSettings(workspaceId, n), 'Settings saved');
+  const label = (key: string, ids: string[] = []) => ids.map((id) => options?.fields.find((f) => f.key === key)?.options?.find((o) => o.value === id)?.label).filter(Boolean).join(', ');
+  const manage = Boolean(can?.manage || can?.ruleEdit);
 
-  const handleSaveRule = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!ruleName.trim()) return;
-    try {
-      onStatusChange('saving');
-      const payload = {
-        name: ruleName.trim(),
-        description: ruleDescription.trim() || undefined,
-        workflowId: ruleWorkflowId || null,
-        triggerMode: ruleTriggerMode,
-        matchConditions: {
-          projectIds: ruleProjectIds,
-          departmentIds: ruleDeptIds,
-          priorities: rulePriorities,
-          recurringOnly: ruleRecurringOnly,
-        },
-        approverConfig: {
-          mode: 'SINGLE',
-          approverType: ruleApproverType,
-          allowSelfApproval: ruleAllowSelf,
-        },
-        autoCompleteOnApprove: true,
-      };
-      if (editingRuleId) {
-        await taskSettingsApi.updateApprovalRule(editingRuleId, payload);
-      } else {
-        await taskSettingsApi.createApprovalRule(workspaceId, payload);
-      }
-      setShowRuleModal(false);
-      await loadRulesAndMeta();
-      onStatusChange('saved');
-    } catch (err: any) {
-      onStatusChange('error', err?.message || 'Failed to save approval rule');
-    }
-  };
-
-  const handleMoveRule = async (idx: number, dir: -1 | 1) => {
-    const target = idx + dir;
-    if (target < 0 || target >= rules.length) return;
-    const copy = [...rules];
-    const [removed] = copy.splice(idx, 1);
-    copy.splice(target, 0, removed);
-    setRules(copy);
-    await taskSettingsApi.reorderApprovalRules(workspaceId, copy.map((r) => r.id)).catch(() => null);
-  };
-
-  const handleTestRule = async (rule: TaskApprovalRule) => {
-    const sample = {
-      projectId: projects[0]?.id || undefined,
-      departmentId: departments[0]?.id || undefined,
-      priority: 'URGENT',
-      taskType: 'TASK',
-      assigneeIds: members[0]?.userId ? [members[0].userId] : [],
-    };
-    const res = await taskSettingsApi.simulateApprovalRule(workspaceId, rule.id, sample);
-    setSimResult(res);
-  };
+  if (error && !rules) return <Note bad text={error} />;
+  if (!rules || !options || !settings || !can) return <div className="space-y-3"><Skeleton className="h-10 w-64" /><Skeleton className="h-20 w-full" /><Skeleton className="h-20 w-full" /></div>;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-border">
-        <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-base font-bold text-foreground">Task Approval Workflow & Rules</h2>
-            <Badge variant="outline" className="text-[10px]">
-              {ORIGIN_LABELS[bundle.sources.approvalMasterEnabled]}
-            </Badge>
-          </div>
-          <p className="text-xs text-muted-foreground mt-1">
-            Control master approval gating and configure deterministic approval rules connected directly to the workspace Approvals engine.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => router.push('/approvals')} className="text-xs gap-1.5">
-            <ExternalLink className="w-3.5 h-3.5" /> Open Approvals Inbox
-          </Button>
-          {canManage && (
-            <Button size="sm" onClick={() => savePolicy()}>
-              Save Policy
-            </Button>
-          )}
-        </div>
+    <div className="space-y-5">
+      <div className="flex gap-1 overflow-x-auto" role="tablist" aria-label="Approval settings">
+        {VIEWS.filter(([k]) => k !== 'audit' || can.audit).map(([k, t]) => <button key={k} type="button" role="tab" aria-selected={view === k} onClick={() => setView(k)} className={cn('h-9 shrink-0 rounded-lg px-3 text-[13px]', view === k ? 'bg-surface-active font-medium' : 'text-muted-foreground hover:bg-surface-hover')}>{t}</button>)}
       </div>
+      {error && <Note bad text={error} onClose={() => setError('')} />}
+      {!settings.enabled && <Note text="Approvals are turned off. No new approval requests are created. Requests that are already pending stay valid." />}
 
-      {/* Master Toggle */}
-      <div className="p-5 rounded-2xl border border-border bg-card space-y-4">
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <span className="text-sm font-bold text-foreground block">Master Approval Workflow</span>
-            <span className="text-xs text-muted-foreground">
-              When turned On, tasks across the workspace require approval before final completion. Turning Off preserves existing pending/completed approval records cleanly.
-            </span>
-          </div>
-          <input
-            type="checkbox"
-            checked={masterEnabled}
-            disabled={!canManage}
-            onChange={(e) => {
-              const next = e.target.checked;
-              setMasterEnabled(next);
-              savePolicy({ approvalMasterEnabled: next });
-            }}
-            className="w-5 h-5 rounded border-border text-primary cursor-pointer"
-          />
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-border/60">
-          <div>
-            <label className="text-xs font-semibold text-foreground block mb-1">
-              Default Multi-Stage Approval Workflow
-            </label>
-            <select
-              value={defaultWorkflowId}
-              disabled={!canManage}
-              onChange={(e) => setDefaultWorkflowId(e.target.value)}
-              className="w-full h-9 px-3 text-xs rounded-xl border border-border bg-input text-foreground"
-            >
-              <option value="">Workspace Default Reviewer Policy</option>
-              {workflows.map((wf) => (
-                <option key={wf.id} value={wf.id}>
-                  {wf.name} ({wf.stages?.length || 1} stages)
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="space-y-2 text-xs pt-1">
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={blockPending}
-                disabled={!canManage}
-                onChange={(e) => setBlockPending(e.target.checked)}
-                className="rounded border-border text-primary"
-              />
-              <span>Block task completion while internal approval is pending</span>
-            </label>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={requireCommentReject}
-                disabled={!canManage}
-                onChange={(e) => setRequireCommentReject(e.target.checked)}
-                className="rounded border-border text-primary"
-              />
-              <span>Require mandatory reason when rejecting or requesting changes</span>
-            </label>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={requireCommentApprove}
-                disabled={!canManage}
-                onChange={(e) => setRequireCommentApprove(e.target.checked)}
-                className="rounded border-border text-primary"
-              />
-              <span>Require sign-off comment on approval</span>
-            </label>
-          </div>
-        </div>
-      </div>
-
-      {/* Approval Rules Management */}
-      <div className="p-5 rounded-2xl border border-border bg-card space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-sm font-bold text-foreground">Dynamic Approval Rules ({rules.length})</h3>
-            <p className="text-xs text-muted-foreground">
-              Evaluated top-down in priority order whenever a task is submitted or completed.
-            </p>
-          </div>
-          {canManage && (
-            <Button size="sm" variant="outline" onClick={openCreateModal} className="gap-1.5 text-xs">
-              <Plus className="w-3.5 h-3.5" /> Add Approval Rule
-            </Button>
-          )}
-        </div>
-
-        {simResult && (
-          <div className="p-3 rounded-xl border border-primary/30 bg-primary/5 text-xs flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              {simResult.matched ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-              ) : (
-                <AlertCircle className="w-4 h-4 text-amber-500" />
-              )}
-              <span>
-                Test simulation for <strong>{simResult.ruleName}</strong>:{' '}
-                <strong>{simResult.matched ? 'MATCHED' : 'DID NOT MATCH'}</strong> (Priority:{' '}
-                {simResult.evaluatedInput?.priority})
-              </span>
+      {view === 'rules' && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="max-w-prose text-sm text-muted-foreground">{settings.evaluationMode === 'CUMULATIVE' ? 'Rules that match and may be combined run one after the other. Rules that do not fit together are never merged: then the first one applies.' : 'Rules are checked from top to bottom. The first published rule that matches applies.'}</p>
+            <div className="flex gap-2">
+              <Button variant="ghost" size="sm" onClick={() => setArchived(!archived)}>{archived ? 'Back to rules' : 'Archived'}</Button>
+              {can.ruleCreate && !archived && <Button size="sm" onClick={() => setAdding(true)}><Plus className="h-4 w-4" aria-hidden /> New rule</Button>}
             </div>
-            <button onClick={() => setSimResult(null)} className="text-muted-foreground hover:text-foreground">
-              Dismiss
-            </button>
           </div>
-        )}
+          {rules.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-border px-4 py-12 text-center text-sm text-muted-foreground">{archived ? 'Nothing is archived.' : 'No approval rules yet. Tasks are completed without approval.'}</p>
+          ) : (
+            <ol className="space-y-2">
+              {rules.map((r, i) => {
+                const d = r.definition;
+                const levels = d.builder === 'ADVANCED' ? (d.graph?.nodes || []).filter((n) => n.type.includes('APPROVAL')).map((n) => ({ id: n.id, name: n.name || 'Approval', mode: n.config?.mode, approvers: n.config?.approvers || [] })) : d.levels;
+                return (
+                  <li key={r.id} onDragOver={(e) => { if (drag !== null) { e.preventDefault(); setOver(i); } }} onDrop={() => { if (drag !== null) order(drag, i); setDrag(null); setOver(null); }} className={cn('rounded-xl border bg-surface', over === i && drag !== null ? 'border-primary' : 'border-border')}>
+                    <div className="flex items-center gap-1 px-2 py-2.5">
+                      {!archived && manage && <span draggable onDragStart={(e) => { setDrag(i); e.dataTransfer.effectAllowed = 'move'; }} onDragEnd={() => { setDrag(null); setOver(null); }} className="cursor-grab p-1 text-muted-foreground" aria-hidden><GripVertical className="h-4 w-4" /></span>}
+                      <button type="button" aria-expanded={open === r.id} onClick={() => setOpen(open === r.id ? null : r.id)} className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                        <span className="min-w-0 flex-1">
+                          <span className="flex flex-wrap items-center gap-2"><span className="truncate text-sm font-medium">{i + 1}. {r.name}</span><Status value={r.status} />{r.hasDraftChanges && r.publishedVersion && <span className="text-xs text-muted-foreground">unpublished changes</span>}</span>
+                          <span className="block truncate text-xs text-muted-foreground">{CHECKPOINT_SHORT[d.trigger.type]}, {d.method === 'NONE' ? 'no approval required' : d.method === 'AUTOMATIC' ? 'automatic approval' : `${levels.length} ${levels.length === 1 ? 'level' : 'levels'}: ${levels.map((l) => l.name).join(', ')}`}</span>
+                        </span>
+                        <ChevronDown className={cn('h-4 w-4 shrink-0 text-muted-foreground transition-transform', open === r.id && 'rotate-180')} aria-hidden />
+                      </button>
+                      {!archived && manage && (
+                        <span className="hidden shrink-0 sm:flex">
+                          <button type="button" className={iconButton} aria-label={`Move ${r.name} up`} disabled={!i || Boolean(busy)} onClick={() => order(i, i - 1)}><ArrowUp className="h-4 w-4" /></button>
+                          <button type="button" className={iconButton} aria-label={`Move ${r.name} down`} disabled={i === rules.length - 1 || Boolean(busy)} onClick={() => order(i, i + 1)}><ArrowDown className="h-4 w-4" /></button>
+                        </span>
+                      )}
+                      {!archived && <button type="button" className={iconButton} aria-label={`Edit ${r.name}`} onClick={() => setEditing(r)}><Pencil className="h-4 w-4" /></button>}
+                    </div>
+                    {open === r.id && (
+                      <div className="space-y-3 border-t border-border px-4 py-3 text-sm">
+                        {r.description && <p className="text-muted-foreground">{r.description}</p>}
+                        <dl className="space-y-1">
+                          <div className="flex gap-2"><dt className="w-28 shrink-0 text-muted-foreground">Applies to</dt><dd>{d.scope.include.length ? d.scope.include.map((f) => `${SCOPE_TEXT[f.type]}: ${label({ DEPARTMENTS: 'department', PROJECTS: 'project', TAGS: 'tags' }[f.type] || 'assignee', f.ids) || `${f.ids?.length || 1} chosen`}`).join('; ') : 'All tasks'}{d.scope.exclude.length ? `, except ${d.scope.exclude.length} filter${d.scope.exclude.length > 1 ? 's' : ''}` : ''}</dd></div>
+                          <div className="flex gap-2"><dt className="w-28 shrink-0 text-muted-foreground">Conditions</dt><dd>{d.conditions ? `${JSON.stringify(d.conditions).split('"field"').length - 1}` : 'None'}</dd></div>
+                          {levels.map((l, n) => <div key={l.id} className="flex gap-2"><dt className="w-28 shrink-0 text-muted-foreground">Level {n + 1}</dt><dd>{l.approvers.map((a: any) => options.approverTypes[a.type] || a.type).join(', ')}, {MODE_TEXT[l.mode]?.toLowerCase()}</dd></div>)}
+                          <div className="flex gap-2"><dt className="w-28 shrink-0 text-muted-foreground">Requests</dt><dd>{r.requestCount ?? 0}</dd></div>
+                          {r.publishedVersion && <div className="flex gap-2"><dt className="w-28 shrink-0 text-muted-foreground">Published</dt><dd>version {r.publishedVersion}, {new Date(r.publishedAt!).toLocaleString()}</dd></div>}
+                        </dl>
+                        <div className="flex flex-wrap gap-2">
+                          {!archived && can.ruleCreate && <Button size="sm" variant="ghost" onClick={() => run(r.id, () => approvalsApi.ruleAction(r.id, 'duplicate'), 'Copied as a draft')}><Copy className="h-3.5 w-3.5" aria-hidden /> Duplicate</Button>}
+                          {!archived && r.publishedVersion && can.ruleEdit && <Button size="sm" variant="ghost" onClick={() => run(r.id, () => approvalsApi.ruleAction(r.id, r.isActive ? 'disable' : 'enable'), r.isActive ? 'Turned off' : 'Turned on')}><Power className="h-3.5 w-3.5" aria-hidden /> {r.isActive ? 'Turn off' : 'Turn on'}</Button>}
+                          {can.ruleArchive && (archived ? <Button size="sm" variant="ghost" onClick={() => run(r.id, () => approvalsApi.ruleAction(r.id, 'restore'), 'Restored, turned off')}><RotateCcw className="h-3.5 w-3.5" aria-hidden /> Restore</Button> : <Button size="sm" variant="ghost" onClick={() => setArchiving(r)}><Archive className="h-3.5 w-3.5" aria-hidden /> Archive</Button>)}
+                        </div>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+        </>
+      )}
 
-        {rules.length === 0 ? (
-          <div className="py-8 text-center border border-dashed border-border rounded-xl text-xs text-muted-foreground">
-            <FileCheck2 className="w-6 h-6 mx-auto mb-2 opacity-60" />
-            No conditional task approval rules configured yet.
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {rules.map((rule, idx) => (
-              <div
-                key={rule.id}
-                className="p-3.5 rounded-xl border border-border bg-surface flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
-                      #{idx + 1}
-                    </span>
-                    <span className="text-xs font-bold text-foreground">{rule.name}</span>
-                    <Badge variant={rule.isActive ? 'success' : 'secondary'} className="text-[10px]">
-                      {rule.isActive ? 'ACTIVE' : 'PAUSED'}
-                    </Badge>
-                    <Badge variant="outline" className="text-[10px]">
-                      {rule.triggerMode}
-                    </Badge>
-                  </div>
-                  <p className="text-[11px] text-muted-foreground">
-                    Approver: {(rule.approverConfig?.approverType || 'WORKSPACE_OWNER').replace(/_/g, ' ')}
-                    {rule.matchConditions?.priorities?.length
-                      ? ` • Priorities: ${rule.matchConditions.priorities.join(', ')}`
-                      : ''}
-                    {rule.matchConditions?.recurringOnly ? ' • Recurring tasks only' : ''}
-                  </p>
-                </div>
+      {view === 'settings' && (
+        <fieldset disabled={!can.manage || Boolean(busy)} className="max-w-3xl space-y-6">
+          <section className="space-y-1">
+            <Toggle label="Task approvals" hint="Turning this off stops new requests. Pending requests stay valid until they are decided or cancelled." checked={settings.enabled} onChange={(v) => (v ? save({ enabled: true }) : setTurningOff(true))} />
+            <Toggle label="Independent review" hint="Nobody approves work they did themselves" checked={settings.independentReview} onChange={(independentReview) => save({ independentReview })} />
+            <Toggle label="Allow self-approval exceptions" hint="Only for rules that ask for it. Every exception is recorded." checked={settings.allowSelfApproval} onChange={(allowSelfApproval) => save({ allowSelfApproval })} />
+            <Toggle label="Comment required to approve" checked={settings.approveCommentRequired} onChange={(approveCommentRequired) => save({ approveCommentRequired })} />
+            <Toggle label="Delegation" checked={settings.allowDelegation} onChange={(allowDelegation) => save({ allowDelegation })} />
+            <Toggle label="Employees may withdraw submissions" checked={settings.allowWithdrawal} onChange={(allowWithdrawal) => save({ allowWithdrawal })} />
+            <Toggle label="Bulk approval" hint="Only for rules that allow it" checked={settings.allowBulkApproval} onChange={(allowBulkApproval) => save({ allowBulkApproval })} />
+            <Toggle label="Employees see who approves" checked={settings.showApprovers} onChange={(showApprovers) => save({ showApprovers })} />
+            <Toggle label="Client approval" hint="Client reviewers decide in the client portal and never become members" checked={settings.allowExternalClient} onChange={(allowExternalClient) => save({ allowExternalClient })} />
+          </section>
+          <section className="grid gap-4 sm:grid-cols-2">
+            <Label text="Default approval policy" hint="Used when no rule matches"><Picker label="Default policy" multiple={false} options={rules.filter((r) => r.publishedVersion).map((r) => ({ id: r.id, name: r.name }))} value={settings.defaultWorkflowId ? [settings.defaultWorkflowId] : []} onChange={([id]) => save({ defaultWorkflowId: id || null })} placeholder="No approval" /></Label>
+            <Label text="When several rules match"><select className={field} value={settings.evaluationMode} onChange={(e) => save({ evaluationMode: e.target.value })}><option value="FIRST_MATCH">Use the first one</option><option value="CUMULATIVE">Combine compatible rules</option></select></Label>
+            <Label text="Same person on several levels"><select className={field} value={settings.samePersonPolicy} onChange={(e) => save({ samePersonPolicy: e.target.value })}><option value="REQUIRE_EACH">Decides every level</option><option value="COUNT_ONCE">One approval counts for later levels</option><option value="EXCLUDE_LATER">Is left out of later levels</option></select></Label>
+            <Label text="Revisions allowed"><input type="number" min={1} max={50} className={field} defaultValue={settings.maxRevisions} onBlur={(e) => Number(e.target.value) !== settings.maxRevisions && save({ maxRevisions: Number(e.target.value) })} /></Label>
+            <Label text="Changes that cancel approvals" hint="When one of these changes after submission, the work has to be submitted again"><Picker label="Material fields" options={Object.entries(PART_TEXT).map(([id, name]) => ({ id, name }))} value={settings.materialFields} onChange={(materialFields) => materialFields.length && save({ materialFields })} /></Label>
+            <Label text="Changes that restart the whole approval"><Picker label="Critical fields" options={Object.entries(PART_TEXT).map(([id, name]) => ({ id, name }))} value={settings.criticalFields} onChange={(criticalFields) => save({ criticalFields })} placeholder="None" /></Label>
+            <Label text="Business hours" hint="In the workspace time zone, on the working days of its calendar"><div className="flex items-center gap-2"><input type="time" aria-label="From" className={field} defaultValue={settings.businessStart} onBlur={(e) => e.target.value && e.target.value !== settings.businessStart && save({ businessStart: e.target.value })} /><span className="text-xs text-muted-foreground">to</span><input type="time" aria-label="To" className={field} defaultValue={settings.businessEnd} onBlur={(e) => e.target.value && e.target.value !== settings.businessEnd && save({ businessEnd: e.target.value })} /></div></Label>
+          </section>
+          <p className="text-sm text-muted-foreground">Channels for approval notifications are set under <a className="text-primary hover:underline" href="/settings/notifications">notification settings</a>. Who may configure and decide approvals is set under Members &amp; Roles.</p>
+        </fieldset>
+      )}
 
-                <div className="flex items-center gap-1.5">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => handleTestRule(rule)}
-                    className="h-7 px-2 text-xs gap-1"
-                  >
-                    <Play className="w-3 h-3" /> Test
-                  </Button>
-                  {canManage && (
-                    <>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        disabled={idx === 0}
-                        onClick={() => handleMoveRule(idx, -1)}
-                        className="h-7 w-7 p-0"
-                      >
-                        <ArrowUp className="w-3.5 h-3.5" />
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        disabled={idx === rules.length - 1}
-                        onClick={() => handleMoveRule(idx, 1)}
-                        className="h-7 w-7 p-0"
-                      >
-                        <ArrowDown className="w-3.5 h-3.5" />
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        onClick={async () => {
-                          await taskSettingsApi.archiveApprovalRule(rule.id);
-                          loadRulesAndMeta();
-                        }}
-                        className="h-7 px-2 text-xs text-rose-500 hover:text-rose-600"
-                      >
-                        <Archive className="w-3.5 h-3.5" />
-                      </Button>
-                    </>
-                  )}
-                </div>
-              </div>
+      {view === 'test' && <div className="max-w-3xl"><p className="mb-4 text-sm text-muted-foreground">Uses the published rules. Nothing is created, changed or sent.</p><RuleSimulator workspaceId={workspaceId} options={options} /></div>}
+      {view === 'history' && <RuleHistory workspaceId={workspaceId} rules={rules} />}
+      {view === 'audit' && <AuditTrail workspaceId={workspaceId} />}
+
+      <Dialog open={adding} onClose={() => setAdding(false)} title="New approval rule" description="Every choice creates a draft you can change. Nothing happens until you publish it." className="max-w-3xl">
+        <div className="space-y-4 p-5">
+          <Button variant="outline" loading={busy === 'create'} onClick={() => create()}>Start empty</Button>
+          <ul className="grid gap-2 sm:grid-cols-2">
+            {templates.map((t) => (
+              <li key={t.key}>
+                <button type="button" disabled={Boolean(busy)} onClick={() => create(t.key, t.name)} className="h-full w-full rounded-xl border border-border p-3 text-left hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  <span className="block text-sm font-medium">{t.name}</span>
+                  <span className="block text-xs text-muted-foreground">{t.description}</span>
+                  {t.needs && <span className="mt-1 block text-xs text-amber-700 dark:text-amber-300">{t.needs}</span>}
+                </button>
+              </li>
             ))}
-          </div>
-        )}
-      </div>
-
-      {/* Rule Creation Dialog */}
-      <Dialog open={showRuleModal} onOpenChange={(o) => !o && setShowRuleModal(false)}>
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Create Task Approval Rule</DialogTitle>
-          </DialogHeader>
-          <form onSubmit={handleSaveRule} className="space-y-3 text-xs">
-            <Input
-              label="Rule Name"
-              value={ruleName}
-              onChange={(e) => setRuleName(e.target.value)}
-              placeholder="e.g., High Priority Engineering Sign-Off"
-              required
-            />
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="font-medium block mb-1">Trigger Mode</label>
-                <select
-                  value={ruleTriggerMode}
-                  onChange={(e) => setRuleTriggerMode(e.target.value as any)}
-                  className="w-full h-9 px-2.5 rounded-xl border border-border bg-input text-foreground"
-                >
-                  <option value="ON_COMPLETION">On Task Completion</option>
-                  <option value="ON_STATUS_CHANGE">On Status Transition</option>
-                  <option value="MANUAL_SUBMIT">Manual Submission Only</option>
-                </select>
-              </div>
-              <div>
-                <label className="font-medium block mb-1">Approver Strategy</label>
-                <select
-                  value={ruleApproverType}
-                  onChange={(e) => setRuleApproverType(e.target.value)}
-                  className="w-full h-9 px-2.5 rounded-xl border border-border bg-input text-foreground"
-                >
-                  <option value="DEPARTMENT_MANAGER">Department Manager</option>
-                  <option value="PROJECT_OWNER">Project Owner</option>
-                  <option value="REPORTING_MANAGER">Reporting Manager</option>
-                  <option value="WORKSPACE_OWNER">Workspace Owner</option>
-                </select>
-              </div>
-            </div>
-            <div>
-              <label className="font-medium block mb-1">Match Priorities (optional)</label>
-              <div className="flex flex-wrap gap-1.5">
-                {['URGENT', 'HIGH', 'MEDIUM', 'LOW'].map((p) => {
-                  const sel = rulePriorities.includes(p);
-                  return (
-                    <button
-                      key={p}
-                      type="button"
-                      onClick={() =>
-                        setRulePriorities(sel ? rulePriorities.filter((x) => x !== p) : [...rulePriorities, p])
-                      }
-                      className={`px-2.5 py-1 rounded-lg border text-[11px] ${
-                        sel ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-surface'
-                      }`}
-                    >
-                      {p}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-            <label className="flex items-center gap-2 cursor-pointer pt-1">
-              <input
-                type="checkbox"
-                checked={ruleRecurringOnly}
-                onChange={(e) => setRuleRecurringOnly(e.target.checked)}
-              />
-              <span>Apply only to recurring task occurrences</span>
-            </label>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={ruleAllowSelf}
-                onChange={(e) => setRuleAllowSelf(e.target.checked)}
-              />
-              <span>Allow creator/assignee self-approval (not recommended)</span>
-            </label>
-            <DialogFooter>
-              <Button type="button" variant="secondary" onClick={() => setShowRuleModal(false)}>
-                Cancel
-              </Button>
-              <Button type="submit">Save Approval Rule</Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
+          </ul>
+        </div>
       </Dialog>
+      {editing && <RuleEditor key={editing.id} rule={editing} workspaceId={workspaceId} options={options} allowClient={settings.allowExternalClient} canEdit={Boolean(can.ruleEdit || can.manage)} canPublish={Boolean(can.rulePublish || can.manage)} onClose={() => { setEditing(null); load(); }} onSaved={() => load()} />}
+      <Confirm open={Boolean(archiving)} title={`Archive "${archiving?.name}"`} text="New submissions no longer use it. Requests that are running finish with it." action="Archive" danger busy={Boolean(busy)} onClose={() => setArchiving(null)} onConfirm={() => { const r = archiving!; setArchiving(null); run(r.id, () => approvalsApi.ruleAction(r.id, 'archive'), 'Archived'); }} />
+      <Confirm open={turningOff} title="Turn off task approvals" text="No new approval requests are created, and tasks without a pending request can be completed directly. Pending requests are neither approved nor cancelled." action="Turn off" danger busy={Boolean(busy)} onClose={() => setTurningOff(false)} onConfirm={() => { setTurningOff(false); save({ enabled: false }); }} />
+    </div>
+  );
+}
+
+function RuleHistory({ workspaceId, rules }: { workspaceId: string; rules: ApprovalRule[] }) {
+  const [rule, setRule] = useState<string[]>([]);
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<{ items: any[]; meta: { total: number; limit: number } } | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => { setData(null); approvalsApi.executions(workspaceId, { workflowId: rule[0], page }).then(setData).catch((e) => setError(e.message)); }, [workspaceId, rule, page]);
+  const TEXT: Record<string, string> = { MATCHED: 'Rule matched', DEFAULT: 'Default policy', NONE: 'No approval', CONFLICT: 'Rules not combined', AUTO_APPROVED: 'Approved automatically' };
+  return (
+    <div className="space-y-3">
+      <div className="max-w-xs"><Picker label="Rule" multiple={false} options={rules.map((r) => ({ id: r.id, name: r.name }))} value={rule} onChange={(v) => { setRule(v); setPage(1); }} placeholder="All rules" /></div>
+      {error && <Note bad text={error} />}
+      {!data && !error && <Skeleton className="h-24 w-full" />}
+      {data && !data.items.length && <p className="rounded-xl border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground">No rule has run yet.</p>}
+      <ul className="space-y-2">
+        {data?.items.map((x) => (
+          <li key={x.id}>
+            <details className="rounded-xl border border-border px-4 py-2.5 text-sm">
+              <summary className="cursor-pointer"><span className="font-medium">{x.task ? `${x.task.taskKey} ${x.task.title}` : CHECKPOINT_SHORT[x.checkpoint]}</span> <span className="text-muted-foreground">{TEXT[x.outcome] || x.outcome}{x.ruleName ? `: ${x.ruleName}` : ''}, {x.actorName}, {new Date(x.createdAt).toLocaleString()}</span></summary>
+              <p className="mt-2 text-muted-foreground">{x.evaluation?.reason}</p>
+              <ul className="mt-1 space-y-1">{(x.evaluation?.rules || []).map((r: any) => <li key={r.workflowId}>{r.selected ? '✓' : r.matched ? '–' : '✕'} {r.name} <span className="text-muted-foreground">{r.reason}</span></li>)}</ul>
+            </details>
+          </li>
+        ))}
+      </ul>
+      {data && data.meta.total > data.meta.limit && <div className="flex gap-2"><Button size="sm" variant="outline" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</Button><Button size="sm" variant="outline" disabled={page * data.meta.limit >= data.meta.total} onClick={() => setPage(page + 1)}>Next</Button></div>}
+    </div>
+  );
+}
+
+function AuditTrail({ workspaceId }: { workspaceId: string }) {
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<{ items: any[]; meta: { total: number; totalPages: number } } | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => { approvalsApi.audit(workspaceId, { page }).then(setData).catch((e) => setError(e.message)); }, [workspaceId, page]);
+  return (
+    <div className="space-y-3">
+      {error && <Note bad text={error} />}
+      {!data && !error && <Skeleton className="h-24 w-full" />}
+      <ul className="divide-y divide-border rounded-xl border border-border text-sm">
+        {data?.items.map((x) => <li key={x.id} className="px-4 py-2.5"><p><span className="font-medium">{x.actor?.displayName || 'Member'}</span> <span className="text-muted-foreground">{x.text}{x.request?.task ? ` on ${x.request.task.taskKey} ${x.request.task.title}` : x.request?.title ? ` on ${x.request.title}` : ''}</span></p>{x.notes && <p className="break-words">{x.notes}</p>}<time className="text-xs text-muted-foreground" dateTime={x.createdAt}>{new Date(x.createdAt).toLocaleString()}</time></li>)}
+      </ul>
+      {data && data.meta.totalPages > 1 && <div className="flex items-center gap-2 text-sm"><Button size="sm" variant="outline" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</Button><Button size="sm" variant="outline" disabled={page >= data.meta.totalPages} onClick={() => setPage(page + 1)}>Next</Button><span className="text-muted-foreground">Page {page} of {data.meta.totalPages}</span></div>}
     </div>
   );
 }

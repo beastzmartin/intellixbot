@@ -2,12 +2,31 @@ import { apiClient, setAccessToken } from './client';
 
 export type LoginMethodKey = 'PASSWORD' | 'WHATSAPP_OTP' | 'EMAIL_OTP' | 'GOOGLE';
 
+export interface PasswordPolicyInfo {
+  minLength: number;
+  maxLength: number;
+  requireUppercase: boolean;
+  requireNumber: boolean;
+  requireSpecial: boolean;
+}
+
 export interface AuthProviders {
   password: boolean;
   whatsappOtp: boolean;
   emailOtp: boolean;
   google: boolean;
   registration: boolean;
+  registrationEnabled?: boolean;
+  requirePhoneVerification?: boolean;
+  requireEmailVerification?: boolean;
+  passwordPolicy?: PasswordPolicyInfo;
+  otpPolicy?: {
+    expirySeconds: number;
+    resendCooldownSeconds: number;
+    maxAttempts: number;
+  };
+  termsUrl?: string;
+  privacyUrl?: string;
   passkeys: boolean;
 }
 
@@ -18,6 +37,8 @@ export interface Challenge {
   deliveryChannel: 'whatsapp' | 'email';
   submissionStatus: 'accepted' | 'unknown' | 'dev_test_mode';
   maskedIdentifier: string;
+  maskedEmail?: string;
+  maskedPhoneNumber?: string;
 }
 
 export interface AuthUser {
@@ -48,15 +69,42 @@ export interface LoginMfa {
   expiresIn: number;
 }
 
+export interface LoginPhoneGate {
+  mfaRequired: false;
+  phoneVerificationRequired: true;
+  phoneVerificationToken: string;
+  hasPhoneOnFile: boolean;
+  maskedPhoneNumber?: string;
+  userPreview: {
+    displayName: string | null;
+    email: string | null;
+    avatarUrl: string | null;
+  };
+  expiresIn: number;
+}
+
 export interface LoginRegistration {
   registrationRequired: true;
   registrationToken: string;
+  nextStep?: 'VERIFY_PHONE_OTP' | 'COMPLETE';
+  email?: string;
+  phoneNumber?: string;
+  maskedEmail?: string;
+  maskedPhoneNumber?: string;
+  maskedIdentifier?: string;
+  emailVerified?: boolean;
+  displayName?: string;
+  challenge?: Challenge;
 }
 
-export type LoginOutcome = LoginSuccess | LoginMfa | LoginRegistration;
+export type LoginOutcome = LoginSuccess | LoginMfa | LoginPhoneGate | LoginRegistration;
 
 export const isSuccess = (r: LoginOutcome): r is LoginSuccess => 'tokens' in r;
 export const isMfa = (r: LoginOutcome): r is LoginMfa => 'mfaToken' in r;
+export const isPhoneGate = (r: LoginOutcome): r is LoginPhoneGate =>
+  'phoneVerificationRequired' in r && Boolean(r.phoneVerificationRequired);
+export const isRegistration = (r: LoginOutcome): r is LoginRegistration =>
+  'registrationRequired' in r && Boolean(r.registrationRequired);
 
 export interface ActiveSession {
   id: string;
@@ -106,6 +154,70 @@ export const authApi = {
     password?: string;
     acceptTerms: boolean;
   }) => login('/auth/register/complete', { ...b, clientPlatform: 'WEB' }),
+
+  startEmailRegistration: (b: {
+    fullName: string;
+    email: string;
+    phoneNumber: string;
+    defaultCountryCode?: string;
+    password: string;
+    confirmPassword?: string;
+    acceptTerms: boolean;
+  }) =>
+    post<
+      Challenge & {
+        nextStep: 'VERIFY_EMAIL_OTP';
+        email: string;
+        phoneNumber: string;
+        maskedPhoneNumber: string;
+      }
+    >('/auth/register/email-start', b),
+  verifyEmailRegistration: (b: { challengeId: string; otp: string }) =>
+    post<LoginRegistration>('/auth/register/email-verify', b),
+  sendRegistrationPhoneOtp: (b: {
+    registrationToken: string;
+    phoneNumber: string;
+    defaultCountryCode?: string;
+    displayName?: string;
+  }) => post<Challenge>('/auth/register/phone-send', b),
+  verifyRegistrationPhoneOtp: (b: {
+    registrationToken: string;
+    challengeId: string;
+    otp: string;
+    displayName?: string;
+    password?: string;
+    acceptTerms?: boolean;
+    mfaCode?: string;
+    recoveryCode?: string;
+    rememberMe?: boolean;
+  }) => login('/auth/register/phone-verify', { ...b, clientPlatform: 'WEB' }),
+
+  sendPhoneGateOtp: (b: {
+    phoneVerificationToken: string;
+    phoneNumber?: string;
+    defaultCountryCode?: string;
+  }) => post<Challenge & { phoneNumber: string }>('/auth/phone-gate/send', b),
+  verifyPhoneGateOtp: (b: {
+    phoneVerificationToken: string;
+    challengeId: string;
+    otp: string;
+    resolutionToken?: string;
+    mfaCode?: string;
+    recoveryCode?: string;
+    rememberMe?: boolean;
+  }) => login('/auth/phone-gate/verify', { ...b, clientPlatform: 'WEB' }),
+
+  sendGoogleLinkChallenge: (b: { linkToken: string; channel: 'WHATSAPP' | 'EMAIL' }) =>
+    post<Challenge>('/auth/google/link/challenge', b),
+  confirmGoogleLink: (b: {
+    linkToken: string;
+    password?: string;
+    challengeId?: string;
+    otp?: string;
+    mfaCode?: string;
+    recoveryCode?: string;
+    rememberMe?: boolean;
+  }) => login('/auth/google/link/confirm', { ...b, clientPlatform: 'WEB' }) as Promise<LoginOutcome & { redirect?: string | null }>,
 
   startActivation: (b: { token: string; channel: 'WHATSAPP' | 'EMAIL' }) =>
     post<Challenge>('/account-activation/start', b),

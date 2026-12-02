@@ -292,19 +292,6 @@ export function TaskCompletionGateModal({
           <p className="text-muted-foreground">
             Other completion checks passed. Submit this task to the approval workflow so reviewers can approve completion.
           </p>
-          <div>
-            <label htmlFor={`${baseId}-approval-note`} className="mb-1 block text-xs font-medium">
-              Note for Approvers (optional)
-            </label>
-            <input
-              id={`${baseId}-approval-note`}
-              type="text"
-              value={approvalNotes}
-              onChange={(e) => setApprovalNotes(e.target.value)}
-              placeholder="Summarize completed deliverables..."
-              className="h-9 w-full rounded-lg border border-input-border bg-input px-3 text-xs"
-            />
-          </div>
           <Button
             type="button"
             size="sm"

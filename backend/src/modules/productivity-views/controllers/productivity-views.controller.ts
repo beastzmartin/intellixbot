@@ -93,8 +93,11 @@ export class ProductivityViewsController {
     @CurrentUser('id') userId: string,
     @Param('workspaceId') workspaceId: string,
     @Query('projectId') projectId?: string,
+    @Query('viewType') viewType?: string,
   ) {
-    return this.viewsService.listSavedViews(userId, workspaceId, projectId);
+    // Filters of the approval inbox are no task views
+    const views: any[] = await this.viewsService.listSavedViews(userId, workspaceId, projectId);
+    return views.filter((v) => (viewType === 'APPROVALS' ? v.viewType === 'APPROVALS' : v.viewType !== 'APPROVALS'));
   }
 
   @Get('views/:viewId')

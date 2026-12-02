@@ -15,6 +15,7 @@ interface NotificationsPopoverProps {
 }
 
 function resolveNotificationTargetPath(n: AppNotification): string {
+  if (n.deepLink) return n.deepLink;
   const type = (n.resourceType || '').toUpperCase();
   if (type === 'TASK' && n.resourceId) return `/tasks/${n.resourceId}`;
   if (type === 'PROJECT' && n.resourceId) return `/projects/${n.resourceId}`;
@@ -23,6 +24,7 @@ function resolveNotificationTargetPath(n: AppNotification): string {
   if (type === 'ATTENDANCE') return '/attendance';
   if (type === 'INVITATION') return '/account?tab=invitations';
   if (type === 'IDEA') return n.resourceId ? `/ideas?idea=${n.resourceId}` : '/ideas';
+  if (type === 'REPORT') return n.resourceId ? `/reports?report=${n.resourceId}` : '/reports';
   return '/notifications';
 }
 
@@ -64,6 +66,15 @@ export function NotificationsPopover({
     }
   }, [isOpen, loadNotifications]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
   const handleOpenNotification = async (n: AppNotification) => {
     onClose();
     if (!n.readAt) {
@@ -102,35 +113,39 @@ export function NotificationsPopover({
   if (!isOpen) return null;
 
   return (
-    <div className="absolute right-0 top-full z-50 mt-2 w-88 sm:w-96 overflow-hidden rounded-2xl border border-border bg-surface text-foreground shadow-2xl">
+    <div
+      role="region"
+      aria-label="Notifications"
+      className="absolute right-0 top-full z-50 mt-2 w-80 sm:w-96 overflow-hidden rounded-xl border border-border bg-surface-elevated text-foreground shadow-popover"
+    >
       <div className="flex items-center justify-between border-b border-border px-4 py-3">
         <div className="flex items-center gap-2">
-          <Bell className="h-4 w-4 text-primary" />
-          <span className="text-sm font-bold">Notifications</span>
+          <Bell className="h-4 w-4 text-muted-foreground" strokeWidth={1.5} aria-hidden />
+          <span className="text-[13px] font-medium">Notifications</span>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void handleMarkAllRead()}
-            className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
-          >
-            <CheckCheck className="h-3.5 w-3.5" />
-            Mark all read
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => void handleMarkAllRead()}
+          className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
+        >
+          <CheckCheck className="h-3.5 w-3.5" strokeWidth={1.5} />
+          <span>Mark all read</span>
+        </button>
       </div>
 
-      <div className="flex gap-1 border-b border-border bg-background/50 px-3 py-1.5">
+      <div className="flex gap-1 border-b border-border bg-muted/40 px-3 py-1.5" role="tablist">
         {(['all', 'unread'] as const).map((tab) => (
           <button
             key={tab}
             type="button"
+            role="tab"
+            aria-selected={filter === tab}
             onClick={() => setFilter(tab)}
             className={cn(
-              'rounded-lg px-2.5 py-1 text-xs font-semibold capitalize transition-colors',
+              'rounded-md px-2.5 py-1 text-xs font-medium capitalize transition-colors duration-150',
               filter === tab
-                ? 'bg-primary text-primary-foreground'
-                : 'text-muted-foreground hover:text-foreground',
+                ? 'bg-surface text-foreground border border-border shadow-card'
+                : 'border border-transparent text-muted-foreground hover:text-foreground',
             )}
           >
             {tab}
@@ -141,12 +156,12 @@ export function NotificationsPopover({
       <div className="max-h-96 divide-y divide-border overflow-y-auto">
         {loading ? (
           <div className="flex items-center justify-center py-10 text-xs text-muted-foreground">
-            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-            Loading updates...
+            <Loader2 className="mr-2 h-4 w-4 animate-spin" strokeWidth={1.5} />
+            Loading updates
           </div>
         ) : items.length === 0 ? (
           <div className="py-10 text-center text-xs text-muted-foreground">
-            You&apos;re all caught up.
+            All caught up
           </div>
         ) : (
           items.map((n) => {
@@ -157,31 +172,31 @@ export function NotificationsPopover({
                 key={n.id}
                 onClick={() => void handleOpenNotification(n)}
                 className={cn(
-                  'group flex cursor-pointer items-start gap-3 px-4 py-3 transition-colors hover:bg-surface-hover',
-                  !n.readAt && 'bg-primary/5',
+                  'group flex cursor-pointer items-start gap-3 px-4 py-3 transition-colors duration-150 hover:bg-surface-hover',
+                  !n.readAt && 'bg-muted/30',
                 )}
               >
                 <div
                   className={cn(
-                    'mt-1.5 h-2 w-2 shrink-0 rounded-full',
+                    'mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full',
                     !n.readAt ? 'bg-primary' : 'bg-transparent',
                   )}
                 />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-xs font-semibold text-foreground">{n.title}</span>
-                    <span className="shrink-0 text-[10px] text-muted-foreground">
+                    <span className="truncate text-xs font-medium text-foreground">{n.title}</span>
+                    <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
                       {new Date(n.createdAt).toLocaleDateString()}
                     </span>
                   </div>
-                  <p className="mt-0.5 line-clamp-2 text-[11px] text-muted-foreground">{n.body}</p>
+                  <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{n.body}</p>
                   {sourceWorkspace && (
                     <div className="mt-1.5 flex items-center gap-1.5">
                       <span
                         className={cn(
-                          'inline-flex items-center gap-1 rounded border px-1.5 py-0 text-[10px] font-medium',
+                          'inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-medium',
                           isCrossWorkspace
-                            ? 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                            ? 'border-warning/30 bg-warning/10 text-warning'
                             : 'border-border bg-background text-muted-foreground',
                         )}
                       >
@@ -200,10 +215,11 @@ export function NotificationsPopover({
                         e.stopPropagation();
                         notificationsApi.markAsRead(n.id).then(() => loadNotifications()).catch(() => null);
                       }}
-                      className="rounded p-1 text-muted-foreground hover:bg-background hover:text-primary"
+                      className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"
                       title="Mark as read"
+                      aria-label="Mark as read"
                     >
-                      <Check className="h-3.5 w-3.5" />
+                      <Check className="h-3.5 w-3.5" strokeWidth={1.5} />
                     </button>
                   )}
                   <button
@@ -211,8 +227,9 @@ export function NotificationsPopover({
                     onClick={(e) => void handleArchive(e, n.id)}
                     className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"
                     title="Archive notification"
+                    aria-label="Archive notification"
                   >
-                    <Archive className="h-3.5 w-3.5" />
+                    <Archive className="h-3.5 w-3.5" strokeWidth={1.5} />
                   </button>
                 </div>
               </div>
@@ -221,14 +238,14 @@ export function NotificationsPopover({
         )}
       </div>
 
-      <div className="border-t border-border bg-background/50 p-2 text-center">
+      <div className="border-t border-border bg-muted/40 p-2 text-center">
         <Link
           href="/notifications"
           onClick={onClose}
-          className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
+          className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
         >
-          View all notifications
-          <ExternalLink className="h-3 w-3" />
+          <span>View all notifications</span>
+          <ExternalLink className="h-3 w-3" strokeWidth={1.5} />
         </Link>
       </div>
     </div>

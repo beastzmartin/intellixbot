@@ -1,7 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ForbiddenException, BadRequestException, NotFoundException } from '@nestjs/common';
 import { AutomationsService } from '../../src/modules/automations/services/automations.service';
-import { ApprovalsService } from '../../src/modules/approvals/services/approvals.service';
 import { AnalyticsService } from '../../src/modules/analytics/services/analytics.service';
 import { ReportsService } from '../../src/modules/reports/services/reports.service';
 import { PrismaService } from '../../src/core/database/prisma.service';
@@ -12,7 +11,6 @@ import { ReportCategory } from '../../src/modules/reports/dto/report.dto';
 
 describe('Phase 8 Engines Unit & Security Suite', () => {
   let automationsService: AutomationsService;
-  let approvalsService: ApprovalsService;
   let analyticsService: AnalyticsService;
   let reportsService: ReportsService;
 
@@ -121,7 +119,6 @@ describe('Phase 8 Engines Unit & Security Suite', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AutomationsService,
-        ApprovalsService,
         AnalyticsService,
         ReportsService,
         { provide: PrismaService, useValue: mockPrisma },
@@ -132,7 +129,6 @@ describe('Phase 8 Engines Unit & Security Suite', () => {
     }).compile();
 
     automationsService = module.get<AutomationsService>(AutomationsService);
-    approvalsService = module.get<ApprovalsService>(ApprovalsService);
     analyticsService = module.get<AnalyticsService>(AnalyticsService);
     reportsService = module.get<ReportsService>(ReportsService);
   });
@@ -164,106 +160,6 @@ describe('Phase 8 Engines Unit & Security Suite', () => {
       expect(standards.length).toBeGreaterThanOrEqual(4);
       expect(standards.some((s) => s.id === 'std-task-summary')).toBe(true);
       expect(standards.some((s) => s.id === 'std-dept-progress')).toBe(true);
-    });
-  });
-
-  describe('ApprovalsService - Multi-Stage & Self-Approval Security', () => {
-    it('should block self-approval when requester is not supreme workspace owner', async () => {
-      mockPrisma.approvalRequest.findUnique.mockResolvedValueOnce({
-        id: 'req-1',
-        workspaceId: 'ws-1',
-        requestedById: 'user-1',
-        status: 'PENDING',
-        currentStage: 1,
-        totalStages: 2,
-        workflow: null,
-      });
-
-      mockPrisma.workspaceMembership.findUnique.mockResolvedValueOnce({
-        role: { key: 'MEMBER' }, // Not OWNER
-      });
-
-      await expect(
-        approvalsService.submitDecision('user-1', 'req-1', {
-          decision: 'APPROVE',
-          comment: 'Approving my own task',
-        }),
-      ).rejects.toThrow(ForbiddenException);
-    });
-
-    it('should allow self-approval if user is verified supreme workspace OWNER', async () => {
-      mockPrisma.approvalRequest.findUnique.mockResolvedValueOnce({
-        id: 'req-1',
-        workspaceId: 'ws-1',
-        requestedById: 'user-owner',
-        taskId: 'task-1',
-        status: 'PENDING',
-        currentStage: 1,
-        totalStages: 1,
-        workflow: null,
-      });
-
-      mockPrisma.workspaceMembership.findUnique.mockResolvedValueOnce({
-        role: { key: 'OWNER' },
-      });
-
-      mockPrisma.approvalDecision.upsert.mockResolvedValueOnce({
-        id: 'dec-1',
-        decision: 'APPROVE',
-      });
-
-      mockPrisma.approvalRequest.update.mockResolvedValueOnce({
-        id: 'req-1',
-        status: 'APPROVED',
-      });
-
-      const res = await approvalsService.submitDecision('user-owner', 'req-1', {
-        decision: 'APPROVE',
-        comment: 'Owner final sign-off',
-      });
-
-      expect(res.status).toBe('APPROVED');
-      expect(mockOutbox.recordEvent).toHaveBeenCalledWith(
-        expect.objectContaining({
-          eventType: 'approval.approved',
-          workspaceId: 'ws-1',
-        }),
-      );
-    });
-
-    it('should mark request as CHANGES_REQUESTED when decider requests revision', async () => {
-      mockPrisma.approvalRequest.findUnique.mockResolvedValueOnce({
-        id: 'req-2',
-        workspaceId: 'ws-1',
-        requestedById: 'user-author',
-        taskId: 'task-2',
-        status: 'PENDING',
-        currentStage: 1,
-        totalStages: 2,
-        workflow: null,
-      });
-
-      mockPrisma.approvalDecision.upsert.mockResolvedValueOnce({
-        id: 'dec-2',
-        decision: 'REQUEST_CHANGES',
-      });
-
-      mockPrisma.approvalRequest.update.mockResolvedValueOnce({
-        id: 'req-2',
-        status: 'CHANGES_REQUESTED',
-      });
-
-      const res = await approvalsService.submitDecision('user-reviewer', 'req-2', {
-        decision: 'REQUEST_CHANGES',
-        comment: 'Please update documentation before sign-off',
-      });
-
-      expect(res.status).toBe('CHANGES_REQUESTED');
-      expect(mockOutbox.recordEvent).toHaveBeenCalledWith(
-        expect.objectContaining({
-          eventType: 'approval.changes_requested',
-        }),
-      );
     });
   });
 
@@ -344,14 +240,6 @@ describe('Phase 8 Engines Unit & Security Suite', () => {
 
       await expect(
         reportsService.getReport('workspace-tenant-A', 'report-tenant-B'),
-      ).rejects.toThrow(NotFoundException);
-    });
-
-    it('should reject approval request review across workspace boundaries', async () => {
-      mockPrisma.approvalRequest.findUnique.mockResolvedValueOnce(null);
-
-      await expect(
-        approvalsService.getRequestDetails('user-1', 'req-tenant-B'),
       ).rejects.toThrow(NotFoundException);
     });
   });

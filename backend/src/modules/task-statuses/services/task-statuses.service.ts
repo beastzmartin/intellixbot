@@ -1,8 +1,5 @@
-import {
-  Injectable,
-  NotFoundException,
-  BadRequestException,
-  Optional, HttpException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, Optional, HttpException, Inject, forwardRef } from '@nestjs/common';
+import { ApprovalGateService } from '../../approvals/services/approval-gate.service';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
@@ -15,6 +12,8 @@ export { DEFAULT_STATUSES };
 
 @Injectable()
 export class TaskStatusesService {
+  @Optional() @Inject(forwardRef(() => ApprovalGateService)) private readonly approvalGate?: ApprovalGateService;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly authz: AuthorizationService,
@@ -159,6 +158,8 @@ export class TaskStatusesService {
       workspaceId: status.workspaceId,
     });
 
+    if (dto.category === 'DONE' && status.category !== 'DONE') await this.assertNothingAwaitsApproval(statusId);
+
     if (dto.isDefault) {
       await this.prisma.taskStatus.updateMany({
         where: { workspaceId: status.workspaceId, projectId: status.projectId, isDefault: true },
@@ -188,6 +189,15 @@ export class TaskStatusesService {
     });
 
     return updated;
+  }
+
+  /** A status cannot complete tasks behind the back of their approvers. */
+  private async assertNothingAwaitsApproval(statusId: string) {
+    if (!this.approvalGate) return;
+    const tasks = await this.prisma.task.findMany({ where: { statusId, deletedAt: null }, select: { id: true } });
+    for (const t of tasks)
+      if (!(await this.approvalGate.completion(t.id)).satisfied)
+        throw new BadRequestException({ code: 'INTERNAL_APPROVAL_REQUIRED', message: 'Tasks in this status need approval before they can be completed.' });
   }
 
   /**
@@ -234,6 +244,8 @@ export class TaskStatusesService {
           message: 'Replacement status not found in this workspace.',
         });
       }
+
+      if (replacement.category === 'DONE' && status.category !== 'DONE') await this.assertNothingAwaitsApproval(statusId);
 
       await this.prisma.task.updateMany({
         where: { statusId },

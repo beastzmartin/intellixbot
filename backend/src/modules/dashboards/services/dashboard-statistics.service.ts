@@ -6,6 +6,7 @@ import {
   Logger,
   OnModuleInit,
 } from '@nestjs/common';
+import { maskFieldActivity } from '../../custom-fields/custom-field-visibility';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { RedisService } from '../../../core/cache/redis.service';
@@ -30,6 +31,7 @@ import {
   computeAttendanceSummary,
   computeProjectHealth,
   computeStandardizedTaskMetrics,
+  withCurrentDueCounts,
   deduplicateById,
   resolveWorkspaceTimeBoundaries,
   scoreFocusTask,
@@ -615,10 +617,10 @@ export class DashboardStatisticsService implements OnModuleInit {
       await this.fetchWorkspaceOperationalDataset(secCtx, boundaries, query, isOwnerView);
 
     const tasks = applyGlobalFiltersToTasks(rawTasks, query, boundaries);
+    const taskMetrics = withCurrentDueCounts(computeStandardizedTaskMetrics(tasks, boundaries), rawTasks, query, boundaries);
     const filteredProjects = query.projectId
       ? projects.filter((p) => p.id === query.projectId)
       : projects;
-    const taskMetrics = computeStandardizedTaskMetrics(tasks, boundaries);
     const projectCards = this.buildProjectCardSummaries(filteredProjects, tasks);
     const departmentSummaries = hasMod('departments')
       ? this.buildDepartmentSummaries(
@@ -742,7 +744,7 @@ export class DashboardStatisticsService implements OnModuleInit {
         departments: departmentSummaries,
         projects: projectCards.slice(0, 8),
         pendingApprovals: approvals.slice(0, 8),
-        recentActivity: recentActivity.slice(0, 12),
+        recentActivity: (await maskFieldActivity(this.prisma, secCtx.userId, secCtx.workspaceId, recentActivity as any[])).slice(0, 12),
         attendanceSummary,
         operationsHealth: {
           automations: hasMod('automation')
@@ -788,8 +790,14 @@ export class DashboardStatisticsService implements OnModuleInit {
 
     const isDeptHead = perspective === 'DEPARTMENT_HEAD_OVERVIEW';
     const data = await this.fetchScopedTeamDataset(secCtx, isDeptHead, query, boundaries);
+    const unfilteredTasks = data.tasks;
     data.tasks = applyGlobalFiltersToTasks(data.tasks, query, boundaries);
-    const taskMetrics = computeStandardizedTaskMetrics(data.tasks, boundaries);
+    const taskMetrics = withCurrentDueCounts(
+      computeStandardizedTaskMetrics(data.tasks, boundaries),
+      unfilteredTasks,
+      query,
+      boundaries,
+    );
 
     const assignedByMe = data.tasks
       .filter((t) => t.createdBy === userId && !['DONE', 'CANCELLED'].includes(t.status?.category || ''))
@@ -940,7 +948,7 @@ export class DashboardStatisticsService implements OnModuleInit {
       );
 
     const tasks = applyGlobalFiltersToTasks(rawTasks, query, boundaries);
-    const taskMetrics = computeStandardizedTaskMetrics(tasks, boundaries);
+    const taskMetrics = withCurrentDueCounts(computeStandardizedTaskMetrics(tasks, boundaries), rawTasks, query, boundaries);
     const projectCards = this.buildProjectCardSummaries(projects, tasks, milestones, approvals, clientApprovals);
 
     const totalEstimatedMinutes = tasks.reduce(
@@ -1057,8 +1065,14 @@ export class DashboardStatisticsService implements OnModuleInit {
       query,
     );
 
+    const unfilteredTasks = data.tasks;
     data.tasks = applyGlobalFiltersToTasks(data.tasks, query, boundaries);
-    const taskMetrics = computeStandardizedTaskMetrics(data.tasks, boundaries);
+    const taskMetrics = withCurrentDueCounts(
+      computeStandardizedTaskMetrics(data.tasks, boundaries),
+      unfilteredTasks,
+      query,
+      boundaries,
+    );
     const now = new Date();
 
     const activeTasks = data.tasks.filter(
@@ -1571,7 +1585,7 @@ export class DashboardStatisticsService implements OnModuleInit {
       await this.fetchPersonalDataset(secCtx.workspaceId, userId, boundaries, query);
 
     const tasks = applyGlobalFiltersToTasks(rawTasks, query, boundaries);
-    const taskMetrics = computeStandardizedTaskMetrics(tasks, boundaries);
+    const taskMetrics = withCurrentDueCounts(computeStandardizedTaskMetrics(tasks, boundaries), rawTasks, query, boundaries);
     const now = new Date();
     const activeTasks = tasks.filter(
       (t) => !['DONE', 'CANCELLED'].includes((t.status?.category || '').toUpperCase()),

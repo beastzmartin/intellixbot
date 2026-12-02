@@ -297,7 +297,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     const isPersonalPermissionChange =
       event.eventType === 'permissions.changed' &&
       Boolean(event.data?.recipientUserId || event.data?.affectedUserId);
-    if (event.workspaceId && !isRestrictedScope && !isPersonalPermissionChange) {
+    const isPersonalNotificationEvent = event.eventType.startsWith('notification.');
+    if (event.workspaceId && !isRestrictedScope && !isPersonalPermissionChange && !isPersonalNotificationEvent) {
       this.server.to(`workspace:${event.workspaceId}`).emit(event.eventType, workspaceEnvelope);
     }
 

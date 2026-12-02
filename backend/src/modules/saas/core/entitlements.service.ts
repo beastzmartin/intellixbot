@@ -40,7 +40,18 @@ export interface WorkspaceEntitlements {
   denied: Record<string, 'NOT_IN_PLAN' | 'PLATFORM_OFF' | 'MAINTENANCE' | 'NOT_AVAILABLE'>;
 }
 
-const READ_SUFFIX = new Set(['read', 'view', 'export', 'view_reports']);
+const READ_SUFFIX = new Set([
+  'read',
+  'view',
+  'export',
+  'view_reports',
+  'view_own',
+  'view_employee',
+  'export_csv',
+  'export_xlsx',
+  'export_pdf',
+  'view_audit_logs',
+]);
 /** Still allowed while read-only: paying, leaving, reducing usage, and revoking access. */
 const READ_ONLY_EXCEPTIONS = new Set([
   'billing.manage',
@@ -57,7 +68,10 @@ const BLOCKED_ALLOWED = new Set(['billing.view', 'billing.manage', 'workspace.re
 
 /** Permissions that belong to a sellable feature rather than to a whole module. */
 function featureFor(permission: string): string | null {
-  if (permission === 'custom_field.manage' || permission === 'task_settings.fields.manage') {
+  if (
+    (permission.startsWith('custom_field.') && permission !== 'custom_field.view') ||
+    permission === 'task_settings.fields.manage'
+  ) {
     return 'custom_fields';
   }
   return null;

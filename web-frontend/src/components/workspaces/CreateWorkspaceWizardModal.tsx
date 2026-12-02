@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { INDUSTRIES, TEAM_SIZES } from '@/lib/onboarding/helpers';
 import { cn } from '@/lib/utils';
 import { workspacesApi } from '@/lib/api/workspaces.api';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
@@ -42,21 +43,6 @@ const BRAND_COLORS = [
   '#0f766e',
   '#334155',
 ];
-
-const INDUSTRY_OPTIONS = [
-  'Software & Technology',
-  'Digital Agency & Consulting',
-  'Architecture & Engineering',
-  'Finance & Accounting',
-  'Healthcare & Life Sciences',
-  'E-Commerce & Retail',
-  'Education & Training',
-  'Manufacturing & Logistics',
-  'Legal & Compliance',
-  'Other',
-];
-
-const SIZE_OPTIONS = ['1-10', '11-50', '51-200', '201-500', '500+'];
 
 const COUNTRY_OPTIONS = [
   'India',
@@ -404,7 +390,7 @@ export function CreateWorkspaceWizardModal({
                         onChange={(e) => setIndustry(e.target.value)}
                         className="h-10 w-full rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:outline-hidden focus:ring-2 focus:ring-primary/40"
                       >
-                        {INDUSTRY_OPTIONS.map((opt) => (
+                        {INDUSTRIES.map((opt) => (
                           <option key={opt} value={opt}>
                             {opt}
                           </option>
@@ -421,7 +407,7 @@ export function CreateWorkspaceWizardModal({
                         onChange={(e) => setWorkspaceSize(e.target.value)}
                         className="h-10 w-full rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:outline-hidden focus:ring-2 focus:ring-primary/40"
                       >
-                        {SIZE_OPTIONS.map((opt) => (
+                        {TEAM_SIZES.map((opt) => (
                           <option key={opt} value={opt}>
                             {opt} members
                           </option>

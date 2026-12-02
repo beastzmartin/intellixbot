@@ -30,7 +30,7 @@ flowchart LR
 ## 2. Production Health Checks & Rollbacks
 
 - **Health Endpoints**:
-  - `GET /healthz/liveness`: Checks process responsiveness.
-  - `GET /healthz/readiness`: Verifies active connection to PostgreSQL primary and Redis cluster.
+  - `GET /api/v1/health/live`: Checks process responsiveness.
+  - `GET /api/v1/health/ready`: Verifies active connection to PostgreSQL primary and Redis cluster.
 - **Zero-Downtime Blue/Green Strategy**: New container versions boot and verify readiness before traffic switches at the load balancer.
 - **Automated Rollback**: If HTTP 5xx error rate exceeds 1% in the first 5 minutes post-deployment, traffic immediately reverts to the previous stable release.

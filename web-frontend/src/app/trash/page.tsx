@@ -1,8 +1,10 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { Trash2, RotateCcw, AlertCircle } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Trash2, RotateCcw, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
+import { Skeleton } from '@/components/ui/Skeleton';
+import { EmptyStatePanel } from '@/components/ui/EmptyIllustration';
 import { tasksApi, TaskItem } from '@/lib/api/tasks.api';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 
@@ -11,10 +13,12 @@ export default function TrashPage() {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
 
-  const fetchTrash = async () => {
+  const fetchTrash = useCallback(async () => {
     if (!activeWorkspaceId) {
       setTasks([]);
+      setError(null);
       setIsLoading(false);
       return;
     }
@@ -23,74 +27,90 @@ export default function TrashPage() {
       setTasks(await tasksApi.listTrash(activeWorkspaceId));
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'This list could not be loaded.');
+      setError(e instanceof Error ? e.message : 'This list could not be loaded');
       setTasks([]);
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [activeWorkspaceId, workspaceEpoch]);
 
   useEffect(() => {
-    fetchTrash();
-  }, [activeWorkspaceId, workspaceEpoch]);
+    void fetchTrash();
+  }, [fetchTrash]);
 
   const handleRestoreFromTrash = async (taskId: string) => {
     try {
+      setRestoringId(taskId);
       await tasksApi.restoreFromTrash(taskId);
       setTasks((prev) => prev.filter((t) => t.id !== taskId));
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'The task could not be restored.');
+      setError(e instanceof Error ? e.message : 'The task could not be restored');
+    } finally {
+      setRestoringId(null);
     }
   };
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-extrabold text-destructive tracking-tight flex items-center space-x-2.5">
-          <Trash2 className="w-6 h-6" />
-          <span>Trash Bin</span>
+    <div className="mx-auto w-full max-w-5xl space-y-6">
+      <header className="border-b border-border pb-4">
+        <h1 className="flex items-center gap-2 text-xl font-medium tracking-tight text-foreground">
+          <Trash2 className="h-5 w-5 text-destructive" strokeWidth={1.5} aria-hidden />
+          <span>Trash</span>
         </h1>
-        <p className="text-xs text-muted-foreground mt-1">
-          Deleted tasks can be restored to the project they came from.
+        <p className="mt-1 text-xs text-muted-foreground">
+          Deleted tasks stay recoverable and can be restored back to their original project
         </p>
-      </div>
+      </header>
 
       {error && (
-        <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
-          {error}
-        </p>
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-xs text-destructive"
+        >
+          <span>{error}</span>
+          <Button size="sm" variant="outline" onClick={() => void fetchTrash()}>
+            <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
+            Retry
+          </Button>
+        </div>
       )}
 
       {isLoading ? (
-        <div className="p-8 text-center text-xs text-muted-foreground">Checking trash bin...</div>
-      ) : tasks.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-border p-12 text-center bg-card/40">
-          <Trash2 className="w-10 h-10 text-muted-foreground mx-auto mb-2 opacity-50" />
-          <h3 className="text-sm font-semibold text-foreground">Trash is empty</h3>
-          <p className="text-xs text-muted-foreground mt-1">
-            No deleted tasks currently in the trash bin.
-          </p>
+        <div className="space-y-2" aria-busy="true" aria-label="Loading deleted tasks">
+          {[1, 2, 3, 4].map((i) => (
+            <Skeleton key={i} className="h-12 w-full rounded-xl" />
+          ))}
         </div>
+      ) : tasks.length === 0 ? (
+        <EmptyStatePanel
+          variant="trash"
+          title="Trash is empty"
+          description="No deleted tasks are waiting in Trash"
+        />
       ) : (
-        <div className="rounded-xl border border-destructive/20 bg-card divide-y divide-border overflow-hidden">
+        <div className="overflow-hidden rounded-xl border border-border bg-surface divide-y divide-border">
           {tasks.map((task) => (
-            <div key={task.id} className="flex items-center justify-between p-3.5 hover:bg-destructive/5 transition-colors">
-              <div className="flex items-center gap-3">
-                <span className="font-mono text-xs font-semibold text-muted-foreground">{task.taskKey}</span>
-                <span className="text-sm font-medium text-foreground line-through opacity-75">{task.title}</span>
+            <div
+              key={task.id}
+              className="flex items-center justify-between gap-3 px-4 py-3 transition-colors duration-150 hover:bg-surface-hover"
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-3">
+                <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+                  {task.taskKey}
+                </span>
+                <span className="truncate text-sm font-medium text-muted-foreground line-through">
+                  {task.title}
+                </span>
               </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => handleRestoreFromTrash(task.id)}
-                  className="h-7 text-xs gap-1 text-primary border-primary/20 hover:bg-primary/10"
-                >
-                  <RotateCcw className="h-3 w-3" />
-                  Restore
-                </Button>
-              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                loading={restoringId === task.id}
+                onClick={() => void handleRestoreFromTrash(task.id)}
+              >
+                <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.5} />
+                Restore
+              </Button>
             </div>
           ))}
         </div>

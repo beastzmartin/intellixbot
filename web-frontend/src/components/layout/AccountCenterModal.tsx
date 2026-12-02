@@ -29,11 +29,11 @@ import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { workspacesApi } from '@/lib/api/workspaces.api';
-
-type GlobalMyWorkData = Awaited<ReturnType<typeof workspacesApi.getGlobalMyWork>>;
 import { resolveWorkspaceTypeLabel } from '@/lib/workspace/module-visibility';
 import { useTheme } from '@/components/theme/ThemeProvider';
 import { CreateWorkspaceWizardModal } from '@/components/workspaces/CreateWorkspaceWizardModal';
+
+type GlobalMyWorkData = Awaited<ReturnType<typeof workspacesApi.getGlobalMyWork>>;
 
 export interface AccountCenterModalProps {
   isOpen: boolean;
@@ -69,7 +69,16 @@ export function AccountCenterModal({
   useEffect(() => {
     if (!isOpen) return;
     setTab(canUseWorkspaces ? initialTab : initialTab === 'invitations' ? initialTab : 'profile');
-  }, [isOpen, initialTab]);
+  }, [isOpen, initialTab, canUseWorkspaces]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
 
   useEffect(() => {
     if (!isOpen || tab !== 'my-work') return;
@@ -97,15 +106,20 @@ export function AccountCenterModal({
 
   return (
     <>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs">
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50"
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+      >
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Global Account Center"
-          className="w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden rounded-2xl border border-border bg-surface text-foreground shadow-2xl"
+          aria-label="Account center"
+          className="w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden rounded-2xl border border-border bg-surface-elevated text-foreground shadow-popover"
         >
           {/* Header */}
-          <div className="flex items-center justify-between gap-4 border-b border-border px-6 py-4">
+          <div className="flex items-center justify-between gap-4 border-b border-border px-5 py-4">
             <div className="flex items-center gap-3 min-w-0">
               <Avatar
                 src={user?.avatarUrl}
@@ -114,10 +128,10 @@ export function AccountCenterModal({
               />
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <h2 className="truncate text-base font-bold text-foreground">
-                    {user?.displayName || 'Account Center'}
+                  <h2 className="truncate text-base font-medium text-foreground">
+                    {user?.displayName || 'Account center'}
                   </h2>
-                  <Badge variant="secondary" className="text-[10px]">
+                  <Badge variant="secondary">
                     {accountType || 'INTERNAL'}
                   </Badge>
                 </div>
@@ -129,22 +143,22 @@ export function AccountCenterModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-1.5 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-              aria-label="Close Account Center"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+              aria-label="Close account center"
             >
-              <X className="h-5 w-5" />
+              <X className="h-4 w-4" strokeWidth={1.5} />
             </button>
           </div>
 
           {/* Navigation Tabs */}
-          <div className="flex flex-wrap gap-1 border-b border-border bg-background/50 px-6 py-2">
+          <div className="flex flex-wrap gap-1 border-b border-border bg-muted/40 px-5 py-2" role="tablist">
             {[
-              { id: 'profile', label: 'My Account', icon: User },
+              { id: 'profile', label: 'My account', icon: User },
               ...(canUseWorkspaces
                 ? [
-                  { id: 'workspaces', label: `Workspaces (${workspaces.length})`, icon: Briefcase },
-                  { id: 'my-work', label: 'Cross-Workspace My Work', icon: Layers },
-                ]
+                    { id: 'workspaces', label: `Workspaces (${workspaces.length})`, icon: Briefcase },
+                    { id: 'my-work', label: 'Cross-workspace work', icon: Layers },
+                  ]
                 : []),
               {
                 id: 'invitations',
@@ -153,19 +167,22 @@ export function AccountCenterModal({
               },
             ].map((item) => {
               const Icon = item.icon;
+              const isSelected = tab === item.id;
               return (
                 <button
                   key={item.id}
                   type="button"
+                  role="tab"
+                  aria-selected={isSelected}
                   onClick={() => setTab(item.id as any)}
                   className={cn(
-                    'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
-                    tab === item.id
-                      ? 'bg-primary text-primary-foreground shadow-xs'
-                      : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
+                    'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors duration-150',
+                    isSelected
+                      ? 'bg-surface text-foreground border border-border shadow-card'
+                      : 'border border-transparent text-muted-foreground hover:text-foreground',
                   )}
                 >
-                  <Icon className="h-3.5 w-3.5" />
+                  <Icon className="h-3.5 w-3.5" strokeWidth={1.5} />
                   <span>{item.label}</span>
                 </button>
               );
@@ -173,16 +190,16 @@ export function AccountCenterModal({
           </div>
 
           {/* Body */}
-          <div className="flex-1 overflow-y-auto p-6 space-y-5">
+          <div className="flex-1 overflow-y-auto p-5 space-y-5">
             {tab === 'profile' && (
               <div className="space-y-5">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div className="rounded-xl border border-border bg-background p-4 space-y-1">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                      Identity & Access
+                    <div className="text-xs font-medium text-muted-foreground">
+                      Identity & access
                     </div>
-                    <div className="text-sm font-bold text-foreground">
-                      {user?.displayName || 'Verified Account'}
+                    <div className="text-sm font-medium text-foreground">
+                      {user?.displayName || 'Verified account'}
                     </div>
                     <div className="text-xs text-muted-foreground">
                       {user?.phoneNumber || 'No mobile number added'}
@@ -191,10 +208,10 @@ export function AccountCenterModal({
                   </div>
 
                   <div className="rounded-xl border border-border bg-background p-4 space-y-2">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                      Appearance Preference
+                    <div className="text-xs font-medium text-muted-foreground">
+                      Appearance
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
                       {[
                         { value: 'light', label: 'Light', icon: Sun },
                         { value: 'dark', label: 'Dark', icon: Moon },
@@ -207,13 +224,13 @@ export function AccountCenterModal({
                             type="button"
                             onClick={() => setTheme(opt.value as any)}
                             className={cn(
-                              'flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors',
+                              'flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors duration-150',
                               theme === opt.value
-                                ? 'border-primary bg-primary/10 text-primary'
+                                ? 'border-border-strong bg-surface-active text-foreground'
                                 : 'border-border bg-surface text-muted-foreground hover:text-foreground',
                             )}
                           >
-                            <Icon className="h-3.5 w-3.5" />
+                            <Icon className="h-3.5 w-3.5" strokeWidth={1.5} />
                             <span>{opt.label}</span>
                           </button>
                         );
@@ -223,17 +240,17 @@ export function AccountCenterModal({
                 </div>
 
                 {personalWorkspace && (
-                  <div className="flex items-center justify-between gap-4 rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-4">
+                  <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-background p-4">
                     <div className="flex items-center gap-3">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-600">
-                        <Lock className="h-4 w-4" />
+                      <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-surface text-muted-foreground">
+                        <Lock className="h-4 w-4" strokeWidth={1.5} />
                       </div>
                       <div>
-                        <div className="text-sm font-bold text-foreground">
+                        <div className="text-sm font-medium text-foreground">
                           {personalWorkspace.name}
                         </div>
                         <div className="text-xs text-muted-foreground">
-                          Strictly private personal tasks, ideas, and deadlines — invisible to companies.
+                          Private personal tasks, ideas, and deadlines
                         </div>
                       </div>
                     </div>
@@ -245,7 +262,7 @@ export function AccountCenterModal({
                         void switchWorkspace(personalWorkspace.id, { redirectTo: '/dashboard' });
                       }}
                     >
-                      {activeWorkspaceId === personalWorkspace.id ? 'Active Now' : 'Open Personal Space'}
+                      {activeWorkspaceId === personalWorkspace.id ? 'Active' : 'Open personal'}
                     </Button>
                   </div>
                 )}
@@ -254,28 +271,28 @@ export function AccountCenterModal({
                   <div className="flex flex-wrap items-center gap-2">
                     <Link href="/account" onClick={onClose}>
                       <Button size="sm" className="gap-1.5">
-                        <Shield className="h-3.5 w-3.5" />
-                        Account & Security
+                        <Shield className="h-3.5 w-3.5" strokeWidth={1.5} />
+                        Account & security
                       </Button>
                     </Link>
                     <Link href="/notifications" onClick={onClose}>
                       <Button size="sm" variant="outline">
-                        Global Notifications
+                        Notifications
                       </Button>
                     </Link>
                     {canUseWorkspaces && hasPermission('workspaces.view') && (
                       <Link href="/workspaces" onClick={onClose}>
                         <Button size="sm" variant="outline">
-                          Manage Workspaces
+                          Workspaces
                         </Button>
                       </Link>
                     )}
                     {hasPermission('billing.view') && (
-                    <Link href="/billing" onClick={onClose}>
-                      <Button size="sm" variant="outline">
-                        Billing
-                      </Button>
-                    </Link>
+                      <Link href="/billing" onClick={onClose}>
+                        <Button size="sm" variant="outline">
+                          Billing
+                        </Button>
+                      </Link>
                     )}
                     <Link href="/support" onClick={onClose}>
                       <Button size="sm" variant="outline">
@@ -283,12 +300,12 @@ export function AccountCenterModal({
                       </Button>
                     </Link>
                     {hasPermission('settings.update') && (
-                    <Link href="/settings" onClick={onClose}>
-                      <Button size="sm" variant="outline" className="gap-1.5">
-                        <Settings className="h-3.5 w-3.5" />
-                        Workspace Settings
-                      </Button>
-                    </Link>
+                      <Link href="/settings" onClick={onClose}>
+                        <Button size="sm" variant="outline" className="gap-1.5">
+                          <Settings className="h-3.5 w-3.5" strokeWidth={1.5} />
+                          Workspace settings
+                        </Button>
+                      </Link>
                     )}
                   </div>
 
@@ -301,8 +318,8 @@ export function AccountCenterModal({
                     }}
                     className="gap-1.5"
                   >
-                    <LogOut className="h-3.5 w-3.5" />
-                    Sign Out
+                    <LogOut className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    Sign out
                   </Button>
                 </div>
               </div>
@@ -312,15 +329,15 @@ export function AccountCenterModal({
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
                   <p className="text-xs text-muted-foreground">
-                    Instant switching isolates API requests, routes, permissions, and notifications per tab.
+                    Switching isolates requests, routes, permissions, and notifications per tab.
                   </p>
                   <Button
                     size="sm"
                     onClick={() => setWizardOpen(true)}
                     className="gap-1.5 text-xs"
                   >
-                    <Plus className="h-3.5 w-3.5" />
-                    New Workspace
+                    <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    New workspace
                   </Button>
                 </div>
 
@@ -333,20 +350,18 @@ export function AccountCenterModal({
                         key={ws.id}
                         className={cn(
                           'flex items-center justify-between gap-3 rounded-xl border p-3.5',
-                          isActive ? 'border-primary bg-primary/5' : 'border-border bg-background',
+                          isActive ? 'border-border-strong bg-background' : 'border-border bg-background/60',
                         )}
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">
                             <span
-                              className="h-2.5 w-2.5 shrink-0 rounded-full"
+                              className="h-2 w-2 shrink-0 rounded-full"
                               style={{ backgroundColor: ws.brandColor || '#4f46e5' }}
                             />
-                            <span className="truncate text-sm font-bold text-foreground">{ws.name}</span>
-                            <Badge variant="secondary" className="text-[10px]">
-                              {label}
-                            </Badge>
-                            {isActive && <Badge className="text-[10px]">Current</Badge>}
+                            <span className="truncate text-sm font-medium text-foreground">{ws.name}</span>
+                            <Badge variant="secondary">{label}</Badge>
+                            {isActive && <Badge>Current</Badge>}
                           </div>
                           <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
                             <span>
@@ -367,12 +382,14 @@ export function AccountCenterModal({
                             onClick={() => void toggleFavoriteWorkspace(ws.id)}
                             className="rounded-lg p-1.5 text-muted-foreground hover:bg-surface-hover"
                             title="Toggle favorite"
+                            aria-label={`Favorite ${ws.name}`}
                           >
                             <Star
                               className={cn(
                                 'h-4 w-4',
-                                ws.isFavorite && 'fill-amber-500 text-amber-500',
+                                ws.isFavorite && 'fill-warning text-warning',
                               )}
+                              strokeWidth={1.5}
                             />
                           </button>
                           <Button
@@ -395,18 +412,18 @@ export function AccountCenterModal({
                 {clientWorkspaces.length > 0 && (
                   <div className="rounded-xl border border-border bg-background p-4 flex items-center justify-between">
                     <div className="flex items-center gap-3">
-                      <FolderKanban className="h-5 w-5 text-primary" />
+                      <FolderKanban className="h-4 w-4 text-muted-foreground" strokeWidth={1.5} />
                       <div>
-                        <div className="text-sm font-semibold text-foreground">External Client Portal</div>
+                        <div className="text-sm font-medium text-foreground">External client portal</div>
                         <div className="text-xs text-muted-foreground">
-                          Access shared client deliverables across {clientWorkspaces.length || 1} organization(s).
+                          Access shared deliverables across {clientWorkspaces.length || 1} organization(s)
                         </div>
                       </div>
                     </div>
                     <Link href="/client-portal" onClick={onClose}>
                       <Button size="sm" variant="outline" className="gap-1.5">
-                        <span>Open Portal</span>
-                        <ExternalLink className="h-3.5 w-3.5" />
+                        <span>Open portal</span>
+                        <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.5} />
                       </Button>
                     </Link>
                   </div>
@@ -418,11 +435,11 @@ export function AccountCenterModal({
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
                   <div>
-                    <h3 className="text-sm font-bold text-foreground">
-                      Tasks Assigned Across All Your Workspaces
+                    <h3 className="text-sm font-medium text-foreground">
+                      Tasks across workspaces
                     </h3>
                     <p className="text-xs text-muted-foreground">
-                      Aggregates strictly authorized workspaces owned or joined by your account.
+                      Assigned tasks aggregated across your workspaces
                     </p>
                   </div>
                   <Button
@@ -437,45 +454,43 @@ export function AccountCenterModal({
                     }}
                     className="gap-1.5 text-xs"
                   >
-                    <RefreshCw className={cn('h-3.5 w-3.5', loadingWork && 'animate-spin')} />
+                    <RefreshCw className={cn('h-3.5 w-3.5', loadingWork && 'animate-spin')} strokeWidth={1.5} />
                     Refresh
                   </Button>
                 </div>
 
                 {loadingWork ? (
                   <div className="py-8 text-center text-xs text-muted-foreground">
-                    Loading cross-workspace tasks...
+                    Loading tasks
                   </div>
                 ) : !globalWork || globalWork.items.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-border py-10 text-center text-xs text-muted-foreground">
-                    No active assigned tasks across your workspaces right now.
+                    No active assigned tasks across your workspaces
                   </div>
                 ) : (
                   <div className="space-y-2">
                     {globalWork.items.map((item) => (
                       <div
                         key={item.id}
-                        className="flex items-center justify-between gap-3 rounded-xl border border-border bg-background p-3 hover:bg-surface-hover"
+                        className="flex items-center justify-between gap-3 rounded-xl border border-border bg-background p-3 hover:bg-surface-hover transition-colors"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">
-                            <span className="truncate text-sm font-semibold text-foreground">
+                            <span className="truncate text-sm font-medium text-foreground">
                               {item.title}
                             </span>
                             {item.status?.name && (
-                              <Badge variant="secondary" className="text-[10px]">
-                                {item.status.name}
-                              </Badge>
+                              <Badge variant="secondary">{item.status.name}</Badge>
                             )}
                           </div>
-                          <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                             <span className="inline-flex items-center gap-1 font-medium text-foreground">
-                              <Shield className="h-3 w-3 text-primary" />
+                              <Shield className="h-3 w-3 text-muted-foreground" strokeWidth={1.5} />
                               {item.workspace?.name || 'Workspace'}
                             </span>
                             {item.project?.name && <span>· {item.project.name}</span>}
                             {item.dueDate && (
-                              <span>· Due {new Date(item.dueDate).toLocaleDateString()}</span>
+                              <span className="tabular-nums">· Due {new Date(item.dueDate).toLocaleDateString()}</span>
                             )}
                           </div>
                         </div>
@@ -489,7 +504,7 @@ export function AccountCenterModal({
                               void switchWorkspace(item.workspace!.id, { redirectTo: '/my-tasks' });
                             }}
                           >
-                            Open Workspace
+                            Open workspace
                           </Button>
                         )}
                       </div>
@@ -503,31 +518,29 @@ export function AccountCenterModal({
               <div className="space-y-3">
                 {pendingInvitations.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-border py-10 text-center text-xs text-muted-foreground">
-                    You have no pending workspace invitations.
+                    No pending workspace invitations
                   </div>
                 ) : (
                   pendingInvitations.map((inv) => (
                     <div
                       key={inv.id}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/25 bg-amber-500/5 p-4"
+                      className="flex items-center justify-between gap-3 rounded-xl border border-warning/30 bg-warning/5 p-4"
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <CheckCircle2 className="h-4 w-4 text-amber-500" />
-                          <span className="text-sm font-bold text-foreground">
+                          <CheckCircle2 className="h-4 w-4 text-warning" strokeWidth={1.5} />
+                          <span className="text-sm font-medium text-foreground">
                             {inv.workspaceName}
                           </span>
-                          <Badge variant="secondary" className="text-[10px]">
-                            {inv.roleName}
-                          </Badge>
+                          <Badge variant="secondary">{inv.roleName}</Badge>
                         </div>
-                        <p className="mt-1 text-xs text-muted-foreground">
+                        <p className="mt-1 text-xs text-muted-foreground tabular-nums">
                           Invited by {inv.inviterName} · Expires{' '}
                           {new Date(inv.expiresAt).toLocaleDateString()}
                         </p>
                       </div>
-                      <Link href={`/invitations/accept`} onClick={onClose}>
-                        <Button size="sm">Review & Accept</Button>
+                      <Link href="/invitations/accept" onClick={onClose}>
+                        <Button size="sm">Review & accept</Button>
                       </Link>
                     </div>
                   ))

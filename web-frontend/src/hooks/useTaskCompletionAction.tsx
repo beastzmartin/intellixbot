@@ -6,6 +6,7 @@ import {
   CompletionGateState,
   TaskCompletionGateModal,
 } from '@/components/tasks/TaskCompletionGateModal';
+import { SubmitApprovalDialog } from '@/components/approvals/TaskApprovalSection';
 import { TaskProofModal } from '@/components/tasks/TaskProofModal';
 import { LocationVerificationModal } from '@/components/tasks/LocationVerificationModal';
 
@@ -38,6 +39,7 @@ export function useTaskCompletionAction(options: UseTaskCompletionActionOptions 
   const [gateState, setGateState] = useState<CompletionGateState | null>(null);
   const [busy, setBusy] = useState(false);
   const [proofTask, setProofTask] = useState<TaskItem | null>(null);
+  const [submitTask, setSubmitTask] = useState<TaskItem | null>(null);
   const [locationTask, setLocationTask] = useState<TaskItem | null>(null);
 
   const refreshGateReadiness = useCallback(async (task: TaskItem) => {
@@ -62,6 +64,11 @@ export function useTaskCompletionAction(options: UseTaskCompletionActionOptions 
       const payload =
         rawPayload?.error && typeof rawPayload.error === 'object' ? rawPayload.error : rawPayload;
       const blockers = payload?.blockers;
+      // Only the approval is missing: open the submission right away
+      if (payload?.actionRequired === 'SUBMIT_FOR_APPROVAL' && payload?.canSubmitForApproval) {
+        setSubmitTask(task);
+        return true;
+      }
       const actionRequired = payload?.actionRequired;
       const code = payload?.code || err?.code;
 
@@ -129,17 +136,22 @@ export function useTaskCompletionAction(options: UseTaskCompletionActionOptions 
     [onCompleted, onTaskUpdated, onError],
   );
 
-  const handleSubmitForApproval = useCallback(
-    async (task: TaskItem, notes?: string) => {
-      await tasksApi.submitTaskApprovalRequest(task.id, { notes });
-      setGateState(null);
-      onTaskUpdated?.(task.id);
-    },
-    [onTaskUpdated],
-  );
+  // The submission shows the rule, the requirements and who decides before anything is sent
+  const handleSubmitForApproval = useCallback(async (task: TaskItem) => {
+    setGateState(null);
+    setSubmitTask(task);
+  }, []);
 
   const renderGateModals = () => (
     <>
+      {submitTask && (
+        <SubmitApprovalDialog
+          taskId={submitTask.id}
+          open
+          onClose={() => setSubmitTask(null)}
+          onSubmitted={() => onTaskUpdated?.(submitTask.id)}
+        />
+      )}
       <TaskCompletionGateModal
         open={Boolean(gateState)}
         onClose={() => setGateState(null)}

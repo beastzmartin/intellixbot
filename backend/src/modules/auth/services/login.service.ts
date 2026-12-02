@@ -1,11 +1,13 @@
-import { ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { ForbiddenException, Inject, Injectable, Optional, UnauthorizedException } from '@nestjs/common';
 import { User } from '@prisma/client';
 import * as crypto from 'crypto';
 import { AuditService } from '../../audit/audit.service';
+import { PlatformSettingsService } from '../../saas/core/platform-settings.service';
 import { LoginMethod, RequestMeta, SecurityEventType, TicketType } from '../auth.constants';
 import { describeUserAgent } from '../user-agent.util';
 import { AuthRepository } from './auth-repository.service';
 import { MfaService } from './mfa.service';
+import { PhoneService } from './phone.service';
 import { RateLimiterService } from './rate-limiter.service';
 import { SecurityEventService } from './security-event.service';
 import { SessionService, TokenPair } from './session.service';
@@ -36,9 +38,24 @@ export interface LoginMfaRequired {
   expiresIn: number;
 }
 
-export type LoginResult = LoginSuccess | LoginMfaRequired;
+export interface LoginPhoneGateRequired {
+  mfaRequired: false;
+  phoneVerificationRequired: true;
+  phoneVerificationToken: string;
+  maskedPhoneNumber?: string;
+  hasPhoneOnFile: boolean;
+  userPreview: {
+    displayName: string | null;
+    email: string | null;
+    avatarUrl: string | null;
+  };
+  expiresIn: number;
+}
+
+export type LoginResult = LoginSuccess | LoginMfaRequired | LoginPhoneGateRequired;
 
 const MFA_TTL_SECONDS = 600;
+const PHONE_GATE_TTL_SECONDS = 1800;
 const MFA_MAX_ATTEMPTS = 5;
 
 export function presentUser(user: User) {
@@ -67,6 +84,8 @@ export class LoginService {
     private readonly events: SecurityEventService,
     private readonly audit: AuditService,
     private readonly limiter: RateLimiterService,
+    @Optional() @Inject(PlatformSettingsService) private readonly settings?: PlatformSettingsService,
+    @Optional() private readonly phones?: PhoneService,
   ) {}
 
   assertAccountActive(user: User): void {
@@ -83,6 +102,54 @@ export class LoginService {
     return rows.find((r) => r.method === method)?.enabled !== false;
   }
 
+  private async isMethodAllowedGlobally(method: LoginMethod): Promise<boolean> {
+    const all = await this.settings?.all().catch(() => null);
+    if (!all) return true;
+    const map: Record<LoginMethod, boolean> = {
+      [LoginMethod.GOOGLE]: all['auth.methods.googleEnabled'] !== false,
+      [LoginMethod.PASSWORD]: all['auth.methods.passwordEnabled'] !== false,
+      [LoginMethod.WHATSAPP_OTP]: all['auth.methods.whatsappOtpEnabled'] !== false,
+      [LoginMethod.EMAIL_OTP]: all['auth.methods.emailOtpEnabled'] !== false,
+    };
+    return map[method] !== false;
+  }
+
+  private async shouldRequirePhoneVerification(user: User): Promise<boolean> {
+    if (user.phoneVerifiedAt) return false;
+    if (['EXTERNAL_CLIENT', 'GUEST'].includes(user.accountType || '')) return false;
+    const raw = await this.settings?.get('auth.security.requirePhoneVerification').catch(() => true);
+    return raw !== false;
+  }
+
+  private async issuePhoneGate(
+    user: User,
+    method: LoginMethod,
+    options: LoginOptions,
+    mfaVerified: boolean,
+  ): Promise<LoginPhoneGateRequired> {
+    const phoneVerificationToken = await this.repo.issueTicket(TicketType.PHONE_VERIFY_GATE, {
+      userId: user.id,
+      ttlSeconds: PHONE_GATE_TTL_SECONDS,
+      payload: { method, mfaVerified, ...options },
+    });
+    return {
+      mfaRequired: false,
+      phoneVerificationRequired: true,
+      phoneVerificationToken,
+      hasPhoneOnFile: Boolean(user.phoneNumber),
+      maskedPhoneNumber:
+        user.phoneNumber && this.phones
+          ? this.phones.maskPhoneNumber(user.phoneNumber)
+          : undefined,
+      userPreview: {
+        displayName: user.displayName,
+        email: user.email,
+        avatarUrl: user.avatarUrl,
+      },
+      expiresIn: PHONE_GATE_TTL_SECONDS,
+    };
+  }
+
   /** Call only after the caller has fully verified the first factor. */
   async complete(
     user: User,
@@ -91,6 +158,17 @@ export class LoginService {
     options: LoginOptions = {},
   ): Promise<LoginResult> {
     this.assertAccountActive(user);
+    if (!(await this.isMethodAllowedGlobally(method))) {
+      await this.events.record(user.id, SecurityEventType.LOGIN_FAILED, {
+        ...meta,
+        failed: true,
+        metadata: { method, reason: 'LOGIN_METHOD_DISABLED_GLOBALLY' },
+      });
+      throw new ForbiddenException({
+        code: 'LOGIN_METHOD_DISABLED_GLOBALLY',
+        message: 'This sign-in method has been disabled by platform security policy.',
+      });
+    }
     if (!(await this.isMethodEnabled(user.id, method))) {
       await this.events.record(user.id, SecurityEventType.LOGIN_FAILED, {
         ...meta,
@@ -115,6 +193,9 @@ export class LoginService {
         expiresIn: MFA_TTL_SECONDS,
       };
     }
+    if (await this.shouldRequirePhoneVerification(user)) {
+      return this.issuePhoneGate(user, method, options, false);
+    }
     return this.finalize(user, method, meta, options, false);
   }
 
@@ -122,7 +203,7 @@ export class LoginService {
     mfaToken: string,
     proof: { code?: string; recoveryCode?: string },
     meta: RequestMeta,
-  ): Promise<LoginSuccess> {
+  ): Promise<LoginSuccess | LoginPhoneGateRequired> {
     const expired = () =>
       new UnauthorizedException({
         code: 'MFA_SESSION_EXPIRED',
@@ -155,7 +236,20 @@ export class LoginService {
     const { method, ...options } = JSON.parse(ticket.payload || '{}') as LoginOptions & {
       method: LoginMethod;
     };
+    if (await this.shouldRequirePhoneVerification(user)) {
+      return this.issuePhoneGate(user, method, options, true);
+    }
     return this.finalize(user, method, meta, options, true);
+  }
+
+  finalizeAfterPhoneGate(
+    user: User,
+    method: LoginMethod,
+    meta: RequestMeta,
+    options: LoginOptions,
+    mfaVerified: boolean,
+  ): Promise<LoginSuccess> {
+    return this.finalize(user, method, meta, options, mfaVerified);
   }
 
   private async finalize(

@@ -67,6 +67,10 @@ export class HttpExceptionFilter implements ExceptionFilter {
           'used',
           'planCode',
           'upgradeRequired',
+          'fieldIssues',
+          'approvalRequestId',
+          'checkpoint',
+          'changed',
         ]) {
           if (resObj[allowedKey] !== undefined) {
             structuredFields[allowedKey] = resObj[allowedKey];

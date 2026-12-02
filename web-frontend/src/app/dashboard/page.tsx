@@ -6,15 +6,12 @@ import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
   Calendar,
-  FolderKanban,
   LayoutGrid,
   Plus,
   RefreshCw,
   RotateCcw,
   Save,
   Shield,
-  Sparkles,
-  UserPlus,
   X,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth/AuthContext';
@@ -45,6 +42,8 @@ import {
   DashboardUnavailableBanner,
 } from '@/components/dashboards/DashboardWidgetShell';
 import { TaskDetailDrawer } from '@/components/tasks/TaskDetailDrawer';
+import { GettingStarted } from '@/components/onboarding/GettingStarted';
+import { AssetImage } from '@/components/ui/AssetImage';
 import { useRealtimeChannel } from '@/lib/realtime/useRealtime';
 
 export default function DashboardPage() {
@@ -87,7 +86,6 @@ export default function DashboardPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
-  const [checklistDismissed, setChecklistDismissed] = useState(false);
 
   const reqSeqRef = useRef(0);
   const activePerspective = dashboardContext?.activeDashboard || 'MY_WORK';
@@ -97,23 +95,6 @@ export default function DashboardPage() {
       router.replace('/client-portal');
     }
   }, [isExternalClientOnly, router]);
-
-  useEffect(() => {
-    if (!activeWorkspaceId || typeof window === 'undefined') {
-      setChecklistDismissed(false);
-      return;
-    }
-    setChecklistDismissed(
-      localStorage.getItem(`ws_checklist_dismissed:${activeWorkspaceId}`) === '1',
-    );
-  }, [activeWorkspaceId]);
-
-  const dismissChecklist = () => {
-    setChecklistDismissed(true);
-    if (activeWorkspaceId && typeof window !== 'undefined') {
-      localStorage.setItem(`ws_checklist_dismissed:${activeWorkspaceId}`, '1');
-    }
-  };
 
   // Validate deep-link ?view= against server-resolved eligible perspectives
   useEffect(() => {
@@ -251,10 +232,14 @@ export default function DashboardPage() {
       void loadDashboardData(true);
     };
     window.addEventListener('task:created', handleMutation);
+    window.addEventListener('task:updated', handleMutation);
+    window.addEventListener('task:deleted', handleMutation);
     window.addEventListener('atmp:permissions-changed', handlePermChange);
     window.addEventListener('atmp:realtime-reconnected', handleReconnect);
     return () => {
       window.removeEventListener('task:created', handleMutation);
+      window.removeEventListener('task:updated', handleMutation);
+      window.removeEventListener('task:deleted', handleMutation);
       window.removeEventListener('atmp:permissions-changed', handlePermChange);
       window.removeEventListener('atmp:realtime-reconnected', handleReconnect);
     };
@@ -336,10 +321,10 @@ export default function DashboardPage() {
       prev.map((w) =>
         w.instanceId === instanceId
           ? {
-              ...w,
-              colSpan,
-              size: colSpan === 4 ? 'COMPACT' : colSpan === 6 ? 'STANDARD' : colSpan === 8 ? 'WIDE' : 'FULL',
-            }
+            ...w,
+            colSpan,
+            size: colSpan === 4 ? 'COMPACT' : colSpan === 6 ? 'STANDARD' : colSpan === 8 ? 'WIDE' : 'FULL',
+          }
           : w,
       ),
     );
@@ -466,73 +451,68 @@ export default function DashboardPage() {
   const availableWidgetsList =
     resolvedLayout?.availableWidgets || overview?.authorizedWidgets || [];
 
-  const isBrandNewOwner =
-    activeWorkspace?.isOwner &&
-    activePerspective === 'OWNER_OVERVIEW' &&
-    overview &&
-    (overview.summary?.totalTasks ?? 0) === 0 &&
-    (overview.summary?.totalProjects ?? 0) === 0 &&
-    !checklistDismissed;
-
   const configDescriptor = configTarget
     ? availableWidgetsList.find((w) => w.id === configTarget.widgetId) || null
     : null;
 
+  const perspectiveLabel =
+    overview?.definition?.label ||
+    dashboardContext?.eligibleDashboards?.find((d) => d.key === activePerspective)?.label ||
+    'Workspace overview';
+
   return (
     <div className="space-y-5">
-      {/* Personalized Enterprise Welcome Header + Edit Controls */}
-      <div className="rounded-2xl border border-border bg-card p-5 shadow-xs space-y-4">
+      {/* Workspace Perspective Header & Quick Controls */}
+      <section className="rounded-xl border border-border bg-surface p-5 shadow-card space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-start sm:items-center gap-3.5 min-w-0">
             {overview?.workspaceMeta?.logoUrl ? (
-              <img
+              <AssetImage
                 src={overview.workspaceMeta.logoUrl}
                 alt={activeWorkspace?.name || 'Workspace logo'}
-                className="w-11 h-11 rounded-xl object-cover border border-border shrink-0"
+                className="w-9 h-9 rounded-lg object-cover border border-border shrink-0"
               />
             ) : (
-              <div className="w-11 h-11 rounded-xl bg-primary/10 border border-primary/20 text-primary flex items-center justify-center font-extrabold text-lg shrink-0">
+              <div className="w-9 h-9 rounded-lg bg-muted border border-border text-foreground flex items-center justify-center font-medium text-sm shrink-0">
                 {(activeWorkspace?.name || 'W').slice(0, 1).toUpperCase()}
               </div>
             )}
 
             <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-xl sm:text-2xl font-extrabold text-foreground tracking-tight truncate">
-                  Welcome back, {user?.displayName || 'Teammate'}
+                <h1 className="text-xl font-medium text-foreground tracking-tight truncate">
+                  {perspectiveLabel}
                 </h1>
-                {securityContext?.designation && (
-                  <Badge variant="default" className="text-[10px]">
-                    {securityContext.designation}
-                  </Badge>
-                )}
+                {securityContext?.designation &&
+                  securityContext.designation !== overview?.context?.role?.name && (
+                    <Badge variant="default">{securityContext.designation}</Badge>
+                  )}
                 {overview?.context?.role && (
-                  <Badge variant="secondary" className="text-[10px] gap-1">
-                    <Shield className="h-2.5 w-2.5" />
+                  <Badge variant="secondary" className="gap-1">
+                    <Shield className="h-3 w-3" strokeWidth={1.5} />
                     {overview.context.role.name}
                     {overview.context.isCustomRole ? ' (Custom)' : ''}
                   </Badge>
                 )}
                 {resolvedLayout?.isCustomized && (
-                  <Badge variant="outline" className="text-[10px]">
-                    Custom Layout · v{resolvedLayout.revision}
+                  <Badge variant="outline" className="font-mono tabular-nums">
+                    Custom layout · v{resolvedLayout.revision}
                   </Badge>
                 )}
               </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                <span className="font-semibold text-foreground">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">
                   {activeWorkspace?.name || 'Workspace'}
                 </span>
-                <span>·</span>
-                <span>
-                  {overview?.definition?.label ||
-                    dashboardContext?.eligibleDashboards?.find((d) => d.key === activePerspective)
-                      ?.label ||
-                    activePerspective}
-                </span>
-                <span>·</span>
-                <span className="inline-flex items-center gap-1">
-                  <Calendar className="h-3 w-3" />
+                {user?.displayName && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>{user.displayName}</span>
+                  </>
+                )}
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
+                  <Calendar className="h-3.5 w-3.5" strokeWidth={1.5} />
                   {formattedDate}
                 </span>
               </div>
@@ -548,7 +528,7 @@ export default function DashboardPage() {
                   onClick={() => setAddModalOpen(true)}
                   className="gap-1.5 text-xs"
                 >
-                  <Plus className="h-3.5 w-3.5" /> Add Widget
+                  <Plus className="h-3.5 w-3.5" strokeWidth={1.5} /> Add widget
                 </Button>
                 <Button
                   size="sm"
@@ -557,7 +537,7 @@ export default function DashboardPage() {
                   onClick={() => void handleSaveLayout(false)}
                   className="gap-1.5 text-xs"
                 >
-                  <Save className="h-3.5 w-3.5" /> Save Layout
+                  <Save className="h-3.5 w-3.5" strokeWidth={1.5} /> Save layout
                 </Button>
                 <Button
                   size="sm"
@@ -566,7 +546,7 @@ export default function DashboardPage() {
                   onClick={() => void handleResetLayout()}
                   className="gap-1.5 text-xs"
                 >
-                  <RotateCcw className="h-3.5 w-3.5" /> Reset Default
+                  <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.5} /> Reset default
                 </Button>
                 <Button
                   size="sm"
@@ -574,7 +554,7 @@ export default function DashboardPage() {
                   onClick={handleCancelEdit}
                   className="gap-1 text-xs"
                 >
-                  <X className="h-3.5 w-3.5" /> Cancel
+                  <X className="h-3.5 w-3.5" strokeWidth={1.5} /> Cancel
                 </Button>
               </>
             ) : (
@@ -586,7 +566,7 @@ export default function DashboardPage() {
                     onClick={enterEditMode}
                     className="gap-1.5 text-xs"
                   >
-                    <LayoutGrid className="h-3.5 w-3.5" /> Edit Dashboard
+                    <LayoutGrid className="h-3.5 w-3.5" strokeWidth={1.5} /> Edit dashboard
                   </Button>
                 )}
                 <Button
@@ -597,7 +577,7 @@ export default function DashboardPage() {
                   title="Refresh dashboard telemetry"
                   className="gap-1.5 text-xs"
                 >
-                  <RefreshCw className="h-3.5 w-3.5" />
+                  <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
                   <span className="hidden sm:inline">Refresh</span>
                 </Button>
               </>
@@ -606,7 +586,7 @@ export default function DashboardPage() {
         </div>
 
         {/* Role Perspective Switcher + Centralized Functional Quick Actions */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-3 border-t border-border/60">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-3.5 border-t border-border">
           <DashboardViewSwitcher />
           <DashboardQuickActions
             actionIds={quickActionIds}
@@ -616,38 +596,40 @@ export default function DashboardPage() {
             onMutated={handleMutationRefresh}
           />
         </div>
-      </div>
+      </section>
 
       {/* Edit Mode Banner */}
       {editMode && (
         <DashboardUnavailableBanner
           tone="info"
-          title="Edit Dashboard Mode Active"
-          message="Drag widgets by the handle or use the arrow/size controls to customize your layout cleanly without triggering business records. Click Save Layout when finished."
+          title="Edit dashboard mode active"
+          message="Drag widgets by the handle or use the arrow and size controls to adjust your layout without modifying workspace records. Click Save layout when finished."
         />
       )}
 
       {/* Layout Notices / Reconciliation / Optimistic Conflict Errors */}
       {layoutNotice && (
         <div
-          className={`rounded-xl border p-3 text-xs flex items-center justify-between gap-2 ${
+          className={`rounded-xl border px-3.5 py-2.5 text-xs flex items-center justify-between gap-3 ${
             layoutNotice.type === 'error'
-              ? 'border-rose-500/40 bg-rose-500/5 text-rose-600 dark:text-rose-400'
+              ? 'border-destructive/30 bg-destructive/10 text-destructive'
               : layoutNotice.type === 'warning'
-                ? 'border-amber-500/40 bg-amber-500/5 text-amber-700 dark:text-amber-300'
-                : 'border-indigo-500/30 bg-indigo-500/5 text-indigo-700 dark:text-indigo-300'
+                ? 'border-warning/30 bg-warning/10 text-warning'
+                : 'border-border bg-surface text-foreground'
           }`}
         >
           <span>{layoutNotice.text}</span>
           <button
             type="button"
             onClick={() => setLayoutNotice(null)}
-            className="text-xs font-bold hover:underline"
+            className="text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
           >
             Dismiss
           </button>
         </div>
       )}
+
+      {activeWorkspaceId && !editMode && <GettingStarted workspaceId={activeWorkspaceId} />}
 
       {/* Global Permission-Scoped Filter Bar */}
       <DashboardFilterBar
@@ -661,46 +643,12 @@ export default function DashboardPage() {
         isSavingFilters={savingLayout}
       />
 
-      {/* Onboarding Checklist for Newly Created Empty Workspaces */}
-      {isBrandNewOwner && (
-        <Card className="border-indigo-500/30 bg-indigo-500/5">
-          <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-indigo-500" />
-                <p className="text-sm font-bold text-foreground">
-                  Launch Checklist for {activeWorkspace?.name}
-                </p>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Invite teammates, create your first project, and configure modules to start tracking execution.
-              </p>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <Link href="/projects">
-                <Button size="sm" variant="primary" className="gap-1.5 text-xs">
-                  <FolderKanban className="h-3.5 w-3.5" /> First Project
-                </Button>
-              </Link>
-              <Link href="/people">
-                <Button size="sm" variant="outline" className="gap-1.5 text-xs">
-                  <UserPlus className="h-3.5 w-3.5" /> Add Person
-                </Button>
-              </Link>
-              <Button size="sm" variant="ghost" onClick={dismissChecklist} className="text-xs">
-                Dismiss
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
       {/* Error State (Explicit Retry — Never Faked Empty State) */}
       {error && (
-        <Card className="border-rose-500/40 bg-rose-500/5">
-          <CardContent className="p-4 flex items-center justify-between gap-3 text-xs text-rose-600 dark:text-rose-400">
+        <Card className="border-destructive/30 bg-destructive/10">
+          <CardContent className="p-4 flex items-center justify-between gap-3 text-xs text-destructive">
             <div className="flex items-center gap-2">
-              <AlertCircle className="h-4 w-4 shrink-0" />
+              <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.5} />
               <span className="font-medium">{error}</span>
             </div>
             <Button size="sm" variant="outline" onClick={() => void loadDashboardData(false)}>

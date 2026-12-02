@@ -339,12 +339,22 @@ export class ReportsController {
   @ApiOperation({ summary: 'Download exported CSV, XLSX, or PDF file buffer' })
   async downloadExport(
     @Param('workspaceId') workspaceId: string,
+    @Param('reportId') reportId: string,
     @Param('downloadToken') downloadToken: string,
+    @CurrentUser('id') userId: string,
     @Res() res: Response,
   ) {
-    const file = await this.reportsService.getExportDownload(downloadToken, workspaceId);
+    const file = await this.reportsService.getExportDownload(
+      downloadToken,
+      workspaceId,
+      userId,
+      reportId,
+    );
+    const safeName = (file.fileName || 'report').replace(/[^A-Za-z0-9._-]/g, '_');
     res.setHeader('Content-Type', file.mimeType);
-    res.setHeader('Content-Disposition', `attachment; filename="${file.fileName}"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
     res.status(HttpStatus.OK).send(file.buffer);
   }
 }

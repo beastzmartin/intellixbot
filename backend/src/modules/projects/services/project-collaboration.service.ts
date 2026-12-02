@@ -1,6 +1,7 @@
 import { EntitlementsService } from '../../saas/core/entitlements.service';
 import { PlatformStorageService } from '../../integrations/platform-storage.service';
-import { BadRequestException, Inject, Injectable, NotFoundException, Optional, HttpException } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, NotFoundException, Optional, HttpException, forwardRef } from '@nestjs/common';
+import { ApprovalGateService } from '../../approvals/services/approval-gate.service';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
@@ -41,6 +42,8 @@ const ALLOWED_FILE_EXTENSIONS = new Set([
 
 @Injectable()
 export class ProjectCollaborationService {
+  @Optional() @Inject(forwardRef(() => ApprovalGateService)) private readonly approvalGate?: ApprovalGateService;
+
   private readonly uploadsRoot = path.resolve(process.cwd(), 'uploads', 'projects');
 
   @Optional() @Inject(EntitlementsService) private readonly entitlements?: EntitlementsService;
@@ -1043,6 +1046,7 @@ export class ProjectCollaborationService {
           incompleteTaskCount: incompleteCount,
         });
       }
+      await this.approvalGate?.milestone(userId, { id: milestoneId, projectId, workspaceId: existing.workspaceId, title: existing.title }, dto.status!);
     }
 
     const updated = await this.prisma.milestone.update({

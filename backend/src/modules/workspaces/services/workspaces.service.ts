@@ -2,7 +2,9 @@ import { PlatformSettingsService } from '../../saas/core/platform-settings.servi
 import { SubscriptionsService } from '../../saas/core/subscriptions.service';
 import { EntitlementsService } from '../../saas/core/entitlements.service';
 import { PlatformStorageService } from '../../integrations/platform-storage.service';
-import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
+import { OutboxService } from '../../events/services/outbox.service';
+import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, Optional, ServiceUnavailableException, forwardRef } from '@nestjs/common';
+import { HierarchyService } from '../../approvals/hierarchy/hierarchy.service';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AccountNoticeService, NoticeKind } from '../../auth/services/account-notice.service';
 import { memberTypeForRole } from '../../people/people.constants';
@@ -32,10 +34,13 @@ import {
 
 @Injectable()
 export class WorkspacesService {
+  @Optional() @Inject(forwardRef(() => HierarchyService)) private readonly hierarchy?: HierarchyService;
+
   @Optional() @Inject(EntitlementsService) private readonly entitlements?: EntitlementsService;
   @Optional() @Inject(SubscriptionsService) private readonly subscriptions?: SubscriptionsService;
   @Optional() @Inject(PlatformSettingsService) private readonly platformSettings?: PlatformSettingsService;
   @Optional() @Inject(PlatformStorageService) private readonly platformStorage?: PlatformStorageService;
+  @Optional() @Inject(OutboxService) private readonly outboxService?: OutboxService;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -101,7 +106,17 @@ export class WorkspacesService {
   /**
    * Creates a new workspace and provisions owner membership, employee profile, settings, and baseline subscription.
    */
-  async createWorkspace(userId: string, dto: CreateWorkspaceDto, byPlatform = false) {
+  async createWorkspace(
+    userId: string,
+    dto: CreateWorkspaceDto,
+    byPlatform = false,
+    /** Set by the server for one-time creation: the same key always yields the same workspace. */
+    creationKey?: string,
+  ) {
+    if (creationKey) {
+      const existing = await this.findByCreationKey(creationKey);
+      if (existing) return existing;
+    }
     if (!byPlatform) await this.authz.assertWorkspaceSystem?.(userId);
     if (dto.organizationId) {
       await this.authz.assertPermission(userId, PermissionKey.WORKSPACE_CREATE, {
@@ -175,6 +190,7 @@ export class WorkspacesService {
           data: {
             organizationId: dto.organizationId,
             ownerId: userId,
+            ...(creationKey ? { creationKey } : {}),
             name: dto.name.trim(),
             slug,
             description: dto.description,
@@ -249,6 +265,11 @@ export class WorkspacesService {
         return created;
       });
     } catch (err: any) {
+      if (creationKey && err?.code === 'P2002') {
+        // A concurrent request with the same key created it first
+        const existing = await this.findByCreationKey(creationKey);
+        if (existing) return existing;
+      }
       if (this.devStore?.isDatabaseConnectionError(err)) {
         const wsId = this.devStore.nextId('ws');
         const created = {
@@ -315,6 +336,17 @@ export class WorkspacesService {
       ...workspace,
       enabledModules: resolvedModules,
     };
+  }
+
+  private async findByCreationKey(creationKey: string) {
+    const existing = await this.prisma.workspace.findUnique({ where: { creationKey } });
+    if (!existing) return null;
+    if (existing.deletedAt || existing.status === 'DELETED') {
+      // A deleted workspace gives its key up, so the person can start again
+      await this.prisma.workspace.update({ where: { id: existing.id }, data: { creationKey: null } });
+      return null;
+    }
+    return { ...existing, enabledModules: JSON.parse(existing.enabledModules || '[]') as string[] };
   }
 
   /**
@@ -913,6 +945,25 @@ export class WorkspacesService {
       previousValues: { ownerId: userId },
       newValues: { ownerId: newOwnerId },
     });
+
+    await this.outboxService
+      ?.recordEvent({
+        eventType: 'workspace.ownership_transferred',
+        workspaceId,
+        actorId: userId,
+        resourceType: 'workspace',
+        resourceId: workspaceId,
+        resourceVersion: 1,
+        data: {
+          eventKey: 'workspace.ownership_transferred',
+          workspaceId,
+          workspace_name: workspace.name,
+          previousOwnerId: userId,
+          targetUserId: newOwnerId,
+          recipientUserIds: [newOwnerId, userId],
+        },
+      })
+      .catch(() => null);
 
     return { message: 'Workspace ownership successfully transferred.' };
   }
@@ -1881,6 +1932,7 @@ export class WorkspacesService {
       if (dto.reportingManagerId === membership.userId) {
         throw new BadRequestException('A member cannot report to themselves.');
       }
+      await this.hierarchy?.assertNoReportingCycle(workspaceId, membership.userId, dto.reportingManagerId);
     }
 
     await this.prisma.$transaction(async (tx) => {

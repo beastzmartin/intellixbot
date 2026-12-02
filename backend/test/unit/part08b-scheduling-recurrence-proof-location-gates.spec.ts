@@ -222,11 +222,9 @@ describe('Part 08B: Scheduling, Recurrence, WhatsApp Reminders, Location Verific
       prismaMock,
       authzMock,
       outboxMock,
-      taskRemindersService,
-      completionProxy,
-      settingsService,
       taskConfigService,
       devStore,
+      completionProxy,
     );
     relationsService = new TaskRelationsService(
       prismaMock,

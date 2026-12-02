@@ -3,6 +3,7 @@ import {
   IsArray,
   IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsObject,
@@ -31,15 +32,26 @@ export enum ReportExportFormat {
   PDF = 'PDF',
 }
 
-export type ReportDatePreset =
-  | 'TODAY'
-  | 'YESTERDAY'
-  | 'THIS_WEEK'
-  | 'LAST_WEEK'
-  | 'THIS_MONTH'
-  | 'LAST_MONTH'
-  | 'CUSTOM'
-  | 'ALL';
+export const REPORT_DATE_PRESETS = [
+  'ALL_TIME',
+  'ALL',
+  'TODAY',
+  'YESTERDAY',
+  'LAST_7_DAYS',
+  'LAST_14_DAYS',
+  'LAST_30_DAYS',
+  'THIS_WEEK',
+  'LAST_WEEK',
+  'THIS_MONTH',
+  'LAST_MONTH',
+  'THIS_QUARTER',
+  'LAST_QUARTER',
+  'THIS_YEAR',
+  'LAST_YEAR',
+  'CUSTOM',
+] as const;
+
+export type ReportDatePreset = (typeof REPORT_DATE_PRESETS)[number];
 
 export type ReportGroupBy =
   | 'none'
@@ -84,7 +96,10 @@ export class ReportFilterQueryDto {
   reportType?: string;
 
   @IsOptional()
-  @IsString()
+  @Transform(({ value }) =>
+    typeof value === 'string' && value.trim() ? value.trim().toUpperCase() : undefined,
+  )
+  @IsIn(REPORT_DATE_PRESETS)
   datePreset?: ReportDatePreset;
 
   @IsOptional()

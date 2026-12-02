@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { SecurityEvent, User } from '@prisma/client';
 import { EmailService } from '../../invitations/services/email.service';
 import { IntellixService } from '../providers/intellix/intellix.service';
@@ -28,6 +28,9 @@ const LABELS: Record<SecurityEventType, string> = {
   LOGIN_METHOD_DISABLED: 'Login method disabled',
   GOOGLE_CONNECTED: 'Google account connected',
   GOOGLE_DISCONNECTED: 'Google account disconnected',
+  PHONE_GATE_VERIFIED: 'Mobile number verified during sign-in',
+  REGISTRATION_PHONE_VERIFIED: 'Mobile number verified during registration',
+  SUSPICIOUS_LOGIN_BLOCKED: 'Suspicious sign-in blocked',
   MFA_ENABLED: 'Two-factor authentication turned on',
   MFA_DISABLED: 'Two-factor authentication turned off',
   MFA_FAILED: 'Failed two-factor attempt',
@@ -55,6 +58,8 @@ const NOTIFY = new Set<SecurityEventType>([
   SecurityEventType.LOGIN_METHOD_DISABLED,
   SecurityEventType.GOOGLE_CONNECTED,
   SecurityEventType.GOOGLE_DISCONNECTED,
+  SecurityEventType.PHONE_GATE_VERIFIED,
+  SecurityEventType.SUSPICIOUS_LOGIN_BLOCKED,
   SecurityEventType.MFA_ENABLED,
   SecurityEventType.MFA_DISABLED,
   SecurityEventType.RECOVERY_CODE_USED,
@@ -63,8 +68,9 @@ const NOTIFY = new Set<SecurityEventType>([
 ]);
 
 @Injectable()
-export class SecurityEventService {
+export class SecurityEventService implements OnModuleDestroy {
   private readonly logger = new Logger(SecurityEventService.name);
+  private readonly pendingNotifications = new Set<Promise<void>>();
 
   constructor(
     private readonly repo: AuthRepository,
@@ -101,9 +107,20 @@ export class SecurityEventService {
       this.logger.error(`Could not record security event ${type}: ${(err as Error).message}`);
     }
     if (NOTIFY.has(type)) {
-      void this.notify(userId, type, ctx).catch((err) =>
-        this.logger.warn(`Security notification for ${type} failed: ${(err as Error).message}`),
-      );
+      const task = this.notify(userId, type, ctx)
+        .catch((err) => {
+          this.logger.warn(`Security notification for ${type} failed: ${(err as Error).message}`);
+        })
+        .finally(() => {
+          this.pendingNotifications.delete(task);
+        });
+      this.pendingNotifications.add(task);
+    }
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    if (this.pendingNotifications.size > 0) {
+      await Promise.allSettled([...this.pendingNotifications]);
     }
   }
 

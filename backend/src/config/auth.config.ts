@@ -22,7 +22,7 @@ export const authConfig = registerAs('auth', () => ({
   shortSessionTtlSeconds: parseInt(process.env.AUTH_SHORT_SESSION_TTL_SECONDS || '43200', 10),
   sessionAbsoluteTtlSeconds: parseInt(process.env.AUTH_SESSION_ABSOLUTE_TTL_SECONDS || '7776000', 10),
   encryptionKey: process.env.AUTH_ENCRYPTION_KEY || '',
-  mfaIssuer: process.env.AUTH_MFA_ISSUER || 'TaskFlow',
+  mfaIssuer: process.env.AUTH_MFA_ISSUER || 'IntellixBot',
   password: { breachCheckEnabled: process.env.AUTH_PASSWORD_BREACH_CHECK === 'true' },
   google: {
     clientId: process.env.GOOGLE_OAUTH_CLIENT_ID || '',

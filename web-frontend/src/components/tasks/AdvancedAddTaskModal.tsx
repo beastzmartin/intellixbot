@@ -1,6 +1,9 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { TaskFormFields } from './fields/TaskFormFields';
+import { ApplicableFields, customFieldsApi, fieldIssues } from '@/lib/api/custom-fields.api';
+import { answersFor, dueSourceLabel, isEmptyValue, timeLabel, validateField, withDefaults } from '@/lib/tasks/custom-fields';
 import {
   AlertTriangle,
   AlignLeft,
@@ -9,10 +12,10 @@ import {
   Calendar,
   CheckCircle2,
   CheckSquare,
+  Loader2,
   ChevronDown,
   ChevronUp,
   Clock,
-  Columns3,
   Copy,
   CopyCheck,
   Eye,
@@ -51,7 +54,6 @@ import { useAuth } from '@/lib/auth/AuthContext';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { AddPersonModal } from '@/components/people/AddPersonModal';
 import {
-  ORIGIN_LABELS,
   WorkspaceTaskSettingsBundle,
   taskSettingsApi,
 } from '@/lib/api/task-settings.api';
@@ -81,6 +83,7 @@ import {
 } from './LocationPinPickerMap';
 import {
   extractDateAndTimeInTimezone,
+  formatTimeInTimezone,
   formatRecurrenceSummary,
   getSchedulingPresetDates,
   parseWeekdayIndices,
@@ -147,13 +150,9 @@ function formatDay(day: string) {
   return new Date(y, m - 1, d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
-function FieldLabel({ icon: Icon, children }: { icon: IconType; children: React.ReactNode }) {
-  return (
-    <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
-      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-      {children}
-    </span>
-  );
+/** Quiet text label; the control itself carries the icon where one helps. */
+function FieldLabel({ children }: { icon?: IconType; children: React.ReactNode }) {
+  return <span className="block text-xs font-medium text-muted-foreground">{children}</span>;
 }
 
 function FieldButton({
@@ -183,6 +182,11 @@ function FieldButton({
 }
 
 /** Full-width editor under the pair of fields it belongs to. */
+function humanizePolicy(v: string): string {
+  const s = v.replace(/_/g, ' ').toLowerCase();
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
 function Panel({ children }: { children: React.ReactNode }) {
   return <div className="animate-in fade-in space-y-3 rounded-xl border border-border bg-muted p-3 text-xs duration-150 sm:col-span-2">{children}</div>;
 }
@@ -342,8 +346,29 @@ export function AdvancedAddTaskModal({
   const wasInitializedRef = useRef(false);
 
   // Layout & UI state
+  const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   const [openField, setOpenField] = useState<string | null>(null);
-  const toggleField = (key: string) => setOpenField((v) => (v === key ? null : key));
+  const [titleError, setTitleError] = useState<string | null>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!openField && !projectPickerOpen) return;
+    // Escape closes the open picker first, and only then the dialog
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpenField(null);
+      setProjectPickerOpen(false);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [openField, projectPickerOpen]);
+
+  const toggleField = (key: string) => {
+    // One open editor at a time
+    setProjectPickerOpen(false);
+    setOpenField((v) => (v === key ? null : key));
+  };
   const [openBlocks, setOpenBlocks] = useState({ checklist: false });
   const toggleBlock = (key: 'checklist') => setOpenBlocks((v) => ({ ...v, [key]: !v[key] }));
   const [isExpanded, setIsExpandedState] = useState(false);
@@ -380,13 +405,13 @@ export function AdvancedAddTaskModal({
   const [links, setLinks] = useState<Array<{ label: string; url: string }>>([]);
   const [priority, setPriority] = useState('MEDIUM');
   const [taskType, setTaskType] = useState('TASK');
+  const [category, setCategory] = useState('');
   const [statusId, setStatusId] = useState('');
   const [projectId, setProjectId] = useState('');
   const [taskListId, setTaskListId] = useState('');
   const [taskGroupId, setTaskGroupId] = useState('');
   const [milestoneId, setMilestoneId] = useState('');
   const [projectSearch, setProjectSearch] = useState('');
-  const [projectPickerOpen, setProjectPickerOpen] = useState(false);
 
   // Departments & Assignees
   const [departmentIds, setDepartmentIds] = useState<string[]>([]);
@@ -477,6 +502,18 @@ export function AdvancedAddTaskModal({
     Array<{ id?: string; originalFileName: string; mimeType: string; sizeBytes: number; storageKey?: string; _file?: File }>
   >([]);
   const [customFieldValues, setCustomFieldValues] = useState<Record<string, string>>({});
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [formFields, setFormFields] = useState<ApplicableFields | null>(null);
+  const [fieldsLoading, setFieldsLoading] = useState(false);
+  const [fieldsFailed, setFieldsFailed] = useState(false);
+  const [fieldsAttempt, setFieldsAttempt] = useState(0);
+  /** Fields the person edited: their default is never put back */
+  const touchedFields = useRef<Set<string>>(new Set());
+  const storedFields = useRef<Record<string, string>>({});
+  const fieldsSeq = useRef(0);
+  const initialDepartments = useRef('');
+  /** Zone of the saved deadline, when editing */
+  const [dueTimezone, setDueTimezone] = useState('');
 
   // Governance, Completion Proof, Location Verification & Client Portal
   const [requiresApproval, setRequiresApproval] = useState(false);
@@ -576,6 +613,10 @@ export function AdvancedAddTaskModal({
     );
     setAttachments(ideaDraft?.attachments ? [...ideaDraft.attachments] : []);
     setCustomFieldValues({});
+    setFieldErrors({});
+    touchedFields.current = new Set();
+    storedFields.current = {};
+    setDueTimezone('');
     setRequiresApproval(false);
     setApprovalWorkflowId('');
     setSubmitForApprovalOnCreate(false);
@@ -650,6 +691,7 @@ export function AdvancedAddTaskModal({
     }
     setPriority(t.priority || 'MEDIUM');
     setTaskType(t.taskType || 'TASK');
+    setCategory(t.category || '');
     setStatusId(t.statusId || t.status?.id || '');
     setProjectId(t.projectId || '');
     setTaskListId(t.taskListId || '');
@@ -664,6 +706,7 @@ export function AdvancedAddTaskModal({
       ].filter(Boolean)),
     );
     setDepartmentIds(dIds);
+    initialDepartments.current = [...dIds].sort().join(',');
 
     const aIds = (t.assignments || []).map((a) => a.userId || a.user?.id).filter(Boolean);
     setAssigneeIds(aIds);
@@ -676,12 +719,14 @@ export function AdvancedAddTaskModal({
       ctx?.workspaceTimezone ||
       workspaces.find((w) => w.id === resolvedWorkspaceId)?.timezone ||
       'UTC';
+    setDueTimezone((t as any).dueTimezone || '');
     const parsedStart = extractDateAndTimeInTimezone(t.startDate, taskTz, Boolean(t.isAllDay));
     setStartDate(parsedStart.date);
     setStartTime(parsedStart.time);
     const parsedDue = extractDateAndTimeInTimezone(t.dueDate, taskTz, Boolean(t.isAllDay));
     setDueDate(parsedDue.date);
-    setDueTime(parsedDue.time);
+    // A saved deadline is shown as it is, midnight included; the default never replaces it
+    setDueTime(t.dueDate && !t.isAllDay ? formatTimeInTimezone(t.dueDate, taskTz) : '');
     setIsAllDay(Boolean(t.isAllDay));
     setEstimatedMinutes(t.estimatedMinutes != null ? String(t.estimatedMinutes) : '');
     setUntilDone(Boolean(t.untilDone));
@@ -850,6 +895,7 @@ export function AdvancedAddTaskModal({
       if (v.customFieldId) cfDrafts[v.customFieldId] = String(v.value ?? '');
     });
     setCustomFieldValues(cfDrafts);
+    storedFields.current = cfDrafts;
 
     setRequiresApproval(Boolean(t.requiresApproval));
     setApprovalWorkflowId((t as any).approvalWorkflowId || '');
@@ -942,7 +988,7 @@ export function AdvancedAddTaskModal({
       dueDate: t.dueDate ? new Date(t.dueDate).toISOString().slice(0, 10) : '',
       checklistCount: (t.checklists || []).length,
     });
-  }, []);
+  }, [workspaces, resolvedWorkspaceId, ctx?.workspaceTimezone]);
 
   const loadCreateContext = useCallback(
     async (targetProjId?: string, targetDeptId?: string, tmplId?: string) => {
@@ -1055,6 +1101,28 @@ export function AdvancedAddTaskModal({
     loadCreateContext(projectId, departmentIds[0] || '', selectedTemplateId || undefined);
   }, [projectId, departmentIds.join(','), resolvedWorkspaceId]);
 
+  // Custom fields follow the project, departments and task type of the form
+  useEffect(() => {
+    if (!isOpen || !resolvedWorkspaceId) return;
+    const seq = ++fieldsSeq.current;
+    setFieldsLoading(true);
+    const timer = setTimeout(() => {
+      customFieldsApi
+        .applicable(resolvedWorkspaceId, { projectId: projectId || undefined, departmentIds, taskType })
+        .then((res) => {
+          if (seq !== fieldsSeq.current) return;
+          const fields = isEditMode ? res.fields : res.fields.filter((f) => f.showInQuickCreate !== false);
+          setFormFields({ ...res, fields });
+          setFieldsFailed(false);
+          setFieldErrors({});
+          if (!isEditMode) setCustomFieldValues((prev) => withDefaults(fields, prev, touchedFields.current));
+        })
+        .catch(() => seq === fieldsSeq.current && setFieldsFailed(true))
+        .finally(() => seq === fieldsSeq.current && setFieldsLoading(false));
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [isOpen, resolvedWorkspaceId, projectId, departmentIds.join(','), taskType, isEditMode, fieldsAttempt]);
+
   // Live Workload Evaluation when assignees/priority change
   useEffect(() => {
     if (!isOpen || !resolvedWorkspaceId || assigneeIds.length === 0) {
@@ -1111,6 +1179,11 @@ export function AdvancedAddTaskModal({
     if (f.requiresCompletionProof !== undefined) setRequiresCompletionProof(Boolean(f.requiresCompletionProof));
     if (f.completionProofType) setCompletionProofType(f.completionProofType);
     if (f.completionProofPrompt) setCompletionProofPrompt(f.completionProofPrompt);
+    if (f.dueTime) setDueTime(f.dueTime);
+    if (f.customFieldValues && Object.keys(f.customFieldValues).length > 0) {
+      Object.keys(f.customFieldValues).forEach((id) => touchedFields.current.add(id));
+      setCustomFieldValues((prev) => ({ ...prev, ...f.customFieldValues }));
+    }
     if (resolved.warnings?.length) setWarnings(resolved.warnings);
     setNotice(`Applied template "${resolved.template?.name || 'Template'}".`);
   };
@@ -1133,6 +1206,7 @@ export function AdvancedAddTaskModal({
     if (d.description !== undefined) setDescription(d.description);
     if (d.priority) setPriority(d.priority);
     if (d.taskType) setTaskType(d.taskType);
+    if (d.category !== undefined) setCategory(d.category || '');
     if (d.projectId !== undefined) setProjectId(d.projectId || '');
     if (d.taskGroupId !== undefined) setTaskGroupId(d.taskGroupId || '');
     if (d.milestoneId !== undefined) setMilestoneId(d.milestoneId || '');
@@ -1142,6 +1216,10 @@ export function AdvancedAddTaskModal({
     if (d.startDate) setStartDate(d.startDate);
     if (d.dueDate) setDueDate(d.dueDate);
     if (d.dueTime) setDueTime(d.dueTime);
+    if (d.customFieldValues && typeof d.customFieldValues === 'object') {
+      Object.keys(d.customFieldValues).forEach((id) => touchedFields.current.add(id));
+      setCustomFieldValues((prev) => ({ ...prev, ...d.customFieldValues }));
+    }
     if (d.estimatedMinutes) setEstimatedMinutes(d.estimatedMinutes);
     if (Array.isArray(d.checklists)) setChecklists(d.checklists);
     if (Array.isArray(d.subtasks)) setSubtasks(d.subtasks);
@@ -1169,6 +1247,7 @@ export function AdvancedAddTaskModal({
           description,
           priority,
           taskType,
+          category,
           projectId,
           taskGroupId,
           milestoneId,
@@ -1181,6 +1260,7 @@ export function AdvancedAddTaskModal({
           estimatedMinutes,
           checklists,
           subtasks,
+          customFieldValues,
         },
       });
       setDraftId(saved?.id);
@@ -1206,6 +1286,7 @@ export function AdvancedAddTaskModal({
           description,
           priority,
           taskType,
+          category,
           projectId: projectId || null,
           departmentIds,
           assigneeIds,
@@ -1219,6 +1300,12 @@ export function AdvancedAddTaskModal({
           requiresCompletionProof,
           completionProofType,
           completionProofPrompt,
+          ...(dueTime && !isAllDay ? { dueTime } : {}),
+          customFieldValues: Object.fromEntries(
+            (formFields?.fields || [])
+              .map((f) => [f.id, customFieldValues[f.id] ?? ''] as const)
+              .filter(([, v]) => v !== ''),
+          ),
         },
       });
       setSaveTemplateOpen(false);
@@ -1243,7 +1330,10 @@ export function AdvancedAddTaskModal({
         dueDate,
         checklistCount: checklists.length,
       });
-      if (baselineSnapshotRef.current && currentSnapshot !== baselineSnapshotRef.current && !submitting) {
+      const fieldsChanged = (formFields?.fields || []).some(
+        (f) => (customFieldValues[f.id] ?? '') !== (storedFields.current[f.id] ?? ''),
+      );
+      if (baselineSnapshotRef.current && (fieldsChanged || currentSnapshot !== baselineSnapshotRef.current) && !submitting) {
         setConfirmDiscardOpen(true);
         return;
       }
@@ -1255,7 +1345,8 @@ export function AdvancedAddTaskModal({
       title.trim().length > 0 ||
       description.trim().length > 0 ||
       subtasks.length > 0 ||
-      checklists.length > 0;
+      checklists.length > 0 ||
+      touchedFields.current.size > 0;
     if (isDirty && !submitting) {
       setConfirmDiscardOpen(true);
       return;
@@ -1281,7 +1372,6 @@ export function AdvancedAddTaskModal({
   const clients = ctx?.clients || [];
   const statuses = ctx?.statuses || [];
   const labels = ctx?.labels || [];
-  const customFields = ctx?.customFields || [];
   const workflows = ctx?.approvalWorkflows || [];
   const templates = ctx?.templates || [];
   const eff = settingsBundle?.effective || ctx?.effectiveSettings;
@@ -1386,6 +1476,12 @@ export function AdvancedAddTaskModal({
       return;
     }
 
+    if (!title.trim()) {
+      setTitleError('Enter a task title');
+      titleRef.current?.focus();
+      return;
+    }
+
     const validationError = validateTaskCreationForm({
       title,
       startDate,
@@ -1409,6 +1505,42 @@ export function AdvancedAddTaskModal({
       setError(validationError);
       return;
     }
+    if (fieldsLoading) {
+      setError('Custom fields are still loading. Try again in a moment.');
+      return;
+    }
+    const shownFields = formFields?.fields || [];
+    const problems: Record<string, string> = {};
+    for (const f of shownFields) {
+      if (f.canEdit === false) continue;
+      const value = customFieldValues[f.id] ?? '';
+      const stored = isEditMode ? storedFields.current[f.id] ?? '' : undefined;
+      // An older task is not held up by a field that became required later
+      const lenient =
+        isEditMode &&
+        isEmptyValue(f.fieldType, value) &&
+        isEmptyValue(f.fieldType, stored) &&
+        (loadedEditTask?.projectId || '') === projectId &&
+        initialDepartments.current === [...departmentIds].sort().join(',');
+      const problem = lenient ? null : validateField(f, value, stored);
+      if (problem) problems[f.id] = problem;
+    }
+    setFieldErrors(problems);
+    if (Object.keys(problems).length > 0) {
+      const first = shownFields.find((f) => problems[f.id]);
+      setError(
+        Object.keys(problems).length === 1
+          ? `${first?.name}: ${problems[first!.id]}`
+          : 'Some custom fields need attention.',
+      );
+      requestAnimationFrame(() => document.getElementById(`cf-${first?.id}`)?.focus());
+      return;
+    }
+    const fieldAnswers = isEditMode
+      ? shownFields
+          .filter((f) => f.canEdit !== false && (customFieldValues[f.id] ?? '') !== (storedFields.current[f.id] ?? ''))
+          .map((f) => ({ customFieldId: f.id, value: customFieldValues[f.id] ?? '' }))
+      : answersFor(shownFields, customFieldValues);
 
     const pendingBinaryFiles = attachments.filter((a) => a._file).map((a) => a._file as File);
     const jsonAttachments = attachments
@@ -1428,7 +1560,9 @@ export function AdvancedAddTaskModal({
         }
       : null;
 
+    // A task keeps the zone its deadline was saved in
     const tzResolved =
+      (isEditMode && dueTimezone) ||
       ctx?.workspaceTimezone ||
       workspaces.find((w) => w.id === resolvedWorkspaceId)?.timezone ||
       'UTC';
@@ -1444,6 +1578,7 @@ export function AdvancedAddTaskModal({
           description,
           priority,
           taskType,
+          category,
           statusId: statusId || undefined,
           projectId: projectId || undefined,
           taskListId: taskListId || undefined,
@@ -1496,7 +1631,8 @@ export function AdvancedAddTaskModal({
           recurrenceMaxOccurrences,
           recurrenceSkipMissed,
           editScope: loadedEditTask?.isRecurrenceOccurrence ? editScope : undefined,
-          customFieldValues,
+          customFieldValues: {},
+          customFieldAnswers: fieldAnswers,
           labelIds,
           inlineTags,
           attachments: jsonAttachments,
@@ -1535,6 +1671,7 @@ export function AdvancedAddTaskModal({
         description,
         priority,
         taskType,
+        category,
         statusId: statusId || undefined,
         projectId: projectId || undefined,
         taskListId: taskListId || undefined,
@@ -1587,7 +1724,8 @@ export function AdvancedAddTaskModal({
         recurrenceEndsAt: recurrenceEndsAt || undefined,
         recurrenceMaxOccurrences,
         recurrenceSkipMissed,
-        customFieldValues,
+        customFieldValues: {},
+        customFieldAnswers: fieldAnswers,
         labelIds,
         inlineTags,
         attachments: jsonAttachments,
@@ -1639,7 +1777,10 @@ export function AdvancedAddTaskModal({
       }
       onClose();
     } catch (err: any) {
-      if (err?.code === 'TASK_VERSION_CONFLICT' || err?.status === 409) {
+      const issues = fieldIssues(err);
+      if (Object.keys(issues).length > 0) setFieldErrors(issues);
+      if (err?.code === 'CUSTOM_FIELD_CHANGED') setFieldsAttempt((n) => n + 1);
+      else if (err?.code === 'TASK_VERSION_CONFLICT' || err?.status === 409) {
         setVersionConflict(true);
       }
       setError(err?.detail || err?.message || (isEditMode ? 'Failed to save changes.' : 'Failed to create task.'));
@@ -1647,6 +1788,10 @@ export function AdvancedAddTaskModal({
       setSubmitting(false);
     }
   };
+
+  const defaultDueTime = eff?.defaultDueTime || '';
+  const defaultDueSource = dueSourceLabel(settingsBundle?.sources?.defaultDueTime || 'WORKSPACE');
+  const shownDueTime = dueTime || defaultDueTime;
 
   const assigneeNames = assigneeIds.map(
     (id) => eligibleMembers.find((m: any) => m.userId === id)?.user?.displayName || 'Teammate',
@@ -1677,24 +1822,21 @@ export function AdvancedAddTaskModal({
         {/* Header Bar */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-b border-border bg-card">
           <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
-              <CheckSquare className="w-4 h-4" />
-            </div>
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-base font-bold text-foreground">
-                  {isEditMode
-                    ? `Edit Task${loadedEditTask?.taskKey ? ` • ${loadedEditTask.taskKey}` : ''}`
-                    : 'Assign New Task'}
+                <h2 className="text-base font-semibold text-foreground">
+                  {isEditMode ? 'Edit task' : 'New task'}
+                  {isEditMode && loadedEditTask?.taskKey && (
+                    <span className="ml-2 font-mono text-sm font-normal text-muted-foreground">{loadedEditTask.taskKey}</span>
+                  )}
                 </h2>
                 {sourceModule && !isEditMode && (
-                  <Badge variant="outline" className="text-[10px] uppercase">
-                    {sourceModule}
-                  </Badge>
+                  <span className="text-xs text-muted-foreground">from {sourceModule.replace(/_/g, ' ').toLowerCase()}</span>
                 )}
               </div>
-              <p className="text-[11px] text-muted-foreground">
-                {ctx?.workspace?.name || 'Workspace'} • {ctx?.workspaceTimezone || 'UTC'}
+              <p className="text-xs text-muted-foreground">
+                {ctx?.workspace?.name || workspaces.find((w) => w.id === resolvedWorkspaceId)?.name || 'Workspace'}
+                {ctx?.workspaceTimezone ? ` · ${ctx.workspaceTimezone.replace(/_/g, ' ')}` : ''}
               </p>
             </div>
           </div>
@@ -1742,7 +1884,7 @@ export function AdvancedAddTaskModal({
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5 pb-0 sm:px-7">
+        <form noValidate onSubmit={handleSubmit} className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5 pb-0 sm:px-7">
           {/* Unsaved Changes Confirmation */}
           {confirmDiscardOpen && (
             <div className="p-3 rounded-xl border border-amber-500/40 bg-amber-500/10 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1851,16 +1993,29 @@ export function AdvancedAddTaskModal({
           ))}
 
           {/* Title */}
-          <input
-            type="text"
-            aria-label="Task title"
-            placeholder="Task title"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            required
-            autoFocus
-            className="w-full border-0 bg-transparent p-0 text-2xl font-bold tracking-tight text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-0"
-          />
+          <div>
+            <input
+              ref={titleRef}
+              type="text"
+              aria-label="Task title"
+              aria-invalid={Boolean(titleError)}
+              aria-describedby={titleError ? 'task-title-error' : undefined}
+              placeholder="Task title"
+              value={title}
+              maxLength={255}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                if (titleError) setTitleError(null);
+              }}
+              autoFocus
+              className="w-full border-0 bg-transparent p-0 text-2xl font-semibold tracking-tight text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-0"
+            />
+            {titleError && (
+              <p id="task-title-error" role="alert" className="mt-1.5 text-xs text-destructive">
+                {titleError}
+              </p>
+            )}
+          </div>
 
           {/* Assignee */}
           <div className="space-y-1.5">
@@ -1883,13 +2038,13 @@ export function AdvancedAddTaskModal({
           <div className="mt-1.5 rounded-xl border border-border bg-card p-3 space-y-2.5 shadow-lg">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                  <Users className="w-3.5 h-3.5 text-primary" /> Team Assignees ({assigneeIds.length})
+                <label className="text-xs font-medium text-foreground">
+                  Assignees <span className="font-mono tabular-nums text-muted-foreground">{assigneeIds.length}</span>
                 </label>
                 {ctx?.assignmentPolicy && (
-                  <Badge variant="outline" className="text-[10px]">
-                    {ctx.assignmentPolicy.replace(/_/g, ' ')}
-                  </Badge>
+                  <span className="text-xs text-muted-foreground">
+                    · {humanizePolicy(ctx.assignmentPolicy)}
+                  </span>
                 )}
               </div>
 
@@ -2153,7 +2308,10 @@ export function AdvancedAddTaskModal({
             <div className="relative">
               <button
                 type="button"
-                onClick={() => setProjectPickerOpen((v) => !v)}
+                onClick={() => {
+                  setOpenField(null);
+                  setProjectPickerOpen((v) => !v);
+                }}
                 aria-expanded={projectPickerOpen}
                 className={SELECTOR}
               >
@@ -2171,8 +2329,8 @@ export function AdvancedAddTaskModal({
                     <span className="text-muted-foreground">Select project (optional)</span>
                   )}
                 </span>
-                {loadingContext ? (
-                  <span className="text-[10px] text-muted-foreground">Syncing...</span>
+                {loadingContext && !selectedProject ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Loading projects" />
                 ) : projectPickerOpen ? (
                   <ChevronUp className="w-4 h-4 text-muted-foreground" />
                 ) : (
@@ -2221,7 +2379,7 @@ export function AdvancedAddTaskModal({
                       if (items.length === 0) return null;
                       return (
                         <div key={bucket.label} className="space-y-1">
-                          <div className="px-2 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                          <div className="px-2 text-xs font-medium text-muted-foreground">
                             {bucket.label}
                           </div>
                           {items.map((p: any) => (
@@ -2270,7 +2428,7 @@ export function AdvancedAddTaskModal({
             <FieldButton
               icon={Calendar}
               label="Due date"
-              value={dueDate ? `${formatDay(dueDate)}${dueTime && !isAllDay ? `, ${dueTime}` : ''}` : ''}
+              value={dueDate ? `${formatDay(dueDate)}${isAllDay ? ', all day' : shownDueTime ? `, ${timeLabel(shownDueTime)}` : ''}` : ''}
               empty="No due date"
               open={openField === 'due'}
               onClick={() => toggleField('due')}
@@ -2369,18 +2527,21 @@ export function AdvancedAddTaskModal({
                 <input
                   type="date"
                   value={dueDate}
-                  onChange={(e) => setDueDate(e.target.value)}
+                  onChange={(e) => {
+                    setDueDate(e.target.value);
+                    if (!e.target.value) setDueTime('');
+                  }}
                   className="w-full h-9 px-2 text-xs bg-input text-foreground border border-border rounded-xl"
                 />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-foreground mb-1">
-                  Due Time {eff?.defaultDueTime ? `(${eff.defaultDueTime})` : ''}
+                  Due Time
                 </label>
                 <input
                   type="time"
                   disabled={isAllDay || !dueDate}
-                  value={isAllDay ? '' : dueTime}
+                  value={isAllDay || !dueDate ? '' : shownDueTime}
                   onChange={(e) => setDueTime(e.target.value)}
                   className="w-full h-9 px-2 text-xs bg-input text-foreground border border-border rounded-xl disabled:opacity-50"
                 />
@@ -2402,15 +2563,23 @@ export function AdvancedAddTaskModal({
                 <span>All-day task</span>
               </label>
 
-              {dueDate && !dueTime && !isAllDay && eff && (
+              {dueDate && !isAllDay && defaultDueTime && (
                 <div className="flex items-center gap-1.5">
-                  <Clock className="w-3 h-3 text-primary" />
-                  <span>
-                    Default due time <strong>{eff.defaultDueTime}</strong> ({ctx?.workspaceTimezone || 'UTC'})
-                    {settingsBundle?.sources?.defaultDueTime
-                      ? ` • ${ORIGIN_LABELS[settingsBundle.sources.defaultDueTime]}`
-                      : ''}
-                  </span>
+                  <Clock className="w-3 h-3 text-primary" aria-hidden="true" />
+                  {dueTime && (isEditMode || dueTime !== defaultDueTime) ? (
+                    <button
+                      type="button"
+                      onClick={() => setDueTime(isEditMode ? defaultDueTime : '')}
+                      disabled={dueTime === defaultDueTime}
+                      className="font-semibold text-primary hover:underline disabled:text-muted-foreground disabled:no-underline"
+                    >
+                      {dueTime === defaultDueTime ? `Default time (${timeLabel(defaultDueTime)})` : `Use default time (${timeLabel(defaultDueTime)})`}
+                    </button>
+                  ) : (
+                    <span>
+                      Due at <strong>{timeLabel(defaultDueTime)}</strong>, {defaultDueSource} ({ctx?.workspaceTimezone || 'UTC'})
+                    </span>
+                  )}
                 </div>
               )}
             </div>
@@ -2956,77 +3125,22 @@ export function AdvancedAddTaskModal({
             </div>
           )}
 
-          {/* Inline Custom Fields (shown whenever present) */}
-          {customFields.length > 0 && (
-            <div className="p-3 rounded-xl border border-border bg-muted/20 space-y-2">
-              <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                <Columns3 className="w-3.5 h-3.5 text-primary" /> Custom Fields
-              </span>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                {customFields.map((cf: any) => {
-                  const val = customFieldValues[cf.id] ?? '';
-                  const opts = cf.parsedConfiguration?.options || [];
-                  return (
-                    <div key={cf.id}>
-                      <label className="block text-[11px] font-medium text-foreground mb-1">
-                        {cf.name} {cf.isRequired && <span className="text-destructive">*</span>}
-                      </label>
-                      {cf.fieldType === 'SINGLE_SELECT' && opts.length > 0 ? (
-                        <select
-                          value={val}
-                          required={cf.isRequired}
-                          onChange={(e) =>
-                            setCustomFieldValues((prev) => ({ ...prev, [cf.id]: e.target.value }))
-                          }
-                          className="w-full h-8 px-2 text-xs rounded-lg border border-border bg-input"
-                        >
-                          <option value="">Select...</option>
-                          {opts.map((o: any) => {
-                            const v = typeof o === 'string' ? o : o.value;
-                            return (
-                              <option key={v} value={v}>
-                                {v}
-                              </option>
-                            );
-                          })}
-                        </select>
-                      ) : cf.fieldType === 'CHECKBOX' || cf.fieldType === 'BOOLEAN_YES_NO' ? (
-                        <label className="flex items-center gap-2 h-8 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={val === 'true'}
-                            onChange={(e) =>
-                              setCustomFieldValues((prev) => ({
-                                ...prev,
-                                [cf.id]: e.target.checked ? 'true' : 'false',
-                              }))
-                            }
-                          />
-                          <span>Yes</span>
-                        </label>
-                      ) : (
-                        <input
-                          type={
-                            ['NUMBER', 'DECIMAL', 'CURRENCY', 'PERCENTAGE', 'RATING'].includes(cf.fieldType)
-                              ? 'number'
-                              : cf.fieldType === 'DATE'
-                                ? 'date'
-                                : 'text'
-                          }
-                          required={cf.isRequired}
-                          value={val}
-                          onChange={(e) =>
-                            setCustomFieldValues((prev) => ({ ...prev, [cf.id]: e.target.value }))
-                          }
-                          className="w-full h-8 px-2 text-xs rounded-lg border border-border bg-input"
-                        />
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
+          <TaskFormFields
+            fields={formFields?.fields || []}
+            values={customFieldValues}
+            errors={fieldErrors}
+            members={formFields?.members || []}
+            timezone={formFields?.timezone || ctx?.workspaceTimezone || 'UTC'}
+            loading={fieldsLoading}
+            failed={fieldsFailed}
+            onRetry={() => setFieldsAttempt((n) => n + 1)}
+            disabled={submitting}
+            onChange={(id, value) => {
+              touchedFields.current.add(id);
+              setCustomFieldValues((prev) => ({ ...prev, [id]: value }));
+              setFieldErrors(({ [id]: _gone, ...rest }) => rest);
+            }}
+          />
 
           {/* Attachments */}
           <div className="space-y-2">
@@ -3088,6 +3202,76 @@ export function AdvancedAddTaskModal({
               className="w-full resize-y rounded-xl border border-border bg-input p-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
             />
           </div>
+
+          {/* Subtasks */}
+          <section aria-labelledby="task-subtasks" className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span id="task-subtasks" className="text-xs font-medium text-muted-foreground">
+                Subtasks{subtasks.length > 0 ? ` · ${subtasks.length}` : ''}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSubtasks([...subtasks, { title: '', priority: 'MEDIUM' }])}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover"
+              >
+                <Plus className="h-3.5 w-3.5" strokeWidth={1.75} /> Add subtask
+              </button>
+            </div>
+            {subtasks.length > 0 && (
+              <ul className="divide-y divide-border-subtle overflow-hidden rounded-xl border border-border">
+                {subtasks.map((st, idx) => (
+                  <li key={idx} className="flex flex-col gap-2 p-2 sm:flex-row sm:items-center">
+                    <input
+                      type="text"
+                      aria-label={`Subtask ${idx + 1} title`}
+                      placeholder="Subtask title"
+                      value={st.title}
+                      autoFocus={idx === subtasks.length - 1 && !st.title}
+                      onChange={(e) => {
+                        const next = [...subtasks];
+                        next[idx] = { ...next[idx], title: e.target.value };
+                        setSubtasks(next);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          if (st.title.trim()) setSubtasks([...subtasks, { title: '', priority: 'MEDIUM' }]);
+                        }
+                      }}
+                      className="h-9 min-w-0 flex-1 rounded-lg border border-input-border bg-input px-3 text-[13px] focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring"
+                    />
+                    <div className="flex items-center gap-2">
+                      <select
+                        aria-label={`Subtask ${idx + 1} assignee`}
+                        value={st.assigneeId || ''}
+                        onChange={(e) => {
+                          const next = [...subtasks];
+                          next[idx] = { ...next[idx], assigneeId: e.target.value };
+                          setSubtasks(next);
+                        }}
+                        className="h-9 min-w-0 flex-1 rounded-lg border border-input-border bg-input px-2.5 text-[13px] sm:w-44 sm:flex-none"
+                      >
+                        <option value="">Same as task</option>
+                        {eligibleMembers.map((m: any) => (
+                          <option key={m.userId} value={m.userId}>
+                            {m.user?.displayName || m.userId}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        aria-label={`Remove subtask ${idx + 1}`}
+                        onClick={() => setSubtasks(subtasks.filter((_, i) => i !== idx))}
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-surface-hover hover:text-destructive"
+                      >
+                        <Trash2 className="h-4 w-4" strokeWidth={1.5} />
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
 
           {/* Checklist */}
           <Disclosure
@@ -3629,6 +3813,16 @@ export function AdvancedAddTaskModal({
               </select>
             </div>
             <div>
+              <label htmlFor="task-category" className="block text-xs font-semibold text-foreground mb-1">Category</label>
+              <input
+                id="task-category"
+                value={category}
+                maxLength={60}
+                onChange={(e) => setCategory(e.target.value)}
+                className="w-full h-9 px-2.5 text-xs bg-input text-foreground border border-border rounded-xl"
+              />
+            </div>
+            <div>
               <label className="block text-xs font-semibold text-foreground mb-1">Initial Status</label>
               <select
                 value={statusId}
@@ -3822,59 +4016,6 @@ export function AdvancedAddTaskModal({
                         </div>
                       )}
                     </div>
-              <div className="rounded-xl border border-border bg-card p-3">
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold">Inline Subtasks (created atomically)</span>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setSubtasks([...subtasks, { title: '', priority: 'MEDIUM' }])}
-                      >
-                        <Plus className="w-3.5 h-3.5" /> Add Subtask
-                      </Button>
-                    </div>
-                    {subtasks.map((st, idx) => (
-                      <div key={idx} className="grid grid-cols-1 sm:grid-cols-6 gap-2 items-center p-2 rounded-lg border border-border bg-card">
-                        <input
-                          type="text"
-                          placeholder="Subtask title..."
-                          value={st.title}
-                          onChange={(e) => {
-                            const next = [...subtasks];
-                            next[idx].title = e.target.value;
-                            setSubtasks(next);
-                          }}
-                          className="sm:col-span-3 h-7 px-2 rounded-lg border border-border bg-input text-xs"
-                        />
-                        <select
-                          value={st.assigneeId || ''}
-                          onChange={(e) => {
-                            const next = [...subtasks];
-                            next[idx].assigneeId = e.target.value;
-                            setSubtasks(next);
-                          }}
-                          className="sm:col-span-2 h-7 px-2 rounded-lg border border-border bg-input text-[11px]"
-                        >
-                          <option value="">Inherit / Unassigned</option>
-                          {eligibleMembers.map((m: any) => (
-                            <option key={m.userId} value={m.userId}>
-                              {m.user?.displayName || m.userId}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          onClick={() => setSubtasks(subtasks.filter((_, i) => i !== idx))}
-                          className="text-muted-foreground hover:text-destructive justify-self-end"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-              </div>
                     {/* Dependencies */}
                     <div className="p-3 rounded-xl border border-border bg-card space-y-2.5">
                       <span className="font-semibold flex items-center gap-1.5">
@@ -4133,7 +4274,6 @@ export function AdvancedAddTaskModal({
                 variant="primary"
                 className="flex-1 sm:flex-none"
                 loading={submitting}
-                disabled={!title.trim()}
               >
                 {isEditMode
                   ? 'Save Changes'

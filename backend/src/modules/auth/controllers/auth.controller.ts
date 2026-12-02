@@ -29,10 +29,15 @@ import { CurrentUser } from '../decorators/current-user.decorator';
 import {
   ChallengeProofDto,
   CompleteRegistrationDto,
+  EmailRegisterStartDto,
   ForgotPasswordDto,
   MfaLoginDto,
   PasswordLoginDto,
+  PhoneGateSendDto,
+  PhoneGateVerifyDto,
   RegisterDto,
+  RegistrationPhoneSendDto,
+  RegistrationPhoneVerifyDto,
   ResetPasswordDto,
   SendEmailOtpDto,
   VerifyRegistrationDto,
@@ -183,6 +188,9 @@ export class AuthController {
   ) {
     const meta = { ...requestMeta(req), deviceToken: ensureDeviceCookie(req, res) };
     const result = await this.loginService.completeMfa(dto.mfaToken, dto, meta);
+    if (!('session' in result)) {
+      return result;
+    }
     const session = await this.sessionService.findSession(result.session.id);
     return this.respond(res, result, {
       clientPlatform: session?.clientPlatform,
@@ -225,6 +233,64 @@ export class AuthController {
   ) {
     const meta = { ...requestMeta(req), deviceToken: ensureDeviceCookie(req, res) };
     return this.respond(res, await this.authService.completeRegistration(dto, meta), dto);
+  }
+
+  @Post('register/email-start')
+  @HttpCode(HttpStatus.OK)
+  @Throttle(SENSITIVE)
+  @ApiOperation({ summary: 'Start Email+Password Registration (sends email OTP, reserves mobile check)' })
+  async startEmailRegistration(@Body() dto: EmailRegisterStartDto, @Req() req: Request) {
+    return this.authService.startEmailRegistration(dto, requestMeta(req));
+  }
+
+  @Post('register/email-verify')
+  @HttpCode(HttpStatus.OK)
+  @Throttle(SENSITIVE)
+  @ApiOperation({ summary: 'Verify Registration Email OTP & Dispatch Mandatory WhatsApp OTP' })
+  async verifyEmailRegistration(@Body() dto: VerifyRegistrationDto, @Req() req: Request) {
+    return this.authService.verifyEmailRegistration(dto, requestMeta(req));
+  }
+
+  @Post('register/phone-send')
+  @HttpCode(HttpStatus.OK)
+  @Throttle(SENSITIVE)
+  @ApiOperation({ summary: 'Send or Resend Mandatory WhatsApp OTP During Registration' })
+  async sendRegistrationPhoneOtp(@Body() dto: RegistrationPhoneSendDto, @Req() req: Request) {
+    return this.authService.sendRegistrationPhoneOtp(dto, requestMeta(req));
+  }
+
+  @Post('register/phone-verify')
+  @HttpCode(HttpStatus.OK)
+  @Throttle(SENSITIVE)
+  @ApiOperation({ summary: 'Verify Mandatory Mobile WhatsApp OTP & Complete Registration' })
+  async verifyRegistrationPhoneOtp(
+    @Body() dto: RegistrationPhoneVerifyDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const meta = { ...requestMeta(req), deviceToken: ensureDeviceCookie(req, res) };
+    return this.respond(res, await this.authService.verifyRegistrationPhoneOtp(dto, meta), dto);
+  }
+
+  @Post('phone-gate/send')
+  @HttpCode(HttpStatus.OK)
+  @Throttle(SENSITIVE)
+  @ApiOperation({ summary: 'Send WhatsApp OTP for Returning Unverified-Phone Gate' })
+  async sendPhoneGateOtp(@Body() dto: PhoneGateSendDto, @Req() req: Request) {
+    return this.authService.sendPhoneGateOtp(dto, requestMeta(req));
+  }
+
+  @Post('phone-gate/verify')
+  @HttpCode(HttpStatus.OK)
+  @Throttle(SENSITIVE)
+  @ApiOperation({ summary: 'Verify Mobile WhatsApp OTP & Unlock Workspace Session' })
+  async verifyPhoneGateOtp(
+    @Body() dto: PhoneGateVerifyDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const meta = { ...requestMeta(req), deviceToken: ensureDeviceCookie(req, res) };
+    return this.respond(res, await this.authService.verifyPhoneGateOtp(dto, meta), dto);
   }
 
   @Post('password/forgot')

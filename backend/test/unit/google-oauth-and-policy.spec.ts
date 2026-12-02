@@ -67,6 +67,10 @@ function google(
       .mockResolvedValue(overrides.existingEmail ? { id: 'existing' } : null),
     listOAuth: jest.fn().mockResolvedValue([]),
     linkOAuth: jest.fn(),
+    updateOAuthProfile: jest.fn(),
+    updateUser: jest.fn(),
+    getPassword: jest.fn().mockResolvedValue(null),
+    spendTicketAttempt: jest.fn().mockResolvedValue(true),
     upsertAuthMethod: jest.fn(),
   };
   const auth: any = {
@@ -75,6 +79,7 @@ function google(
       .mockResolvedValue({ registrationRequired: true, registrationToken: 'r' }),
   };
   const login: any = {
+    assertAccountActive: jest.fn(),
     complete: jest.fn().mockResolvedValue({ mfaRequired: true, mfaToken: 'm' }),
   };
   jest
@@ -160,12 +165,48 @@ describe('Google Sign-In', () => {
     expect(login.complete).toHaveBeenCalledWith(expect.anything(), LoginMethod.GOOGLE, meta);
   });
 
-  it('never merges into an existing account because the email matches', async () => {
-    const { svc, repo } = google({ existingEmail: true });
-    expect(await codeOf(svc.callback({ code: 'c', state: 'a', cookieState: 'a' }, meta))).toBe(
-      'ACCOUNT_EXISTS_LINK_REQUIRED',
-    );
+  it('never merges into an existing account because the email matches — issues guided link challenge instead', async () => {
+    const { svc, repo } = google({
+      existingEmail: true,
+      claims: { email: 'G@Example.com', email_verified: true, name: 'G', picture: 'https://pic.test/a.png' },
+    });
+    const out: any = await svc.callback({ code: 'c', state: 'a', cookieState: 'a' }, meta);
+    expect(out).toMatchObject({
+      kind: 'LINK_REQUIRED',
+      errorCode: 'ACCOUNT_EXISTS_LINK_REQUIRED',
+      linkToken: 'state-token',
+    });
     expect(repo.linkOAuth).not.toHaveBeenCalled();
+  });
+
+  it('supports native mobile ID tokens and extracts picture/name claims', async () => {
+    const { svc, auth } = google();
+    const out: any = await svc.nativeLogin(
+      {
+        idToken: token({
+          email: 'mobile@example.com',
+          email_verified: true,
+          name: 'Mobile User',
+          picture: 'https://lh3.googleusercontent.com/avatar.png',
+        }),
+        nonce: 'n',
+        clientPlatform: 'ANDROID',
+      },
+      meta,
+    );
+    expect(out).toMatchObject({
+      kind: 'REGISTER',
+      displayName: 'Mobile User',
+      email: 'mobile@example.com',
+      avatarUrl: 'https://lh3.googleusercontent.com/avatar.png',
+    });
+    expect(auth.registrationRequired).toHaveBeenCalledWith(
+      expect.objectContaining({
+        email: 'mobile@example.com',
+        avatarUrl: 'https://lh3.googleusercontent.com/avatar.png',
+      }),
+      LoginMethod.GOOGLE,
+    );
   });
 
   it('refuses unverified Google emails and sends new people to registration', async () => {

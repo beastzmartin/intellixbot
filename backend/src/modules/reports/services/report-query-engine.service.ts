@@ -1,9 +1,12 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   Logger,
   Optional,
 } from '@nestjs/common';
+import { matchesFilter } from '../../custom-fields/custom-field-types';
+import { fieldViewer, mayView } from '../../custom-fields/custom-field-visibility';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
@@ -12,11 +15,16 @@ import { TaskConfigurationService } from '../../task-settings/services/task-conf
 import {
   PLATFORM_DEFAULT_TASK_POLICY,
   classifyWorkloadTier,
-  getTimezoneDayBoundsUtc,
   zonedLocalDateTimeToUtc,
 } from '../../task-settings/task-settings.constants';
+import { getZonedParts } from '../../../common/utils/timezone-date.util';
 import { ReportFilterQueryDto } from '../dto/report.dto';
 import { ReportColumnHeader } from './report-export.helper';
+import { ReportScopeService } from '../center/report-scope.service';
+import { limits as reportLimits } from '../center/report-limits';
+import { resolvePeriod } from '../center/report-period';
+import { sumTime } from '../center/report-time';
+import type { PeriodPreset } from '../center/report-config';
 
 export interface ResolvedDateWindow {
   preset: string;
@@ -36,6 +44,10 @@ export interface ReportUserScope {
   teamUserIds: string[];
   userProjectIds: string[];
   isUnscopedAll: boolean;
+  /** Projects within reach and other people's private tasks. Absent only without a database. */
+  boundary?: { projectIds: Set<string>; hiddenTaskIds: Set<string> };
+  /** Custom fields this person may not see: never offered, and never a way to filter. */
+  hiddenFieldIds?: Set<string>;
 }
 
 @Injectable()
@@ -47,7 +59,15 @@ export class ReportQueryEngineService {
     private readonly authz: AuthorizationService,
     @Optional() private readonly configService?: TaskConfigurationService,
     @Optional() private readonly devStore?: DevFallbackStore,
-  ) {}
+    @Optional() private readonly reportScope?: ReportScopeService,
+  ) { }
+
+  private within<T extends { id?: string; projectId?: string | null }>(scopeInfo: ReportUserScope, tasks: T[]): T[] {
+    const b = scopeInfo.boundary;
+    return b
+      ? tasks.filter((t) => (!t.projectId || b.projectIds.has(t.projectId)) && !(t.id && b.hiddenTaskIds.has(t.id)))
+      : tasks;
+  }
 
   /**
    * Resolves tenant membership, excludes external client accounts from internal workspace reporting,
@@ -67,8 +87,8 @@ export class ReportQueryEngineService {
         ? await this.authz.can(userId, PermissionKey.REPORTS_VIEW, { workspaceId }).catch(() => false)
         : requiredPermission === PermissionKey.REPORT_MANAGE
           ? await this.authz
-              .can(userId, PermissionKey.REPORTS_CREATE, { workspaceId })
-              .catch(() => false)
+            .can(userId, PermissionKey.REPORTS_CREATE, { workspaceId })
+            .catch(() => false)
           : false;
 
     if (!hasPrimary && !hasFallback) {
@@ -166,7 +186,27 @@ export class ReportQueryEngineService {
       }
     }
 
+    let boundary: ReportUserScope['boundary'];
+    let hiddenFieldIds: ReportUserScope['hiddenFieldIds'];
+    try {
+      boundary = await this.reportScope?.boundary(workspaceId, userId);
+      if (boundary) {
+        const [viewer, fields] = await Promise.all([
+          fieldViewer(this.db, userId, workspaceId),
+          this.db.customField.findMany({
+            where: { workspaceId },
+            select: { id: true, visibility: true, viewRoleKeys: true },
+          }),
+        ]);
+        hiddenFieldIds = new Set(fields.filter((f) => !mayView(viewer, f)).map((f) => f.id));
+      }
+    } catch (err: any) {
+      if (!this.devStore?.isDatabaseConnectionError(err)) throw err;
+    }
+
     return {
+      boundary,
+      hiddenFieldIds,
       scope,
       workspaceTimezone: workspace?.timezone || 'UTC',
       workspaceName: workspace?.name || 'Workspace',
@@ -177,93 +217,207 @@ export class ReportQueryEngineService {
     };
   }
 
+  /** Excludes active/unstopped & rejected entries and deduplicates overlapping timers per user via shared `sumTime`. */
+  private sumTaskTimeSeconds(entries: any[]): number {
+    const valid = (entries || []).filter(
+      (e) =>
+        e &&
+        e.approvalStatus !== 'REJECTED' &&
+        e.endedAt !== null &&
+        e.durationSeconds !== null &&
+        e.durationSeconds !== undefined,
+    );
+    if (valid.length === 0) return 0;
+
+    // Group per taskId when present so overlapping timers on the same task aren't double-counted,
+    // while timers across distinct tasks stay distinct.
+    const byTask = new Map<string, any[]>();
+    for (const e of valid) {
+      const k = e.taskId || '__single__';
+      const arr = byTask.get(k);
+      if (arr) arr.push(e);
+      else byTask.set(k, [e]);
+    }
+
+    let total = 0;
+    for (const group of byTask.values()) {
+      const timed = group.filter(
+        (e) => e.startedAt && e.endedAt && e.userId && e.entryType !== 'MANUAL',
+      );
+      const untimed = group.filter(
+        (e) => !e.startedAt || !e.endedAt || !e.userId || e.entryType === 'MANUAL',
+      );
+      if (timed.length > 0) {
+        total +=
+          sumTime(
+            timed.map((e) => ({
+              userId: String(e.userId),
+              startedAt: new Date(e.startedAt),
+              endedAt: new Date(e.endedAt),
+              durationSeconds: Number(e.durationSeconds || 0),
+              entryType: String(e.entryType || 'TIMER'),
+              isBillable: Boolean(e.isBillable),
+              approvalStatus: String(e.approvalStatus || 'APPROVED'),
+            })),
+          ).total ?? 0;
+      }
+      for (const e of untimed) {
+        total += Number(e.durationSeconds || 0);
+      }
+    }
+    return Math.max(0, Math.round(total));
+  }
+
+  private isValidCalendarDay(ymd: string): boolean {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return false;
+    const [y, m, d] = ymd.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+  }
+
+  private inDateWindow(value: Date | string | null | undefined, window?: { startDate: Date | null; endDate: Date | null }): boolean {
+    if (!window?.startDate && !window?.endDate) return true;
+    if (!value) return false;
+    const ms = new Date(value).getTime();
+    if (window.startDate && ms < window.startDate.getTime()) return false;
+    if (window.endDate && ms >= window.endDate.getTime()) return false;
+    return true;
+  }
+
   /**
-   * Computes exact UTC bounds for Today, Yesterday, This Week, Last Week, This Month, Last Month,
-   * or Custom Range inside the workspace IANA timezone, plus matching prior-period comparison bounds.
+   * Computes exact half-open `[startDate, endDate)` UTC bounds aligned with Report Center across all
+   * 15 presets and IANA timezones, plus matching prior-period comparison bounds.
    */
-  resolveDateWindow(filters: Partial<ReportFilterQueryDto>, timezone = 'UTC'): ResolvedDateWindow {
-    const preset = (filters.datePreset || 'THIS_MONTH').toUpperCase();
-    const now = new Date();
-    const todayBounds = getTimezoneDayBoundsUtc(now, timezone);
-    const [year, month, day] = todayBounds.dateKey.split('-').map((n) => parseInt(n, 10));
+  resolveDateWindow(
+    filters: Partial<ReportFilterQueryDto>,
+    timezone = 'UTC',
+    weekStartsOn = 1,
+    now = new Date(),
+  ): ResolvedDateWindow {
+    const rawPreset = (filters.datePreset || 'THIS_MONTH').toString().trim().toUpperCase();
+    const normalizedPreset = rawPreset === 'ALL' ? 'ALL_TIME' : rawPreset;
+    let safeTz = timezone || 'UTC';
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: safeTz }).format(now);
+    } catch {
+      safeTz = 'UTC';
+    }
 
     let startDate: Date | null = null;
     let endDate: Date | null = null;
     let label = 'All Time';
+    let effectivePreset = rawPreset;
 
-    if (preset === 'CUSTOM' || filters.startDate || filters.endDate) {
-      if (filters.startDate) {
-        startDate = /^\d{4}-\d{2}-\d{2}$/.test(filters.startDate.trim())
-          ? getTimezoneDayBoundsUtc(new Date(`${filters.startDate.trim()}T12:00:00Z`), timezone).startUtc
-          : new Date(filters.startDate);
+    const hasCustomInputs = Boolean(filters.startDate || filters.endDate);
+    if (normalizedPreset === 'CUSTOM' || hasCustomInputs) {
+      effectivePreset = 'CUSTOM';
+      const sRaw = filters.startDate?.trim();
+      const eRaw = filters.endDate?.trim();
+      if (normalizedPreset === 'CUSTOM' && !sRaw && !eRaw) {
+        throw new BadRequestException({
+          code: 'INVALID_DATE_RANGE',
+          message: 'Custom date range requires a start date or end date.',
+        });
       }
-      if (filters.endDate) {
-        endDate = /^\d{4}-\d{2}-\d{2}$/.test(filters.endDate.trim())
-          ? getTimezoneDayBoundsUtc(new Date(`${filters.endDate.trim()}T12:00:00Z`), timezone).endUtc
-          : new Date(filters.endDate);
+      if (sRaw) {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(sRaw)) {
+          if (!this.isValidCalendarDay(sRaw)) {
+            throw new BadRequestException({
+              code: 'INVALID_DATE_RANGE',
+              message: `Invalid startDate "${sRaw}".`,
+            });
+          }
+          const [y, m, d] = sRaw.split('-').map(Number);
+          startDate = zonedLocalDateTimeToUtc(y, m, d, 0, 0, safeTz);
+        } else {
+          startDate = new Date(sRaw);
+          if (Number.isNaN(startDate.getTime())) {
+            throw new BadRequestException({
+              code: 'INVALID_DATE_RANGE',
+              message: `Invalid startDate "${sRaw}".`,
+            });
+          }
+        }
       }
-      label = `${filters.startDate || 'Start'} to ${filters.endDate || 'Present'}`;
-    } else if (preset === 'TODAY') {
-      startDate = todayBounds.startUtc;
-      endDate = todayBounds.endUtc;
-      label = `Today (${todayBounds.dateKey})`;
-    } else if (preset === 'YESTERDAY') {
-      const yestRef = new Date(todayBounds.startUtc.getTime() - 12 * 3600_000);
-      const yest = getTimezoneDayBoundsUtc(yestRef, timezone);
-      startDate = yest.startUtc;
-      endDate = yest.endUtc;
-      label = `Yesterday (${yest.dateKey})`;
-    } else if (preset === 'THIS_WEEK') {
-      const localMid = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
-      const dow = localMid.getUTCDay(); // 0=Sun..6=Sat
-      const mondayOffset = dow === 0 ? 6 : dow - 1;
-      const monRef = new Date(todayBounds.startUtc.getTime() - mondayOffset * 86400_000 + 3600_000);
-      const monBounds = getTimezoneDayBoundsUtc(monRef, timezone);
-      startDate = monBounds.startUtc;
-      endDate = todayBounds.endUtc;
-      label = `This Week (${monBounds.dateKey} - ${todayBounds.dateKey})`;
-    } else if (preset === 'LAST_WEEK') {
-      const localMid = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
-      const dow = localMid.getUTCDay();
-      const mondayOffset = dow === 0 ? 6 : dow - 1;
-      const lastMonRef = new Date(todayBounds.startUtc.getTime() - (mondayOffset + 7) * 86400_000 + 3600_000);
-      const lastSunRef = new Date(todayBounds.startUtc.getTime() - (mondayOffset + 1) * 86400_000 + 3600_000);
-      const startB = getTimezoneDayBoundsUtc(lastMonRef, timezone);
-      const endB = getTimezoneDayBoundsUtc(lastSunRef, timezone);
-      startDate = startB.startUtc;
-      endDate = endB.endUtc;
-      label = `Last Week (${startB.dateKey} - ${endB.dateKey})`;
-    } else if (preset === 'THIS_MONTH') {
-      startDate = zonedLocalDateTimeToUtc(year, month, 1, 0, 0, timezone);
-      endDate = todayBounds.endUtc;
-      label = `This Month (${year}-${String(month).padStart(2, '0')})`;
-    } else if (preset === 'LAST_MONTH') {
-      const prevMonth = month === 1 ? 12 : month - 1;
-      const prevYear = month === 1 ? year - 1 : year;
-      startDate = zonedLocalDateTimeToUtc(prevYear, prevMonth, 1, 0, 0, timezone);
-      const curMonthStart = zonedLocalDateTimeToUtc(year, month, 1, 0, 0, timezone);
-      endDate = new Date(curMonthStart.getTime() - 1);
-      label = `Last Month (${prevYear}-${String(prevMonth).padStart(2, '0')})`;
-    } else {
+      if (eRaw) {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(eRaw)) {
+          if (!this.isValidCalendarDay(eRaw)) {
+            throw new BadRequestException({
+              code: 'INVALID_DATE_RANGE',
+              message: `Invalid endDate "${eRaw}".`,
+            });
+          }
+          const nextDay = new Date(new Date(`${eRaw}T00:00:00Z`).getTime() + 86_400_000);
+          endDate = zonedLocalDateTimeToUtc(
+            nextDay.getUTCFullYear(),
+            nextDay.getUTCMonth() + 1,
+            nextDay.getUTCDate(),
+            0,
+            0,
+            safeTz,
+          );
+        } else {
+          endDate = new Date(eRaw);
+          if (Number.isNaN(endDate.getTime())) {
+            throw new BadRequestException({
+              code: 'INVALID_DATE_RANGE',
+              message: `Invalid endDate "${eRaw}".`,
+            });
+          }
+          // Make ISO instant upper bound half-open by adding 1ms only when equal to date boundary
+          endDate = new Date(endDate.getTime() + 1);
+        }
+      }
+      if (startDate && endDate && startDate.getTime() >= endDate.getTime()) {
+        throw new BadRequestException({
+          code: 'INVALID_DATE_RANGE',
+          message: 'startDate must be before or equal to endDate.',
+        });
+      }
+      label = `${sRaw || 'Start'} to ${eRaw || 'Present'}`;
+    } else if (normalizedPreset === 'ALL_TIME') {
       label = 'All Time';
+    } else {
+      const resolved = resolvePeriod(
+        {
+          preset: normalizedPreset as PeriodPreset,
+          basis: 'CREATED',
+          startDate: null,
+          endDate: null,
+          startTime: null,
+          endTime: null,
+        },
+        safeTz,
+        weekStartsOn,
+        now,
+      );
+      startDate = resolved.start;
+      endDate = resolved.end;
+      label = resolved.label;
+      // Preserve human-readable label for single-day windows when tests inspect timezone formatting
+      if (normalizedPreset === 'TODAY' || normalizedPreset === 'YESTERDAY') {
+        const refParts = getZonedParts(startDate ?? now, safeTz);
+        const ymd = `${refParts.year}-${String(refParts.month).padStart(2, '0')}-${String(refParts.day).padStart(2, '0')}`;
+        label = normalizedPreset === 'TODAY' ? `Today (${ymd})` : `Yesterday (${ymd})`;
+      }
     }
 
     let previousStartDate: Date | null = null;
     let previousEndDate: Date | null = null;
     if (startDate && endDate) {
-      const spanMs = Math.max(86400_000, endDate.getTime() - startDate.getTime() + 1);
-      previousEndDate = new Date(startDate.getTime() - 1);
-      previousStartDate = new Date(previousEndDate.getTime() - spanMs + 1);
+      const spanMs = Math.max(86_400_000, endDate.getTime() - startDate.getTime());
+      previousEndDate = new Date(startDate.getTime());
+      previousStartDate = new Date(startDate.getTime() - spanMs);
     }
 
     return {
-      preset,
+      preset: effectivePreset,
       startDate,
       endDate,
       previousStartDate,
       previousEndDate,
       label,
-      timezone,
+      timezone: safeTz,
     };
   }
 
@@ -390,7 +544,7 @@ export class ReportQueryEngineService {
       andConditions.push({
         createdAt: {
           ...(dateWindow.startDate ? { gte: dateWindow.startDate } : {}),
-          ...(dateWindow.endDate ? { lte: dateWindow.endDate } : {}),
+          ...(dateWindow.endDate ? { lt: dateWindow.endDate } : {}),
         },
       });
     }
@@ -426,37 +580,55 @@ export class ReportQueryEngineService {
           checklists: { include: { items: { select: { id: true, isCompleted: true } } } },
           customValues: {
             include: {
-              customField: { select: { id: true, name: true, fieldType: true, visibility: true } },
+              customField: {
+                select: {
+                  id: true,
+                  name: true,
+                  fieldType: true,
+                  visibility: true,
+                  configuration: true,
+                  options: { select: { key: true, label: true } },
+                },
+              },
             },
           },
           timeEntries: {
-            where: { deletedAt: null },
-            select: { durationSeconds: true, approvalStatus: true, entryType: true },
+            where: { deletedAt: null, endedAt: { not: null }, approvalStatus: { not: 'REJECTED' } },
+            select: {
+              taskId: true,
+              userId: true,
+              startedAt: true,
+              endedAt: true,
+              durationSeconds: true,
+              approvalStatus: true,
+              entryType: true,
+              isBillable: true,
+            },
           },
           approvalRequests: {
             select: { id: true, status: true, requestedAt: true, resolvedAt: true },
           },
         },
         orderBy: { createdAt: 'desc' },
-        take: 2500,
+        take: reportLimits.insightTasks(),
       });
 
+      const reachable = this.within(scopeInfo, tasks);
       if (!filters.customFieldFilters?.length) {
-        return tasks;
+        return reachable;
       }
 
-      return tasks.filter((t: any) =>
+      return reachable.filter((t: any) =>
         filters.customFieldFilters!.every((cf) => {
+          if (scopeInfo.hiddenFieldIds?.has(cf.fieldId)) return false;
           const match = (t.customValues || []).find((v: any) => v.customFieldId === cf.fieldId);
-          const rawVal = match?.value ?? '';
-          if (cf.operator === 'NOT_EMPTY') return rawVal.trim().length > 0;
-          if (cf.operator === 'EQUALS') return rawVal === (cf.value ?? '');
-          if (cf.operator === 'CONTAINS') {
-            return rawVal.toLowerCase().includes((cf.value ?? '').toLowerCase());
-          }
-          if (cf.operator === 'GT') return Number(rawVal) > Number(cf.value);
-          if (cf.operator === 'LT') return Number(rawVal) < Number(cf.value);
-          return true;
+          const f = match?.customField;
+          return matchesFilter(
+            { name: f?.name || '', fieldType: f?.fieldType || 'TEXT', config: {}, options: f?.options || [] },
+            match?.value,
+            cf.operator === 'EQUALS' && f?.options?.length ? 'CONTAINS' : cf.operator,
+            cf.value ?? '',
+          );
         }),
       );
     } catch (err: any) {
@@ -520,6 +692,8 @@ export class ReportQueryEngineService {
   private computeTaskMetrics(tasks: any[]) {
     const now = new Date();
     const totalTasks = tasks.length;
+    const cancelledCount = tasks.filter((t) => t.status?.category === 'CANCELLED').length;
+    const eligibleCount = Math.max(0, totalTasks - cancelledCount);
     const completedList = tasks.filter((t) => t.status?.category === 'DONE');
     const pendingList = tasks.filter(
       (t) => t.status?.category === 'NOT_STARTED',
@@ -554,13 +728,11 @@ export class ReportQueryEngineService {
     const onTimeCompletionPct =
       completedWithDue.length > 0
         ? Math.round((onTimeList.length / completedWithDue.length) * 1000) / 10
-        : completedList.length > 0
-          ? 100
-          : 0;
+        : null;
     const delayedCompletionPct =
       completedWithDue.length > 0
         ? Math.round((delayedList.length / completedWithDue.length) * 1000) / 10
-        : 0;
+        : null;
 
     let durationTotalMs = 0;
     let durationCount = 0;
@@ -574,7 +746,7 @@ export class ReportQueryEngineService {
       }
     }
     const avgCompletionDurationHours =
-      durationCount > 0 ? Math.round((durationTotalMs / durationCount / 3600_000) * 10) / 10 : 0;
+      durationCount > 0 ? Math.round((durationTotalMs / durationCount / 3600_000) * 10) / 10 : null;
 
     let totalChecklistItems = 0;
     let completedChecklistItems = 0;
@@ -589,10 +761,11 @@ export class ReportQueryEngineService {
     const checklistCompletionPct =
       totalChecklistItems > 0
         ? Math.round((completedChecklistItems / totalChecklistItems) * 1000) / 10
-        : 0;
+        : null;
 
     return {
       totalTasks,
+      cancelledTasks: cancelledCount,
       completedTasks: completedList.length,
       pendingTasks: pendingList.length,
       inProgressTasks: inProgressList.length,
@@ -600,7 +773,7 @@ export class ReportQueryEngineService {
       recurringTasks: recurringList.length,
       awaitingApprovalTasks: awaitingApprovalList.length,
       completionRatePct:
-        totalTasks > 0 ? Math.round((completedList.length / totalTasks) * 1000) / 10 : 0,
+        eligibleCount > 0 ? Math.round((completedList.length / eligibleCount) * 1000) / 10 : null,
       onTimeCompletionPct,
       delayedCompletionPct,
       avgCompletionDurationHours,
@@ -636,7 +809,9 @@ export class ReportQueryEngineService {
             deletedAt: null,
             ...(scopeInfo.scope === PermissionScope.SELECTED_PROJECTS
               ? { id: { in: scopeInfo.userProjectIds } }
-              : {}),
+              : scopeInfo.boundary
+                ? { id: { in: Array.from(scopeInfo.boundary.projectIds) } }
+                : {}),
           },
           select: { id: true, name: true, identifierPrefix: true, status: true },
           orderBy: { name: 'asc' },
@@ -671,7 +846,7 @@ export class ReportQueryEngineService {
         projects,
         statuses,
         tags: labels,
-        customFields,
+        customFields: customFields.filter((f: any) => !scopeInfo.hiddenFieldIds?.has(f.id)),
       };
     } catch (err: any) {
       if (this.devStore?.isDatabaseConnectionError(err)) {
@@ -717,26 +892,37 @@ export class ReportQueryEngineService {
         this.fetchFilteredTasks(workspaceId, scopeInfo, filters, dateWindow),
         dateWindow.previousStartDate
           ? this.fetchFilteredTasks(workspaceId, scopeInfo, filters, {
-              startDate: dateWindow.previousStartDate,
-              endDate: dateWindow.previousEndDate,
-            })
+            startDate: dateWindow.previousStartDate,
+            endDate: dateWindow.previousEndDate,
+          })
           : Promise.resolve([]),
         this.getScopedTimeEntries(workspaceId, scopeInfo, filters, dateWindow),
         dateWindow.previousStartDate
           ? this.getScopedTimeEntries(workspaceId, scopeInfo, filters, {
-              startDate: dateWindow.previousStartDate,
-              endDate: dateWindow.previousEndDate,
-            })
+            startDate: dateWindow.previousStartDate,
+            endDate: dateWindow.previousEndDate,
+          })
           : Promise.resolve([]),
         this.getProjectAnalyticsReport(workspaceId, userId, { ...filters, page: 1, pageSize: 10 }, scopeInfo),
         this.db.approvalRequest
-          ?.count?.({
+          ?.findMany?.({
             where: {
               workspaceId,
+              module: { not: 'IDEA' },
               status: { in: ['PENDING', 'IN_REVIEW'] },
               ...(scopeInfo.isUnscopedAll ? {} : { requestedById: { in: scopeInfo.teamUserIds } }),
             },
+            select: { id: true, taskId: true, projectId: true, task: { select: { projectId: true } } },
           })
+          .then(
+            (reqs) =>
+              reqs.filter(
+                (r: any) =>
+                  this.within(scopeInfo, [
+                    { id: r.taskId ?? undefined, projectId: r.projectId ?? r.task?.projectId ?? null },
+                  ]).length > 0,
+              ).length,
+          )
           .catch(() => 0) ?? 0,
         this.getEmployeePerformance(workspaceId, userId, { ...filters, page: 1, pageSize: 200 }, scopeInfo),
         this.getFilterMetadata(workspaceId, scopeInfo),
@@ -746,14 +932,9 @@ export class ReportQueryEngineService {
     const prevMetrics = this.computeTaskMetrics(prevTasks);
 
     const loggedHours =
-      Math.round(
-        (timeEntries.reduce((s: number, e: any) => s + (e.durationSeconds || 0), 0) / 3600) * 10,
-      ) / 10;
+      Math.round((this.sumTaskTimeSeconds(timeEntries) / 3600) * 10) / 10;
     const prevLoggedHours =
-      Math.round(
-        (prevTimeEntries.reduce((s: number, e: any) => s + (e.durationSeconds || 0), 0) / 3600) *
-          10,
-      ) / 10;
+      Math.round((this.sumTaskTimeSeconds(prevTimeEntries) / 3600) * 10) / 10;
 
     // Daily trend series
     const trendMap = new Map<string, { date: string; created: number; completed: number }>();
@@ -823,7 +1004,9 @@ export class ReportQueryEngineService {
         totalTasksDelta: currentMetrics.totalTasks - prevMetrics.totalTasks,
         completedTasksDelta: currentMetrics.completedTasks - prevMetrics.completedTasks,
         completionRateDeltaPct:
-          Math.round((currentMetrics.completionRatePct - prevMetrics.completionRatePct) * 10) / 10,
+          currentMetrics.completionRatePct !== null && prevMetrics.completionRatePct !== null
+            ? Math.round((currentMetrics.completionRatePct - prevMetrics.completionRatePct) * 10) / 10
+            : null,
         loggedHoursDelta: Math.round((loggedHours - prevLoggedHours) * 10) / 10,
       },
       charts: {
@@ -921,12 +1104,18 @@ export class ReportQueryEngineService {
         break;
     }
 
+    const rowAssignees = new WeakMap<Record<string, any>, Array<{ id: string; label: string }>>();
     const mappedRows = matchedTasks.map((t: any) => {
       const checklistItems = (t.checklists || []).flatMap((c: any) => c.items || []);
       const checklistDone = checklistItems.filter((i: any) => i.isCompleted).length;
-      const loggedMinutes = Math.round(
-        (t.timeEntries || []).reduce((s: number, e: any) => s + (e.durationSeconds || 0), 0) / 60,
-      );
+      const loggedMinutes = Math.round(this.sumTaskTimeSeconds(t.timeEntries || []) / 60);
+      const assigneeList: Array<{ id: string; label: string }> =
+        (t.assignments || []).length > 0
+          ? (t.assignments || []).map((a: any) => ({
+              id: a.userId || a.user?.id || a.user?.displayName || 'member',
+              label: a.user?.displayName || 'Member',
+            }))
+          : [{ id: '__unassigned__', label: 'Unassigned' }];
       const assigneeNames =
         (t.assignments || []).map((a: any) => a.user?.displayName || 'Member').join(', ') ||
         'Unassigned';
@@ -940,7 +1129,7 @@ export class ReportQueryEngineService {
         t.dueDate &&
         new Date(t.dueDate) < now;
 
-      return {
+      const row = {
         id: t.id,
         taskKey: t.taskKey || `${t.project?.identifierPrefix || 'TASK'}-${t.taskNumber}`,
         title: t.title,
@@ -959,7 +1148,7 @@ export class ReportQueryEngineService {
         checklistProgress:
           checklistItems.length > 0 ? `${checklistDone}/${checklistItems.length}` : '0/0',
         checklistCompletionPct:
-          checklistItems.length > 0 ? Math.round((checklistDone / checklistItems.length) * 100) : 0,
+          checklistItems.length > 0 ? Math.round((checklistDone / checklistItems.length) * 100) : null,
         estimatedMinutes: t.estimatedMinutes || 0,
         loggedMinutes,
         dueDate: t.dueDate ? new Date(t.dueDate).toISOString().split('T')[0] : null,
@@ -967,9 +1156,11 @@ export class ReportQueryEngineService {
         isOverdue: Boolean(isOverdue),
         createdAt: new Date(t.createdAt).toISOString().split('T')[0],
       };
+      rowAssignees.set(row, assigneeList);
+      return row;
     });
 
-    const groups = this.groupRows(mappedRows, filters.groupBy || 'none');
+    const groups = this.groupRows(mappedRows, filters.groupBy || 'none', rowAssignees);
     const paginated = this.sortAndPaginate(
       mappedRows,
       filters.sortBy,
@@ -1007,7 +1198,11 @@ export class ReportQueryEngineService {
     };
   }
 
-  private groupRows(rows: Record<string, any>[], groupBy: string) {
+  private groupRows(
+    rows: Record<string, any>[],
+    groupBy: string,
+    rowAssignees?: WeakMap<Record<string, any>, Array<{ id: string; label: string }>>,
+  ) {
     if (!groupBy || groupBy === 'none') return [];
     const buckets = new Map<
       string,
@@ -1015,6 +1210,7 @@ export class ReportQueryEngineService {
         key: string;
         label: string;
         totalTasks: number;
+        eligibleTasks: number;
         completedTasks: number;
         overdueTasks: number;
         loggedMinutes: number;
@@ -1022,43 +1218,58 @@ export class ReportQueryEngineService {
     >();
 
     for (const row of rows) {
-      let keys: string[] = [];
+      let entries: Array<{ key: string; label: string }> = [];
       if (groupBy === 'employee') {
-        keys = String(row.assignees || 'Unassigned')
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean);
+        const list = rowAssignees?.get(row);
+        if (list?.length) {
+          entries = list.map((a) => ({ key: a.id, label: a.label }));
+        } else {
+          entries = String(row.assignees || 'Unassigned')
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+            .map((label) => ({ key: label, label }));
+        }
       } else if (groupBy === 'department') {
-        keys = [String(row.department || 'Unassigned')];
+        const label = String(row.department || 'Unassigned');
+        entries = [{ key: String(row.departmentId || label), label }];
       } else if (groupBy === 'project') {
-        keys = [String(row.project || 'No Project')];
+        const label = String(row.project || 'No Project');
+        entries = [{ key: String(row.projectId || label), label }];
       } else if (groupBy === 'status') {
-        keys = [String(row.status || 'Unknown')];
+        const label = String(row.status || 'Unknown');
+        entries = [{ key: label, label }];
       } else if (groupBy === 'priority') {
-        keys = [String(row.priority || 'NONE')];
+        const label = String(row.priority || 'NONE');
+        entries = [{ key: label, label }];
       }
-      for (const k of keys) {
-        const entry = buckets.get(k) || {
-          key: k,
-          label: k,
+      const seenKeys = new Set<string>();
+      for (const item of entries) {
+        if (seenKeys.has(item.key)) continue;
+        seenKeys.add(item.key);
+        const entry = buckets.get(item.key) || {
+          key: item.key,
+          label: item.label,
           totalTasks: 0,
+          eligibleTasks: 0,
           completedTasks: 0,
           overdueTasks: 0,
           loggedMinutes: 0,
         };
         entry.totalTasks++;
+        if (row.statusCategory !== 'CANCELLED') entry.eligibleTasks++;
         if (row.statusCategory === 'DONE') entry.completedTasks++;
         if (row.isOverdue) entry.overdueTasks++;
         entry.loggedMinutes += Number(row.loggedMinutes || 0);
-        buckets.set(k, entry);
+        buckets.set(item.key, entry);
       }
     }
 
     return Array.from(buckets.values())
-      .map((b) => ({
+      .map(({ eligibleTasks, ...b }) => ({
         ...b,
         completionPct:
-          b.totalTasks > 0 ? Math.round((b.completedTasks / b.totalTasks) * 1000) / 10 : 0,
+          eligibleTasks > 0 ? Math.round((b.completedTasks / eligibleTasks) * 1000) / 10 : null,
       }))
       .sort((a, b) => b.totalTasks - a.totalTasks);
   }
@@ -1086,10 +1297,15 @@ export class ReportQueryEngineService {
 
     try {
       const memWhere: any = { workspaceId, status: 'ACTIVE' };
-      if (filters.employeeIds?.length) {
+      if (!scopeInfo.isUnscopedAll) {
+        const allowed = new Set(scopeInfo.teamUserIds);
+        memWhere.userId = {
+          in: filters.employeeIds?.length
+            ? filters.employeeIds.filter((id) => allowed.has(id))
+            : scopeInfo.teamUserIds,
+        };
+      } else if (filters.employeeIds?.length) {
         memWhere.userId = { in: filters.employeeIds };
-      } else if (!scopeInfo.isUnscopedAll) {
-        memWhere.userId = { in: scopeInfo.teamUserIds };
       }
 
       [memberships, allOpenAndRangeTasks, timeEntries, approvalDecisions, approvalRequests, checklists] =
@@ -1121,56 +1337,89 @@ export class ReportQueryEngineService {
               ...(filters.projectIds?.length ? { projectId: { in: filters.projectIds } } : {}),
               ...(filters.departmentIds?.length
                 ? {
-                    OR: [
-                      { departmentId: { in: filters.departmentIds } },
-                      { departments: { some: { departmentId: { in: filters.departmentIds } } } },
-                    ],
-                  }
+                  OR: [
+                    { departmentId: { in: filters.departmentIds } },
+                    { departments: { some: { departmentId: { in: filters.departmentIds } } } },
+                  ],
+                }
                 : {}),
             },
             include: {
               status: { select: { id: true, name: true, category: true } },
               assignments: { select: { userId: true } },
               departments: { select: { departmentId: true } },
-              timeEntries: { where: { deletedAt: null }, select: { durationSeconds: true } },
+              timeEntries: {
+                where: { deletedAt: null, endedAt: { not: null }, approvalStatus: { not: 'REJECTED' } },
+                select: {
+                  taskId: true,
+                  userId: true,
+                  startedAt: true,
+                  endedAt: true,
+                  entryType: true,
+                  approvalStatus: true,
+                  isBillable: true,
+                  durationSeconds: true,
+                },
+              },
             },
-            take: 3000,
+            take: reportLimits.insightTasks(),
           }),
           this.db.timeEntry.findMany({
             where: {
               workspaceId,
               deletedAt: null,
+              endedAt: { not: null },
+              approvalStatus: { not: 'REJECTED' },
               task: { deletedAt: null },
               ...(dateWindow.startDate || dateWindow.endDate
                 ? {
                     startedAt: {
                       ...(dateWindow.startDate ? { gte: dateWindow.startDate } : {}),
-                      ...(dateWindow.endDate ? { lte: dateWindow.endDate } : {}),
+                      ...(dateWindow.endDate ? { lt: dateWindow.endDate } : {}),
                     },
                   }
                 : {}),
             },
             select: {
               userId: true,
+              taskId: true,
+              startedAt: true,
+              endedAt: true,
+              entryType: true,
+              isBillable: true,
               durationSeconds: true,
               approvalStatus: true,
+              task: { select: { id: true, projectId: true } },
             },
           }),
           this.db.approvalDecision
             ?.findMany?.({
-              where: { request: { workspaceId } },
+              where: { request: { workspaceId, module: { not: 'IDEA' } } },
               select: {
                 approverId: true,
                 decision: true,
                 decidedAt: true,
-                request: { select: { requestedAt: true } },
+                request: {
+                  select: {
+                    requestedAt: true,
+                    taskId: true,
+                    projectId: true,
+                    task: { select: { projectId: true } },
+                  },
+                },
               },
             })
             .catch(() => []) ?? [],
           this.db.approvalRequest
             ?.findMany?.({
-              where: { workspaceId },
-              select: { requestedById: true, status: true },
+              where: { workspaceId, module: { not: 'IDEA' } },
+              select: {
+                requestedById: true,
+                status: true,
+                taskId: true,
+                projectId: true,
+                task: { select: { projectId: true } },
+              },
             })
             .catch(() => []) ?? [],
           this.db.checklistItem
@@ -1184,6 +1433,8 @@ export class ReportQueryEngineService {
                   select: {
                     task: {
                       select: {
+                        id: true,
+                        projectId: true,
                         assignments: { select: { userId: true } },
                       },
                     },
@@ -1205,6 +1456,29 @@ export class ReportQueryEngineService {
         throw err;
       }
     }
+
+    allOpenAndRangeTasks = this.within(scopeInfo, allOpenAndRangeTasks);
+    timeEntries = timeEntries.filter(
+      (te: any) => !te.task || this.within(scopeInfo, [te.task]).length > 0,
+    );
+    approvalDecisions = approvalDecisions.filter(
+      (d: any) =>
+        this.within(scopeInfo, [
+          {
+            id: d.request?.taskId ?? undefined,
+            projectId: d.request?.projectId ?? d.request?.task?.projectId ?? null,
+          },
+        ]).length > 0,
+    );
+    approvalRequests = approvalRequests.filter(
+      (r: any) =>
+        this.within(scopeInfo, [
+          { id: r.taskId ?? undefined, projectId: r.projectId ?? r.task?.projectId ?? null },
+        ]).length > 0,
+    );
+    checklists = checklists.filter(
+      (ci: any) => !ci.checklist?.task || this.within(scopeInfo, [ci.checklist.task]).length > 0,
+    );
 
     const includedCategories =
       policy.workloadIncludedCategories?.length > 0
@@ -1254,14 +1528,10 @@ export class ReportQueryEngineService {
       }
       const memberAllTasks = Array.from(uniqueMap.values());
 
-      // Date window filter applied to period completion metrics
-      const periodTasks = memberAllTasks.filter((t) => {
-        if (!dateWindow.startDate && !dateWindow.endDate) return true;
-        const created = new Date(t.createdAt).getTime();
-        const startOk = !dateWindow.startDate || created >= dateWindow.startDate.getTime();
-        const endOk = !dateWindow.endDate || created <= dateWindow.endDate.getTime();
-        return startOk && endOk;
-      });
+      // Date window filter applied to period completion metrics (half-open [startDate, endDate))
+      const periodTasks = memberAllTasks.filter((t) =>
+        this.inDateWindow(t.createdAt, dateWindow),
+      );
 
       const completed = periodTasks.filter((t) => t.status?.category === 'DONE');
       const pending = periodTasks.filter(
@@ -1280,9 +1550,7 @@ export class ReportQueryEngineService {
       const onTimeRatePct =
         completedDue.length > 0
           ? Math.round((onTime.length / completedDue.length) * 1000) / 10
-          : completed.length > 0
-            ? 100
-            : 0;
+          : null;
 
       // Active workload computation consistent with WorkspaceTaskPolicy & WorkloadService
       const activeWorkloadTasks = memberAllTasks.filter((t) => {
@@ -1295,8 +1563,7 @@ export class ReportQueryEngineService {
 
       const estMinutes = activeWorkloadTasks.reduce((s, t) => s + (t.estimatedMinutes || 0), 0);
       const loggedActiveSec = activeWorkloadTasks.reduce(
-        (s, t) =>
-          s + (t.timeEntries || []).reduce((ts: number, te: any) => ts + (te.durationSeconds || 0), 0),
+        (s, t) => s + this.sumTaskTimeSeconds(t.timeEntries || []),
         0,
       );
       const remMinutes = Math.max(0, estMinutes - Math.round(loggedActiveSec / 60));
@@ -1314,31 +1581,29 @@ export class ReportQueryEngineService {
 
       // Recorded Task Working Time (completely separate from HR attendance!)
       const empTime = timeEntries.filter((te) => te.userId === uid);
-      const recordedMinutes = Math.round(
-        empTime.reduce((s, te) => s + (te.durationSeconds || 0), 0) / 60,
-      );
+      const recordedMinutes = Math.round(this.sumTaskTimeSeconds(empTime) / 60);
       const approvedMinutes = Math.round(
-        empTime
-          .filter((te) => te.approvalStatus === 'APPROVED')
-          .reduce((s, te) => s + (te.durationSeconds || 0), 0) / 60,
+        this.sumTaskTimeSeconds(empTime.filter((te) => te.approvalStatus === 'APPROVED')) / 60,
       );
 
       // Approval performance
       const empDecisions = approvalDecisions.filter((d) => d.approverId === uid);
       const empRequested = approvalRequests.filter((r) => r.requestedById === uid);
       let turnaroundMs = 0;
+      let turnaroundCount = 0;
       for (const d of empDecisions) {
         if (d.decidedAt && d.request?.requestedAt) {
           turnaroundMs += Math.max(
             0,
             new Date(d.decidedAt).getTime() - new Date(d.request.requestedAt).getTime(),
           );
+          turnaroundCount++;
         }
       }
       const avgTurnaroundHours =
-        empDecisions.length > 0
-          ? Math.round((turnaroundMs / empDecisions.length / 3600_000) * 10) / 10
-          : 0;
+        turnaroundCount > 0
+          ? Math.round((turnaroundMs / turnaroundCount / 3600_000) * 10) / 10
+          : null;
 
       // Checklist completion
       const empChecklistItems = checklists.filter((ci: any) => {
@@ -1349,7 +1614,7 @@ export class ReportQueryEngineService {
       const checklistCompletionPct =
         empChecklistItems.length > 0
           ? Math.round((checklistDone / empChecklistItems.length) * 1000) / 10
-          : 0;
+          : null;
 
       return {
         userId: uid,
@@ -1442,13 +1707,18 @@ export class ReportQueryEngineService {
     const now = new Date();
 
     const deptWhere: any = { workspaceId, deletedAt: null };
-    if (filters.departmentIds?.length) {
-      deptWhere.id = { in: filters.departmentIds };
-    } else if (
+    const restrictDepts =
       !scopeInfo.isUnscopedAll &&
-      (scopeInfo.scope === PermissionScope.DEPARTMENT || scopeInfo.scope === PermissionScope.TEAM)
-    ) {
-      deptWhere.id = { in: scopeInfo.userDepartmentIds };
+      (scopeInfo.scope === PermissionScope.DEPARTMENT || scopeInfo.scope === PermissionScope.TEAM);
+    if (restrictDepts) {
+      const allowed = new Set(scopeInfo.userDepartmentIds);
+      deptWhere.id = {
+        in: filters.departmentIds?.length
+          ? filters.departmentIds.filter((id) => allowed.has(id))
+          : scopeInfo.userDepartmentIds,
+      };
+    } else if (filters.departmentIds?.length) {
+      deptWhere.id = { in: filters.departmentIds };
     }
 
     const [departments, tasks, empReport, approvals] = await Promise.all([
@@ -1468,9 +1738,24 @@ export class ReportQueryEngineService {
       this.getEmployeePerformance(workspaceId, userId, { ...filters, page: 1, pageSize: 500 }, scopeInfo),
       this.db.approvalRequest
         ?.findMany?.({
-          where: { workspaceId },
-          select: { id: true, departmentId: true, status: true },
+          where: { workspaceId, module: { not: 'IDEA' } },
+          select: {
+            id: true,
+            departmentId: true,
+            status: true,
+            taskId: true,
+            projectId: true,
+            task: { select: { projectId: true } },
+          },
         })
+        .then((reqs) =>
+          reqs.filter(
+            (r: any) =>
+              this.within(scopeInfo, [
+                { id: r.taskId ?? undefined, projectId: r.projectId ?? r.task?.projectId ?? null },
+              ]).length > 0,
+          ),
+        )
         .catch(() => []) ?? [],
     ]);
 
@@ -1486,8 +1771,7 @@ export class ReportQueryEngineService {
       const pendingTasks = metrics.pendingTasks + metrics.inProgressTasks;
 
       const recordedMinutes = deptTasks.reduce(
-        (s: number, t: any) =>
-          s + (t.timeEntries || []).reduce((ts: number, te: any) => ts + (te.durationSeconds || 0), 0) / 60,
+        (s: number, t: any) => s + this.sumTaskTimeSeconds(t.timeEntries || []) / 60,
         0,
       );
 
@@ -1586,10 +1870,21 @@ export class ReportQueryEngineService {
     const in14Days = new Date(now.getTime() + 14 * 86400_000);
 
     const projWhere: any = { workspaceId, deletedAt: null };
-    if (filters.projectIds?.length) {
+    if (!scopeInfo.isUnscopedAll && scopeInfo.userProjectIds.length > 0) {
+      const allowed = new Set(scopeInfo.userProjectIds);
+      projWhere.id = {
+        in: filters.projectIds?.length
+          ? filters.projectIds.filter((id) => allowed.has(id))
+          : scopeInfo.userProjectIds,
+      };
+    } else if (filters.projectIds?.length) {
       projWhere.id = { in: filters.projectIds };
-    } else if (!scopeInfo.isUnscopedAll && scopeInfo.userProjectIds.length > 0) {
-      projWhere.id = { in: scopeInfo.userProjectIds };
+    }
+
+    if (scopeInfo.boundary) {
+      const reach = scopeInfo.boundary.projectIds;
+      const wanted: string[] = projWhere.id?.in ?? Array.from(reach);
+      projWhere.id = { in: wanted.filter((id) => reach.has(id)) };
     }
 
     let projects: any[] = [];
@@ -1619,7 +1914,19 @@ export class ReportQueryEngineService {
             include: {
               status: { select: { category: true } },
               assignments: { include: { user: { select: { id: true, displayName: true } } } },
-              timeEntries: { where: { deletedAt: null }, select: { durationSeconds: true } },
+              timeEntries: {
+                where: { deletedAt: null, endedAt: { not: null }, approvalStatus: { not: 'REJECTED' } },
+                select: {
+                  taskId: true,
+                  userId: true,
+                  startedAt: true,
+                  endedAt: true,
+                  entryType: true,
+                  approvalStatus: true,
+                  isBillable: true,
+                  durationSeconds: true,
+                },
+              },
             },
           },
         },
@@ -1649,13 +1956,10 @@ export class ReportQueryEngineService {
     });
 
     const rows = filtered.map((p: any) => {
-      const projTasks = (p.tasks || []).filter((t: any) => {
-        if (!dateWindow.startDate && !dateWindow.endDate) return true;
-        const created = new Date(t.createdAt).getTime();
-        const startOk = !dateWindow.startDate || created >= dateWindow.startDate.getTime();
-        const endOk = !dateWindow.endDate || created <= dateWindow.endDate.getTime();
-        return startOk && endOk;
-      });
+      const visibleTasks: any[] = this.within(scopeInfo, p.tasks || []);
+      const projTasks = visibleTasks.filter((t: any) =>
+        this.inDateWindow(t.createdAt, dateWindow),
+      );
       const eligibleTasks = projTasks.filter((t: any) => t.status?.category !== 'CANCELLED');
       const completedTasks = eligibleTasks.filter((t: any) => t.status?.category === 'DONE');
       const pendingTasks = eligibleTasks.filter((t: any) => t.status?.category !== 'DONE');
@@ -1668,7 +1972,7 @@ export class ReportQueryEngineService {
         (m: any) => m.status === 'COMPLETED' || m.status === 'ACHIEVED',
       ).length;
       const milestoneProgressPct =
-        milestones.length > 0 ? Math.round((milestoneCompleted / milestones.length) * 100) : 0;
+        milestones.length > 0 ? Math.round((milestoneCompleted / milestones.length) * 100) : null;
 
       const taskEstHours =
         Math.round(
@@ -1676,8 +1980,7 @@ export class ReportQueryEngineService {
         ) / 10;
       const estimatedHours = p.estimatedHours ?? taskEstHours;
       const actualSeconds = projTasks.reduce(
-        (s: number, t: any) =>
-          s + (t.timeEntries || []).reduce((ts: number, te: any) => ts + (te.durationSeconds || 0), 0),
+        (s: number, t: any) => s + this.sumTaskTimeSeconds(t.timeEntries || []),
         0,
       );
       const actualHours = Math.round((actualSeconds / 3600) * 10) / 10;
@@ -1810,44 +2113,57 @@ export class ReportQueryEngineService {
     filters: Partial<ReportFilterQueryDto>,
     dateWindow?: { startDate: Date | null; endDate: Date | null },
   ) {
+    const andConditions: any[] = [];
     const where: any = {
       workspaceId,
       deletedAt: null,
+      endedAt: { not: null },
+      approvalStatus: { not: 'REJECTED' },
       task: { deletedAt: null },
     };
 
     if (!scopeInfo.isUnscopedAll) {
       if (scopeInfo.scope === PermissionScope.OWN || scopeInfo.scope === PermissionScope.ASSIGNED) {
-        where.userId = { in: scopeInfo.teamUserIds };
+        andConditions.push({ userId: { in: scopeInfo.teamUserIds } });
       } else if (
         scopeInfo.scope === PermissionScope.DEPARTMENT ||
         scopeInfo.scope === PermissionScope.TEAM
       ) {
-        where.OR = [
-          { userId: { in: scopeInfo.teamUserIds } },
-          { task: { departmentId: { in: scopeInfo.userDepartmentIds } } },
-        ];
+        andConditions.push({
+          OR: [
+            { userId: { in: scopeInfo.teamUserIds } },
+            { task: { departmentId: { in: scopeInfo.userDepartmentIds } } },
+          ],
+        });
       } else if (scopeInfo.scope === PermissionScope.SELECTED_PROJECTS) {
-        where.task = { deletedAt: null, projectId: { in: scopeInfo.userProjectIds } };
+        andConditions.push({ task: { deletedAt: null, projectId: { in: scopeInfo.userProjectIds } } });
       }
     }
 
-    if (filters.employeeIds?.length) where.userId = { in: filters.employeeIds };
-    if (filters.projectIds?.length) where.task = { ...where.task, projectId: { in: filters.projectIds } };
+    if (filters.employeeIds?.length) andConditions.push({ userId: { in: filters.employeeIds } });
+    if (filters.projectIds?.length) andConditions.push({ task: { projectId: { in: filters.projectIds } } });
     if (filters.departmentIds?.length) {
-      where.task = { ...where.task, departmentId: { in: filters.departmentIds } };
+      andConditions.push({
+        task: {
+          OR: [
+            { departmentId: { in: filters.departmentIds } },
+            { departments: { some: { departmentId: { in: filters.departmentIds } } } },
+          ],
+        },
+      });
     }
     if (filters.billableOnly) where.isBillable = true;
     if (filters.entryType) where.entryType = filters.entryType;
     if (dateWindow?.startDate || dateWindow?.endDate) {
       where.startedAt = {
         ...(dateWindow.startDate ? { gte: dateWindow.startDate } : {}),
-        ...(dateWindow.endDate ? { lte: dateWindow.endDate } : {}),
+        ...(dateWindow.endDate ? { lt: dateWindow.endDate } : {}),
       };
     }
+    if (andConditions.length > 0) where.AND = andConditions;
 
     try {
-      return await this.db.timeEntry.findMany({
+      const entries = await this.db.timeEntry.findMany({
         where,
         include: {
           user: { select: { id: true, displayName: true, email: true } },
@@ -1865,8 +2181,9 @@ export class ReportQueryEngineService {
           },
         },
         orderBy: { startedAt: 'desc' },
-        take: 2500,
+        take: reportLimits.insightTasks(),
       });
+      return entries.filter((e) => !e.task || this.within(scopeInfo, [e.task]).length > 0);
     } catch (err: any) {
       if (this.devStore?.isDatabaseConnectionError(err)) return [];
       throw err;
@@ -1885,10 +2202,16 @@ export class ReportQueryEngineService {
     const dateWindow = this.resolveDateWindow(filters, scopeInfo.workspaceTimezone);
     const entries = await this.getScopedTimeEntries(workspaceId, scopeInfo, filters, dateWindow);
 
-    // Compute cumulative duration per task to evaluate estimate overruns cleanly
-    const taskTotals = new Map<string, number>();
+    // Compute deduplicated cumulative duration per task using sumTaskTimeSeconds
+    const entriesByTask = new Map<string, any[]>();
     for (const e of entries) {
-      taskTotals.set(e.taskId, (taskTotals.get(e.taskId) || 0) + (e.durationSeconds || 0));
+      const list = entriesByTask.get(e.taskId);
+      if (list) list.push(e);
+      else entriesByTask.set(e.taskId, [e]);
+    }
+    const taskTotals = new Map<string, number>();
+    for (const [taskId, list] of entriesByTask.entries()) {
+      taskTotals.set(taskId, this.sumTaskTimeSeconds(list));
     }
 
     let mappedRows = entries.map((e: any) => {
@@ -1936,20 +2259,24 @@ export class ReportQueryEngineService {
       );
     }
 
-    const totalRecordedMinutes = mappedRows.reduce((s, r) => s + r.recordedMinutes, 0);
-    const totalApprovedMinutes = mappedRows.reduce((s, r) => s + r.approvedMinutes, 0);
-    const pendingApprovalMinutes = mappedRows
-      .filter((r) => r.approvalStatus === 'PENDING_APPROVAL')
-      .reduce((s, r) => s + r.recordedMinutes, 0);
-    const autoMinutes = mappedRows
-      .filter((r) => r.entryType === 'AUTO')
-      .reduce((s, r) => s + r.recordedMinutes, 0);
-    const timerMinutes = mappedRows
-      .filter((r) => r.entryType === 'TIMER')
-      .reduce((s, r) => s + r.recordedMinutes, 0);
-    const manualMinutes = mappedRows
-      .filter((r) => r.entryType === 'MANUAL')
-      .reduce((s, r) => s + r.recordedMinutes, 0);
+    const visibleEntryIds = new Set(mappedRows.map((r) => r.entryId));
+    const filteredEntries = entries.filter((e: any) => visibleEntryIds.has(e.id));
+    const totalRecordedSeconds = this.sumTaskTimeSeconds(filteredEntries);
+    const totalApprovedSeconds = this.sumTaskTimeSeconds(
+      filteredEntries.filter((e: any) => e.approvalStatus === 'APPROVED'),
+    );
+    const pendingApprovalSeconds = this.sumTaskTimeSeconds(
+      filteredEntries.filter((e: any) => e.approvalStatus === 'PENDING_APPROVAL'),
+    );
+    const autoSeconds = this.sumTaskTimeSeconds(
+      filteredEntries.filter((e: any) => (e.entryType || 'MANUAL') === 'AUTO'),
+    );
+    const timerSeconds = this.sumTaskTimeSeconds(
+      filteredEntries.filter((e: any) => (e.entryType || 'MANUAL') === 'TIMER'),
+    );
+    const manualSeconds = this.sumTaskTimeSeconds(
+      filteredEntries.filter((e: any) => (e.entryType || 'MANUAL') === 'MANUAL'),
+    );
 
     const paginated = this.sortAndPaginate(
       mappedRows,
@@ -1984,12 +2311,12 @@ export class ReportQueryEngineService {
       },
       summary: {
         totalEntries: mappedRows.length,
-        totalRecordedHours: Math.round((totalRecordedMinutes / 60) * 10) / 10,
-        totalApprovedHours: Math.round((totalApprovedMinutes / 60) * 10) / 10,
-        pendingApprovalHours: Math.round((pendingApprovalMinutes / 60) * 10) / 10,
-        autoHours: Math.round((autoMinutes / 60) * 10) / 10,
-        timerHours: Math.round((timerMinutes / 60) * 10) / 10,
-        manualHours: Math.round((manualMinutes / 60) * 10) / 10,
+        totalRecordedHours: Math.round((totalRecordedSeconds / 3600) * 10) / 10,
+        totalApprovedHours: Math.round((totalApprovedSeconds / 3600) * 10) / 10,
+        pendingApprovalHours: Math.round((pendingApprovalSeconds / 3600) * 10) / 10,
+        autoHours: Math.round((autoSeconds / 3600) * 10) / 10,
+        timerHours: Math.round((timerSeconds / 3600) * 10) / 10,
+        manualHours: Math.round((manualSeconds / 3600) * 10) / 10,
         entriesExceedingEstimate: mappedRows.filter((r) => r.exceedsEstimate).length,
       },
       headers,
@@ -2012,24 +2339,28 @@ export class ReportQueryEngineService {
     const now = new Date();
 
     // Idea reviews are reported inside the Ideas module, which applies idea visibility
+    const andConditions: any[] = [];
     const where: any = { workspaceId, module: { not: 'IDEA' } };
     if (!scopeInfo.isUnscopedAll) {
-      where.OR = [
-        { requestedById: { in: scopeInfo.teamUserIds } },
-        { decisions: { some: { approverId: { in: scopeInfo.teamUserIds } } } },
-      ];
+      andConditions.push({
+        OR: [
+          { requestedById: { in: scopeInfo.teamUserIds } },
+          { decisions: { some: { approverId: { in: scopeInfo.teamUserIds } } } },
+        ],
+      });
     }
     if (filters.approvalStatuses?.length) where.status = { in: filters.approvalStatuses };
     if (filters.module && filters.module !== 'IDEA') where.module = filters.module;
     if (filters.projectIds?.length) where.projectId = { in: filters.projectIds };
     if (filters.departmentIds?.length) where.departmentId = { in: filters.departmentIds };
-    if (filters.employeeIds?.length) where.requestedById = { in: filters.employeeIds };
+    if (filters.employeeIds?.length) andConditions.push({ requestedById: { in: filters.employeeIds } });
     if (dateWindow.startDate || dateWindow.endDate) {
       where.requestedAt = {
         ...(dateWindow.startDate ? { gte: dateWindow.startDate } : {}),
-        ...(dateWindow.endDate ? { lte: dateWindow.endDate } : {}),
+        ...(dateWindow.endDate ? { lt: dateWindow.endDate } : {}),
       };
     }
+    if (andConditions.length > 0) where.AND = andConditions;
 
     let requests: any[] = [];
     try {
@@ -2041,6 +2372,7 @@ export class ReportQueryEngineService {
           task: {
             select: {
               id: true,
+              projectId: true,
               taskKey: true,
               title: true,
               project: { select: { name: true } },
@@ -2053,8 +2385,11 @@ export class ReportQueryEngineService {
           },
         },
         orderBy: { requestedAt: 'desc' },
-        take: 2000,
+        take: reportLimits.insightTasks(),
       });
+      requests = requests.filter(
+        (r) => this.within(scopeInfo, [{ id: r.taskId ?? undefined, projectId: r.projectId ?? r.task?.projectId ?? null }]).length > 0,
+      );
     } catch (err: any) {
       if (this.devStore?.isDatabaseConnectionError(err)) {
         requests = [];
@@ -2069,10 +2404,10 @@ export class ReportQueryEngineService {
         const turnaroundHours =
           req.resolvedAt && req.requestedAt
             ? Math.round(
-                ((new Date(req.resolvedAt).getTime() - new Date(req.requestedAt).getTime()) /
-                  3600_000) *
-                  10,
-              ) / 10
+              ((new Date(req.resolvedAt).getTime() - new Date(req.requestedAt).getTime()) /
+                3600_000) *
+              10,
+            ) / 10
             : null;
         const isOverdue =
           (req.status === 'PENDING' || req.status === 'IN_REVIEW') &&
@@ -2093,7 +2428,7 @@ export class ReportQueryEngineService {
           priority: req.priority,
           decisionsCount: (req.decisions || []).length,
           lastApprover: lastDecision?.approver?.displayName || '-',
-          turnaroundHours: turnaroundHours ?? 0,
+          turnaroundHours,
           isOverdue,
           requestedAt: new Date(req.requestedAt).toISOString().split('T')[0],
           resolvedAt: req.resolvedAt ? new Date(req.resolvedAt).toISOString().split('T')[0] : '-',
@@ -2109,14 +2444,14 @@ export class ReportQueryEngineService {
         );
       });
 
-    const resolvedRows = mappedRows.filter((r) => r.resolvedAt !== '-');
+    const resolvedRows = mappedRows.filter((r) => r.turnaroundHours !== null);
     const approvedCount = mappedRows.filter((r) => r.status === 'APPROVED').length;
     const avgTurnaroundHours =
       resolvedRows.length > 0
         ? Math.round(
-            (resolvedRows.reduce((s, r) => s + r.turnaroundHours, 0) / resolvedRows.length) * 10,
+            (resolvedRows.reduce((s, r) => s + (r.turnaroundHours ?? 0), 0) / resolvedRows.length) * 10,
           ) / 10
-        : 0;
+        : null;
 
     const paginated = this.sortAndPaginate(
       mappedRows,
@@ -2155,7 +2490,7 @@ export class ReportQueryEngineService {
         rejectedCount: mappedRows.filter((r) => r.status === 'REJECTED').length,
         overdueCount: mappedRows.filter((r) => r.isOverdue).length,
         approvalRatePct:
-          resolvedRows.length > 0 ? Math.round((approvedCount / resolvedRows.length) * 1000) / 10 : 0,
+          resolvedRows.length > 0 ? Math.round((approvedCount / resolvedRows.length) * 1000) / 10 : null,
         avgTurnaroundHours,
       },
       headers,

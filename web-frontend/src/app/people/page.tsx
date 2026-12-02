@@ -20,6 +20,7 @@ import { Modal } from '@/components/auth/AuthDialogs';
 import { Avatar } from '@/components/ui/Avatar';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
+import { EmptyStatePanel } from '@/components/ui/EmptyIllustration';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { peopleApi, PeopleTab, Person } from '@/lib/api/people.api';
 import { PermissionItem, rbacApi, WorkspaceRole } from '@/lib/api/rbac.api';
@@ -196,7 +197,7 @@ function People() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-extrabold tracking-tight">People &amp; accounts</h1>
+          <h1 className="text-xl font-medium tracking-tight">People &amp; accounts</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             Everyone who can work in {activeWorkspace?.name || 'this workspace'}, and what they can reach.
           </p>
@@ -296,24 +297,35 @@ function People() {
               {[1, 2, 3, 4, 5].map((i) => <Skeleton key={i} className="h-16 rounded-xl" />)}
             </div>
           ) : items.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-border px-6 py-14 text-center">
-              <p className="text-sm text-muted-foreground">
-                {filtered ? 'Nobody matches these filters.' : TABS.find((t) => t.id === tab)?.empty}
-              </p>
-              {filtered ? (
-                <Button variant="secondary" className="mt-4" onClick={() => { setInput(''); setSearch(''); setRoleId(''); setDepartmentId(''); }}>
-                  Clear filters
-                </Button>
-              ) : (
-                can.invite && !['suspended', 'archived', 'invitations', 'activations'].includes(tab) && (
-                  <Button className="mt-4" onClick={() => setAddOpen(true)}>
-                    <UserPlus className="h-4 w-4" /> Add Person
+            <EmptyStatePanel
+              variant="people"
+              title={filtered ? 'No people match these filters' : TABS.find((t) => t.id === tab)?.label || 'People directory'}
+              description={filtered ? 'Adjust your search term, role filter, or department filter to see matching accounts.' : (TABS.find((t) => t.id === tab)?.empty || 'No entries found in this view.')}
+              action={
+                filtered ? (
+                  <Button variant="secondary" size="sm" onClick={() => { setInput(''); setSearch(''); setRoleId(''); setDepartmentId(''); }}>
+                    Clear filters
                   </Button>
+                ) : (
+                  can.invite && !['suspended', 'archived', 'invitations', 'activations'].includes(tab) ? (
+                    <Button size="sm" onClick={() => setAddOpen(true)}>
+                      <UserPlus className="h-4 w-4" aria-hidden="true" /> Add Person
+                    </Button>
+                  ) : undefined
                 )
-              )}
-            </div>
+              }
+            />
           ) : (
-            <div className={cn('overflow-hidden rounded-2xl border border-border bg-surface transition-opacity', loading && 'opacity-60')} aria-busy={loading}>
+            <div
+              role="region"
+              tabIndex={0}
+              aria-label="People directory"
+              className={cn(
+                'overflow-x-auto rounded-xl border border-border bg-surface transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                loading && 'opacity-60',
+              )}
+              aria-busy={loading}
+            >
               <table className="w-full text-left text-sm">
                 <thead className="hidden border-b border-border text-xs text-muted-foreground md:table-header-group">
                   <tr>

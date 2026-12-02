@@ -1,420 +1,278 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { Columns3, Plus, Archive, RotateCcw, Lock, Globe } from 'lucide-react';
-import { Button } from '@/components/ui/Button';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Archive, ChevronDown, ChevronUp, Columns3, Copy, GripVertical, Pencil, Plus, RotateCcw } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
-import { Input } from '@/components/ui/Input';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/Dialog';
+import { Button } from '@/components/ui/Button';
+import { Dialog } from '@/components/ui/Dialog';
+import { Skeleton } from '@/components/ui/Skeleton';
+import { FieldIcon } from '@/components/tasks/fields/FieldInput';
+import { CustomFieldContext, CustomFieldDefinition, FieldMember, customFieldsApi } from '@/lib/api/custom-fields.api';
 import { WorkspaceTaskSettingsBundle } from '@/lib/api/task-settings.api';
-import { tasksApi } from '@/lib/api/tasks.api';
 import { projectsApi } from '@/lib/api/projects.api';
 import { workspacesApi } from '@/lib/api/workspaces.api';
+import { tasksApi } from '@/lib/api/tasks.api';
+import { fieldTypeLabel } from '@/lib/tasks/custom-fields';
+import { cn } from '@/lib/utils';
+import { FieldBuilder } from './FieldBuilder';
 
 interface FieldsTabProps {
   workspaceId: string;
   bundle: WorkspaceTaskSettingsBundle;
   onStatusChange: (status: 'idle' | 'saving' | 'saved' | 'error', msg?: string) => void;
 }
+interface Named {
+  id: string;
+  name: string;
+}
 
-const CUSTOM_FIELD_TYPES = [
-  { id: 'TEXT', label: 'Single-Line Text' },
-  { id: 'LONG_TEXT', label: 'Multi-Line Description' },
-  { id: 'NUMBER', label: 'Integer / Number' },
-  { id: 'DECIMAL', label: 'Decimal' },
-  { id: 'CURRENCY', label: 'Currency' },
-  { id: 'PERCENTAGE', label: 'Percentage (%)' },
-  { id: 'CHECKBOX', label: 'Checkbox' },
-  { id: 'BOOLEAN_YES_NO', label: 'Yes / No Toggle' },
-  { id: 'SINGLE_SELECT', label: 'Dropdown (Single Select)' },
-  { id: 'MULTI_SELECT', label: 'Multi-Select Options' },
-  { id: 'DATE', label: 'Date Picker' },
-  { id: 'DATETIME', label: 'Date & Time' },
-  { id: 'EMAIL', label: 'Email Address' },
-  { id: 'PHONE', label: 'Phone Number' },
-  { id: 'URL', label: 'Website URL' },
-  { id: 'USER', label: 'User Reference' },
-  { id: 'DEPARTMENT', label: 'Department Reference' },
-  { id: 'PROJECT', label: 'Project Reference' },
-  { id: 'CLIENT', label: 'Client Reference' },
-  { id: 'FILE', label: 'File Attachment Metadata' },
-  { id: 'RATING', label: 'Rating / Score (1-5 or 1-10)' },
-  { id: 'DURATION', label: 'Duration (Minutes)' },
-  { id: 'FORMULA', label: 'Calculated Formula' },
-];
+const iconButton =
+  'inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40';
 
-export function FieldsTab({ workspaceId, bundle, onStatusChange }: FieldsTabProps) {
-  const canManage = bundle.capabilities?.canManageFields ?? false;
+export function FieldsTab({ workspaceId, onStatusChange }: FieldsTabProps) {
+  const [fields, setFields] = useState<CustomFieldDefinition[] | null>(null);
+  const [context, setContext] = useState<CustomFieldContext | null>(null);
+  const [departments, setDepartments] = useState<Named[]>([]);
+  const [projects, setProjects] = useState<Named[]>([]);
+  const [members, setMembers] = useState<FieldMember[]>([]);
+  const [failed, setFailed] = useState('');
+  const [tab, setTab] = useState<'ACTIVE' | 'ARCHIVED'>('ACTIVE');
+  const [editing, setEditing] = useState<CustomFieldDefinition | 'new' | null>(null);
+  const [archiving, setArchiving] = useState<CustomFieldDefinition | null>(null);
+  const [busy, setBusy] = useState('');
+  const [dragged, setDragged] = useState<string | null>(null);
+  const [over, setOver] = useState<string | null>(null);
 
-  const [fields, setFields] = useState<any[]>([]);
-  const [showArchived, setShowArchived] = useState(false);
-  const [projects, setProjects] = useState<any[]>([]);
-  const [departments, setDepartments] = useState<any[]>([]);
-
-  const [showModal, setShowModal] = useState(false);
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [fieldType, setFieldType] = useState('TEXT');
-  const [scopeType, setScopeType] = useState('WORKSPACE');
-  const [scopeTargetId, setScopeTargetId] = useState('');
-  const [optionsCsv, setOptionsCsv] = useState('');
-  const [currencySymbol, setCurrencySymbol] = useState('$');
-  const [formulaExpr, setFormulaExpr] = useState('');
-  const [isRequired, setIsRequired] = useState(false);
-  const [visibility, setVisibility] = useState<'INTERNAL' | 'CLIENT_SHARED'>('INTERNAL');
-  const [showInQuickCreate, setShowInQuickCreate] = useState(true);
-  const [showInTaskCard, setShowInTaskCard] = useState(false);
-
-  const loadFields = async () => {
-    const [list, projs, depts] = await Promise.all([
-      tasksApi.getWorkspaceCustomFields(workspaceId, { includeArchived: showArchived }).catch(() => []),
-      projectsApi.getProjects(workspaceId).catch(() => []),
-      workspacesApi.getDepartments(workspaceId).catch(() => []),
-    ]);
-    setFields(list);
-    setProjects(projs);
-    setDepartments(depts);
-  };
+  const load = useCallback(async () => {
+    try {
+      const [list, ctx] = await Promise.all([customFieldsApi.list(workspaceId, true), customFieldsApi.context(workspaceId)]);
+      setFields(list);
+      setContext(ctx);
+      setFailed('');
+    } catch (e) {
+      setFailed((e as Error).message || 'Custom fields could not be loaded.');
+    }
+  }, [workspaceId]);
 
   useEffect(() => {
-    loadFields();
-  }, [workspaceId, showArchived]);
+    setFields(null);
+    setEditing(null);
+    load();
+    Promise.all([
+      workspacesApi.getDepartments(workspaceId).catch(() => []),
+      projectsApi.getProjects(workspaceId).catch(() => []),
+      tasksApi.getCreateContext(workspaceId).catch(() => null),
+    ]).then(([d, p, c]) => {
+      setDepartments(d);
+      setProjects(p as Named[]);
+      setMembers(
+        (c?.allWorkspaceMembers || []).map((m: { userId: string; user?: { displayName?: string; avatarUrl?: string } }) => ({
+          id: m.userId,
+          displayName: m.user?.displayName || null,
+          avatarUrl: m.user?.avatarUrl || null,
+        })),
+      );
+    });
+  }, [workspaceId, load]);
 
-  const handleCreateField = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim()) return;
-
-    const config: Record<string, any> = {};
-    if (fieldType === 'SINGLE_SELECT' || fieldType === 'MULTI_SELECT') {
-      config.options = optionsCsv
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
-    }
-    if (fieldType === 'CURRENCY') {
-      config.symbol = currencySymbol || '$';
-    }
-
+  const run = async (id: string, action: () => Promise<unknown>, done: string) => {
+    if (busy) return;
+    setBusy(id);
+    onStatusChange('saving');
     try {
-      onStatusChange('saving');
-      await tasksApi.createCustomField(workspaceId, {
-        name: name.trim(),
-        description: description.trim() || undefined,
-        fieldType,
-        configuration: Object.keys(config).length > 0 ? JSON.stringify(config) : undefined,
-        scopeType,
-        scopeIds: scopeType !== 'WORKSPACE' && scopeTargetId ? [scopeTargetId] : [],
-        projectId: scopeType === 'PROJECT' && scopeTargetId ? scopeTargetId : undefined,
-        isRequired,
-        visibility,
-        showInQuickCreate,
-        showInTaskCard,
-        formulaExpression: fieldType === 'FORMULA' ? formulaExpr : undefined,
-      });
-      setShowModal(false);
-      setName('');
-      setDescription('');
-      setOptionsCsv('');
-      setFormulaExpr('');
-      await loadFields();
-      onStatusChange('saved');
-    } catch (err: any) {
-      onStatusChange('error', err?.message || 'Failed to create custom field');
+      await action();
+      await load();
+      onStatusChange('saved', done);
+    } catch (e) {
+      onStatusChange('error', (e as Error).message || 'Not saved. Try again.');
+    } finally {
+      setBusy('');
     }
+  };
+
+  const active = (fields || []).filter((f) => !f.isArchived);
+  const archived = (fields || []).filter((f) => f.isArchived);
+  const shown = tab === 'ACTIVE' ? active : archived;
+
+  const move = (id: string, to: number) => {
+    const moving = active.find((f) => f.id === id);
+    if (!moving || active.indexOf(moving) === to || to < 0 || to >= active.length) return;
+    const next = active.filter((f) => f.id !== id);
+    next.splice(to, 0, moving);
+    setFields([...next, ...archived]);
+    run(id, () => customFieldsApi.reorder(workspaceId, [...next, ...archived].map((f) => f.id)), 'Order saved');
+  };
+
+  const scopeText = (f: CustomFieldDefinition) => {
+    if (f.scopeType === 'WORKSPACE') return 'All tasks';
+    const pool = f.scopeType === 'DEPARTMENT' ? departments : projects;
+    const names = f.scopeType === 'TASK_TYPE' ? f.scopeIds : f.scopeIds.map((id) => pool.find((x) => x.id === id)?.name).filter(Boolean);
+    const more = f.scopeIds.length - Math.min(names.length, 3);
+    if (names.length === 0) return f.scopeIds.length ? `${f.scopeIds.length} ${f.scopeType === 'PROJECT' ? 'projects' : 'departments'}` : 'Nowhere: its departments or projects were deleted';
+    return `${names.slice(0, 3).join(', ')}${more > 0 ? ` +${more}` : ''}`;
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-border">
+    <div className="space-y-5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <h2 className="text-base font-bold text-foreground">Custom Task Fields</h2>
-          <p className="text-xs text-muted-foreground mt-1">
-            Add structured metadata fields across tasks. Internal-only by default; archived fields preserve all historical task values.
-          </p>
+          <h2 className="text-base font-bold text-foreground">Custom Fields</h2>
+          <p className="mt-1 text-xs text-muted-foreground">Define custom fields that appear on tasks across your workspace.</p>
         </div>
-        <div className="flex items-center gap-2">
-          <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer">
-            <input
-              type="checkbox"
-              checked={showArchived}
-              onChange={(e) => setShowArchived(e.target.checked)}
-            />
-            <span>Show archived</span>
-          </label>
-          {canManage && (
-            <Button size="sm" onClick={() => setShowModal(true)} className="gap-1.5 text-xs">
-              <Plus className="w-3.5 h-3.5" /> Add Field
-            </Button>
-          )}
-        </div>
+        {context?.canCreate && (
+          <Button onClick={() => setEditing('new')} className="shrink-0">
+            <Plus className="h-4 w-4" aria-hidden="true" /> New Custom Field
+          </Button>
+        )}
       </div>
 
-      {fields.length === 0 ? (
-        <div className="py-12 text-center border border-dashed border-border rounded-2xl bg-card text-xs text-muted-foreground space-y-3">
-          <Columns3 className="w-7 h-7 mx-auto opacity-60" />
-          <p className="font-medium text-sm text-foreground">No custom fields yet.</p>
-          {canManage && (
-            <Button size="sm" variant="outline" onClick={() => setShowModal(true)} className="gap-1.5">
-              <Plus className="w-3.5 h-3.5" /> Add Field
-            </Button>
-          )}
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {fields.map((f) => (
-            <div
-              key={f.id}
-              className={`p-4 rounded-2xl border border-border bg-card flex items-start justify-between gap-3 ${
-                f.isArchived ? 'opacity-65' : ''
-              }`}
-            >
-              <div className="space-y-1 min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-sm font-bold text-foreground">{f.name}</span>
-                  <Badge variant="outline" className="text-[10px]">
-                    {f.fieldType}
-                  </Badge>
-                  {f.isRequired && (
-                    <Badge variant="warning" className="text-[10px]">
-                      Required
-                    </Badge>
-                  )}
-                  <Badge variant="secondary" className="text-[10px] gap-1">
-                    {f.visibility === 'CLIENT_SHARED' ? (
-                      <>
-                        <Globe className="w-2.5 h-2.5" /> Client Shared
-                      </>
-                    ) : (
-                      <>
-                        <Lock className="w-2.5 h-2.5" /> Internal
-                      </>
-                    )}
-                  </Badge>
-                  {f.isArchived && (
-                    <Badge variant="secondary" className="text-[10px]">
-                      Archived
-                    </Badge>
-                  )}
-                </div>
-                {f.description && <p className="text-xs text-muted-foreground">{f.description}</p>}
-                <p className="text-[11px] text-muted-foreground">
-                  Scope: {f.scopeType || 'WORKSPACE'} • Quick Create: {f.showInQuickCreate ? 'Yes' : 'No'}
-                </p>
-              </div>
+      {context?.onlyDepartmentIds && (context.canCreate || context.canUpdate) && (
+        <p className="rounded-xl border border-border bg-muted/30 p-3 text-xs text-muted-foreground">You can manage fields of the departments you lead.</p>
+      )}
 
-              {canManage && (
-                <div className="flex items-center gap-1 shrink-0">
-                  {f.isArchived ? (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-8 px-2 text-xs gap-1"
-                      onClick={async () => {
-                        await tasksApi.restoreCustomField(f.id);
-                        loadFields();
-                      }}
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" /> Restore
-                    </Button>
-                  ) : (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-8 px-2 text-xs text-muted-foreground hover:text-amber-500"
-                      onClick={async () => {
-                        await tasksApi.archiveCustomField(f.id);
-                        loadFields();
-                      }}
-                      title="Archive (preserves historical task values)"
-                    >
-                      <Archive className="w-3.5 h-3.5" />
-                    </Button>
-                  )}
-                </div>
-              )}
-            </div>
+      {archived.length > 0 && (
+        <div role="tablist" aria-label="Custom fields" className="inline-flex rounded-xl border border-border p-0.5 text-xs font-medium">
+          {([['ACTIVE', `Active (${active.length})`], ['ARCHIVED', `Archived (${archived.length})`]] as const).map(([id, label]) => (
+            <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={cn('rounded-lg px-3 py-1.5', tab === id ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground')}>
+              {label}
+            </button>
           ))}
         </div>
       )}
 
-      {/* Add Field Dialog */}
-      <Dialog open={showModal} onOpenChange={(o) => !o && setShowModal(false)}>
-        <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Add Custom Task Field</DialogTitle>
-          </DialogHeader>
-          <form onSubmit={handleCreateField} className="space-y-3 text-xs">
-            <Input
-              label="Field Name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g., Story Points, Client Budget, Deployment Window"
-              required
-            />
-            <Input
-              label="Description (optional)"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-            />
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="font-semibold block mb-1">Field Type</label>
-                <select
-                  value={fieldType}
-                  onChange={(e) => setFieldType(e.target.value)}
-                  className="w-full h-9 px-3 rounded-xl border border-border bg-input text-foreground"
-                >
-                  {CUSTOM_FIELD_TYPES.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="font-semibold block mb-1">Scope</label>
-                <select
-                  value={scopeType}
-                  onChange={(e) => {
-                    setScopeType(e.target.value);
-                    setScopeTargetId('');
-                  }}
-                  className="w-full h-9 px-3 rounded-xl border border-border bg-input text-foreground"
-                >
-                  <option value="WORKSPACE">Workspace-wide</option>
-                  <option value="PROJECT">Specific Project</option>
-                  <option value="DEPARTMENT">Specific Department</option>
-                  <option value="TASK_TYPE">Task Type</option>
-                </select>
-              </div>
-            </div>
-
-            {scopeType === 'PROJECT' && (
-              <select
-                value={scopeTargetId}
-                onChange={(e) => setScopeTargetId(e.target.value)}
-                required
-                className="w-full h-9 px-3 rounded-xl border border-border bg-input text-foreground"
+      {failed ? (
+        <div role="alert" className="rounded-2xl border border-border bg-card p-8 text-center text-sm">
+          <p className="text-muted-foreground">{failed}</p>
+          <Button variant="secondary" size="sm" className="mt-3" onClick={load}>Try again</Button>
+        </div>
+      ) : !fields || !context ? (
+        <div className="space-y-2" aria-busy="true">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-16 rounded-2xl" />)}</div>
+      ) : shown.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-border bg-card px-6 py-12 text-center">
+          <Columns3 className="mx-auto h-7 w-7 text-muted-foreground" aria-hidden="true" />
+          <p className="mt-3 text-sm font-semibold">{tab === 'ACTIVE' ? 'No custom fields yet' : 'No archived fields'}</p>
+          {tab === 'ACTIVE' && (
+            <>
+              <p className="mx-auto mt-1 max-w-sm text-xs text-muted-foreground">Add the details your team needs on a task, such as a customer type, a budget or a reviewer.</p>
+              {context.canCreate && (
+                <Button className="mt-4" onClick={() => setEditing('new')}><Plus className="h-4 w-4" aria-hidden="true" /> New Custom Field</Button>
+              )}
+            </>
+          )}
+        </div>
+      ) : (
+        <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
+          {shown.map((f, i) => {
+            const sortable = tab === 'ACTIVE' && context.canReorder;
+            const can = f.canManage;
+            return (
+              <li
+                key={f.id}
+                draggable={sortable}
+                onDragStart={(e) => {
+                  setDragged(f.id);
+                  e.dataTransfer.effectAllowed = 'move';
+                }}
+                onDragOver={(e) => {
+                  if (!dragged) return;
+                  e.preventDefault();
+                  setOver(f.id);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (dragged) move(dragged, i);
+                  setDragged(null);
+                  setOver(null);
+                }}
+                onDragEnd={() => {
+                  setDragged(null);
+                  setOver(null);
+                }}
+                className={cn('flex flex-wrap items-center gap-3 px-3 py-3 sm:flex-nowrap sm:px-4', dragged === f.id && 'opacity-50', over === f.id && dragged !== f.id && 'bg-primary/5')}
               >
-                <option value="">Select project...</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            )}
+                {sortable && (
+                  <span className="flex items-center">
+                    <GripVertical className="hidden h-4 w-4 cursor-grab text-muted-foreground sm:block" aria-hidden="true" />
+                    <span className="flex flex-col">
+                      <button type="button" aria-label={`Move ${f.name} up`} disabled={i === 0 || Boolean(busy)} onClick={() => move(f.id, i - 1)} className="rounded p-0.5 text-muted-foreground hover:text-foreground disabled:opacity-30"><ChevronUp className="h-3.5 w-3.5" aria-hidden="true" /></button>
+                      <button type="button" aria-label={`Move ${f.name} down`} disabled={i === shown.length - 1 || Boolean(busy)} onClick={() => move(f.id, i + 1)} className="rounded p-0.5 text-muted-foreground hover:text-foreground disabled:opacity-30"><ChevronDown className="h-3.5 w-3.5" aria-hidden="true" /></button>
+                    </span>
+                  </span>
+                )}
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground"><FieldIcon type={f.fieldType} className="h-4 w-4" /></span>
+                <div className="min-w-0 flex-1 basis-40">
+                  <p className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
+                    <span className="truncate">{f.name}</span>
+                    <Badge variant={f.isRequired ? 'warning' : 'secondary'}>{f.isRequired ? 'Required' : 'Optional'}</Badge>
+                    {f.isArchived && <Badge variant="secondary">Archived</Badge>}
+                  </p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {fieldTypeLabel(f.fieldType)} · {scopeText(f)}
+                    {context.valueCounts[f.id] ? ` · ${context.valueCounts[f.id]} task${context.valueCounts[f.id] === 1 ? '' : 's'}` : ''}
+                  </p>
+                </div>
+                {can && (
+                  <div className="ml-auto flex shrink-0 items-center gap-0.5">
+                    {f.isArchived
+                      ? context.canRestore && (
+                          <Button size="sm" variant="secondary" loading={busy === f.id} onClick={() => run(f.id, () => customFieldsApi.restore(f.id), 'Field restored')}>
+                            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Restore
+                          </Button>
+                        )
+                      : (
+                        <>
+                          {context.canUpdate && <button type="button" title="Edit" aria-label={`Edit ${f.name}`} onClick={() => setEditing(f)} className={iconButton}><Pencil className="h-4 w-4" aria-hidden="true" /></button>}
+                          {context.canCreate && <button type="button" title="Duplicate" aria-label={`Duplicate ${f.name}`} disabled={Boolean(busy)} onClick={() => run(f.id, () => customFieldsApi.duplicate(f.id), 'Field duplicated')} className={iconButton}><Copy className="h-4 w-4" aria-hidden="true" /></button>}
+                          {context.canArchive && <button type="button" title="Archive" aria-label={`Archive ${f.name}`} disabled={Boolean(busy)} onClick={() => setArchiving(f)} className={iconButton}><Archive className="h-4 w-4" aria-hidden="true" /></button>}
+                        </>
+                      )}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
 
-            {scopeType === 'DEPARTMENT' && (
-              <select
-                value={scopeTargetId}
-                onChange={(e) => setScopeTargetId(e.target.value)}
-                required
-                className="w-full h-9 px-3 rounded-xl border border-border bg-input text-foreground"
-              >
-                <option value="">Select department...</option>
-                {departments.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
-            )}
+      {editing && context && (
+        <FieldBuilder
+          key={editing === 'new' ? 'new' : editing.id}
+          workspaceId={workspaceId}
+          field={editing === 'new' ? undefined : editing}
+          context={context}
+          departments={departments}
+          projects={projects}
+          members={members}
+          onClose={() => setEditing(null)}
+          onSaved={(message) => {
+            setEditing(null);
+            setTab('ACTIVE');
+            load();
+            onStatusChange('saved', message);
+          }}
+        />
+      )}
 
-            {scopeType === 'TASK_TYPE' && (
-              <select
-                value={scopeTargetId}
-                onChange={(e) => setScopeTargetId(e.target.value)}
-                required
-                className="w-full h-9 px-3 rounded-xl border border-border bg-input text-foreground"
-              >
-                <option value="">Select task type...</option>
-                {['TASK', 'BUG', 'FEATURE', 'STORY', 'MILESTONE', 'REQUEST'].map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-            )}
-
-            {(fieldType === 'SINGLE_SELECT' || fieldType === 'MULTI_SELECT') && (
-              <Input
-                label="Options (comma-separated)"
-                value={optionsCsv}
-                onChange={(e) => setOptionsCsv(e.target.value)}
-                placeholder="Low Risk, Medium Risk, High Risk"
-                required
-              />
-            )}
-
-            {fieldType === 'CURRENCY' && (
-              <Input
-                label="Currency Symbol"
-                value={currencySymbol}
-                onChange={(e) => setCurrencySymbol(e.target.value)}
-                placeholder="$"
-              />
-            )}
-
-            {fieldType === 'FORMULA' && (
-              <Input
-                label="Formula Expression (use {fieldKey} placeholders)"
-                value={formulaExpr}
-                onChange={(e) => setFormulaExpr(e.target.value)}
-                placeholder="{estimatedHours} * {rate}"
-                required
-              />
-            )}
-
-            <div className="grid grid-cols-2 gap-3 pt-1">
-              <div>
-                <label className="font-semibold block mb-1">Visibility</label>
-                <select
-                  value={visibility}
-                  onChange={(e) => setVisibility(e.target.value as any)}
-                  className="w-full h-9 px-3 rounded-xl border border-border bg-input text-foreground"
-                >
-                  <option value="INTERNAL">Internal Employees Only (Default)</option>
-                  <option value="CLIENT_SHARED">Visible in Client Portal</option>
-                </select>
-              </div>
-              <div className="space-y-1.5 pt-4">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={isRequired}
-                    onChange={(e) => setIsRequired(e.target.checked)}
-                  />
-                  <span>Mandatory required field</span>
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={showInQuickCreate}
-                    onChange={(e) => setShowInQuickCreate(e.target.checked)}
-                  />
-                  <span>Show in task creation</span>
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={showInTaskCard}
-                    onChange={(e) => setShowInTaskCard(e.target.checked)}
-                  />
-                  <span>Show on Kanban/Table cards</span>
-                </label>
-              </div>
-            </div>
-
-            <DialogFooter>
-              <Button type="button" variant="secondary" onClick={() => setShowModal(false)}>
-                Cancel
-              </Button>
-              <Button type="submit">Create Field</Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
+      <Dialog isOpen={Boolean(archiving)} onClose={() => setArchiving(null)} ariaLabel="Archive field" className="max-w-sm">
+        <div className="space-y-4 p-6">
+          <p className="text-sm font-semibold">Archive “{archiving?.name}”?</p>
+          <p className="text-xs text-muted-foreground">
+            It disappears from task forms. {archiving && context?.valueCounts[archiving.id] ? `Answers on ${context.valueCounts[archiving.id]} tasks are kept` : 'Answers are kept'}, and you can restore it at any time.
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" size="sm" onClick={() => setArchiving(null)}>Cancel</Button>
+            <Button
+              size="sm"
+              onClick={() => {
+                const f = archiving!;
+                setArchiving(null);
+                run(f.id, () => customFieldsApi.archive(f.id), 'Field archived');
+              }}
+            >
+              Archive
+            </Button>
+          </div>
+        </div>
       </Dialog>
     </div>
   );

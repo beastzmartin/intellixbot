@@ -1040,11 +1040,139 @@ export class ProjectAccessService {
 
     const eligibleSet = new Set(members.map((m) => m.userId));
     const disallowed = userIds.filter((uid) => !eligibleSet.has(uid));
-    if (disallowed.length > 0) {
+      if (disallowed.length > 0) {
       throw new ForbiddenException({
         code: 'INVALID_PROJECT_ASSIGNEE',
         message: `Task assignment policy (${policy.replace(/_/g, ' ')}) prevents assigning one or more selected users to this project.`,
       });
     }
+  }
+
+  /**
+   * Resolves effective project role & action permissions across multiple projects in a single batched pass.
+   */
+  async evaluateBatchPermissions(
+    userId: string,
+    workspaceId: string,
+    projects: Array<{
+      id: string;
+      ownerId: string;
+      createdBy: string;
+      visibility: string;
+      accessRoles?: Array<{ roleId: string }>;
+    }>,
+  ): Promise<Map<string, { projectRole: ProjectRoleType; permissions: Record<ProjectAction, boolean> }>> {
+    const result = new Map<string, { projectRole: ProjectRoleType; permissions: Record<ProjectAction, boolean> }>();
+    if (!projects.length || typeof (this.prisma as any).workspace?.findUnique !== 'function') {
+      return result;
+    }
+
+    const projectIds = projects.map((p) => p.id);
+    const [
+      workspace,
+      userMemberships,
+      canWsUpdate,
+      canWsDelete,
+      canWsArchive,
+      canWsReports,
+      canWsCreateTasks,
+    ] = await Promise.all([
+      this.prisma.workspace.findUnique({
+        where: { id: workspaceId },
+        include: {
+          workspaceSettings: { select: { accessPolicy: true } },
+          members: {
+            where: { userId, status: 'ACTIVE' },
+            select: {
+              roleId: true,
+              memberType: true,
+              scopedProjectIds: true,
+              role: { select: { key: true } },
+            },
+          },
+        },
+      }),
+      typeof this.prisma.projectMember?.findMany === 'function'
+        ? this.prisma.projectMember.findMany({
+            where: { workspaceId, userId, projectId: { in: projectIds } },
+            select: { projectId: true, role: true, customPermissions: true },
+          })
+        : Promise.resolve([]),
+      this.authz.can(userId, PermissionKey.PROJECT_UPDATE, { workspaceId }),
+      this.authz.can(userId, PermissionKey.PROJECT_DELETE, { workspaceId }),
+      this.authz.can(userId, PermissionKey.PROJECT_ARCHIVE, { workspaceId }),
+      this.authz.can(userId, PermissionKey.REPORTS_VIEW, { workspaceId }),
+      this.authz.can(userId, PermissionKey.TASK_CREATE, { workspaceId }),
+    ]);
+
+    const isWorkspaceOwner = workspace?.ownerId === userId;
+    const workspaceMember = workspace?.members?.[0];
+    const memberByProject = new Map(userMemberships.map((m) => [m.projectId, m]));
+    const scopedProjectSet = new Set(this.scopedProjects(workspaceMember));
+    const restrictedMember = this.isRestrictedMember(workspaceMember);
+    const assignedOnly = workspaceMember ? this.seesAssignedOnly(workspace as any, workspaceMember) : false;
+
+    for (const project of projects) {
+      const isProjectOwner = project.ownerId === userId;
+      const explicitMembership = memberByProject.get(project.id);
+      const visibility = this.normalizeVisibility(project.visibility);
+
+      let projectRole: ProjectRoleType = 'VIEWER';
+      if (isProjectOwner || isWorkspaceOwner) {
+        projectRole = 'OWNER';
+      } else if (explicitMembership) {
+        projectRole = (explicitMembership.role as ProjectRoleType) || 'MEMBER';
+      } else if (restrictedMember) {
+        projectRole = 'VIEWER';
+      } else if (visibility === 'PUBLIC' && assignedOnly) {
+        projectRole = project.createdBy === userId ? 'MANAGER' : 'VIEWER';
+      } else if (visibility === 'PUBLIC') {
+        if (workspaceMember?.role?.key === 'ADMIN' || canWsUpdate) {
+          projectRole = 'MANAGER';
+        } else if (canWsCreateTasks) {
+          projectRole = 'VIEWER';
+        } else {
+          projectRole = 'VIEWER';
+        }
+      } else if (visibility === 'RESTRICTED') {
+        const hasRoleAccess =
+          workspaceMember?.roleId &&
+          project.accessRoles?.some((ar) => ar.roleId === workspaceMember.roleId);
+        if (hasRoleAccess) {
+          projectRole = 'MEMBER';
+        } else if (workspaceMember?.role?.key === 'ADMIN') {
+          projectRole = 'MANAGER';
+        }
+      } else if (visibility === 'PRIVATE' && project.createdBy === userId) {
+        projectRole = 'MANAGER';
+      }
+
+      const matrix: Record<ProjectAction, boolean> = { ...PROJECT_PERMISSION_MATRIX[projectRole] };
+      if (explicitMembership?.customPermissions && !isProjectOwner && !isWorkspaceOwner) {
+        try {
+          const customMap = JSON.parse(explicitMembership.customPermissions || '{}');
+          for (const [k, v] of Object.entries(customMap)) {
+            if (k in matrix && typeof v === 'boolean') {
+              (matrix as Record<string, boolean>)[k] = v;
+            }
+          }
+        } catch {
+          // ignore malformed custom permissions
+        }
+      }
+
+      if (!isProjectOwner && !isWorkspaceOwner) {
+        if (projectRole !== 'MANAGER') {
+          matrix.edit_project = matrix.edit_project && canWsUpdate;
+        }
+        matrix.delete_project = matrix.delete_project && canWsDelete;
+        matrix.view_reports = matrix.view_reports && canWsReports;
+        matrix.archive_project = matrix.archive_project && canWsArchive;
+      }
+
+      result.set(project.id, { projectRole, permissions: matrix });
+    }
+
+    return result;
   }
 }

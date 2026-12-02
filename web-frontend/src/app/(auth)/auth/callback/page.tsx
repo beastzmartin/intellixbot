@@ -15,7 +15,13 @@ export default function AuthCallbackPage() {
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    const redirect = safeInternalPath(new URLSearchParams(window.location.hash.slice(1)).get('redirect'));
+    const rawHash = window.location.hash.slice(1);
+    const params = new URLSearchParams(rawHash);
+    if (params.get('error') || params.get('linkToken') || params.get('phoneVerificationToken')) {
+      router.replace(`/login#${rawHash}`);
+      return;
+    }
+    const redirect = safeInternalPath(params.get('redirect'));
     window.history.replaceState(null, '', window.location.pathname);
     void refreshAccessToken().then((ok) =>
       ok ? complete(null, redirect) : router.replace('/login#error=GOOGLE_SIGN_IN_FAILED'),

@@ -28,7 +28,7 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
     const code = new URLSearchParams(window.location.search).get('ref');
     if (code && /^[A-Za-z0-9]{4,20}$/.test(code)) localStorage.setItem('atmp-referral', code);
   }, []);
-  const name = site?.appName || 'TaskFlow';
+  const name = site?.appName || 'IntellixBot';
   const style = site?.primaryColor ? ({ '--primary': site.primaryColor, '--primary-hover': site.primaryColor } as React.CSSProperties) : undefined;
   const nav = LINKS.map(([h, n]) => (
     <Link key={h} href={h} aria-current={pathname === h ? 'page' : undefined} className={pathname === h ? 'font-semibold' : 'text-muted-foreground hover:text-foreground'}>

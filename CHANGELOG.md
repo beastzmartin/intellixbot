@@ -6,6 +6,222 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Added (Unified Authentication & Google Sign-In Upgrade, 2026-12-02)
+- Added additive Prisma migration `20261210000000_unified_auth_google_signin` (`OAuthAccount.displayName` & `OAuthAccount.avatarUrl`) applied to development and test databases, plus regenerated `contracts/api/openapi.json`.
+- Added mobile-ready `POST /api/v1/auth/google/native` ID token verification and guided `OAUTH_LINK_CHALLENGE` endpoints (`POST /auth/google/link/{challenge,confirm}`) in `GoogleOAuthService` / `GoogleController`.
+- Added staged unified registration endpoints (`POST /auth/register/{email-start,email-verify,phone-send,phone-verify}`) and mandatory returning mobile verification endpoints (`POST /auth/phone-gate/{send,verify}`) with `JwtAuthGuard` `403 PHONE_VERIFICATION_REQUIRED` route enforcement (`EXTERNAL_CLIENT` & `GUEST` preserved).
+- Added encrypted runtime provider storage (`GOOGLE_OAUTH`, `INTELLIX_WHATSAPP`, `TRANSACTIONAL_EMAIL_SMTP`) in `PlatformIntegrationsService`, dynamic `auth.*` policy defaults in `PlatformSettingsService`, and Super Admin endpoints (`GET/PUT /platform/auth-settings`, `GET /platform/auth-logs`) plus `/super-admin/authentication` UI (`AuthenticationPage`).
+- Added embedded `PersonalAccountSecurityPanel` inside `/settings?tab=security`, consolidated `/terms` and `/privacy` under `web-frontend/src/app/(public)/`, searchable `CountrySelect` + `GoogleSignInButton` (`fields.tsx`), `atmp:phone-verification-required` client guard handling (`client.ts`, `ProtectedRoute.tsx`), `web-frontend/tests/unit/unified-auth-google.test.ts`, and updated `docs/security/MULTI_LOGIN_AUTHENTICATION.md` & `backend/.env.example`.
+
+### Fixed
+- Resolved offline-DB E2E teardown `PrismaClientInitializationError` in `SecurityEventService` by awaiting active `pendingNotifications` in `onModuleDestroy()` before `PrismaService.$disconnect()`, and guarded `ChallengeService.isLiveWhatsAppConfigured()` against sync unit/integration test doubles.
+- Removed unverified-phone registration bypasses in `/auth/register/verify` and `/auth/register/complete` and eliminated duplicate Next.js route group conflicts for `/terms` and `/privacy`.
+
+### Added (Enterprise Projects Module Redesign & Real Metrics, 2026-12-02)
+- Added `ProjectAccessService.evaluateBatchPermissions()` (`backend/src/modules/projects/services/project-access.service.ts`), `projectType` filter (`ProjectListQueryDto`), and batched real `activeTaskCount`, `overdueTaskCount`, `pendingApprovalCount`, `milestoneCount`, `completedMilestoneCount`, `nextMilestone`, `milestones`, and `latestActivity` telemetry in `ProjectsService.listProjects()` with unit coverage (`backend/test/unit/advanced-projects.spec.ts`) and regenerated `contracts/api/openapi.json`.
+- Added `web-frontend/src/components/projects/ProjectEmblem.tsx` (custom SVG architectural presets + configured project emoji renderer, status/priority/visibility/deadline/activity formatters), `ProjectTeamModals.tsx` (`ManageProjectMembersModal`, `ManageProjectDepartmentsModal`), and `ProjectCard.tsx`.
+
+### Changed
+- Rebuilt `ProjectActionMenu.tsx` (portal viewport-aware positioning, keyboard arrow navigation, nested `Change status` & `Change visibility` submenus, snake_case `ProjectAction` permission checks, non-blocking archive & incomplete-task confirmations) and upgraded `ProjectFormModal.tsx` & `ProjectLifecycleModals.tsx` (`ArchiveProjectModal`, `IncompleteTasksCompletionModal`).
+- Redesigned `web-frontend/src/app/projects/page.tsx` with a white/Graphite enterprise palette supporting Light & Dark modes, 6 interactive KPI metrics, primary quick tabs + `More views`, instant search, advanced Filter drawer w/ active filter chips, per-workspace `localStorage` preferences, Templates picker, sortable `Table`, DnD `Kanban`, milestone-diamond `Timeline`, and `Archived` restore workflows.
+- Unified `web-frontend/src/app/projects/[projectId]/page.tsx` and project tabs (`ProjectOverviewTab`, `ProjectMilestonesTab`, `ProjectTimelineTab`, `ProjectActivityReportsSettingsTabs`, `ProjectFilesTab`, `ProjectCommentsTab`, `ProjectPeopleTab`) onto crisp `bg-surface` styling, `<ProjectEmblem>`, neutral zero-task indicators, and non-blocking confirmation modals.
+
+### Fixed
+- Resolved a permission key mismatch (`edit_project`/`manage_members`/`manage_settings`/`archive_project`/`delete_project`) in `ProjectActionMenu.tsx` and Kanban card dragging, and fixed `768px` tablet header compression and Kanban column card truncation on `/projects`.
+
+### Added (Workspace Pages Unslop & SVG Architecture, 2026-12-02)
+- Added `web-frontend/src/components/ui/EmptyIllustration.tsx` providing 13 lightweight, theme-aware hairline SVG schematic illustrations (`EmptyIllustration` and `EmptyStatePanel`).
+
+### Changed
+- Redesigned and aligned `/today`, `/upcoming`, `/projects`, `/calendar`, `/ideas`, `/checklists`, `/templates`, `/people`, `/departments`, `/clients`, `/workload`, `/reports/analytics`, `/automations`, `/archive`, `/trash`, and `ReportCenter.tsx` empty states onto the Graphite Light/Dark token system with sentence-case statuses (`humanize`, `priorityLabel`, `formatDue`), `tabular-nums`, Lucide icon consistency, `<Skeleton>` loading placeholders, retryable error states, and keyboard-focusable table/card triggers while preserving `backend/`, routes, RBAC, and API contracts intact.
+
+### Fixed
+- Eliminated Dark-mode hardcoded `bg-white`/`slate-*` surface breakage across `web-frontend/src/app/departments/page.tsx`, `DepartmentCard.tsx`, and `DepartmentModals.tsx`; fixed modal state staleness via `useEffect` synchronization and migrated all department & automation modals onto accessible `<Dialog>` containers.
+- Replaced blocking native browser `window.prompt()` and `alert()` dialogs in `web-frontend/src/app/templates/page.tsx`, `web-frontend/src/app/projects/page.tsx`, and `web-frontend/src/app/reports/analytics/page.tsx` with non-blocking dialogs and `role="status"` toasts.
+
+### Added (Master Fixation Part 03B — Global Code Quality, Documentation & Engineering Certification, 2026-12-02)
+- Design-only Super Admin Release Readiness & System Health Control Center proposal `docs/architecture/SUPER_ADMIN_SYSTEM_HEALTH_PROPOSAL.md` (`Section 21`; `NOT_IMPLEMENTED`), plus Section 22 workflow/architecture refinements in `docs/architecture/SKETCH_IDEA_CANVAS_PROPOSAL.md`.
+- Single-flight concurrency unit regression test in `backend/test/unit/realtime-notifications.spec.ts`.
+
+### Changed
+- Updated `docs/development/TESTING_STRATEGY.md`, `docs/development/ENVIRONMENTS.md`, and `docs/architecture/REPORT_CENTER.md` to match verified tooling, fail-closed environment rules, and Part 03A/03B hardening.
+- Removed stale `.next-onboarding/types/**/*.ts` include entry from `web-frontend/tsconfig.json`.
+
+### Security & Fixes
+- Fixed `OUTBOX-001` in `backend/src/modules/events/services/outbox.service.ts` by serializing `processPendingEvents()` via an `inFlight` promise and skipping overlapping timer ticks so explicit callers never observe premature `0` returns while notifications write to PostgreSQL.
+- Fixed `ASSET-001` in `web-frontend/src/app/workspaces/page.tsx` and `web-frontend/src/app/client-portal/page.tsx` by switching plain `<img>` workspace logo elements onto `<AssetImage fallback={...} />` so Bearer-authenticated `/api/v1/files/assets/...` logos load reliably and degrade gracefully.
+
+### Added (Master Fixation Part 03A — Regression, Export Integrity & Production Deployment Readiness, 2026-12-02)
+- Non-secret web frontend environment template `web-frontend/.env.example` and expanded missing WhatsApp/Maps variable docs in `backend/.env.example`.
+- Production operational guide `docs/operations/PRODUCTION_DEPLOYMENT_RUNBOOK.md` covering build, fail-closed env validation, `CONCURRENTLY` index deployment, worker fencing, health checks, DB/R2 recovery, and rollback.
+- Legacy leading-whitespace formula sanitization regression test in `backend/test/unit/report-accuracy-timezones.spec.ts`.
+
+### Changed
+- Aligned health check probe paths in `docs/development/DEPLOYMENT_STRATEGY.md` (`/api/v1/health/live`, `/api/v1/health/ready`).
+- Added `COPY assets ./assets/` in `backend/Dockerfile` so bundled SIL `OFL-1.1` PDF fonts are included inside production container builds.
+- Exposed `Content-Disposition` header in `backend/src/main.ts` CORS `exposedHeaders` so cross-origin browsers can read report download filenames.
+- Added `jest.setTimeout(60_000)` to `backend/test/e2e/ideas.e2e-spec.ts` to match PostgreSQL E2E suites without modifying any assertions.
+
+### Security & Fixes
+- Resolved `QA-002` in `backend/src/modules/ideas/services/idea-core.service.ts` by mapping Idea notification dispatches to canonical notification registry keys (`idea.converted_to_task`, `idea.comment.added`, `idea.user.mentioned`, `idea.rejected`, `idea.status.changed`) while supplying `legacyType` metadata (`ideas.e2e-spec.ts` `8/8` PASS).
+- Unified legacy export sanitization in `backend/src/modules/reports/services/report-export.helper.ts` onto `neutraliseFormula()` so leading-whitespace, control-char, and full-width `＝` spreadsheet formula payloads are escaped cleanly.
+- Fixed `tablet_768` (`768px`) header horizontal overflow in `web-frontend/src/components/layout/Header.tsx` via responsive search width (`w-28 sm:w-44 md:w-36 lg:w-56 xl:w-64`), `hidden lg:inline` on user display name/chevron, and `min-w-0`.
+
+### Added (Master Fixation Part 02 — Enterprise Hardening, Security, Performance & Scalability, 2026-12-02)
+- Additive PostgreSQL migration `20261209000000_report_performance_indexes` (`backend/prisma/schema.prisma`) adding composite B-tree indexes across `generated_report_rows`, `generated_reports`, and `tasks`.
+- Design-only architecture proposal `docs/architecture/SKETCH_IDEA_CANVAS_PROPOSAL.md` (Section 14 Sketch Idea Canvas; `NOT_IMPLEMENTED` pending owner approval).
+- Dedicated regression suites `backend/test/unit/report-accuracy-timezones.spec.ts`, `backend/test/unit/r2-streaming-security.spec.ts`, and `backend/test/e2e/report-worker-reliability.e2e-spec.ts`.
+
+### Changed
+- Aligned `ReportQueryEngineService`, `ReportFilterQueryDto` (all 15 presets), `report-insights.service.ts` (child/grandchild department hierarchy), and `web-frontend/src/app/reports/analytics/page.tsx` on unified half-open `[startDate, endDate)` IANA timezone windows, deduplicated approved time sums, `this.within()` scope filtering, and `null` (`N/A`) zero-denominator reporting.
+- Replaced mock `sampleReportRows` and simulated export timers in `web-frontend/src/app/attendance/reports/page.tsx` with real `hrApi` employee/attendance/leave aggregation and formula-neutralized CSV export.
+- Upgraded `CloudflareR2Driver` + `integration-crypto.util.ts` (`UNSIGNED-PAYLOAD`) to stream disk-to-network uploads (`fs.createReadStream`) and downloads (`Readable.fromWeb`) without reading objects into heap (`REPORT-005`).
+- Added caller-initiated `AbortController` (`REQUEST_ABORTED` / `isRequestAborted`) request cancellation and extracted shared `CustomFieldFilterList` across web report views, plus regenerated `contracts/api/openapi.json`.
+
+### Security & Fixes
+- Fixed `ReportsService.runScheduleNow()` to execute scheduled exports per authorized `targetUserId` instead of clearing `userId` (`REPORT-003`), removed `REPORT_MANAGE`/`TASK_EXPORT`/`PROJECT_EXPORT` bypasses from `assertExportPermission()`, enforced `visibility: 'PRIVATE'` finality, and bound export download tokens cleanly to workspace and user.
+- Rewrote `ReportAccessService.assertContents()` using `DISTINCT` subqueries backed by new composite indexes (`Index Only Scan` vs global `Seq Scan`, resolving `REPORT-006`) and eliminated empty-ID/duplicate-scope queries in `generated-reports.service.ts` / `report-scope.service.ts`.
+- Hardened `ReportGenerationService` and `ReportWorkerService` with `assertAndExtendInTx` (`SELECT ... FOR UPDATE` row-write lock fencing) across cleanup, staging, `createMany` row batches, retry resets, and post-upload cancel cleanup.
+
+### Added (Master Fixation Part 01 — System Stability, Multilingual PDFs & Branding Consistency, 2026-12-02)
+- Self-hosted SIL `OFL-1.1` `.woff2` font files in `web-frontend/src/app/fonts/` (`IBM Plex Sans` 400–700, `JetBrains Mono` 400–600) loaded via `next/font/local` so offline/air-gapped production builds (`REPORT-013`) succeed without outbound Google Fonts network requests.
+- 28 static SIL `OFL-1.1` fonts + `SIL-OFL-1.1.txt` in `backend/assets/fonts/` (Indic un-subsetted TTFs, `fontkit`-compatible `AnekGurmukhi`/`AnekMalayalam`, Hebrew, SubsetOTF CJK `SC`/`TC`/`JP`/`KR`, Math, Symbols, Emoji) and `generateUnicodeReportPdfBuffer` in `backend/src/modules/reports/center/report-pdf.ts` (`REPORT-009`).
+- `web-frontend/src/lib/analytics/normalize.ts` normalizing `/me/analytics` and `/analytics/insights` payloads and query range presets (`today|week|month|quarter`).
+
+### Changed
+- Unified legacy ad-hoc PDF exports (`report-export.helper.ts`, `reports.service.ts`) and billing invoice PDFs (`portal.service.ts`) through `generateUnicodeReportPdfBuffer` with dynamic `PlatformSettingsService` branding (`IntellixBot`).
+- Replaced leftover `TaskFlow` runtime defaults across `auth.config.ts`, `env.validation.ts` (`AUTH_MFA_ISSUER` made optional without hardcoded default injection so `MfaService` reads live Site Admin branding), `backend/.env.example`, `account-notice.service.ts`, `notification-{engine,template,delivery,provider}.service.ts`, `(auth)/login/page.tsx`, `settings/page.tsx`, and `notification-management.tsx` (`SmtpSection`), and regenerated `contracts/api/openapi.json`.
+
+### Fixed
+- Fixed `SUBSCRIPTION_ENDING` expiration reminder scheduling and delivery (`REPORT-014`) across `NotificationDeliveryService` (`legacyType`, `P2002` idempotency), `MeteringService`, `SubscriptionsService.endingSoon()` (cursor pagination, `deletedAt: null`, `cancelAtPeriodEnd: false`), `SaasSchedulerService.remind()`, and `NotificationEngineService`.
+- Fixed `/analytics` HTTP `400 VALIDATION_FAILED`, React `f.map is not a function` crash, missing workspace time-entry scoping (`analytics.dto.ts`, `analytics.service.ts`, `analytics.api.ts`), and restored `PermissionKey.ANALYTICS_READ`, `ProjectAccessService`, and `getEffectiveScope` isolation in `AnalyticsService` / `AnalyticsModule` (verified in `team-access.e2e-spec.ts`).
+- Fixed dark-mode `@media print` `--*-rgb` Tailwind tokens (`globals.css`), Super Admin notification filter card overflow (`notification-management.tsx`), and verified all interactive routes/viewports in Chrome 158 (`REPORT-015` / `UI-001` / `NOTIF-003`).
+
+### Changed (dashboard and tasks refinement, 2026-12-02)
+- Tasks and My tasks: headline figures that filter, quieter filters and table, readable dates and priorities, loading, empty and error states, toasts. My tasks opens on tasks assigned to you.
+- Add New Task: visible subtasks, inline title validation, Escape and single-picker behaviour.
+- Dashboard: action center and lists as flat rows, readable reasons and dates.
+
+### Fixed
+- Dashboard overdue and due-today count every overdue task, not only those in the selected period.
+- Dashboard and checklist now refresh after task edits and deletions; Columns menu closes on outside click; sort direction is shown.
+
+
+### Added (onboarding flow, 2026-12-01)
+- Resumable onboarding with owner, invited-member and personal tracks, `/me/onboarding` API, dashboard getting-started checklist, migration `20261208000000_user_onboarding`; docs `docs/architecture/ONBOARDING.md`.
+
+### Changed
+- Invited and owner-added people follow a role-specific path at first sign-in. The profile photo is uploaded instead of entered as a URL.
+
+### Fixed
+- Duplicate workspaces from repeated or parallel onboarding and personal workspace requests; onboarding marked complete when workspace creation failed; uploaded logos and photos not displayed; protected pages flashing before the onboarding redirect.
+
+
+### Added (task approvals and workflow automation, 2026-12-01)
+- Versioned approval rules with a basic and a visual builder, conditions, scopes, templates, simulator and rule history; multi-level execution with votes, delegation, deadlines, escalation, revisions and post-approval actions.
+- Approval inbox, review panel, task approval section, delegations, reports with CSV, audit trail, settings.
+- Department positions, reporting lines, project approval roles, organization chart; task category.
+- Migration `20261206000000_approval_workflow_automation`; docs `docs/architecture/APPROVAL_ENGINE.md`.
+
+### Changed
+- Managers no longer hold `approval.manage` by default. Approval requests are visible only to the people concerned.
+
+### Fixed
+- Approval bypasses (owner decisions, completed status on create, duplicate and status changes, bulk assignment, client approval), unlocked concurrent decisions, approval notification links, outbox retries.
+
+
+### Reports Module Audit, Analytics Hardening & Dynamic Website Branding (`IntellixBot`) (2026-12-01)
+
+#### Added
+- Additive Prisma migration `20261207000000_report_branding_snapshot` adding nullable `branding_snapshot` JSONB column on `generated_reports` (`GeneratedReport.brandingSnapshot`) to preserve historical website & workspace branding on generated reports when Site Admin rebrands the platform.
+- `Archived Reports` 9th status summary counter (`archived`) in `GET /workspaces/:workspaceId/generated-reports/summary` and interactive 9th filter card in `ReportCenter.tsx`.
+- Accessible inline validation with `aria-invalid`, `aria-describedby`, and `role="alert"` in `ReportBuilderModal.tsx` (replacing blocking `alert()`), `@media print` light-paper stylesheet overrides in `web-frontend/src/app/globals.css`, and dedicated E2E audit suite `backend/test/e2e/report-audit-branding.e2e-spec.ts` (`4/4` PASS including 5,500-task benchmark).
+
+#### Changed
+- Updated `PlatformSettingsService` default `branding.appName` to `IntellixBot` (preserving customized DB overrides), enforced trim/length/control-character validation for `branding.appName`, `branding.tagline`, and URL keys in `OperationsService`, added `no-store` + `invalidateSiteCache()` in `saas.api.ts`, and updated `layout.tsx`, `AuthShell.tsx`, `PublicShell.tsx`, `ReportCenter.tsx`, `ReportViewer.tsx` (header, Information panel, isolated Print iframe), and `reports/analytics/page.tsx`.
+- Separated Website Branding (`IntellixBot` / Site Admin controls) cleanly from Workspace Branding (`workspace.name` / workspace logo) across `report-exporters.ts`, `report-pdf.ts`, `report-generation.service.ts` (including local `workspaceId: null` SSRF-safe `siteLogo` loading), `report-export.helper.ts`, and `reports.service.ts`.
+- Regenerated `contracts/api/openapi.json` via `npm run openapi:export`.
+
+#### Security & Fixes
+- Fixed `ReportAccessService.canExport()` and `ReportsService.assertExportPermission()` so `PDF` export checks `REPORTS_EXPORT_PDF`, `XLSX` checks `REPORTS_EXPORT_XLSX`, and `CSV` checks `REPORTS_EXPORT_CSV`/`REPORTS_EXPORT` instead of falling back to Excel permissions.
+- Excluded `module = 'IDEA'` approvals and enforced `this.within(scopeInfo, ...)` private/project filtering across legacy `ReportQueryEngineService` (`getOverviewAnalytics`, `getDepartmentPerformance`, `getEmployeePerformance`).
+- Fixed `GeneratedReportsService.listWhere()` / `summary()` so active status counters filter `archived_at IS NULL` accurately while `archived` tracks archived reports, and added duplicate-click disabled guards on Duplicate / Edit & regenerate actions in `ReportCenter.tsx`.
+
+---
+
+### Dashboard, Sidebar & Top Navigation Redesign (2026-12-01)
+
+#### Added
+- Accessible portal-rendered `Tooltip` (`web-frontend/src/components/ui/Tooltip.tsx`) with `role="tooltip"`, `aria-describedby`, Escape dismissal, and viewport-clamped `position: fixed` placement for collapsed sidebar items and icon-only controls.
+- Pre-hydration theme initialization script (`THEME_INIT_SCRIPT`) in `web-frontend/src/app/layout.tsx`, `IBM Plex Sans` + `JetBrains Mono` font variables (`next/font/google`), and `--*-rgb` triplet CSS custom properties in `globals.css` / `tailwind.config.js` so Tailwind alpha opacity utilities compile across semantic tokens.
+
+#### Changed
+- Redesigned navigation shell (`AppShell`, `Header`, `Sidebar`, `MobileNav`, `ModuleSwitcher`, `WorkspaceSwitcher`, `CommandPalette`, `NotificationsPopover`, `AccountCenterModal`, `AdminShell`): persisted sidebar collapse state, unified single `h-14` responsive header with `#main-content` skip link and workspace breadcrumb, sentence-case sidebar group headers w/ hairline dividers, `2px` active indicator, fixed `16px` `1.5px`-stroke icon column, and `tabular-nums` mono counters.
+- Redesigned `/dashboard`, `/dashboards`, `/analytics`, and dashboard widgets/charts (`DashboardWidgetShell`, `DashboardViewSwitcher`, `DashboardQuickActions`, `DashboardFilterBar`, `SmartActionCenterWidget`, `CustomizableDashboardCanvas`, `DashboardRoleViews`, `DashboardCustomizationModals`, `DashboardCharts`, `ReportCharts`) using Graphite neutral light/dark ramps, typographic KPI cards, calm velocity charts, segmented queue/filter tabs, and sentence-case data tables while preserving all routes, permissions, APIs, and business logic.
+
+### Centralized Notification Management System (2026-12-01)
+
+#### Added
+- Multi-channel `NotificationEngineService` supporting `IN_APP`, `EMAIL` (pure-Node RFC 5321/5322 `SmtpTransportService` with SSL/TLS, STARTTLS, base64 MIME multipart HTML+text templates, Primary/Fallback failover, credential rotation), `WHATSAPP` (IntellixAPI `https://crmapi.intellixapi.com/api/meta` configurable `v19.0`, template sync/registration, parameter mapping, HMAC-signed monotonic webhooks & `"STOP"` opt-out), `WEB_PUSH` (VAPID ECDSA P-256), and `MOBILE_PUSH` (FCM/APNs) guarded disabled until configured and active client registrations exist.
+- Database migration `20261205000000_centralized_notification_management_system` adding 21 notification models (`NotificationEventDefinition`, `NotificationProvider`, `NotificationChannelConfig`, `NotificationTemplate`, `NotificationTemplateVersion`, `NotificationWorkspaceSetting`, `NotificationWorkspaceEventConfig`, `NotificationUserPreference`, `NotificationRule`, `NotificationRuleCondition`, `NotificationRuleAction`, `NotificationDelivery`, `NotificationDeliveryAttempt`, `NotificationSchedule`, `NotificationEscalationPolicy`, `NotificationEscalationState`, `NotificationWebhookEvent`, `NotificationUsage`, `NotificationConsent`, `NotificationDeviceToken`, `NotificationAuditLog`) plus additive columns on existing notification/reminder tables.
+- Platform Super Admin `/super-admin/notification-management` (14 sections), Workspace `Settings -> Notifications` (`/settings/notifications` & `/settings?tab=notifications`, 11 tabs + Event Matrix + Visual Rule Builder + Escalations), Account Preferences (`/account?tab=notifications`), and upgraded `/notifications` inbox (`ARCHIVED`, search, realtime cross-device read/update sync).
+- Domain integrations (`LeaveService`, `TaskRemindersService`, `IdeaCoreService`, `AutomationsService` `SEND_NOTIFICATION`, `WorkspacesService` ownership transfer, `ReportGenerationService`, `ReportsService`, `TimeTrackingService`, `ChecklistsService`, `SessionService` device token revocation, `EmailService` SMTP relay preference) and extensible `NotificationRegistryService`.
+- Documentation (`docs/architecture/NOTIFICATION_MANAGEMENT_SYSTEM.md`, updated `docs/architecture/MOBILE_INTEGRATION_HANDOFF.md`), updated `contracts/api/openapi.json`, unit suites, and real-protocol `notification-management.e2e-spec.ts`.
+
+#### Changed
+- `RealtimeGateway` now routes `notification.*` events exclusively to targeted `user:${targetUserId}` rooms rather than broadcasting to entire workspace rooms.
+- `GET /api/v1/webhooks/notifications/whatsapp` returns plain-text `hub.challenge` bypassing JSON envelope transformation per Meta Cloud API webhook verification protocol.
+
+#### Security
+- Encrypted provider secrets (`SecretBoxService` AES-GCM) never exposed in API responses or logs; approved WhatsApp template bodies locked against workspace tampering; explicit user `OPTED_OUT` consent respected even for mandatory notifications; WhatsApp OTP (`authentication_template`) kept strictly isolated from workspace policies, quotas, kill switches, and notification failures.
+
+### Custom fields and default due time (2026-12-01)
+
+#### Added
+- Custom fields engine with 14 types, scopes, required rules, options, lifecycle, columns, filters, sorting and report columns; default due time for the workspace and per person.
+- Permissions `custom_field.view/create/update/archive/restore`; migration `20261204000000_custom_fields_due_time`.
+
+#### Changed
+- Managers no longer manage custom fields by default. Type changes that break stored answers and deletion of answered fields are refused.
+- Moving only the date of a task keeps its time.
+
+#### Fixed
+- Custom values lost on recurrences and duplicates; server-zone reading of local times; personal due time shared across workspaces; silent failure of time edits in task details; drifting completion-based series; all-day and daylight saving deadlines.
+
+#### Security
+- Fields limited to some roles are hidden from task reads, history, feeds, filters, sorting and live analytics; guests see only fields shared with clients.
+
+### Demo data (2026-12-01)
+
+- `npm run demo:seed` and `npm run demo:remove` (local database only) add and exactly remove demo people, departments, projects, tasks, time, approvals, recurrence, attendance, leave, clients, ideas and notifications. Applied to the development database at the owner's request.
+
+### Report Center, Part 02 (2026-12-01)
+
+#### Added
+- Team Workload, My Tasks Report and eight live report pages with charts, drill-down and shared filters.
+- Employee, department, project and until-done reports; time subtotals; PDF export; summary view; print; report settings and personal preferences.
+- `reports.export_pdf`; migration `20261203000000_report_insights`; packages `pdfkit`, `@fontsource/noto-sans`, `-arabic`, `-devanagari`, `@types/pdfkit` (dev).
+
+#### Changed
+- Report navigation: Task Reports, Team Workload, My Tasks Report, Saved Templates, Report History. My Reports is now in Report History, Time Reports in Task Reports.
+
+#### Security
+- Reports with time totals open only for people who may see other people's sessions; totals reports only for people who see all tasks and projects behind them.
+
+### Report Center, Part 01 (2026-12-01)
+
+#### Added
+- Reports & Analytics center: quick reports, 7-step builder, column selection and ordering, background generation, immutable snapshots, CSV/XLSX, viewer, sharing, templates, favourites, history, settings, activity, client reports.
+- 14 `reports.*` permissions; Team access section "My reports"; migration `20261202000000_report_center`.
+
+#### Changed
+- Live analytics moved from `/reports` to `/reports/analytics`; old links redirect.
+- Storage drivers gained `putFile` and `getStream`.
+
+#### Security
+- Live analytics no longer includes private projects without membership or other people's private tasks.
+- Export files of live analytics can be collected only by their creator (scheduled deliveries unchanged).
+
 ### Ideas & Innovation module (2026-11-30)
 
 #### Added

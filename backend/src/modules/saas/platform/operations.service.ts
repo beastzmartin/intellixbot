@@ -1,10 +1,11 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, forwardRef, Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import * as fs from 'fs';
 import { RedisService } from '../../../core/cache/redis.service';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { IntellixService } from '../../auth/providers/intellix/intellix.service';
 import { EmailService } from '../../invitations/services/email.service';
+import { PlatformIntegrationsService } from '../../integrations/platform-integrations.service';
 import { BillingService } from '../billing/billing.service';
 import { BillingCycle, CYCLE_MONTHS, PlanTerms, SUBSCRIPTION_STATUSES, parseJson } from '../core/catalog';
 import { PlatformAuditService } from '../core/platform-audit.service';
@@ -39,6 +40,9 @@ export class OperationsService {
     private readonly billing: BillingService,
     private readonly intellix: IntellixService,
     private readonly email: EmailService,
+    @Optional()
+    @Inject(forwardRef(() => PlatformIntegrationsService))
+    private readonly managedIntegrations?: PlatformIntegrationsService,
   ) {}
 
   // -------------------------------------------------------------- Analytics
@@ -279,7 +283,10 @@ export class OperationsService {
     };
     const credits = await this.prisma.wallet.groupBy({ by: ['workspaceId'], where: { workspaceId: { in: perWorkspace.map((w) => w.workspaceId as string) } }, _sum: { balanceMinor: true } });
     return {
-      configured: channel === 'WHATSAPP' ? this.intellix.isOtpDeliveryConfigured() : this.email.isConfigured(),
+      configured:
+        channel === 'WHATSAPP'
+          ? await this.intellix.isOtpDeliveryConfiguredAsync()
+          : await this.email.isConfiguredAsync(),
       templates: channel === 'WHATSAPP' ? this.intellix.templateStatus() : [],
       workspaceOwnProvider: false,
       byCategory: Object.fromEntries(byCategory.map((c) => [c.category, c._count])),
@@ -289,11 +296,17 @@ export class OperationsService {
     };
   }
 
-  integrations() {
+  async integrations() {
     const env = (k: string) => Boolean(process.env[k]);
+    const googleRt = await this.managedIntegrations?.getInternalProvider('GOOGLE_OAUTH').catch(() => null);
+    const whatsappConfigured = await this.intellix.isOtpDeliveryConfiguredAsync();
+    const emailConfigured = await this.email.isConfiguredAsync();
+    const googleConfigured =
+      Boolean(googleRt?.isEnabled && googleRt?.isConfigured) ||
+      (env('GOOGLE_OAUTH_CLIENT_ID') && env('GOOGLE_OAUTH_CLIENT_SECRET'));
     return [
-      { key: 'INTELLIX', name: 'IntellixAPI WhatsApp', configured: this.intellix.isOtpDeliveryConfigured(), requires: ['INTELLIX_ACCESS_TOKEN'] },
-      { key: 'EMAIL', name: 'Transactional email', configured: this.email.isConfigured(), requires: ['EMAIL_API_URL', 'EMAIL_API_KEY', 'EMAIL_FROM'] },
+      { key: 'INTELLIX', name: 'IntellixAPI WhatsApp', configured: whatsappConfigured, requires: ['INTELLIX_ACCESS_TOKEN'] },
+      { key: 'EMAIL', name: 'Transactional email', configured: emailConfigured, requires: ['EMAIL_API_URL', 'EMAIL_API_KEY', 'EMAIL_FROM'] },
       ...this.billing.providers().map((x) => ({
         key: x.provider,
         name: x.provider === 'RAZORPAY' ? 'Razorpay' : 'Stripe',
@@ -301,9 +314,9 @@ export class OperationsService {
         requires: x.provider === 'RAZORPAY' ? ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET'] : ['STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET'],
         webhookPath: `/api/v1/payments/webhooks/${x.provider.toLowerCase()}`,
       })),
-      { key: 'GOOGLE', name: 'Google sign-in', configured: env('GOOGLE_OAUTH_CLIENT_ID') && env('GOOGLE_OAUTH_CLIENT_SECRET'), requires: ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET'] },
+      { key: 'GOOGLE', name: 'Google sign-in', configured: googleConfigured, requires: ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET'] },
       { key: 'PUSH', name: 'Mobile push', configured: false, requires: ['Mobile application (not built yet)'] },
-    ].map((i) => ({ ...i, missing: i.requires.filter((r) => /^[A-Z_]+$/.test(r) && !env(r)) }));
+    ].map((i) => ({ ...i, missing: i.configured ? [] : i.requires.filter((r) => /^[A-Z_]+$/.test(r) && !env(r)) }));
   }
 
   // --------------------------------------------------------- Audit, security
@@ -355,6 +368,170 @@ export class OperationsService {
   // --------------------------------------------------------------- Settings
 
   private static readonly MAINTENANCE = /^(maintenance\.|saas\.registrationEnabled|saas\.phoneOnlyRegistration|saas\.workspaceCreationEnabled)/;
+  private static readonly AUTH_SETTINGS = /^(auth\.|saas\.registrationEnabled$|saas\.phoneOnlyRegistration$)/;
+
+  async getAuthSettings() {
+    const all = await this.settings.all();
+    const authSettings: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(all)) {
+      if (OperationsService.AUTH_SETTINGS.test(k)) authSettings[k] = v;
+    }
+    const [googleOAuth, whatsappOtp, emailSmtp] = await Promise.all([
+      this.managedIntegrations?.getIntegrationDetail('GOOGLE_OAUTH').catch(() => null) ?? null,
+      this.managedIntegrations?.getIntegrationDetail('INTELLIX_WHATSAPP').catch(() => null) ?? null,
+      this.managedIntegrations?.getIntegrationDetail('TRANSACTIONAL_EMAIL_SMTP').catch(() => null) ?? null,
+    ]);
+    return {
+      settings: authSettings,
+      providers: {
+        googleOAuth,
+        whatsappOtp,
+        emailSmtp,
+      },
+      envFallbacks: {
+        googleOAuthEnvConfigured: Boolean(process.env.GOOGLE_OAUTH_CLIENT_ID && process.env.GOOGLE_OAUTH_CLIENT_SECRET),
+        whatsappEnvConfigured: Boolean(process.env.INTELLIX_ACCESS_TOKEN),
+        emailEnvConfigured: Boolean(process.env.EMAIL_API_URL && process.env.EMAIL_API_KEY),
+      },
+    };
+  }
+
+  async updateAuthSettings(admin: AdminContext, values: Record<string, unknown>, reason: string) {
+    const before = (await this.settings.all()) as Record<string, unknown>;
+    const clean: Partial<Record<SettingKey, unknown>> = {};
+    for (const [key, value] of Object.entries(values)) {
+      if (!(key in SETTING_DEFAULTS) || !OperationsService.AUTH_SETTINGS.test(key)) {
+        throw new BadRequestException({ code: 'UNKNOWN_AUTH_SETTING', message: `This setting cannot be changed here: ${key}` });
+      }
+      clean[key as SettingKey] = await this.checked(key as SettingKey, value);
+    }
+    if (!Object.keys(clean).length) throw new BadRequestException({ code: 'NOTHING_TO_SAVE', message: 'There is nothing to save.' });
+    await this.prisma.$transaction(async (tx) => {
+      await this.settings.set(clean, tx);
+      await this.audit.log(
+        admin,
+        {
+          action: 'auth.settings.changed',
+          targetType: 'auth_settings',
+          previous: Object.fromEntries(Object.keys(clean).map((k) => [k, before[k]])),
+          updated: clean,
+          reason,
+        },
+        tx,
+      );
+    });
+    this.settings.invalidate();
+    return this.getAuthSettings();
+  }
+
+  async authLogs(q: ListQuery & { userId?: string; result?: string; suspicious?: string }) {
+    const now = new Date();
+    const d1 = new Date(now.getTime() - DAY);
+    const d7 = new Date(now.getTime() - 7 * DAY);
+    const suspiciousTypes = ['LOGIN_FAILED', 'MFA_FAILED', 'REFRESH_TOKEN_REUSE'];
+    const where: Prisma.SecurityEventWhereInput = {
+      ...(q.userId ? { userId: q.userId } : {}),
+      ...(q.type ? { type: q.type } : q.suspicious === 'true' ? { type: { in: suspiciousTypes } } : {}),
+      ...(q.result ? { result: q.result } : {}),
+      ...(range(q) ? { createdAt: range(q) } : {}),
+      ...(q.search
+        ? {
+            OR: [
+              { ipAddress: contains(q.search) },
+              { userAgent: contains(q.search) },
+              { type: contains(q.search) },
+              {
+                user: {
+                  is: {
+                    OR: [
+                      { displayName: contains(q.search) },
+                      { email: contains(q.search) },
+                      { phoneNumber: contains(q.search) },
+                    ],
+                  },
+                },
+              },
+            ],
+          }
+        : {}),
+    };
+    const { skip, take } = paging(q);
+    const [rows, total, total24h, failedLogins24h, suspiciousEvents7d, suspendedUsers, unverifiedPhoneUsers, activeSessions, topFailingIpsRaw] = await Promise.all([
+      this.prisma.securityEvent.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take,
+        include: {
+          user: {
+            select: {
+              id: true,
+              displayName: true,
+              email: true,
+              phoneNumber: true,
+              status: true,
+              phoneVerifiedAt: true,
+            },
+          },
+        },
+      }),
+      this.prisma.securityEvent.count({ where }),
+      this.prisma.securityEvent.count({ where: { createdAt: { gte: d1 } } }),
+      this.prisma.securityEvent.count({ where: { type: 'LOGIN_FAILED', createdAt: { gte: d1 } } }),
+      this.prisma.securityEvent.count({ where: { type: { in: suspiciousTypes }, createdAt: { gte: d7 } } }),
+      this.prisma.user.count({ where: { status: 'SUSPENDED', deletedAt: null } }),
+      this.prisma.user.count({ where: { deletedAt: null, status: { not: 'DELETED' }, phoneVerifiedAt: null } }),
+      this.prisma.session.count({ where: { revokedAt: null, expiresAt: { gt: now } } }),
+      this.prisma.securityEvent.groupBy({
+        by: ['ipAddress'],
+        where: { result: 'FAILURE', ipAddress: { not: null }, createdAt: { gte: d7 } },
+        _count: true,
+        orderBy: { _count: { ipAddress: 'desc' } },
+        take: 5,
+      }),
+    ]);
+
+    return {
+      ...pageOf(
+        rows.map((r) => ({
+          id: r.id,
+          userId: r.userId,
+          type: r.type,
+          result: r.result,
+          ipAddress: r.ipAddress,
+          userAgent: r.userAgent,
+          sessionId: r.sessionId,
+          metadata: parseJson(r.metadata, null),
+          createdAt: r.createdAt,
+          suspicious: suspiciousTypes.includes(r.type) || r.result === 'FAILURE',
+          user: r.user
+            ? {
+                id: r.user.id,
+                displayName: r.user.displayName,
+                email: r.user.email,
+                phoneNumber: r.user.phoneNumber,
+                status: r.user.status,
+                phoneVerified: Boolean(r.user.phoneVerifiedAt),
+              }
+            : null,
+        })),
+        total,
+        q,
+      ),
+      summary: {
+        total24h,
+        failedLogins24h,
+        suspiciousEvents7d,
+        suspendedUsers,
+        unverifiedPhoneUsers,
+        activeSessions,
+        topFailingIps: topFailingIpsRaw.map((row) => ({
+          ipAddress: row.ipAddress || 'unknown',
+          count: row._count,
+        })),
+      },
+    };
+  }
 
   async getSettings() {
     const all = await this.settings.all();
@@ -412,13 +589,28 @@ export class OperationsService {
       return v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((x) => typeof x === 'string' && (x === '' || x.startsWith('https://'))) ? v : bad('links must start with https://');
     }
     const def = SETTING_DEFAULTS[key];
-    const numeric = typeof def === 'number' || ['saas.maxWorkspacesPerOwner', 'retention.auditLogDays'].includes(key);
+    const numeric =
+      typeof def === 'number' ||
+      ['saas.maxWorkspacesPerOwner', 'retention.auditLogDays', 'auth.session.maxConcurrentSessions'].includes(key);
     if (numeric) {
       if (v === null && typeof def !== 'number') return v;
-      if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 1_000_000_000) bad('enter a whole number.');
-      if (key === 'billing.taxRateBps' && (v as number) > 10_000) bad('the rate cannot be above 100%.');
-      if (key === 'affiliate.defaultCommissionBps' && (v as number) > 9_000) bad('the rate cannot be above 90%.');
-      if (key === 'security.adminSessionHours' && ((v as number) < 1 || (v as number) > 24)) bad('choose between 1 and 24 hours.');
+      if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 100_000_000) bad('enter a whole number.');
+      const n = v as number;
+      if (key === 'billing.taxRateBps' && n > 10_000) bad('the rate cannot be above 100%.');
+      if (key === 'affiliate.defaultCommissionBps' && n > 9_000) bad('the rate cannot be above 90%.');
+      if (key === 'security.adminSessionHours' && (n < 1 || n > 24)) bad('choose between 1 and 24 hours.');
+      if (key === 'auth.security.requireRecentAuthMinutes' && (n < 1 || n > 60)) bad('choose between 1 and 60 minutes.');
+      if (key === 'auth.security.maxFailedAttempts' && (n < 3 || n > 20)) bad('choose between 3 and 20 attempts.');
+      if (key === 'auth.security.lockoutMinutes' && (n < 1 || n > 1440)) bad('choose between 1 and 1440 minutes.');
+      if (key === 'auth.password.minLength' && (n < 8 || n > 64)) bad('choose between 8 and 64 characters.');
+      if (key === 'auth.otp.expirySeconds' && (n < 60 || n > 1800)) bad('choose between 60 and 1800 seconds.');
+      if (key === 'auth.otp.resendCooldownSeconds' && (n < 15 || n > 600)) bad('choose between 15 and 600 seconds.');
+      if (key === 'auth.otp.maxAttempts' && (n < 3 || n > 15)) bad('choose between 3 and 15 attempts.');
+      if (key === 'auth.session.accessTtlSeconds' && (n < 300 || n > 86400)) bad('choose between 300 and 86400 seconds.');
+      if (key === 'auth.session.refreshTtlSeconds' && (n < 3600 || n > 31536000)) bad('choose between 3600 and 31536000 seconds.');
+      if (key === 'auth.session.shortTtlSeconds' && (n < 1800 || n > 604800)) bad('choose between 1800 and 604800 seconds.');
+      if (key === 'auth.session.absoluteTtlSeconds' && (n < 86400 || n > 31536000)) bad('choose between 86400 and 31536000 seconds.');
+      if (key === 'auth.session.maxConcurrentSessions' && (n < 1 || n > 50)) bad('choose between 1 and 50 concurrent sessions.');
       return v;
     }
     if (typeof def === 'boolean') return typeof v === 'boolean' ? v : bad('must be on or off.');
@@ -427,8 +619,27 @@ export class OperationsService {
     }
     if (typeof v !== 'string' || v.length > 2000) bad('enter text.');
     const s = v as string;
+    if (key === 'branding.appName') {
+      const trimmed = s.trim();
+      // eslint-disable-next-line no-control-regex
+      if (trimmed.length < 2 || trimmed.length > 80 || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+        bad('enter 2 to 80 plain text characters.');
+      }
+      return trimmed;
+    }
+    if (key === 'branding.tagline') {
+      const trimmed = s.trim();
+      // eslint-disable-next-line no-control-regex
+      if (trimmed.length > 160 || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+        bad('enter up to 160 plain text characters.');
+      }
+      return trimmed;
+    }
     if (key === 'branding.primaryColor' && s && !/^#[0-9a-fA-F]{6}$/.test(s)) bad('enter a colour such as #4f46e5.');
-    if (/Url$/.test(key) && s && !/^(https:\/\/|\/)/.test(s)) bad('must start with https:// or /');
+    // eslint-disable-next-line no-control-regex
+    if (/Url$/.test(key) && s && (!/^(https:\/\/|\/)/.test(s) || /[\u0000-\u001f\u007f\s]/.test(s))) {
+      bad('must start with https:// or /');
+    }
     if (key === 'branding.defaultCurrency' && !/^[A-Z]{3}$/.test(s)) bad('enter a 3-letter currency code.');
     if (key === 'billing.invoicePrefix' && !/^[A-Z0-9-]{1,12}$/.test(s)) bad('use capital letters and digits.');
     return s;

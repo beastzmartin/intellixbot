@@ -102,8 +102,10 @@ describe('Part 23: Advanced Task Settings & Centralized Configuration Engine', (
         userWorkspacePreference: {
           findUnique: jest.fn().mockResolvedValue({
             userId: 'user-1',
-            defaultDueTimeOverride: '09:00',
           }),
+        },
+        userWorkspaceState: {
+          findUnique: jest.fn().mockResolvedValue({ defaultDueTimeOverride: '09:00' }),
         },
       };
 

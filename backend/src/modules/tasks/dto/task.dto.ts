@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   Allow,
   IsString,
+  Matches,
   IsNotEmpty,
   IsDefined,
   IsOptional,
@@ -22,6 +23,7 @@ import {
   NormalizeIdArray,
   NormalizeOptionalId,
 } from '../../../common/dto/id-validators';
+import { FILTER_OPERATORS } from '../../custom-fields/custom-field-types';
 
 export class InlineTagInputDto {
   @ApiProperty({ description: 'Tag name', example: 'Backend' })
@@ -437,6 +439,7 @@ export class TaskCustomFieldInputDto {
 
   @ApiProperty({ description: 'Custom field value' })
   @IsString()
+  @MaxLength(20000)
   value!: string;
 }
 
@@ -610,6 +613,12 @@ export class CreateTaskDto {
   @IsOptional()
   @IsIn(['TASK', 'BUG', 'FEATURE', 'STORY', 'MILESTONE', 'REQUEST'])
   taskType?: string;
+
+  @ApiPropertyOptional({ description: 'Category, used for approval rules and grouping' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  category?: string | null;
 
   @ApiPropertyOptional({ description: 'Until Done carry-forward flag', default: false })
   @IsOptional()
@@ -966,6 +975,12 @@ export class UpdateTaskDto {
   @IsOptional()
   @IsIn(['TASK', 'BUG', 'FEATURE', 'STORY', 'MILESTONE', 'REQUEST'])
   taskType?: string;
+
+  @ApiPropertyOptional({ description: 'Category, used for approval rules and grouping' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  category?: string | null;
 
   @ApiPropertyOptional({ description: 'Until Done carry-forward toggle' })
   @IsOptional()
@@ -1423,9 +1438,9 @@ export class CustomFieldFilterItemDto {
   @IsEntityId()
   customFieldId!: string;
 
-  @ApiPropertyOptional({ description: 'Filter operator' })
+  @ApiPropertyOptional({ description: 'Filter operator', enum: FILTER_OPERATORS })
   @IsOptional()
-  @IsString()
+  @IsIn(FILTER_OPERATORS as unknown as string[])
   operator?: string;
 
   @ApiPropertyOptional({ description: 'Filter value' })
@@ -1556,7 +1571,9 @@ export class TaskQueryDto {
 
   @ApiPropertyOptional({ description: 'Sort by field', enum: ['sortOrder', 'dueDate', 'createdAt', 'updatedAt', 'completedAt', 'priority', 'title', 'overdueFirst', 'NEWEST', 'OLDEST', 'DUE_DATE', 'PRIORITY', 'RECENTLY_UPDATED', 'RECENTLY_COMPLETED', 'ALPHABETICAL', 'OVERDUE_FIRST'], default: 'NEWEST' })
   @IsOptional()
-  @IsIn(['sortOrder', 'dueDate', 'createdAt', 'updatedAt', 'completedAt', 'priority', 'title', 'overdueFirst', 'NEWEST', 'OLDEST', 'DUE_DATE', 'PRIORITY', 'RECENTLY_UPDATED', 'RECENTLY_COMPLETED', 'ALPHABETICAL', 'OVERDUE_FIRST'])
+  @Matches(/^(sortOrder|dueDate|createdAt|updatedAt|completedAt|priority|title|overdueFirst|NEWEST|OLDEST|DUE_DATE|PRIORITY|RECENTLY_UPDATED|RECENTLY_COMPLETED|ALPHABETICAL|OVERDUE_FIRST|cf_[A-Za-z0-9-]{1,64})$/, {
+    message: 'sortBy must be a known column, or cf_<custom field ID>.',
+  })
   sortBy?: string;
 
   @ApiPropertyOptional({ description: 'Sort order direction', enum: ['asc', 'desc'], default: 'desc' })

@@ -12,6 +12,7 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateIf,
 } from 'class-validator';
 import { VALID_WORKLOAD_MODES } from '../task-settings.constants';
 
@@ -268,6 +269,51 @@ export class UpdateFiltersDefaultsPolicyDto {
   @IsOptional()
   @IsString()
   defaultTaskViewFilter?: string;
+}
+
+export class SetWorkspaceDueTimeDto {
+  @ApiPropertyOptional({ example: '19:00', description: 'Local wall-clock time in the workspace time zone' })
+  @IsOptional()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'time must be in HH:mm 24h format.' })
+  time?: string;
+
+  @ApiPropertyOptional({ description: 'Whether members may set their own time' })
+  @IsOptional()
+  @IsBoolean()
+  allowPersonal?: boolean;
+}
+
+export class SetPersonalDueTimeDto {
+  @ApiPropertyOptional({ example: '17:00', nullable: true, description: 'null means same as workspace' })
+  @ValidateIf((o: SetPersonalDueTimeDto) => o.time !== null)
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'time must be in HH:mm 24h format.' })
+  time!: string | null;
+}
+
+export class PreviewDeadlineDto {
+  @ApiPropertyOptional({ example: '2026-12-15' })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'date must be in YYYY-MM-DD format.' })
+  date!: string;
+
+  @ApiPropertyOptional({ example: '16:30' })
+  @IsOptional()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'time must be in HH:mm 24h format.' })
+  time?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  projectId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  departmentId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  templateId?: string;
 }
 
 export class UpdatePersonalTaskPreferencesDto {

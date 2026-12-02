@@ -227,3 +227,8 @@ export class IntegrationAuditQueryDto {
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) limit?: number;
 }
+export class AuthLogQueryDto extends ListQuery {
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(64) userId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsIn(['SUCCESS', 'FAILURE']) result?: 'SUCCESS' | 'FAILURE';
+  @ApiPropertyOptional() @IsOptional() @IsIn(['true', 'false']) suspicious?: 'true' | 'false';
+}

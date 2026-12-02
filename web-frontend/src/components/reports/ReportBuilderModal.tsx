@@ -46,12 +46,19 @@ interface ReportBuilderModalProps {
 const DATE_PRESETS: Array<{ id: ReportDatePreset; label: string }> = [
   { id: 'TODAY', label: 'Today' },
   { id: 'YESTERDAY', label: 'Yesterday' },
+  { id: 'LAST_7_DAYS', label: 'Last 7 Days' },
+  { id: 'LAST_14_DAYS', label: 'Last 14 Days' },
+  { id: 'LAST_30_DAYS', label: 'Last 30 Days' },
   { id: 'THIS_WEEK', label: 'This Week' },
   { id: 'LAST_WEEK', label: 'Last Week' },
   { id: 'THIS_MONTH', label: 'This Month' },
   { id: 'LAST_MONTH', label: 'Last Month' },
+  { id: 'THIS_QUARTER', label: 'This Quarter' },
+  { id: 'LAST_QUARTER', label: 'Last Quarter' },
+  { id: 'THIS_YEAR', label: 'This Year' },
+  { id: 'LAST_YEAR', label: 'Last Year' },
   { id: 'CUSTOM', label: 'Custom Range' },
-  { id: 'ALL', label: 'All Time' },
+  { id: 'ALL_TIME', label: 'All Time' },
 ];
 
 const REPORT_TYPES: Array<{ id: ReportType; label: string }> = [
@@ -97,6 +104,7 @@ export function ReportBuilderModal({
     Array<{ fieldId: string; operator: 'EQUALS' | 'CONTAINS' | 'NOT_EMPTY' | 'GT' | 'LT'; value?: string }>
   >([]);
   const [submitting, setSubmitting] = useState(false);
+  const [nameError, setNameError] = useState('');
 
   useEffect(() => {
     if (!isOpen) return;
@@ -190,9 +198,10 @@ export function ReportBuilderModal({
 
   const handleSave = async () => {
     if (!name.trim()) {
-      alert('Please enter a report name before saving.');
+      setNameError('Please enter a report name before saving.');
       return;
     }
+    setNameError('');
     try {
       setSubmitting(true);
       const category =
@@ -222,18 +231,29 @@ export function ReportBuilderModal({
       description="Filter workspace tasks, projects, employees, departments, custom fields, and approvals."
       className="max-w-3xl"
     >
-      <div className="p-6 space-y-5 text-xs max-h-[78vh] overflow-y-auto">
+      <div className="p-6 space-y-5 text-xs max-h-[78vh] overflow-y-auto overscroll-contain">
         {/* Identity & Report Type */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="font-semibold text-foreground block mb-1">Report Name</label>
+            <label htmlFor="legacy-report-name" className="font-semibold text-foreground block mb-1">Report Name</label>
             <input
+              id="legacy-report-name"
               type="text"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              aria-invalid={nameError ? 'true' : undefined}
+              aria-describedby={nameError ? 'legacy-report-name-error' : undefined}
+              onChange={(e) => {
+                setName(e.target.value);
+                if (nameError) setNameError('');
+              }}
               placeholder="e.g. Monthly Engineering Delivery Report"
               className="w-full h-9 rounded-lg border border-border bg-input px-3 text-xs text-foreground"
             />
+            {nameError && (
+              <p id="legacy-report-name-error" role="alert" className="mt-1 text-[11px] text-destructive">
+                {nameError}
+              </p>
+            )}
           </div>
           <div>
             <label className="font-semibold text-foreground block mb-1">Report Type</label>
@@ -542,6 +562,7 @@ export function ReportBuilderModal({
                 />
                 <button
                   type="button"
+                  aria-label="Remove custom field filter"
                   onClick={() =>
                     setCustomFieldFilters(customFieldFilters.filter((_, i) => i !== idx))
                   }
