@@ -242,6 +242,15 @@ export class InvitationsService {
     sendViaEmail?: boolean;
   }) {
     const acceptUrl = this.buildAcceptUrl(params.rawToken, params.activation);
+    // The workspace's own WhatsApp number or SMTP server sends the invitation when it has one
+    let routeWorkspaceId: string | null = null;
+    try {
+      const row = await this.prisma.invitation.findUnique({ where: { id: params.invitationId }, select: { workspaceId: true } });
+      routeWorkspaceId = row?.workspaceId || null;
+    } catch {
+      // Offline development store or no row yet: the platform channel is used
+      routeWorkspaceId = null;
+    }
     const channels: string[] = ['LINK'];
     let whatsappResult: {
       success: boolean;
@@ -261,6 +270,7 @@ export class InvitationsService {
       whatsappResult = await this.intellixService.sendWorkspaceInvitation(
         {
           recipientPhoneNumber: params.canonicalPhone,
+          workspaceId: routeWorkspaceId,
           workspaceName: params.workspaceName,
           inviterName: params.inviterName,
           roleName: params.roleName,
@@ -281,6 +291,7 @@ export class InvitationsService {
         personalMessage: params.personalMessage,
         acceptUrl,
         expiresAt: params.expiresAt,
+        workspaceId: routeWorkspaceId,
       });
     }
 

@@ -6,6 +6,19 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Added (Integrations Hub, 2026-12-02)
+- Migration `20261212000000_integrations_hub`: provider policies, connections, activity log, daily usage and cost, job queue, OAuth states, calendar event links, WhatsApp templates, message log, MCP capabilities, tool executions and MCP server tokens, with partial unique indexes and CHECK constraints.
+- Integrations sidebar group with All integrations, Connected, Activity logs and Settings; configuration drawers with brand marks, health status, loading, empty and error states.
+- Google Calendar sync to a dedicated Intellix.Bot calendar (calendar.app.created scope, PKCE, token refresh, filters, reminders, recurring and overdue tasks, duplicate-free idempotent sync, reconciliation sweep, history, secure disconnect).
+- Workspace-owned WhatsApp Business Cloud and SMTP channels: tests, template sync and mapping, signed webhooks with delivery status and opt-outs, delivery logs, retries, usage, and platform fallback by policy.
+- MCP client (Streamable HTTP and HTTP+SSE; bearer, header and OAuth with discovery and dynamic registration) with per-tool permissions, approvals, AI gating, rate limits, execution logs and an outbound network guard.
+- Authenticated Intellix.Bot MCP server at `POST /api/v1/mcp` with hashed personal tokens and eight permission-checked tools.
+- Super Admin Integrations Hub: global switches, workspace-owned connection control, plan and module availability, fallback and credential policies, limits, cost per call, monitoring, connection pause and queue retry, all audited.
+
+### Changed
+- Notification, invitation, client portal, reminder and report senders use a workspace's own SMTP or WhatsApp channel when it has one; `TasksService.removeAssignee` now emits `task.assignee.removed`.
+
+
 ### Added (Modular Subscription & Billing, 2026-12-02)
 - Migration `20261211000000_modular_billing`: billing modules, bundles, subscription items, seat assignments, payment methods, manual payment submissions, receipts, trial claims; `billing_mode`, `expires_at`, `module_codes` columns; integrity CHECKs, partial unique indexes and an invoice immutability trigger.
 - Per-module pricing engine with monthly/yearly prices, per-seat charges, module and bundle discounts, coupons, GST (CGST/SGST/IGST), prorated additions and renewal scheduling (`backend/src/modules/saas/modular/`).

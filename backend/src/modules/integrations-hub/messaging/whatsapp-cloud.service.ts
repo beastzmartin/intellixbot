@@ -1,0 +1,529 @@
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
+import type { IntegrationConnection } from '@prisma/client';
+import * as crypto from 'crypto';
+import { WHATSAPP_MAPPABLE_EVENTS } from '../catalog';
+import { RoutedResult, RoutedWhatsApp } from '../core/channel-router.registry';
+import { ConnectionsService } from '../core/connections.service';
+import { HubCoreService } from '../core/hub-core.service';
+import { HubJobsService } from '../core/hub-jobs.service';
+import { API_PUBLIC_URL, HubActor, maskPhone, parseJson, randomToken, sanitizeIntegrationError } from '../core/hub-util';
+import { fieldIssues } from '../core/hub-util';
+
+export interface WhatsAppSettingsInput {
+  name?: string;
+  wabaId?: string;
+  phoneNumberId?: string;
+  apiVersion?: string;
+  defaultLanguage?: string;
+  accessToken?: string | null;
+  appSecret?: string | null;
+  fallbackToPlatform?: boolean;
+}
+
+export interface TemplateMapping {
+  name: string;
+  language: string;
+}
+
+const graphBase = () =>
+  (process.env.NODE_ENV === 'production' ? 'https://graph.facebook.com' : process.env.WHATSAPP_GRAPH_API_BASE || 'https://graph.facebook.com').replace(/\/+$/, '');
+
+const ID_RE = /^\d{5,25}$/;
+const VERSION_RE = /^v\d{1,2}\.\d$/;
+
+/** Meta error codes that mean the request, not the network, is wrong. */
+const PERMANENT_META_CODES = new Set([100, 131008, 131009, 131026, 131047, 131051, 132000, 132001, 132005, 132007, 132012, 132015, 132016, 133010, 470]);
+
+@Injectable()
+export class WhatsAppCloudService implements OnModuleInit {
+  constructor(
+    private readonly core: HubCoreService,
+    private readonly connections: ConnectionsService,
+    private readonly jobs: HubJobsService,
+  ) {}
+
+  onModuleInit() {
+    this.connections.registerHooks('WHATSAPP_CLOUD', {
+      test: (c) => this.testConnection(c),
+      publicConfig: (cfg, c) => ({
+        wabaId: cfg.wabaId || '',
+        phoneNumberId: cfg.phoneNumberId || '',
+        apiVersion: cfg.apiVersion || 'v21.0',
+        defaultLanguage: cfg.defaultLanguage || 'en',
+        displayPhoneNumber: cfg.displayPhoneNumber || null,
+        verifiedName: cfg.verifiedName || null,
+        qualityRating: cfg.qualityRating || null,
+        fallbackToPlatform: cfg.fallbackToPlatform !== false,
+        templateMap: cfg.templateMap || {},
+        webhookUrl: `${API_PUBLIC_URL()}/integrations/webhooks/whatsapp/${c.id}`,
+        lastTemplateSyncAt: cfg.lastTemplateSyncAt || null,
+      }),
+    });
+    this.jobs.register('WHATSAPP_TEMPLATE_SYNC', async (job) => {
+      const c = await this.core.prisma.integrationConnection.findUnique({ where: { id: job.connectionId || '' } });
+      if (!c || c.status === 'DISCONNECTED') return { skipped: true };
+      return this.syncTemplatesNow(c, null);
+    });
+  }
+
+  private get prisma() {
+    return this.core.prisma;
+  }
+
+  private runtime(c: IntegrationConnection) {
+    const cfg = parseJson<Record<string, any>>(c.configJson, {});
+    const creds = this.core.open(c);
+    return {
+      cfg,
+      creds,
+      base: `${graphBase()}/${cfg.apiVersion || 'v21.0'}`,
+      headers: { Authorization: `Bearer ${creds.accessToken || ''}`, 'Content-Type': 'application/json' },
+    };
+  }
+
+  private async graph(c: IntegrationConnection, path: string, init: RequestInit = {}, timeoutMs = 15_000): Promise<any> {
+    const rt = this.runtime(c);
+    if (!rt.creds.accessToken) throw Object.assign(new Error('The access token is missing.'), { metaCode: 190, status: 401 });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(`${rt.base}${path}`, { ...init, headers: { ...rt.headers, ...(init.headers || {}) }, signal: controller.signal, redirect: 'manual' });
+      const body = await res.json().catch(() => null);
+      await this.core.countUsage(c, 'API_CALL', res.ok);
+      if (!res.ok) {
+        const e = body?.error || {};
+        throw Object.assign(new Error(sanitizeIntegrationError(e.error_user_msg || e.message || `Meta returned ${res.status}`, [rt.creds.accessToken])), {
+          status: res.status,
+          metaCode: Number(e.code) || null,
+        });
+      }
+      return body;
+    } catch (err: any) {
+      if (err?.name === 'AbortError') throw Object.assign(new Error('Meta did not answer in time.'), { status: 0, timeout: true });
+      if (err?.status !== undefined) throw err;
+      throw Object.assign(new Error('Meta could not be reached.'), { status: 0 });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async save(actor: HubActor & { userId: string }, workspaceId: string, input: WhatsAppSettingsInput, connectionId?: string) {
+    await this.core.assert(actor.userId, workspaceId, 'integrations.manage');
+    await this.core.assertAvailable('WHATSAPP_CLOUD', workspaceId);
+    let existing: IntegrationConnection | null = null;
+    if (connectionId) {
+      existing = await this.connections.loadInWorkspace(actor.userId, workspaceId, connectionId, 'manage');
+      if (existing.providerKey !== 'WHATSAPP_CLOUD') throw new BadRequestException({ code: 'WRONG_PROVIDER', message: 'Not a WhatsApp connection.' });
+    } else {
+      const live = await this.prisma.integrationConnection.findFirst({
+        where: { workspaceId, providerKey: 'WHATSAPP_CLOUD', scope: 'WORKSPACE', status: { not: 'DISCONNECTED' } },
+      });
+      if (live) throw new ConflictException({ code: 'ALREADY_CONNECTED', message: 'This workspace already has a WhatsApp connection. Edit it instead.' });
+    }
+    const cur = existing ? parseJson<Record<string, any>>(existing.configJson, {}) : {};
+    const next = {
+      ...cur,
+      wabaId: String(input.wabaId ?? cur.wabaId ?? '').trim(),
+      phoneNumberId: String(input.phoneNumberId ?? cur.phoneNumberId ?? '').trim(),
+      apiVersion: String(input.apiVersion ?? cur.apiVersion ?? 'v21.0').trim(),
+      defaultLanguage: String(input.defaultLanguage ?? cur.defaultLanguage ?? 'en').trim(),
+      fallbackToPlatform: input.fallbackToPlatform ?? cur.fallbackToPlatform ?? true,
+      templateMap: cur.templateMap || {},
+    };
+    const fields: Record<string, string> = {};
+    if (!ID_RE.test(next.wabaId)) fields.wabaId = 'Enter the numeric WhatsApp Business Account ID from Meta Business Suite.';
+    if (!ID_RE.test(next.phoneNumberId)) fields.phoneNumberId = 'Enter the numeric phone number ID (not the phone number itself).';
+    if (!VERSION_RE.test(next.apiVersion)) fields.apiVersion = 'Use a Graph API version such as v21.0.';
+    if (!/^[a-z]{2,3}(_[A-Z]{2})?$/.test(next.defaultLanguage)) fields.defaultLanguage = 'Use a language code such as en or en_US.';
+    const credsNow = existing ? this.core.open(existing) : {};
+    if (!existing && !input.accessToken) fields.accessToken = 'Paste a permanent access token for the WhatsApp Business account.';
+    if (!existing && !input.appSecret) fields.appSecret = 'Paste the Meta app secret; it is used to verify webhook signatures.';
+    if (Object.keys(fields).length) throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'Check the highlighted WhatsApp settings.', fieldIssues: fieldIssues(fields) });
+
+    const row =
+      existing ||
+      (await this.prisma.integrationConnection.create({
+        data: { scope: 'WORKSPACE', providerKey: 'WHATSAPP_CLOUD', workspaceId, name: input.name?.trim() || 'WhatsApp Business', status: 'PENDING', createdBy: actor.userId },
+      }));
+    const creds = this.core.mergeCredentials(credsNow, { accessToken: input.accessToken, appSecret: input.appSecret });
+    if (!creds.webhookVerifyToken) creds.webhookVerifyToken = randomToken(24);
+    const { sealed, hints } = this.core.seal(row.id, creds);
+    const transportChanged = !existing || cur.phoneNumberId !== next.phoneNumberId || cur.wabaId !== next.wabaId || input.accessToken !== undefined;
+    const updated = await this.prisma.integrationConnection.update({
+      where: { id: row.id },
+      data: {
+        name: input.name?.trim() || row.name,
+        configJson: JSON.stringify(next),
+        credentialsEncrypted: sealed,
+        credentialHintsJson: hints,
+        credentialVersion: existing && (input.accessToken !== undefined || input.appSecret !== undefined) ? { increment: 1 } : undefined,
+        status: transportChanged ? 'PENDING' : row.status,
+        updatedBy: actor.userId,
+      },
+    });
+    await this.core.log({
+      connection: updated,
+      actor,
+      action: existing ? 'CONFIG_UPDATED' : 'CREATED',
+      summary: existing ? 'WhatsApp settings changed' : 'WhatsApp Business connection added',
+      detail: { wabaId: next.wabaId, phoneNumberId: next.phoneNumberId, apiVersion: next.apiVersion, tokenChanged: input.accessToken !== undefined, secretChanged: input.appSecret !== undefined },
+    });
+    return this.connections.toSafe(updated);
+  }
+
+  /** Reveals the webhook verify token to administrators so they can paste it into Meta. */
+  async webhookSetup(actorId: string, workspaceId: string, connectionId: string) {
+    const c = await this.connections.loadInWorkspace(actorId, workspaceId, connectionId, 'manage');
+    const creds = this.core.open(c);
+    return {
+      callbackUrl: `${API_PUBLIC_URL()}/integrations/webhooks/whatsapp/${c.id}`,
+      verifyToken: creds.webhookVerifyToken || null,
+      fields: ['messages'],
+    };
+  }
+
+  async testConnection(c: IntegrationConnection) {
+    const rt = this.runtime(c);
+    try {
+      const phone = await this.graph(c, `/${rt.cfg.phoneNumberId}?fields=display_phone_number,verified_name,quality_rating,code_verification_status`);
+      const waba = await this.graph(c, `/${rt.cfg.wabaId}?fields=name,currency`).catch(() => null);
+      const next = {
+        ...rt.cfg,
+        displayPhoneNumber: phone?.display_phone_number || null,
+        verifiedName: phone?.verified_name || null,
+        qualityRating: phone?.quality_rating || null,
+      };
+      await this.prisma.integrationConnection.update({
+        where: { id: c.id },
+        data: {
+          configJson: JSON.stringify(next),
+          externalAccount: phone?.display_phone_number || null,
+          status: c.isEnabled ? 'CONNECTED' : 'DISABLED',
+        },
+      });
+      return {
+        ok: true,
+        message: `Connected to ${phone?.verified_name || 'your business'} (${phone?.display_phone_number || 'number'})${waba?.name ? ` in ${waba.name}` : ''}.`,
+        detail: { qualityRating: phone?.quality_rating || null },
+      };
+    } catch (err: any) {
+      return { ok: false, message: err.message };
+    }
+  }
+
+  async syncTemplates(actor: HubActor & { userId: string }, workspaceId: string, connectionId: string) {
+    const c = await this.connections.loadInWorkspace(actor.userId, workspaceId, connectionId, 'manage');
+    return this.syncTemplatesNow(c, actor);
+  }
+
+  private async syncTemplatesNow(c: IntegrationConnection, actor: HubActor | null) {
+    const rt = this.runtime(c);
+    const started = Date.now();
+    const all: any[] = [];
+    try {
+      let after: string | null = null;
+      for (let page = 0; page < 20; page++) {
+        const q = new URLSearchParams({ fields: 'name,language,status,category,components,id', limit: '100' });
+        if (after) q.set('after', after);
+        const body = await this.graph(c, `/${rt.cfg.wabaId}/message_templates?${q.toString()}`);
+        all.push(...(body?.data || []));
+        after = body?.paging?.cursors?.after && body?.paging?.next ? body.paging.cursors.after : null;
+        if (!after) break;
+      }
+    } catch (err: any) {
+      await this.core.markHealth(c.id, false, err.message);
+      await this.core.log({ connection: c, actor, action: 'TEMPLATE_SYNC', status: 'FAILED', summary: `Template sync failed: ${err.message}` });
+      throw new BadRequestException({ code: 'TEMPLATE_SYNC_FAILED', message: err.message });
+    }
+    const seen = new Set<string>();
+    for (const t of all) {
+      const name = String(t.name || '');
+      const language = String(t.language || '');
+      if (!name || !language) continue;
+      seen.add(`${name}|${language}`);
+      const components = Array.isArray(t.components) ? t.components : [];
+      const body = components.find((x: any) => String(x.type).toUpperCase() === 'BODY');
+      const bodyParamCount = new Set(String(body?.text || '').match(/\{\{\d+\}\}/g) || []).size;
+      await this.prisma.integrationWhatsAppTemplate.upsert({
+        where: { connectionId_name_language: { connectionId: c.id, name, language } },
+        create: {
+          connectionId: c.id,
+          workspaceId: c.workspaceId!,
+          externalId: t.id ? String(t.id) : null,
+          name,
+          language,
+          category: t.category || null,
+          status: String(t.status || 'PENDING').toUpperCase(),
+          componentsJson: JSON.stringify(components).slice(0, 20000),
+          bodyParamCount,
+        },
+        update: {
+          externalId: t.id ? String(t.id) : null,
+          category: t.category || null,
+          status: String(t.status || 'PENDING').toUpperCase(),
+          componentsJson: JSON.stringify(components).slice(0, 20000),
+          bodyParamCount,
+          syncedAt: new Date(),
+        },
+      });
+    }
+    // Templates deleted in Meta are removed here too
+    const stored = await this.prisma.integrationWhatsAppTemplate.findMany({ where: { connectionId: c.id }, select: { id: true, name: true, language: true } });
+    const gone = stored.filter((s) => !seen.has(`${s.name}|${s.language}`)).map((s) => s.id);
+    if (gone.length) await this.prisma.integrationWhatsAppTemplate.deleteMany({ where: { id: { in: gone } } });
+    const cfg = { ...rt.cfg, lastTemplateSyncAt: new Date().toISOString() };
+    await this.prisma.integrationConnection.update({ where: { id: c.id }, data: { configJson: JSON.stringify(cfg), lastSyncAt: new Date() } });
+    await this.core.markHealth(c.id, true);
+    const approved = all.filter((t) => String(t.status).toUpperCase() === 'APPROVED').length;
+    await this.core.log({
+      connection: c,
+      actor,
+      action: 'TEMPLATE_SYNC',
+      summary: `Synced ${all.length} templates (${approved} approved)${gone.length ? `, ${gone.length} removed` : ''}`,
+      durationMs: Date.now() - started,
+    });
+    return { total: all.length, approved, removed: gone.length };
+  }
+
+  async listTemplates(actorId: string, workspaceId: string, connectionId: string) {
+    const c = await this.connections.loadInWorkspace(actorId, workspaceId, connectionId, 'read');
+    const rows = await this.prisma.integrationWhatsAppTemplate.findMany({ where: { connectionId: c.id }, orderBy: [{ status: 'asc' }, { name: 'asc' }] });
+    return rows.map((r) => ({ ...r, components: parseJson(r.componentsJson, []), componentsJson: undefined }));
+  }
+
+  async mappingView(actorId: string, workspaceId: string, connectionId: string) {
+    const c = await this.connections.loadInWorkspace(actorId, workspaceId, connectionId, 'read');
+    const cfg = parseJson<Record<string, any>>(c.configJson, {});
+    const map = (cfg.templateMap || {}) as Record<string, TemplateMapping>;
+    return WHATSAPP_MAPPABLE_EVENTS.map((e) => ({ ...e, mapping: map[e.key] || null }));
+  }
+
+  async saveMapping(actor: HubActor & { userId: string }, workspaceId: string, connectionId: string, mappings: Array<{ eventKey: string; templateName?: string | null; language?: string | null }>) {
+    const c = await this.connections.loadInWorkspace(actor.userId, workspaceId, connectionId, 'manage');
+    const allowed = new Set(WHATSAPP_MAPPABLE_EVENTS.map((e) => e.key));
+    const cfg = parseJson<Record<string, any>>(c.configJson, {});
+    const map: Record<string, TemplateMapping> = { ...(cfg.templateMap || {}) };
+    for (const m of mappings) {
+      if (!allowed.has(m.eventKey)) throw new BadRequestException({ code: 'UNKNOWN_EVENT', message: `Unknown notification: ${m.eventKey}` });
+      if (!m.templateName) {
+        delete map[m.eventKey];
+        continue;
+      }
+      const tpl = await this.prisma.integrationWhatsAppTemplate.findFirst({
+        where: { connectionId: c.id, name: m.templateName, ...(m.language ? { language: m.language } : {}) },
+      });
+      if (!tpl) throw new BadRequestException({ code: 'TEMPLATE_NOT_FOUND', message: `Template ${m.templateName} is not synced. Sync templates first.` });
+      if (tpl.status !== 'APPROVED') {
+        throw new BadRequestException({ code: 'TEMPLATE_NOT_APPROVED', message: `Template ${tpl.name} is ${tpl.status.toLowerCase()} in Meta; only approved templates can be used.` });
+      }
+      if ((tpl.category || '').toUpperCase() === 'AUTHENTICATION') {
+        throw new BadRequestException({ code: 'TEMPLATE_CATEGORY_NOT_ALLOWED', message: 'Authentication templates are reserved for one-time codes.' });
+      }
+      map[m.eventKey] = { name: tpl.name, language: tpl.language };
+    }
+    await this.prisma.integrationConnection.update({ where: { id: c.id }, data: { configJson: JSON.stringify({ ...cfg, templateMap: map }), updatedBy: actor.userId } });
+    await this.core.log({ connection: c, actor, action: 'TEMPLATE_MAPPING_UPDATED', summary: `Template mapping saved (${Object.keys(map).length} notifications mapped)`, detail: map });
+    return this.mappingView(actor.userId, workspaceId, connectionId);
+  }
+
+  /** Chooses the workspace template for a message: explicit mapping, then an approved template of the same name. */
+  private async resolveTemplate(c: IntegrationConnection, msg: RoutedWhatsApp) {
+    const cfg = parseJson<Record<string, any>>(c.configJson, {});
+    const map = (cfg.templateMap || {}) as Record<string, TemplateMapping>;
+    const mapped = msg.eventKey ? map[msg.eventKey] : undefined;
+    const where = mapped
+      ? { connectionId: c.id, name: mapped.name, language: mapped.language }
+      : { connectionId: c.id, name: msg.platformTemplateName, status: 'APPROVED' };
+    const tpl = await this.prisma.integrationWhatsAppTemplate.findFirst({ where, orderBy: { syncedAt: 'desc' } });
+    if (!tpl || tpl.status !== 'APPROVED') return null;
+    return tpl;
+  }
+
+  /** Sends a template message from the workspace number and records it. */
+  async send(c: IntegrationConnection, msg: RoutedWhatsApp, meta: { workspaceId: string; source: string; deliveryId?: string | null }): Promise<RoutedResult> {
+    const providerKey = `WORKSPACE_WHATSAPP:${c.id}`;
+    const digits = msg.toPhone.replace(/\D/g, '');
+    const fail = async (status: RoutedResult['status'], errorCategory: RoutedResult['errorCategory'], errorCode: string, errorMessage: string, template?: string): Promise<RoutedResult> => {
+      await this.logMessage(c, meta, msg.toPhone, template || msg.platformTemplateName, 'FAILED', null, errorCode, errorMessage);
+      await this.core.countUsage(c, 'MESSAGE_FAILED', false);
+      return { success: false, status, providerKey, providerId: c.id, errorCategory, errorCode, errorMessage };
+    };
+    if (digits.length < 8) return fail('FAILED', 'PROVIDER_REJECTED', 'INVALID_PHONE', 'The recipient has no valid WhatsApp number.');
+    // Workspace-level opt-outs (STOP replies to this number)
+    const optedOut = await this.prisma.notificationConsent.findFirst({
+      where: { channel: 'WHATSAPP', status: 'OPTED_OUT', scopeKey: { in: ['GLOBAL', meta.workspaceId] }, user: { phoneNumber: { endsWith: digits.slice(-10) } } },
+      select: { id: true },
+    });
+    if (optedOut) return fail('CONFIGURATION_ERROR', 'CONFIG', 'RECIPIENT_OPTED_OUT', 'The recipient opted out of WhatsApp messages.');
+    const tpl = await this.resolveTemplate(c, msg);
+    if (!tpl) {
+      return fail('CONFIGURATION_ERROR', 'CONFIG', 'TEMPLATE_NOT_MAPPED', `No approved template is mapped for ${msg.eventKey || msg.platformTemplateName}. Map one in the WhatsApp settings.`);
+    }
+    const params = msg.bodyParameters || [];
+    if (params.length < tpl.bodyParamCount) {
+      return fail('CONFIGURATION_ERROR', 'CONFIG', 'TEMPLATE_PARAMETER_MISMATCH', `Template ${tpl.name} expects ${tpl.bodyParamCount} values but this notification provides ${params.length}. Map a template with ${params.length} or fewer variables.`, tpl.name);
+    }
+    const components: any[] = [];
+    if (msg.headerParameters?.length && parseJson<any[]>(tpl.componentsJson, []).some((x) => String(x.type).toUpperCase() === 'HEADER')) {
+      components.push({ type: 'header', parameters: msg.headerParameters });
+    }
+    if (tpl.bodyParamCount > 0) components.push({ type: 'body', parameters: params.slice(0, tpl.bodyParamCount) });
+    const hasUrlButton = parseJson<any[]>(tpl.componentsJson, []).some((x) => String(x.type).toUpperCase() === 'BUTTONS' && JSON.stringify(x).includes('{{1}}'));
+    if (hasUrlButton && msg.buttonParameters?.length) {
+      for (const b of msg.buttonParameters) components.push({ type: 'button', sub_type: b.subType || 'url', index: b.index || '0', parameters: b.parameters });
+    }
+    const rt = this.runtime(c);
+    try {
+      const body = await this.graph(c, `/${rt.cfg.phoneNumberId}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          recipient_type: 'individual',
+          to: digits,
+          type: 'template',
+          template: { name: tpl.name, language: { policy: 'deterministic', code: tpl.language }, ...(components.length ? { components } : {}) },
+        }),
+      });
+      const id = body?.messages?.[0]?.id ? String(body.messages[0].id) : undefined;
+      await this.logMessage(c, meta, msg.toPhone, tpl.name, 'ACCEPTED', id || null, null, null);
+      await this.core.countUsage(c, 'MESSAGE_SENT');
+      await this.core.markHealth(c.id, true);
+      return { success: true, status: 'ACCEPTED', providerKey, providerId: c.id, providerMessageId: id };
+    } catch (err: any) {
+      const permanent = err.status === 400 && PERMANENT_META_CODES.has(Number(err.metaCode));
+      const auth = err.status === 401 || err.metaCode === 190;
+      await this.core.markHealth(c.id, false, err.message, auth ? { status: 'NEEDS_REAUTH' } : {});
+      return fail(
+        err.timeout ? 'TIMEOUT' : permanent || auth ? 'CONFIGURATION_ERROR' : 'FAILED',
+        err.timeout ? 'TIMEOUT' : auth ? 'AUTH' : permanent ? 'PROVIDER_REJECTED' : 'NETWORK',
+        err.metaCode ? `META_${err.metaCode}` : `HTTP_${err.status || 0}`,
+        err.message,
+        tpl.name,
+      );
+    }
+  }
+
+  private async logMessage(c: IntegrationConnection, meta: { workspaceId: string; source: string; deliveryId?: string | null }, phone: string, template: string, status: string, providerMessageId: string | null, errorCode: string | null, errorMessage: string | null) {
+    await this.prisma.integrationMessageLog
+      .create({
+        data: {
+          connectionId: c.id,
+          workspaceId: meta.workspaceId,
+          channel: 'WHATSAPP',
+          route: 'WORKSPACE',
+          source: meta.source,
+          deliveryId: meta.deliveryId || null,
+          recipientMasked: maskPhone(phone),
+          templateName: template,
+          status,
+          providerMessageId,
+          errorCode,
+          errorMessage: errorMessage ? errorMessage.slice(0, 500) : null,
+        },
+      })
+      .catch(() => undefined);
+  }
+
+  // ---- webhook -------------------------------------------------------------------------------------------------
+
+  async verifyWebhook(connectionId: string, mode?: string, token?: string, challenge?: string): Promise<string> {
+    const c = await this.prisma.integrationConnection.findUnique({ where: { id: connectionId } });
+    if (!c || c.providerKey !== 'WHATSAPP_CLOUD' || c.status === 'DISCONNECTED') throw new NotFoundException();
+    const creds = this.core.open(c);
+    const expected = creds.webhookVerifyToken || '';
+    const ok = mode === 'subscribe' && token && expected && token.length === expected.length && crypto.timingSafeEqual(Buffer.from(token), Buffer.from(expected));
+    await this.core.log({ connection: c, action: 'WEBHOOK_VERIFY', status: ok ? 'SUCCESS' : 'FAILED', summary: ok ? 'Meta verified the webhook' : 'Webhook verification refused (token mismatch)' });
+    if (!ok) throw new ForbiddenException({ code: 'WEBHOOK_VERIFY_FAILED', message: 'Verification token does not match.' });
+    return String(challenge || '');
+  }
+
+  async receiveWebhook(connectionId: string, rawBody: Buffer | undefined, signature: string | undefined, payload: any) {
+    const c = await this.prisma.integrationConnection.findUnique({ where: { id: connectionId } });
+    if (!c || c.providerKey !== 'WHATSAPP_CLOUD' || c.status === 'DISCONNECTED') throw new NotFoundException();
+    const creds = this.core.open(c);
+    if (!creds.appSecret || !rawBody || !signature?.startsWith('sha256=')) {
+      await this.core.log({ connection: c, action: 'WEBHOOK', status: 'FAILED', summary: 'Webhook refused: missing signature' });
+      throw new ForbiddenException({ code: 'WEBHOOK_SIGNATURE_INVALID', message: 'Missing or invalid signature.' });
+    }
+    const expected = crypto.createHmac('sha256', creds.appSecret).update(rawBody).digest('hex');
+    const given = signature.slice(7);
+    if (given.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(given, 'hex'), Buffer.from(expected, 'hex'))) {
+      await this.core.log({ connection: c, action: 'WEBHOOK', status: 'FAILED', summary: 'Webhook refused: signature mismatch' });
+      throw new ForbiddenException({ code: 'WEBHOOK_SIGNATURE_INVALID', message: 'Missing or invalid signature.' });
+    }
+    const cfg = parseJson<Record<string, any>>(c.configJson, {});
+    let statuses = 0;
+    let consents = 0;
+    for (const entry of payload?.entry || []) {
+      for (const change of entry?.changes || []) {
+        const v = change?.value || {};
+        // Events for another number of the same Meta app are ignored
+        if (v?.metadata?.phone_number_id && String(v.metadata.phone_number_id) !== String(cfg.phoneNumberId)) continue;
+        for (const s of v.statuses || []) {
+          statuses += await this.applyStatus(c, s);
+        }
+        for (const m of v.messages || []) {
+          consents += await this.applyInbound(c, m);
+        }
+      }
+    }
+    await this.core.log({ connection: c, action: 'WEBHOOK', summary: `Webhook processed: ${statuses} status update(s), ${consents} consent change(s)` });
+    return { statuses, consents };
+  }
+
+  private async applyStatus(c: IntegrationConnection, s: any): Promise<number> {
+    const id = s?.id ? String(s.id) : null;
+    const st = String(s?.status || '').toLowerCase();
+    if (!id || !['sent', 'delivered', 'read', 'failed'].includes(st)) return 0;
+    const rank: Record<string, number> = { ACCEPTED: 0, SENT: 1, DELIVERED: 2, READ: 3, FAILED: 4 };
+    const status = st.toUpperCase();
+    const err = s.errors?.[0];
+    const logs = await this.prisma.integrationMessageLog.findMany({ where: { connectionId: c.id, providerMessageId: id } });
+    for (const log of logs) {
+      // Statuses may arrive out of order; never step back from read to delivered
+      if (status !== 'FAILED' && (rank[log.status] ?? 0) >= rank[status]) continue;
+      await this.prisma.integrationMessageLog.update({
+        where: { id: log.id },
+        data: { status, errorCode: err?.code ? `META_${err.code}` : log.errorCode, errorMessage: err?.title || err?.message || log.errorMessage },
+      });
+    }
+    const ts = s.timestamp ? new Date(Number(s.timestamp) * 1000) : new Date();
+    const data: any =
+      status === 'DELIVERED' ? { status: 'DELIVERED', deliveredAt: ts } : status === 'READ' ? { status: 'READ', readAt: ts } : status === 'SENT' ? { status: 'SENT' } : { status: 'FAILED', errorCode: err?.code ? `META_${err.code}` : 'WA_FAILED', errorMessage: (err?.title || 'WhatsApp reported the message as failed').slice(0, 500) };
+    await this.prisma.notificationDelivery
+      .updateMany({ where: { providerMessageId: id, providerKey: `WORKSPACE_WHATSAPP:${c.id}`, status: { notIn: ['READ'] } }, data })
+      .catch(() => undefined);
+    return logs.length ? 1 : 0;
+  }
+
+  /** STOP / START replies change WhatsApp consent for this workspace for members with that number. */
+  private async applyInbound(c: IntegrationConnection, m: any): Promise<number> {
+    const text = String(m?.text?.body || m?.button?.text || '').trim().toUpperCase();
+    const from = String(m?.from || '').replace(/\D/g, '');
+    const optOut = ['STOP', 'UNSUBSCRIBE', 'OPTOUT', 'OPT-OUT'].includes(text);
+    const optIn = ['START', 'RESUME', 'OPTIN', 'OPT-IN'].includes(text);
+    if ((!optOut && !optIn) || from.length < 8) return 0;
+    const members = await this.prisma.workspaceMembership.findMany({
+      where: { workspaceId: c.workspaceId!, user: { phoneNumber: { endsWith: from.slice(-10) } } },
+      select: { userId: true },
+    });
+    for (const mbr of members) {
+      await this.prisma.notificationConsent.upsert({
+        where: { userId_scopeKey_channel_category: { userId: mbr.userId, scopeKey: c.workspaceId!, channel: 'WHATSAPP', category: 'ALL' } },
+        update: { status: optOut ? 'OPTED_OUT' : 'OPTED_IN', source: 'WEBHOOK_STOP', revokedAt: optOut ? new Date() : null, consentedAt: optIn ? new Date() : undefined },
+        create: {
+          userId: mbr.userId,
+          scopeKey: c.workspaceId!,
+          workspaceId: c.workspaceId,
+          channel: 'WHATSAPP',
+          category: 'ALL',
+          status: optOut ? 'OPTED_OUT' : 'OPTED_IN',
+          source: 'WEBHOOK_STOP',
+          consentedAt: optIn ? new Date() : null,
+          revokedAt: optOut ? new Date() : null,
+        },
+      });
+    }
+    return members.length;
+  }
+}

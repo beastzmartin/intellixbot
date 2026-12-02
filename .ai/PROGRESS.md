@@ -20,6 +20,17 @@
 
 ---
 
+## Integrations Hub (`backend/` + `web-frontend/`) (2026-12-02)
+
+- **Status**: `COMPLETED` & `VERIFIED` (live third-party credentials pending, HUB-001).
+- **Scope**: Google Calendar (personal), WhatsApp Business Cloud and SMTP (workspace-owned, routed with fallback), MCP client and Intellix.Bot MCP server, Super Admin controls, activity logs, usage and cost.
+- **Verification (post-final-edit)**:
+  - **Backend**: `tsc --noEmit` (0), `nest build` (0), unit `36/36` suites `330/330` PASS (new `integrations-hub.spec.ts` 36/36), integration `7/7` `33/33` PASS, PostgreSQL E2E `integrations-hub.e2e-spec.ts` `23/23` PASS on `task_management_integrations_test` (local stand-ins for Google OAuth/Calendar, Meta Graph, a TLS SMTP server, and the MCP client against Intellix's own MCP server), regressions `notification-management` + `multi-login-http` + `cross-tenant-security` + `saas-platform` + `team-access` `132/132` PASS; migration from scratch on a new database, applied to `task_management_dev` and `task_management_test`; `contracts/api/openapi.json` re-exported.
+  - **Web**: `tsc --noEmit` (0), `npm test` `140/140` PASS, offline-proxied `next build` (0).
+  - **Browser** (isolated API :4105 and web :3105 on the integrations test database, test OTP, local addresses allowed): catalog in Personal and Business workspaces, SMTP drawer with a host that does not resolve (inline error), Intellix MCP token created and shown once, MCP server added by URL with bearer token → tested Healthy → 8 tools discovered switched off → `list_ideas` switched on and run, Connected, Activity logs, Settings, Super Admin overview / policies (SMTP cost saved with audit reason); 375 px dark without horizontal overflow; no console errors apart from moments the API was restarting. Found and fixed during the check: toggle knob outside its track, field errors not reaching the form (now the platform `fieldIssues` format), personal workspaces told to "turn on a module", MCP link opening the new-server form, chart line drawn across a single day, rate-limit field saving per keystroke, wrapping category tabs on mobile, a Google event id prefix outside the base32hex alphabet (caught by a unit test), and an invitation lookup that broke offline/mocked tests.
+
+---
+
 ## Unified Authentication & Google Sign-In Upgrade (`backend/` + `web-frontend/`) (2026-12-02)
 
 - **Status**: `COMPLETED` & `VERIFIED` (`mobile-frontend/` untouched / `BLOCKED` per `ISSUE-002`; mobile-ready REST API + `POST /auth/google/native` + OpenAPI & docs delivered).

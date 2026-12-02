@@ -407,6 +407,10 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
         html: payload.html || undefined,
         text: payload.text || payload.body || '',
         headers: payload.headers || undefined,
+        workspaceId: row.workspaceId,
+        source: 'NOTIFICATION',
+        deliveryId: row.id,
+        eventKey: row.eventKey,
       });
 
       const attemptNum = row.retryCount + 1;
@@ -473,6 +477,10 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
         bodyParameters: payload.bodyParams || payload.bodyParameters,
         buttonParameters: payload.buttonParams || payload.buttonParameters,
         correlationId: row.correlationId || row.id,
+        workspaceId: row.workspaceId,
+        source: 'NOTIFICATION',
+        deliveryId: row.id,
+        eventKey: row.eventKey,
       });
 
       const attemptNum = row.retryCount + 1;

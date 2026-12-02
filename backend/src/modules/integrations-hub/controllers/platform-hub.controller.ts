@@ -1,0 +1,55 @@
+import { Body, Get, Param, ParseUUIDPipe, Post, Put, Query, Controller } from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Admin, AdminContext, Can, PlatformController } from '../../saas/platform/platform-admin.guard';
+import { PlatformConnectionsQueryDto, PolicyUpdateDto, ReasonDto } from '../dto/hub.dto';
+import { HubPlatformService } from '../platform/hub-platform.service';
+
+@ApiTags('Platform Integrations Hub')
+@PlatformController()
+@Controller('platform/integrations-hub')
+export class PlatformHubController {
+  constructor(private readonly hub: HubPlatformService) {}
+
+  @Get('overview')
+  @Can('integrations.read')
+  @ApiOperation({ summary: 'Connections, usage, errors, cost and queue health per integration' })
+  overview(@Query('days') days?: string) {
+    return this.hub.overview(Math.min(90, Math.max(1, Number(days) || 30)));
+  }
+
+  @Get('policies')
+  @Can('integrations.read')
+  policies() {
+    return this.hub.policies();
+  }
+
+  @Put('policies/:key')
+  @Can('integrations.manage')
+  updatePolicy(@Admin() a: AdminContext, @Param('key') key: string, @Body() dto: PolicyUpdateDto) {
+    return this.hub.updatePolicy(a, key, dto);
+  }
+
+  @Get('connections')
+  @Can('integrations.read')
+  connections(@Query() q: PlatformConnectionsQueryDto) {
+    return this.hub.connectionsList(q);
+  }
+
+  @Post('connections/:id/pause')
+  @Can('integrations.manage')
+  pause(@Admin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ReasonDto) {
+    return this.hub.suspendConnection(a, id, dto.reason);
+  }
+
+  @Get('jobs')
+  @Can('jobs.read')
+  jobs(@Query('status') status?: string, @Query('kind') kind?: string) {
+    return this.hub.jobsList({ status, kind });
+  }
+
+  @Post('jobs/:id/retry')
+  @Can('jobs.manage')
+  retryJob(@Admin() a: AdminContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.hub.retryJob(a, id);
+  }
+}

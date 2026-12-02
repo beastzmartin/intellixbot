@@ -56,6 +56,7 @@ import { ActivityModule } from './modules/activity/activity.module';
 import { PlatformIntegrationsModule } from './modules/integrations/integrations.module';
 import { OnboardingModule } from './modules/onboarding/onboarding.module';
 import { IdeasModule } from './modules/ideas/ideas.module';
+import { IntegrationsHubModule } from './modules/integrations-hub/integrations-hub.module';
 
 @Module({
   imports: [
@@ -118,6 +119,7 @@ import { IdeasModule } from './modules/ideas/ideas.module';
     ActivityModule,
     SaasModule,
     IdeasModule,
+    IntegrationsHubModule,
     OnboardingModule,
   ],
   providers: [

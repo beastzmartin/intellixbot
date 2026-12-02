@@ -1,0 +1,44 @@
+import { Module } from '@nestjs/common';
+import { IntegrationCallbacksController, McpServerController, PersonalIntegrationsController } from './controllers/public-integrations.controller';
+import { PlatformHubController } from './controllers/platform-hub.controller';
+import { WorkspaceIntegrationsController } from './controllers/workspace-integrations.controller';
+import { ConnectionsService } from './core/connections.service';
+import { HubCoreService } from './core/hub-core.service';
+import { HubJobsService } from './core/hub-jobs.service';
+import { GoogleCalendarService } from './google/google-calendar.service';
+import { McpConnectionsService } from './mcp/mcp-connections.service';
+import { McpServerService } from './mcp/mcp-server.service';
+import { ChannelRouterService } from './messaging/channel-router.service';
+import { WhatsAppCloudService } from './messaging/whatsapp-cloud.service';
+import { WorkspaceSmtpService } from './messaging/workspace-smtp.service';
+import { HubPlatformService } from './platform/hub-platform.service';
+
+/**
+ * Integrations Hub: personal Google Calendar sync, workspace-owned WhatsApp and SMTP, MCP connections and the
+ * Intellix.Bot MCP server, with platform policies and monitoring. Depends only on global modules (database,
+ * auth, RBAC, SaaS core, events, notifications, platform integrations); services from feature modules are
+ * resolved lazily by the MCP server.
+ */
+@Module({
+  controllers: [
+    WorkspaceIntegrationsController,
+    PersonalIntegrationsController,
+    IntegrationCallbacksController,
+    McpServerController,
+    PlatformHubController,
+  ],
+  providers: [
+    HubCoreService,
+    HubJobsService,
+    ConnectionsService,
+    GoogleCalendarService,
+    WorkspaceSmtpService,
+    WhatsAppCloudService,
+    ChannelRouterService,
+    McpConnectionsService,
+    McpServerService,
+    HubPlatformService,
+  ],
+  exports: [HubCoreService, ConnectionsService, McpConnectionsService, HubJobsService],
+})
+export class IntegrationsHubModule {}

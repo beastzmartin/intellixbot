@@ -145,6 +145,8 @@ model User {
   approvalStageSeats       ApprovalStageApprover[]
   onboarding               UserOnboarding?
   moduleSeats              ModuleSeatAssignment[]
+  integrationConnections   IntegrationConnection[]
+  mcpServerTokens          McpServerToken[]
 
   @@index([phoneNumber])
   @@index([email])
@@ -525,6 +527,8 @@ model Workspace {
   reportingRelationships       EmployeeReportingRelationship[]
   approvalStages               ApprovalRequestStage[]
   approvalExecutions           ApprovalExecutionLog[]
+  integrationConnections       IntegrationConnection[]
+  mcpServerTokens              McpServerToken[]
 
   @@index([organizationId, status])
   @@index([ownerId, type])
@@ -5828,4 +5832,307 @@ model TrialClaim {
 
   @@index([workspaceId])
   @@map("trial_claims")
+}
+
+// ==========================================
+// INTEGRATIONS HUB (Google Calendar, own WhatsApp, own SMTP, MCP)
+// ==========================================
+
+/// Platform policy per integration provider: global switch, workspace-owned connections, fallback, limits and cost
+model IntegrationProviderPolicy {
+  id                         String   @id @default(uuid())
+  providerKey                String   @unique @map("provider_key") // GOOGLE_CALENDAR, WHATSAPP_CLOUD, SMTP, MCP_CLIENT, MCP_SERVER
+  isEnabled                  Boolean  @default(true) @map("is_enabled")
+  allowWorkspaceConnections  Boolean  @default(true) @map("allow_workspace_connections")
+  fallbackPolicy             String   @default("WORKSPACE_CHOICE") @map("fallback_policy") // ALWAYS_FALLBACK, WORKSPACE_CHOICE, NEVER_FALLBACK
+  requireOwnCredentials      Boolean  @default(false) @map("require_own_credentials")
+  maxConnectionsPerWorkspace Int      @default(10) @map("max_connections_per_workspace")
+  monthlyCallLimit           Int?     @map("monthly_call_limit") // Per workspace (or per user for personal), null = unlimited
+  unitCostMicros             Int      @default(0) @map("unit_cost_micros") // Platform cost per API call, in millionths of the currency
+  costCurrency               String   @default("INR") @map("cost_currency")
+  allowedPlanCodes           String   @default("[]") @map("allowed_plan_codes") // Empty = every plan
+  requiredModule             String?  @map("required_module") // Workspace module that must be enabled and entitled
+  configJson                 String   @default("{}") @map("config_json")
+  updatedBy                  String?  @map("updated_by")
+  createdAt                  DateTime @default(now()) @map("created_at")
+  updatedAt                  DateTime @updatedAt @map("updated_at")
+
+  @@map("integration_provider_policies")
+}
+
+/// A user's (PERSONAL) or a workspace's (WORKSPACE) connection to an external service. Secrets are sealed with AES-256-GCM.
+model IntegrationConnection {
+  id                   String    @id @default(uuid())
+  scope                String // PERSONAL, WORKSPACE
+  providerKey          String    @map("provider_key")
+  workspaceId          String?   @map("workspace_id")
+  userId               String?   @map("user_id") // Owner of a PERSONAL connection
+  name                 String
+  status               String    @default("PENDING") // PENDING, CONNECTED, ERROR, NEEDS_REAUTH, DISABLED, DISCONNECTED
+  isEnabled            Boolean   @default(true) @map("is_enabled")
+  externalAccount      String?   @map("external_account") // Display label of the remote account (email, phone, server name)
+  configJson           String    @default("{}") @map("config_json")
+  credentialsEncrypted String?   @map("credentials_encrypted")
+  credentialHintsJson  String    @default("{}") @map("credential_hints_json")
+  credentialVersion    Int       @default(1) @map("credential_version")
+  tokenExpiresAt       DateTime? @map("token_expires_at")
+  lastCheckedAt        DateTime? @map("last_checked_at")
+  lastSuccessAt        DateTime? @map("last_success_at")
+  lastSyncAt           DateTime? @map("last_sync_at")
+  lastError            String?   @map("last_error")
+  lastErrorAt          DateTime? @map("last_error_at")
+  consecutiveFailures  Int       @default(0) @map("consecutive_failures")
+  createdBy            String?   @map("created_by")
+  updatedBy            String?   @map("updated_by")
+  disconnectedAt       DateTime? @map("disconnected_at")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  workspace         Workspace?                    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user              User?                         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  calendarLinks     CalendarEventLink[]
+  whatsappTemplates IntegrationWhatsAppTemplate[]
+  mcpCapabilities   McpCapability[]
+
+  @@index([workspaceId, providerKey, status])
+  @@index([userId, providerKey])
+  @@index([providerKey, status])
+  @@map("integration_connections")
+}
+
+/// Append-only activity and audit trail for integrations (configuration, tests, syncs, API calls, webhooks)
+model IntegrationActivityLog {
+  id           String   @id @default(uuid())
+  connectionId String?  @map("connection_id")
+  providerKey  String   @map("provider_key")
+  workspaceId  String?  @map("workspace_id")
+  userId       String?  @map("user_id")
+  actorLabel   String?  @map("actor_label")
+  action       String // CONNECTED, CONFIG_UPDATED, TESTED, ENABLED, DISABLED, DISCONNECTED, SYNC, API_CALL, WEBHOOK, TOOL_EXECUTED, POLICY_UPDATED ...
+  status       String   @default("SUCCESS") // SUCCESS, FAILED, INFO
+  summary      String
+  detailJson   String?  @map("detail_json")
+  durationMs   Int?     @map("duration_ms")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([workspaceId, createdAt])
+  @@index([userId, createdAt])
+  @@index([connectionId, createdAt])
+  @@index([providerKey, status, createdAt])
+  @@map("integration_activity_logs")
+}
+
+/// Daily usage and cost counters per connection
+model IntegrationUsageDaily {
+  id           String   @id @default(uuid())
+  day          String // YYYY-MM-DD UTC
+  providerKey  String   @map("provider_key")
+  connectionId String   @map("connection_id")
+  workspaceId  String?  @map("workspace_id")
+  userId       String?  @map("user_id")
+  metric       String // API_CALL, MESSAGE_SENT, MESSAGE_FAILED, EVENT_SYNCED, TOOL_CALL
+  count        Int      @default(0)
+  errorCount   Int      @default(0) @map("error_count")
+  costMicros   BigInt   @default(0) @map("cost_micros")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@unique([day, connectionId, metric])
+  @@index([providerKey, day])
+  @@index([workspaceId, day])
+  @@map("integration_usage_daily")
+}
+
+/// Durable background jobs for integrations with idempotency, leases and exponential retries
+model IntegrationJob {
+  id           String    @id @default(uuid())
+  kind         String // CALENDAR_SYNC_TASK, CALENDAR_FULL_RESYNC, CALENDAR_REMOVE_ALL, WHATSAPP_TEMPLATE_SYNC, MCP_DISCOVER, HEALTH_CHECK
+  connectionId String?   @map("connection_id")
+  workspaceId  String?   @map("workspace_id")
+  dedupeKey    String?   @map("dedupe_key")
+  payloadJson  String    @default("{}") @map("payload_json")
+  status       String    @default("PENDING") // PENDING, PROCESSING, SUCCEEDED, FAILED, DEAD, CANCELLED
+  attempts     Int       @default(0)
+  maxAttempts  Int       @default(6) @map("max_attempts")
+  runAfter     DateTime  @default(now()) @map("run_after")
+  lockedBy     String?   @map("locked_by")
+  lockedAt     DateTime? @map("locked_at")
+  lastError    String?   @map("last_error")
+  resultJson   String?   @map("result_json")
+  createdBy    String?   @map("created_by")
+  startedAt    DateTime? @map("started_at")
+  finishedAt   DateTime? @map("finished_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  @@index([status, runAfter])
+  @@index([connectionId, createdAt])
+  @@index([kind, status])
+  @@map("integration_jobs")
+}
+
+/// One-time OAuth state (PKCE verifier sealed) for Google Calendar and MCP authorization
+model IntegrationOAuthState {
+  id                String    @id @default(uuid())
+  stateHash         String    @unique @map("state_hash")
+  providerKey       String    @map("provider_key")
+  userId            String    @map("user_id")
+  workspaceId       String?   @map("workspace_id")
+  connectionId      String?   @map("connection_id")
+  verifierEncrypted String?   @map("verifier_encrypted")
+  returnPath        String?   @map("return_path")
+  expiresAt         DateTime  @map("expires_at")
+  usedAt            DateTime? @map("used_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  @@index([expiresAt])
+  @@map("integration_oauth_states")
+}
+
+/// Google Calendar event mirror of a task, per connection. Hash prevents duplicate writes.
+model CalendarEventLink {
+  id           String    @id @default(uuid())
+  connectionId String    @map("connection_id")
+  taskId       String    @map("task_id")
+  workspaceId  String    @map("workspace_id")
+  calendarId   String    @map("calendar_id")
+  externalId   String?   @map("external_id") // Google event id
+  contentHash  String?   @map("content_hash")
+  status       String    @default("PENDING") // PENDING, SYNCED, FAILED, REMOVED
+  lastSyncedAt DateTime? @map("last_synced_at")
+  lastError    String?   @map("last_error")
+  failureCount Int       @default(0) @map("failure_count")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  connection IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, taskId])
+  @@index([taskId])
+  @@index([connectionId, status])
+  @@map("calendar_event_links")
+}
+
+/// Message templates synchronized from a workspace-owned WhatsApp Business account
+model IntegrationWhatsAppTemplate {
+  id             String   @id @default(uuid())
+  connectionId   String   @map("connection_id")
+  workspaceId    String   @map("workspace_id")
+  externalId     String?  @map("external_id")
+  name           String
+  language       String
+  category       String?
+  status         String // APPROVED, PENDING, REJECTED, PAUSED, DISABLED
+  componentsJson String   @default("[]") @map("components_json")
+  bodyParamCount Int      @default(0) @map("body_param_count")
+  syncedAt       DateTime @default(now()) @map("synced_at")
+
+  connection IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, name, language])
+  @@index([workspaceId])
+  @@map("integration_whatsapp_templates")
+}
+
+/// Message history for workspace-owned channels (SMTP and WhatsApp). Recipients are masked.
+model IntegrationMessageLog {
+  id                String   @id @default(uuid())
+  connectionId      String?  @map("connection_id")
+  workspaceId       String   @map("workspace_id")
+  channel           String // EMAIL, WHATSAPP
+  route             String // WORKSPACE, PLATFORM_FALLBACK
+  source            String // NOTIFICATION, INVITATION, REPORT, TEST, OTHER
+  deliveryId        String?  @map("delivery_id") // notification_deliveries.id when sent through the notification queue
+  recipientMasked   String   @map("recipient_masked")
+  subject           String?
+  templateName      String?  @map("template_name")
+  status            String // ACCEPTED, SENT, DELIVERED, READ, FAILED
+  providerMessageId String?  @map("provider_message_id")
+  errorCode         String?  @map("error_code")
+  errorMessage      String?  @map("error_message")
+  attempts          Int      @default(1)
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  @@index([workspaceId, createdAt])
+  @@index([connectionId, createdAt])
+  @@index([providerMessageId])
+  @@map("integration_message_logs")
+}
+
+/// Tools, resources and prompts discovered on a remote MCP server, with per-capability permissions
+model McpCapability {
+  id                 String   @id @default(uuid())
+  connectionId       String   @map("connection_id")
+  workspaceId        String   @map("workspace_id")
+  kind               String // TOOL, RESOURCE, PROMPT
+  name               String
+  title              String?
+  description        String?
+  schemaJson         String   @default("{}") @map("schema_json")
+  isEnabled          Boolean  @default(false) @map("is_enabled") // Off until an administrator turns it on
+  accessLevel        String   @default("WRITE") @map("access_level") // READ, WRITE
+  requiresApproval   Boolean  @default(true) @map("requires_approval")
+  allowAi            Boolean  @default(false) @map("allow_ai")
+  allowedRoleKeys    String   @default("[]") @map("allowed_role_keys") // Empty = anyone with integrations.read may run it
+  rateLimitPerMinute Int      @default(30) @map("rate_limit_per_minute")
+  isPresent          Boolean  @default(true) @map("is_present") // False when the server no longer lists it
+  discoveredAt       DateTime @default(now()) @map("discovered_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  connection IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, kind, name])
+  @@index([workspaceId, kind])
+  @@map("mcp_capabilities")
+}
+
+/// Every MCP tool call, inbound (Intellix MCP server) and outbound (connected servers), including pending approvals
+model McpToolExecution {
+  id            String    @id @default(uuid())
+  direction     String // OUTBOUND, INBOUND
+  workspaceId   String    @map("workspace_id")
+  connectionId  String?   @map("connection_id")
+  tokenId       String?   @map("token_id")
+  capabilityId  String?   @map("capability_id")
+  toolName      String    @map("tool_name")
+  requestedBy   String?   @map("requested_by")
+  requestedVia  String    @default("USER") @map("requested_via") // USER, AI, MCP_CLIENT
+  argumentsJson String    @default("{}") @map("arguments_json")
+  status        String // PENDING_APPROVAL, APPROVED, REJECTED, RUNNING, SUCCEEDED, FAILED, BLOCKED
+  resultJson    String?   @map("result_json")
+  errorMessage  String?   @map("error_message")
+  approvedBy    String?   @map("approved_by")
+  decidedAt     DateTime? @map("decided_at")
+  durationMs    Int?      @map("duration_ms")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  @@index([workspaceId, createdAt])
+  @@index([connectionId, createdAt])
+  @@index([status])
+  @@map("mcp_tool_executions")
+}
+
+/// Access tokens for the authenticated Intellix.Bot MCP server. Only a SHA-256 hash is stored.
+model McpServerToken {
+  id                 String    @id @default(uuid())
+  workspaceId        String    @map("workspace_id")
+  userId             String    @map("user_id")
+  name               String
+  tokenHash          String    @unique @map("token_hash")
+  tokenPrefix        String    @map("token_prefix")
+  accessLevel        String    @default("READ") @map("access_level") // READ, READ_WRITE
+  allowedTools       String    @default("[]") @map("allowed_tools") // Empty = every tool the access level allows
+  rateLimitPerMinute Int       @default(60) @map("rate_limit_per_minute")
+  expiresAt          DateTime? @map("expires_at")
+  lastUsedAt         DateTime? @map("last_used_at")
+  revokedAt          DateTime? @map("revoked_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+  @@index([userId])
+  @@map("mcp_server_tokens")
 }

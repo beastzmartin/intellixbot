@@ -4,6 +4,7 @@ export type NavigationGroupKey =
   | 'team'
   | 'operations'
   | 'admin'
+  | 'integrations'
   | 'attendance'
   | 'client'
   | 'guest'
@@ -41,6 +42,7 @@ export const NAVIGATION_GROUP_LABELS: Record<NavigationGroupKey, string> = {
   team: 'Team Management',
   operations: 'Business Operations',
   admin: 'Administration',
+  integrations: 'Integrations',
   attendance: 'Attendance & HR',
   client: 'Client Portal',
   guest: 'Shared Access',
@@ -326,6 +328,51 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     order: 180,
   },
 
+  // Integrations Hub
+  {
+    id: 'integrations-all',
+    label: 'All Integrations',
+    href: '/integrations',
+    icon: 'Plug',
+    group: 'integrations',
+    moduleGroup: 'tasks',
+    excludeForGuest: true,
+    order: 185,
+  },
+  {
+    id: 'integrations-connected',
+    label: 'Connected',
+    href: '/integrations/connected',
+    icon: 'Link2',
+    group: 'integrations',
+    moduleGroup: 'tasks',
+    excludeForGuest: true,
+    order: 186,
+  },
+  {
+    id: 'integrations-activity',
+    label: 'Activity Logs',
+    href: '/integrations/activity',
+    icon: 'ScrollText',
+    group: 'integrations',
+    moduleGroup: 'tasks',
+    excludeForGuest: true,
+    order: 187,
+  },
+  {
+    id: 'integrations-settings',
+    label: 'Integration Settings',
+    href: '/integrations/settings',
+    icon: 'SlidersHorizontal',
+    group: 'integrations',
+    moduleGroup: 'tasks',
+    requiredModule: 'integrations',
+    excludeInPersonal: true,
+    excludeForGuest: true,
+    requiredPermissions: ['integrations.manage'],
+    order: 188,
+  },
+
   // Administration
   {
     id: 'workspaces',
@@ -529,6 +576,7 @@ export function resolveAuthorizedNavigation(params: {
     'work',
     'team',
     'operations',
+    'integrations',
     'admin',
     'attendance',
   ];

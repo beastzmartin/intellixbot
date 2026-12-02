@@ -1,3 +1,19 @@
+# AI Agent Handoff Brief — 2026-12-02 (Integrations Hub Complete)
+
+## State
+- **Status**: `COMPLETED` & `VERIFIED`, not committed. `mobile-frontend/` untouched (`ISSUE-002`).
+- **Running processes**: none left running by this session (verify servers on :4105/:3105 stopped; `.claude/launch.json` restored).
+- **Databases**: migration `20261212000000_integrations_hub` applied to `task_management_dev`, `task_management_test` and `task_management_integrations_test` (own E2E database for this module).
+- **Read first**: `docs/product/INTEGRATIONS_HUB.md`, `.ai/KNOWN_ISSUES.md` section 20 (HUB-001..006), DEC-087..090.
+- **Before real use (HUB-001/002)**: add the calendar redirect URI to the platform Google OAuth client, set `API_PUBLIC_URL`, and verify each integration with real credentials.
+- **Delivered**: backend module `backend/src/modules/integrations-hub/` (core, google, messaging, mcp, platform, controllers, dto); routing hooks in `notification-provider.service.ts`, `notification-delivery.service.ts`, `intellix.service.ts`, `email.service.ts`, invitations, client portal and reports; `task.assignee.removed` event in `tasks.service.ts`; Integrations sidebar group (backend registry + web fallback); web pages `/integrations`, `/integrations/{connected,activity,settings}` with drawers in `web-frontend/src/components/integrations/`; Super Admin `/super-admin/integrations-hub`.
+- **Verification (post-final-edit)**:
+  - **Backend**: `tsc --noEmit` (0), `nest build` (0), unit `36/36` suites `330/330` PASS (new `integrations-hub.spec.ts` 36/36), integration `7/7` `33/33` PASS, PostgreSQL E2E `integrations-hub.e2e-spec.ts` `23/23` PASS on `task_management_integrations_test` (local stand-ins for Google OAuth/Calendar, Meta Graph, a TLS SMTP server, and the MCP client against Intellix's own MCP server), regressions `notification-management` + `multi-login-http` + `cross-tenant-security` + `saas-platform` + `team-access` `132/132` PASS; migration from scratch on a new database, applied to `task_management_dev` and `task_management_test`; `contracts/api/openapi.json` re-exported.
+  - **Web**: `tsc --noEmit` (0), `npm test` `140/140` PASS, offline-proxied `next build` (0).
+  - **Browser** (isolated API :4105 and web :3105 on the integrations test database, test OTP, local addresses allowed): catalog in Personal and Business workspaces, SMTP drawer with a host that does not resolve (inline error), Intellix MCP token created and shown once, MCP server added by URL with bearer token → tested Healthy → 8 tools discovered switched off → `list_ideas` switched on and run, Connected, Activity logs, Settings, Super Admin overview / policies (SMTP cost saved with audit reason); 375 px dark without horizontal overflow; no console errors apart from moments the API was restarting. Found and fixed during the check: toggle knob outside its track, field errors not reaching the form (now the platform `fieldIssues` format), personal workspaces told to "turn on a module", MCP link opening the new-server form, chart line drawn across a single day, rate-limit field saving per keystroke, wrapping category tabs on mobile, a Google event id prefix outside the base32hex alphabet (caught by a unit test), and an invitation lookup that broke offline/mocked tests.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-02 (Modular Subscription & Billing Complete)
 
 ## State

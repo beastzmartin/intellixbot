@@ -4,6 +4,7 @@ import { MessageLogService } from '../../saas/core/message-log.service';
 import { PlatformIntegrationsService } from '../../integrations/platform-integrations.service';
 import { NotificationProviderService } from '../../notifications/services/notification-provider.service';
 import { SmtpEncryptionMode, SmtpTransportService } from '../../notifications/services/smtp-transport.service';
+import { RouteMeta, channelRouterRegistry } from '../../integrations-hub/core/channel-router.registry';
 
 export interface EmailSendResult {
   success: boolean;
@@ -205,85 +206,92 @@ export class EmailService {
     personalMessage?: string | null;
     acceptUrl: string;
     expiresAt: Date;
+    /** Lets the workspace's own SMTP server send it, when connected. */
+    workspaceId?: string | null;
+    source?: RouteMeta['source'];
   }): Promise<EmailSendResult> {
-    const content = this.buildInvitationEmail(params);
+    const built = this.buildInvitationEmail(params);
+    const mail = { to: params.toEmail, subject: built.subject, html: built.html, text: built.text };
+    return this.viaWorkspaceSmtp(params.workspaceId, params.source || 'INVITATION', mail, async () => {
+      const content = this.buildInvitationEmail(params);
 
-    const platformRes = await this.trySendViaPlatformIntegration({
-      to: params.toEmail,
-      subject: content.subject,
-      html: content.html,
-      text: content.text,
-    });
-    if (platformRes && platformRes.status !== 'CONFIGURATION_ERROR') {
-      return platformRes;
-    }
-
-    if (this.notificationProviders) {
-      const smtpRes = await this.notificationProviders
-        .sendEmailViaConfiguredProviders({
-          to: params.toEmail,
-          subject: content.subject,
-          html: content.html,
-          text: content.text,
-        })
-        .catch(() => null);
-      if (smtpRes && smtpRes.status !== 'CONFIGURATION_ERROR') {
-        return {
-          success: smtpRes.success,
-          status: smtpRes.success ? 'SENT' : 'FAILED',
-          providerMessageId: smtpRes.providerMessageId,
-          errorMessage: smtpRes.errorMessage,
-        };
-      }
-    }
-
-    if (!this.apiUrl || !this.apiKey) {
-      return {
-        success: false,
-        status: 'CONFIGURATION_ERROR',
-        errorMessage:
-          'No enabled SMTP provider or EMAIL_API_URL / EMAIL_API_KEY is configured. Share the invitation link directly or send via WhatsApp.',
-      };
-    }
-
-    try {
-      const response = await fetch(this.apiUrl, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${this.apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        signal: AbortSignal.timeout(10_000),
-        body: JSON.stringify({
-          from: this.fromAddress,
-          to: params.toEmail,
-          subject: content.subject,
-          html: content.html,
-          text: content.text,
-        }),
+      const platformRes = await this.trySendViaPlatformIntegration({
+        to: params.toEmail,
+        subject: content.subject,
+        html: content.html,
+        text: content.text,
       });
+      if (platformRes && platformRes.status !== 'CONFIGURATION_ERROR') {
+        return platformRes;
+      }
 
-      const body = await response.json().catch(() => null);
-      if (response.ok) {
+      if (this.notificationProviders) {
+        const smtpRes = await this.notificationProviders
+          .sendEmailViaConfiguredProviders({
+            to: params.toEmail,
+            subject: content.subject,
+            html: content.html,
+            text: content.text,
+          })
+          .catch(() => null);
+        if (smtpRes && smtpRes.status !== 'CONFIGURATION_ERROR') {
+          return {
+            success: smtpRes.success,
+            status: smtpRes.success ? 'SENT' : 'FAILED',
+            providerMessageId: smtpRes.providerMessageId,
+            errorMessage: smtpRes.errorMessage,
+          };
+        }
+      }
+
+      if (!this.apiUrl || !this.apiKey) {
         return {
-          success: true,
-          status: 'SENT',
-          providerMessageId: body?.id || body?.messageId || `email_${Date.now()}`,
+          success: false,
+          status: 'CONFIGURATION_ERROR',
+          errorMessage:
+            'No enabled SMTP provider or EMAIL_API_URL / EMAIL_API_KEY is configured. Share the invitation link directly or send via WhatsApp.',
         };
       }
-      return {
-        success: false,
-        status: 'FAILED',
-        errorMessage: body?.message || body?.error?.message || response.statusText,
-      };
-    } catch (err) {
-      this.logger.warn(`Email invitation delivery failed: ${(err as Error).message}`);
-      return {
-        success: false,
-        status: 'FAILED',
-        errorMessage: (err as Error).message,
-      };
-    }
+
+      try {
+        const response = await fetch(this.apiUrl, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${this.apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          signal: AbortSignal.timeout(10_000),
+          body: JSON.stringify({
+            from: this.fromAddress,
+            to: params.toEmail,
+            subject: content.subject,
+            html: content.html,
+            text: content.text,
+          }),
+        });
+
+        const body = await response.json().catch(() => null);
+        if (response.ok) {
+          return {
+            success: true,
+            status: 'SENT',
+            providerMessageId: body?.id || body?.messageId || `email_${Date.now()}`,
+          };
+        }
+        return {
+          success: false,
+          status: 'FAILED',
+          errorMessage: body?.message || body?.error?.message || response.statusText,
+        };
+      } catch (err) {
+        this.logger.warn(`Email invitation delivery failed: ${(err as Error).message}`);
+        return {
+          success: false,
+          status: 'FAILED',
+          errorMessage: (err as Error).message,
+        };
+      }
+    });
   }
 
   private async deliverTransactionalEmail(params: {
@@ -294,6 +302,9 @@ export class EmailService {
     actionLabel?: string;
     actionUrl?: string;
     workspaceName?: string;
+    /** Lets the workspace's own SMTP server send it, when connected. */
+    workspaceId?: string | null;
+    source?: RouteMeta['source'];
   }): Promise<EmailSendResult> {
     const html = `
       <div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #e5e7eb;border-radius:16px;background:#ffffff;">
@@ -304,80 +315,83 @@ export class EmailService {
       </div>
     `.trim();
     const text = `${params.title}\n\n${params.bodyText}${params.actionUrl ? `\n\n${params.actionLabel || 'Open'}: ${params.actionUrl}` : ''}`;
+    const mail = { to: params.toEmail, subject: params.subject, html, text };
+    return this.viaWorkspaceSmtp(params.workspaceId, params.source || 'OTHER', mail, async () => {
 
-    const platformRes = await this.trySendViaPlatformIntegration({
-      to: params.toEmail,
-      subject: params.subject,
-      html,
-      text,
-    });
-    if (platformRes && platformRes.status !== 'CONFIGURATION_ERROR') {
-      return platformRes;
-    }
-
-    if (this.notificationProviders) {
-      const smtpRes = await this.notificationProviders
-        .sendEmailViaConfiguredProviders({
-          to: params.toEmail,
-          subject: params.subject,
-          html,
-          text,
-        })
-        .catch(() => null);
-      if (smtpRes && smtpRes.status !== 'CONFIGURATION_ERROR') {
-        return {
-          success: smtpRes.success,
-          status: smtpRes.success ? 'SENT' : 'FAILED',
-          providerMessageId: smtpRes.providerMessageId,
-          errorMessage: smtpRes.errorMessage,
-        };
-      }
-    }
-
-    if (!this.apiUrl || !this.apiKey) {
-      return {
-        success: false,
-        status: 'CONFIGURATION_ERROR',
-        errorMessage: 'No enabled SMTP provider or EMAIL_API_URL / EMAIL_API_KEY is configured.',
-      };
-    }
-
-    try {
-      const response = await fetch(this.apiUrl, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${this.apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        signal: AbortSignal.timeout(10_000),
-        body: JSON.stringify({
-          from: this.fromAddress,
-          to: params.toEmail,
-          subject: params.subject,
-          html,
-          text,
-        }),
+      const platformRes = await this.trySendViaPlatformIntegration({
+        to: params.toEmail,
+        subject: params.subject,
+        html,
+        text,
       });
-      const body = await response.json().catch(() => null);
-      if (response.ok) {
+      if (platformRes && platformRes.status !== 'CONFIGURATION_ERROR') {
+        return platformRes;
+      }
+
+      if (this.notificationProviders) {
+        const smtpRes = await this.notificationProviders
+          .sendEmailViaConfiguredProviders({
+            to: params.toEmail,
+            subject: params.subject,
+            html,
+            text,
+          })
+          .catch(() => null);
+        if (smtpRes && smtpRes.status !== 'CONFIGURATION_ERROR') {
+          return {
+            success: smtpRes.success,
+            status: smtpRes.success ? 'SENT' : 'FAILED',
+            providerMessageId: smtpRes.providerMessageId,
+            errorMessage: smtpRes.errorMessage,
+          };
+        }
+      }
+
+      if (!this.apiUrl || !this.apiKey) {
         return {
-          success: true,
-          status: 'SENT',
-          providerMessageId: body?.id || body?.messageId || `email_${Date.now()}`,
+          success: false,
+          status: 'CONFIGURATION_ERROR',
+          errorMessage: 'No enabled SMTP provider or EMAIL_API_URL / EMAIL_API_KEY is configured.',
         };
       }
-      return {
-        success: false,
-        status: 'FAILED',
-        errorMessage: body?.message || body?.error?.message || response.statusText,
-      };
-    } catch (err) {
-      return {
-        success: false,
-        status: 'FAILED',
-        errorMessage: (err as Error).message,
-      };
-    }
+
+      try {
+        const response = await fetch(this.apiUrl, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${this.apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          signal: AbortSignal.timeout(10_000),
+          body: JSON.stringify({
+            from: this.fromAddress,
+            to: params.toEmail,
+            subject: params.subject,
+            html,
+            text,
+          }),
+        });
+        const body = await response.json().catch(() => null);
+        if (response.ok) {
+          return {
+            success: true,
+            status: 'SENT',
+            providerMessageId: body?.id || body?.messageId || `email_${Date.now()}`,
+          };
+        }
+        return {
+          success: false,
+          status: 'FAILED',
+          errorMessage: body?.message || body?.error?.message || response.statusText,
+        };
+      } catch (err) {
+        return {
+          success: false,
+          status: 'FAILED',
+          errorMessage: (err as Error).message,
+        };
+      }
+    });
   }
 
   /**
@@ -385,6 +399,7 @@ export class EmailService {
    */
   async sendScheduledReportEmail(params: {
     toEmail: string;
+    workspaceId?: string | null;
     workspaceName: string;
     reportName: string;
     dateRangeLabel: string;
@@ -399,6 +414,41 @@ export class EmailService {
       actionLabel: 'Open Full Report',
       actionUrl: params.reportUrl,
       workspaceName: params.workspaceName,
+      workspaceId: params.workspaceId,
+      source: 'REPORT',
     });
+  }
+
+  /**
+   * A workspace with its own connected SMTP server sends from it. The platform path runs when the workspace has
+   * none, or after a failure when the platform's fallback policy allows it.
+   */
+  private async viaWorkspaceSmtp(
+    workspaceId: string | null | undefined,
+    source: RouteMeta['source'],
+    mail: { to: string; subject: string; html?: string; text: string },
+    platformSend: () => Promise<EmailSendResult>,
+  ): Promise<EmailSendResult> {
+    const router = channelRouterRegistry.router;
+    if (!workspaceId || !router) return platformSend();
+    const meta: RouteMeta = { workspaceId, source };
+    const routed = await router.sendEmail(meta, mail);
+    if (routed.handled && routed.result && (routed.result.success || !routed.allowFallback)) {
+      const r = routed.result;
+      return {
+        success: r.success,
+        status: r.success ? 'SENT' : r.status === 'CONFIGURATION_ERROR' ? 'CONFIGURATION_ERROR' : 'FAILED',
+        providerMessageId: r.providerMessageId,
+        errorMessage: r.errorMessage,
+      };
+    }
+    if (!routed.handled && routed.platformBlocked) {
+      return { success: false, status: 'CONFIGURATION_ERROR', errorMessage: routed.platformBlocked };
+    }
+    const res = await platformSend();
+    if (routed.handled) {
+      await router.recordPlatformFallback(meta, 'EMAIL', mail.to, res.success, { subject: mail.subject, error: res.errorMessage, providerMessageId: res.providerMessageId });
+    }
+    return res;
   }
 }

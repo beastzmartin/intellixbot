@@ -1,5 +1,12 @@
 # Prioritized Next Steps Queue
 
+## Integrations Hub Complete (2026-12-02)
+1. Platform owner: add `${API_PUBLIC_URL}/integrations/oauth/google-calendar/callback` to the Google OAuth client and set `API_PUBLIC_URL` in each environment (HUB-002).
+2. Verify with real credentials (HUB-001): connect a Google account, a WhatsApp Business number (paste webhook URL and verify token into the Meta app, sync and map templates), a real SMTP server, and one remote MCP server with OAuth.
+3. Review platform policies at `/super-admin/integrations-hub` (plans, fallback, limits, cost per call).
+4. Decide on an AI provider before any AI feature uses connected MCP tools (HUB-003, IDEA-001).
+5. Mobile screens for personal calendar sync once `ISSUE-002` is unblocked.
+
 ## Modular Subscription & Billing Complete (2026-12-02)
 1. Platform owner: set module prices and publish them, configure bundles, add UPI / bank / QR payment methods, seller GSTIN, state code, SAC and tax rate at `/super-admin/billing/*` (BILL-001).
 2. Decide whether existing plan workspaces should be offered a move to modules (BILL-002), and whether plans stay on sale alongside modules.

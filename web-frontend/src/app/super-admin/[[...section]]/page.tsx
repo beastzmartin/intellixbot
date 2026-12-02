@@ -11,6 +11,7 @@ import { AffiliatesPage, CouponsPage, InvoicesPage, PaymentsPage, PlansPage, Sub
 import { AnnouncementsPage, AuditPage, ConfigurationPage, FlagsPage, JobsPage, MaintenancePage, MessagingPage, NotificationsPage, PlatformSettingsPage, RolesPage, SecurityPage, TeamPage, TicketsPage } from '@/components/admin/pages/operations';
 import { NotificationManagementPage } from '@/components/admin/pages/notification-management';
 import { IntegrationsPage } from '@/components/admin/pages/integrations';
+import { IntegrationsHubPage } from '@/components/admin/pages/integrations-hub';
 import { AuthenticationPage } from '@/components/admin/pages/authentication';
 import { AnalyticsPage, DashboardPage, HealthPage } from '@/components/admin/pages/overview';
 import { BillingModulesPage, BillingSettingsPage, PaymentMethodsPage, RevenuePage, VerificationsPage } from '@/components/admin/pages/billing';
@@ -42,6 +43,7 @@ const PAGES: Record<string, React.ReactNode> = {
   flags: <FlagsPage />,
   integrations: <IntegrationsPage />,
   'settings/integrations': <IntegrationsPage />,
+  'integrations-hub': <IntegrationsHubPage />,
   whatsapp: <MessagingPage channel="whatsapp" />,
   email: <MessagingPage channel="email" />,
   announcements: <AnnouncementsPage />,

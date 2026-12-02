@@ -1,5 +1,16 @@
 # Active Task Specification
 
+## Completed (2026-12-02): Integrations Hub (`backend/` + `web-frontend/`)
+
+- **Status**: `COMPLETED` & `VERIFIED` (`mobile-frontend/` untouched, `ISSUE-002` `BLOCKED`; APIs mobile-ready). Live services need real credentials (HUB-001).
+- **Delivered**: personal Google Calendar sync (dedicated calendar, filters, reminders, recurring/overdue handling, idempotent sync with retries and history); workspace-owned WhatsApp Business Cloud (test, template sync and mapping, signed webhook, delivery status, opt-outs, message history, retries, usage) and SMTP (SSL/TLS, STARTTLS, test email, delivery log) routed through the existing senders with configurable platform fallback; MCP client (Streamable HTTP and SSE, bearer/header/OAuth, discovery, per-tool access, approvals, rate limits, execution log, SSRF guard) and the authenticated Intellix.Bot MCP server (tokens, 8 tools through existing services); Super Admin policies, plan/module availability, monitoring, cost and limits; activity log, encrypted credentials, durable job queue. Docs: `docs/product/INTEGRATIONS_HUB.md`.
+- **Verification (post-final-edit)**:
+  - **Backend**: `tsc --noEmit` (0), `nest build` (0), unit `36/36` suites `330/330` PASS (new `integrations-hub.spec.ts` 36/36), integration `7/7` `33/33` PASS, PostgreSQL E2E `integrations-hub.e2e-spec.ts` `23/23` PASS on `task_management_integrations_test` (local stand-ins for Google OAuth/Calendar, Meta Graph, a TLS SMTP server, and the MCP client against Intellix's own MCP server), regressions `notification-management` + `multi-login-http` + `cross-tenant-security` + `saas-platform` + `team-access` `132/132` PASS; migration from scratch on a new database, applied to `task_management_dev` and `task_management_test`; `contracts/api/openapi.json` re-exported.
+  - **Web**: `tsc --noEmit` (0), `npm test` `140/140` PASS, offline-proxied `next build` (0).
+  - **Browser** (isolated API :4105 and web :3105 on the integrations test database, test OTP, local addresses allowed): catalog in Personal and Business workspaces, SMTP drawer with a host that does not resolve (inline error), Intellix MCP token created and shown once, MCP server added by URL with bearer token → tested Healthy → 8 tools discovered switched off → `list_ideas` switched on and run, Connected, Activity logs, Settings, Super Admin overview / policies (SMTP cost saved with audit reason); 375 px dark without horizontal overflow; no console errors apart from moments the API was restarting. Found and fixed during the check: toggle knob outside its track, field errors not reaching the form (now the platform `fieldIssues` format), personal workspaces told to "turn on a module", MCP link opening the new-server form, chart line drawn across a single day, rate-limit field saving per keystroke, wrapping category tabs on mobile, a Google event id prefix outside the base32hex alphabet (caught by a unit test), and an invitation lookup that broke offline/mocked tests.
+
+---
+
 ## Completed (2026-12-02): Modular Subscription & Billing System (`backend/` + `web-frontend/`)
 
 - **Status**: `COMPLETED` & `VERIFIED` (`mobile-frontend/` untouched, `ISSUE-002` `BLOCKED`; APIs mobile-ready).

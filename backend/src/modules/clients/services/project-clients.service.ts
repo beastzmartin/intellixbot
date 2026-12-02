@@ -264,6 +264,14 @@ export class ProjectClientsService {
     sendViaEmail?: boolean;
   }) {
     const acceptUrl = this.buildAcceptUrl(params.rawToken);
+    let routeWorkspaceId: string | null = null;
+    try {
+      const row = await this.prisma.clientInvitation.findUnique({ where: { id: params.invitationId }, select: { workspaceId: true } });
+      routeWorkspaceId = row?.workspaceId || null;
+    } catch {
+      // Offline development store or no row yet: the platform channel is used
+      routeWorkspaceId = null;
+    }
     const channels: string[] = ['LINK'];
     let whatsappResult: any = null;
     let emailResult: any = null;
@@ -273,6 +281,7 @@ export class ProjectClientsService {
       whatsappResult = await this.intellixService.sendClientInvitation(
         {
           recipientPhoneNumber: params.phoneNumber,
+          workspaceId: routeWorkspaceId,
           projectName: params.projectName,
           inviterName: params.inviterName,
           clientName: params.clientName,
@@ -293,6 +302,7 @@ export class ProjectClientsService {
         personalMessage: params.personalMessage,
         acceptUrl,
         expiresAt: params.expiresAt,
+        workspaceId: routeWorkspaceId,
       });
     }
 
@@ -1626,6 +1636,7 @@ export class ProjectClientsService {
           const waRes = await this.intellixService.sendProjectNotificationTemplate(
             {
               recipientPhoneNumber: phone,
+              workspaceId: params.workspaceId,
               projectName: params.projectName,
               eventTitle: params.title,
               eventSummary: params.body,
@@ -1676,6 +1687,8 @@ export class ProjectClientsService {
             bodyText: params.body,
             actionLabel: 'View in Client Portal',
             actionUrl: portalUrl,
+            workspaceId: params.workspaceId,
+            source: 'PROJECT_UPDATE',
           });
           await this.prisma.clientNotificationDeliveryLog
             .create({

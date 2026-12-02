@@ -1640,6 +1640,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
           } else if (this.emailService) {
             const emailRes = await this.emailService.sendScheduledReportEmail({
               toEmail: targetEmail,
+              workspaceId,
               workspaceName,
               reportName,
               dateRangeLabel: recipientExport.metadata.dateRangeLabel,

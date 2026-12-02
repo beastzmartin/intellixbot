@@ -24,6 +24,10 @@ export const FALLBACK_NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
   { id: 'automations', label: 'Automations', href: '/automations', icon: 'Zap', group: 'operations', moduleGroup: 'tasks', requiredModule: 'automation', excludeInPersonal: true, excludeForGuest: true, requiredPermissions: ['automation.read'], order: 160 },
   { id: 'archive', label: 'Archive', href: '/archive', icon: 'Archive', group: 'operations', moduleGroup: 'tasks', requiredModule: 'tasks', excludeForGuest: true, requiredPermissions: ['archive.view'], order: 170 },
   { id: 'trash', label: 'Trash', href: '/trash', icon: 'Trash2', group: 'operations', moduleGroup: 'tasks', requiredModule: 'tasks', excludeForGuest: true, requiredPermissions: ['trash.view'], order: 180 },
+  { id: 'integrations-all', label: 'All Integrations', href: '/integrations', icon: 'Plug', group: 'integrations', moduleGroup: 'tasks', excludeForGuest: true, order: 185 },
+  { id: 'integrations-connected', label: 'Connected', href: '/integrations/connected', icon: 'Link2', group: 'integrations', moduleGroup: 'tasks', excludeForGuest: true, order: 186 },
+  { id: 'integrations-activity', label: 'Activity Logs', href: '/integrations/activity', icon: 'ScrollText', group: 'integrations', moduleGroup: 'tasks', excludeForGuest: true, order: 187 },
+  { id: 'integrations-settings', label: 'Integration Settings', href: '/integrations/settings', icon: 'SlidersHorizontal', group: 'integrations', moduleGroup: 'tasks', requiredModule: 'integrations', excludeInPersonal: true, excludeForGuest: true, requiredPermissions: ['integrations.manage'], order: 188 },
   { id: 'workspaces', label: 'Workspaces', href: '/workspaces', icon: 'Layers', group: 'admin', moduleGroup: 'tasks', excludeForGuest: true, requiredPermissions: ['workspaces.view'], order: 190 },
   { id: 'settings', label: 'Workspace Settings', href: '/settings', icon: 'Settings', group: 'admin', moduleGroup: 'tasks', excludeForGuest: true, requiredAnyPermissions: ['settings.update', 'workspace.update'], order: 200 },
   { id: 'task-settings', label: 'Tasks Settings', href: '/settings/tasks', icon: 'SlidersHorizontal', group: 'admin', moduleGroup: 'tasks', requiredModule: 'tasks', excludeForGuest: true, requiredAnyPermissions: ['settings.update', 'workspace.update'], order: 210 },
@@ -45,6 +49,7 @@ const GROUP_LABELS: Record<string, string> = {
   team: 'Team Management',
   operations: 'Business Operations',
   admin: 'Administration',
+  integrations: 'Integrations',
   attendance: 'Attendance & HR',
 };
 
@@ -114,7 +119,7 @@ export function filterFallbackNavigationGroups(
     buckets.set(gk, arr);
   }
 
-  return ['client', 'personal', 'guest', 'overview', 'work', 'team', 'operations', 'admin', 'attendance']
+  return ['client', 'personal', 'guest', 'overview', 'work', 'team', 'operations', 'integrations', 'admin', 'attendance']
     .filter((k) => (buckets.get(k) || []).length > 0)
     .map((k) => ({
       key: k,

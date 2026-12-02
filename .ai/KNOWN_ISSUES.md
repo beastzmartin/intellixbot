@@ -220,3 +220,11 @@
 - **BILL-006** (`OPEN` — Low): Online gateway orders for modular purchases reuse the existing Razorpay/Stripe flow but have not been run against live providers (SAAS-001).
 - **BILL-007** (`OPEN` — Test environment): Running a local server against `task_management_test` while an E2E suite runs makes its minute scheduler (renewals, expiry, sweeps) interfere; stop local servers on the test database before running E2E suites. Seen once (6 transient failures), 29/29 on rerun.
 - **BILL-008** (`OPEN` — Low): Mobile billing screens are not built (`ISSUE-002`); the APIs are mobile-ready and documented in `docs/product/MODULAR_BILLING.md`.
+
+## 20. Integrations Hub (2026-12-02)
+- **HUB-001** (`OPEN` — Needs credentials): Google Calendar, WhatsApp Business Cloud, real SMTP servers and third-party MCP servers (OAuth and legacy SSE) are verified only against local protocol stand-ins in `backend/test/e2e/integrations-hub.e2e-spec.ts`. Live verification needs a Google OAuth client with the calendar redirect URI, a Meta WABA token + app secret + approved templates, a mailbox, and a remote MCP server.
+- **HUB-002** (`OPEN` — Operational): The calendar redirect URI `${API_PUBLIC_URL}/integrations/oauth/google-calendar/callback` must be added to the platform Google OAuth client; set `API_PUBLIC_URL` in staging/production so OAuth callbacks and webhook URLs are correct.
+- **HUB-003** (`OPEN` — By design): No AI feature consumes `mcp-ai-tools` / `ai-invoke` yet (AI provider undecided, IDEA-001). The endpoints enforce the same checks a person faces plus mandatory approval for write tools.
+- **HUB-004** (`OPEN` — Low): Retrying a failed workspace message from the hub is possible only for messages that went through the notification queue; invitations, reports and tests sent directly must be resent from where they started (the UI says so).
+- **HUB-005** (`OPEN` — Low): Tool rate limits count rows in `mcp_tool_executions`; the Intellix MCP endpoint also sits behind the global throttler (300/min per IP). A very busy token may see the global limit first.
+- **HUB-006** (`OPEN` — Test environment): Other E2E suites truncate every table; running them against `task_management_integrations_test` (as this work did) wipes the hub's browser-test data. Use one database per running suite.

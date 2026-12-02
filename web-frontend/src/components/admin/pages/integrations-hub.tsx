@@ -1,0 +1,450 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import { ActionDialog, Check, Choice, Drawer, Field, LoadState, PageHeader, Panel, PlainTable, Tabs, adminGet, adminSend, useAdmin, type Row } from '@/components/admin/kit';
+import { useAdminAccess } from '@/components/admin/AdminShell';
+import { BrandMark, StatusLamp, when } from '@/components/integrations/kit';
+import { Button } from '@/components/ui/Button';
+import type { Health, ProviderKey } from '@/lib/api/integrations.api';
+import { cn } from '@/lib/utils';
+
+interface Provider {
+  key: ProviderKey;
+  name: string;
+  scope: 'PERSONAL' | 'WORKSPACE';
+  summary: string;
+  policy: {
+    isEnabled: boolean;
+    allowWorkspaceConnections: boolean;
+    fallbackPolicy: string;
+    requireOwnCredentials: boolean;
+    maxConnectionsPerWorkspace: number;
+    monthlyCallLimit: number | null;
+    unitCostMicros: number;
+    costCurrency: string;
+    allowedPlanCodes: string[];
+    requiredModule: string | null;
+    config: Record<string, any>;
+    updatedAt: string;
+  };
+  setup: { configured: boolean; redirectUri: string } | null;
+}
+interface Policies {
+  plans: Array<{ code: string; name: string }>;
+  modules: Array<{ key: string; name: string }>;
+  providers: Provider[];
+}
+interface Overview {
+  days: number;
+  providers: Array<{ key: ProviderKey; name: string; enabled: boolean; connections: number; active: number; health: Partial<Record<Health, number>>; calls: number; errors: number; costMicros: number; currency: string }>;
+  daily: Array<{ day: string; calls: number; errors: number }>;
+  jobs: Record<string, number>;
+  messages: Array<{ channel: string; status: string; count: number }>;
+  toolCalls: Array<{ direction: string; status: string; count: number }>;
+  recentErrors: Array<{ id: string; providerKey: string; workspaceId: string | null; summary: string; createdAt: string }>;
+}
+
+const money = (micros: number, currency: string) => new Intl.NumberFormat(undefined, { style: 'currency', currency, maximumFractionDigits: 2 }).format(micros / 1_000_000);
+const num = (n: number) => n.toLocaleString();
+
+function UsageChart({ daily: raw, days }: { daily: Overview['daily']; days: number }) {
+  if (!raw.length) return <p className="py-10 text-center text-sm text-muted-foreground">No API calls in this period.</p>;
+  // Every day of the period, so quiet days read as zero instead of being skipped
+  const byDay = new Map(raw.map((d) => [d.day, d]));
+  const daily = Array.from({ length: days }, (_, i) => {
+    const day = new Date(Date.now() - (days - 1 - i) * 86_400_000).toISOString().slice(0, 10);
+    return byDay.get(day) || { day, calls: 0, errors: 0 };
+  });
+  const max = Math.max(1, ...daily.map((d) => d.calls));
+  const w = 720;
+  const h = 160;
+  const step = w / Math.max(1, daily.length - 1);
+  const y = (v: number) => h - 8 - (v / max) * (h - 24);
+  const line = daily.map((d, i) => `${i === 0 ? 'M' : 'L'}${(i * step).toFixed(1)},${y(d.calls).toFixed(1)}`).join(' ');
+  const errLine = daily.map((d, i) => `${i === 0 ? 'M' : 'L'}${(i * step).toFixed(1)},${y(d.errors).toFixed(1)}`).join(' ');
+  return (
+    <figure>
+      <svg viewBox={`0 0 ${w} ${h}`} className="h-40 w-full" role="img" aria-label="API calls and errors per day">
+        {[0.25, 0.5, 0.75, 1].map((f) => (
+          <line key={f} x1="0" x2={w} y1={y(max * f)} y2={y(max * f)} stroke="currentColor" className="text-border" strokeWidth="1" />
+        ))}
+        <path d={`${line} L${w},${h} L0,${h} Z`} fill="var(--primary)" opacity="0.08" />
+        <path d={line} fill="none" stroke="var(--primary)" strokeWidth="2" strokeLinejoin="round" />
+        <path d={errLine} fill="none" stroke="var(--destructive)" strokeWidth="1.5" strokeDasharray="4 3" />
+      </svg>
+      <figcaption className="mt-2 flex justify-between font-mono text-[11px] text-muted-foreground">
+        <span>{daily[0].day}</span>
+        <span className="flex gap-4">
+          <span>Calls, peak {num(max)}</span>
+          <span className="text-destructive">Errors</span>
+        </span>
+        <span>{daily[daily.length - 1].day}</span>
+      </figcaption>
+    </figure>
+  );
+}
+
+function PolicyDrawer({ provider, data, onClose, onSaved }: { provider: Provider; data: Policies; onClose: () => void; onSaved: () => void }) {
+  const p = provider.policy;
+  const [f, setF] = useState({
+    isEnabled: p.isEnabled,
+    allowWorkspaceConnections: p.allowWorkspaceConnections,
+    fallbackPolicy: p.fallbackPolicy,
+    requireOwnCredentials: p.requireOwnCredentials,
+    maxConnectionsPerWorkspace: String(p.maxConnectionsPerWorkspace),
+    monthlyCallLimit: p.monthlyCallLimit === null ? '' : String(p.monthlyCallLimit),
+    unitCost: String(p.unitCostMicros / 1_000_000),
+    costCurrency: p.costCurrency,
+    allowedPlanCodes: p.allowedPlanCodes,
+    requiredModule: p.requiredModule || '',
+    redirectUri: String(p.config.redirectUri || ''),
+  });
+  const [confirm, setConfirm] = useState(false);
+  const set = (k: string) => (v: any) => setF((x) => ({ ...x, [k]: v }));
+  const messaging = provider.key === 'SMTP' || provider.key === 'WHATSAPP_CLOUD';
+  return (
+    <Drawer title={provider.name} subtitle={<span>Platform policy</span>} onClose={onClose}>
+      <div className="flex items-start gap-3">
+        <BrandMark provider={provider.key} size={40} />
+        <p className="text-sm text-muted-foreground">{provider.summary}</p>
+      </div>
+      {provider.setup && (
+        <div className={cn('rounded-lg border px-3 py-2 text-sm', provider.setup.configured ? 'border-border text-muted-foreground' : 'border-warning/30 bg-warning/5 text-foreground')}>
+          {provider.setup.configured ? 'Uses the Google OAuth client from Authentication & Auth.' : 'The Google OAuth client is missing. Add it under Authentication & Auth before people can connect.'} Add this redirect URI to the client in Google Cloud:
+          <code className="mt-1 block break-all font-mono text-xs text-foreground">{f.redirectUri || provider.setup.redirectUri}</code>
+        </div>
+      )}
+      <Panel title="Availability">
+        <div className="space-y-3">
+          <Check name="Enabled on the platform" checked={f.isEnabled} onChange={set('isEnabled')} hint="Off: hidden behind an explanation everywhere and never used for sending" />
+          {provider.scope === 'WORKSPACE' && <Check name="Workspaces may connect their own" checked={f.allowWorkspaceConnections} onChange={set('allowWorkspaceConnections')} />}
+          <Choice name="Required module" value={f.requiredModule} onChange={set('requiredModule')} options={[['', 'None'], ...data.modules.map((m) => [m.key, m.name] as [string, string])]} hint="The workspace's plan must include it and the workspace must have it switched on" />
+          <div>
+            <div className="mb-1 text-sm font-medium">Plans</div>
+            <div className="flex flex-wrap gap-1.5">
+              {data.plans.map((pl) => {
+                const on = f.allowedPlanCodes.includes(pl.code);
+                return (
+                  <button key={pl.code} type="button" aria-pressed={on} onClick={() => set('allowedPlanCodes')(on ? f.allowedPlanCodes.filter((c) => c !== pl.code) : [...f.allowedPlanCodes, pl.code])} className={cn('h-7 rounded-md border px-2.5 text-xs', on ? 'border-primary bg-primary/10' : 'border-border text-muted-foreground hover:bg-surface-hover')}>
+                    {pl.name}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">{f.allowedPlanCodes.length ? 'Only the selected plans' : 'None selected: every plan'}</p>
+          </div>
+        </div>
+      </Panel>
+      {messaging && (
+        <Panel title="Fallback and credentials">
+          <div className="space-y-3">
+            <Choice
+              name="When a workspace sender fails"
+              value={f.fallbackPolicy}
+              onChange={set('fallbackPolicy')}
+              options={[
+                ['WORKSPACE_CHOICE', 'Workspace decides'],
+                ['ALWAYS_FALLBACK', 'Always use the platform sender'],
+                ['NEVER_FALLBACK', 'Never use the platform sender'],
+              ]}
+            />
+            <Check name="Require workspaces to use their own credentials" checked={f.requireOwnCredentials} onChange={set('requireOwnCredentials')} hint="Workspaces without their own sender then send nothing on this channel" />
+          </div>
+        </Panel>
+      )}
+      <Panel title="Limits and cost">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field name={provider.key === 'MCP_SERVER' ? 'Active tokens per workspace' : 'Connections per workspace'} type="number" value={f.maxConnectionsPerWorkspace} onChange={set('maxConnectionsPerWorkspace')} />
+          <Field name="Monthly calls per workspace" type="number" value={f.monthlyCallLimit} onChange={set('monthlyCallLimit')} placeholder="Unlimited" />
+          <Field name="Cost per call" type="number" value={f.unitCost} onChange={set('unitCost')} hint="What one API call costs the platform, for reporting" />
+          <Field name="Currency" value={f.costCurrency} onChange={(v) => set('costCurrency')(v.toUpperCase())} />
+        </div>
+      </Panel>
+      {provider.key === 'GOOGLE_CALENDAR' && (
+        <Panel title="OAuth redirect">
+          <Field name="Redirect URI override" value={f.redirectUri} onChange={set('redirectUri')} placeholder={provider.setup?.redirectUri} hint="Leave empty to use the API's public URL" />
+        </Panel>
+      )}
+      <div className="flex justify-end gap-2">
+        <Button variant="secondary" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button onClick={() => setConfirm(true)}>Save policy</Button>
+      </div>
+      {confirm && (
+        <ActionDialog
+          title={`Change the ${provider.name} policy`}
+          description="Takes effect for every workspace within seconds."
+          confirm="Save"
+          onClose={() => setConfirm(false)}
+          onConfirm={async (reason) => {
+            await adminSend('PUT', `/integrations-hub/policies/${provider.key}`, {
+              isEnabled: f.isEnabled,
+              allowWorkspaceConnections: f.allowWorkspaceConnections,
+              fallbackPolicy: f.fallbackPolicy,
+              requireOwnCredentials: messaging ? f.requireOwnCredentials : undefined,
+              maxConnectionsPerWorkspace: Number(f.maxConnectionsPerWorkspace) || 1,
+              monthlyCallLimit: f.monthlyCallLimit.trim() ? Number(f.monthlyCallLimit) : null,
+              unitCostMicros: Math.round((Number(f.unitCost) || 0) * 1_000_000),
+              costCurrency: f.costCurrency,
+              allowedPlanCodes: f.allowedPlanCodes,
+              requiredModule: f.requiredModule || null,
+              config: provider.key === 'GOOGLE_CALENDAR' ? { redirectUri: f.redirectUri } : undefined,
+              reason,
+            });
+            onSaved();
+            onClose();
+          }}
+        />
+      )}
+    </Drawer>
+  );
+}
+
+function ConnectionsTab({ canManage }: { canManage: boolean }) {
+  const [provider, setProvider] = useState('');
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<{ items: Row[]; total: number; pageSize: number } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [pause, setPause] = useState<Row | null>(null);
+  const load = useCallback(async () => {
+    const q = new URLSearchParams({ page: String(page), ...(provider ? { providerKey: provider } : {}), ...(search.trim() ? { search: search.trim() } : {}) });
+    try {
+      setData(await adminGet(`/integrations-hub/connections?${q}`));
+      setError(null);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, [page, provider, search]);
+  useEffect(() => {
+    const t = setTimeout(() => void load(), 250);
+    return () => clearTimeout(t);
+  }, [load]);
+  const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
+  return (
+    <Panel>
+      <div className="mb-4 grid gap-3 sm:grid-cols-[220px_1fr]">
+        <Choice name="Integration" value={provider} onChange={(v) => { setPage(1); setProvider(v); }} options={[['', 'All'], ['GOOGLE_CALENDAR', 'Google Calendar'], ['WHATSAPP_CLOUD', 'WhatsApp Business'], ['SMTP', 'SMTP email'], ['MCP_CLIENT', 'MCP servers']]} />
+        <Field name="Search" value={search} onChange={(v) => { setPage(1); setSearch(v); }} placeholder="Workspace, account or name" />
+      </div>
+      <LoadState error={error} loading={!data} has={Boolean(data)} onRetry={() => void load()}>
+        <PlainTable
+          empty="No connections."
+          rows={data?.items || []}
+          columns={[
+            { key: 'name', name: 'Connection', render: (r) => <span className="flex items-center gap-2"><BrandMark provider={r.providerKey} size={24} />{r.name}</span> },
+            { key: 'workspaceName', name: 'Workspace', render: (r) => r.workspaceName || (r.scope === 'PERSONAL' ? `Personal · ${r.ownerName || 'member'}` : '—') },
+            { key: 'externalAccount', name: 'Account', render: (r) => r.externalAccount || '—' },
+            { key: 'health', name: 'Health', render: (r) => <StatusLamp health={r.health} /> },
+            { key: 'lastSuccessAt', name: 'Last success', render: (r) => when(r.lastSuccessAt) },
+            { key: 'lastError', name: 'Last error', render: (r) => (r.lastError ? <span className="line-clamp-2 text-xs text-destructive">{r.lastError}</span> : '—') },
+            {
+              key: 'act',
+              name: '',
+              render: (r) => (canManage && r.isEnabled ? <Button size="sm" variant="ghost" onClick={() => setPause(r)}>Pause</Button> : null),
+            },
+          ]}
+        />
+      </LoadState>
+      {pages > 1 && (
+        <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
+          <span>
+            Page {page} of {pages}
+          </span>
+          <div className="flex gap-2">
+            <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</Button>
+            <Button size="sm" variant="outline" disabled={page >= pages} onClick={() => setPage(page + 1)}>Next</Button>
+          </div>
+        </div>
+      )}
+      {pause && (
+        <ActionDialog
+          title={`Pause ${pause.name}`}
+          description="The workspace sees the reason and can resume it later. Messages fall back to the platform where its policy allows."
+          confirm="Pause connection"
+          danger
+          onClose={() => setPause(null)}
+          onConfirm={async (reason) => {
+            await adminSend('POST', `/integrations-hub/connections/${pause.id}/pause`, { reason });
+            await load();
+          }}
+        />
+      )}
+    </Panel>
+  );
+}
+
+function JobsTab({ canRetry }: { canRetry: boolean }) {
+  const { data, error, loading, reload } = useAdmin<Row[]>('/integrations-hub/jobs');
+  return (
+    <Panel title="Queue" hint="Waiting, running, retrying and failed integration jobs. Finished jobs are not listed.">
+      <LoadState error={error} loading={loading} has={Boolean(data)} onRetry={reload}>
+        <PlainTable
+          empty="The queue is empty."
+          rows={data || []}
+          columns={[
+            { key: 'kind', name: 'Job', render: (r) => <span className="font-mono text-xs">{r.kind}</span> },
+            { key: 'status', name: 'Status', render: (r) => r.status.charAt(0) + r.status.slice(1).toLowerCase() },
+            { key: 'attempts', name: 'Attempts', right: true, render: (r) => `${r.attempts} / ${r.maxAttempts}` },
+            { key: 'lastError', name: 'Last error', render: (r) => <span className="line-clamp-2 text-xs text-muted-foreground">{r.lastError || '—'}</span> },
+            { key: 'runAfter', name: 'Next run', render: (r) => (r.status === 'DEAD' ? '—' : new Date(r.runAfter).toLocaleString()) },
+            {
+              key: 'act',
+              name: '',
+              render: (r) =>
+                canRetry && (r.status === 'DEAD' || r.status === 'FAILED') ? (
+                  <Button size="sm" variant="ghost" onClick={async () => { await adminSend('POST', `/integrations-hub/jobs/${r.id}/retry`); await reload(); }}>
+                    Retry
+                  </Button>
+                ) : null,
+            },
+          ]}
+        />
+      </LoadState>
+    </Panel>
+  );
+}
+
+export function IntegrationsHubPage() {
+  const { can } = useAdminAccess();
+  const [tab, setTab] = useState<'overview' | 'policies' | 'connections' | 'jobs'>('overview');
+  const [days, setDays] = useState('30');
+  const overview = useAdmin<Overview>(`/integrations-hub/overview?days=${days}`);
+  const policies = useAdmin<Policies>('/integrations-hub/policies');
+  const [editing, setEditing] = useState<Provider | null>(null);
+  const o = overview.data;
+  const totals = o ? o.providers.reduce((s, p) => ({ calls: s.calls + p.calls, errors: s.errors + p.errors, active: s.active + p.active }), { calls: 0, errors: 0, active: 0 }) : null;
+  const cost = o ? o.providers.reduce((m, p) => ({ ...m, [p.currency]: (m[p.currency] || 0) + p.costMicros }), {} as Record<string, number>) : {};
+
+  return (
+    <div>
+      <PageHeader
+        title="Integrations Hub"
+        hint="Google Calendar, workspace-owned WhatsApp and SMTP, MCP connections and the Intellix.Bot MCP server across every workspace."
+        actions={tab === 'overview' ? <select aria-label="Period" value={days} onChange={(e) => setDays(e.target.value)} className="h-9 rounded-lg border border-border bg-surface px-2 text-sm"><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select> : undefined}
+      />
+      <div className="mb-5">
+        <Tabs tabs={[['overview', 'Overview'], ['policies', 'Policies'], ['connections', 'Connections'], ['jobs', 'Queue']]} value={tab} onChange={setTab} />
+      </div>
+
+      {tab === 'overview' && (
+        <LoadState error={overview.error} loading={overview.loading} has={Boolean(o)} onRetry={overview.reload}>
+          {o && totals && (
+            <div className="space-y-5">
+              <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+                {[
+                  ['Active connections', num(totals.active)],
+                  ['API calls', num(totals.calls)],
+                  ['Errors', num(totals.errors), totals.calls ? `${((totals.errors / totals.calls) * 100).toFixed(1)}% of calls` : undefined],
+                  ['Measured cost', Object.entries(cost).map(([c, v]) => money(v, c)).join(' · ') || money(0, 'INR')],
+                ].map(([k, v, note]) => (
+                  <div key={k as string} className="rounded-xl border border-border bg-surface px-4 py-3">
+                    <dt className="text-xs text-muted-foreground">{k}</dt>
+                    <dd className="mt-1 font-mono text-xl tabular-nums">{v}</dd>
+                    {note && <dd className="mt-0.5 text-xs text-muted-foreground">{note}</dd>}
+                  </div>
+                ))}
+              </dl>
+              <Panel title="API calls per day">
+                <UsageChart daily={o.daily} days={o.days} />
+              </Panel>
+              <div className="grid gap-5 lg:grid-cols-[1.4fr_1fr]">
+                <Panel title="By integration">
+                  <PlainTable
+                    empty="No integrations."
+                    rows={o.providers as unknown as Row[]}
+                    columns={[
+                      { key: 'name', name: 'Integration', render: (r) => <span className="flex items-center gap-2"><BrandMark provider={r.key} size={24} />{r.name}{!r.enabled && <span className="text-xs text-muted-foreground">off</span>}</span> },
+                      { key: 'active', name: 'Active', right: true, render: (r) => `${r.active} / ${r.connections}` },
+                      { key: 'health', name: 'Failing', right: true, render: (r) => (r.health.FAILING || 0) + (r.health.NEEDS_ATTENTION || 0) },
+                      { key: 'calls', name: 'Calls', right: true, render: (r) => num(r.calls) },
+                      { key: 'errors', name: 'Errors', right: true, render: (r) => num(r.errors) },
+                      { key: 'cost', name: 'Cost', right: true, render: (r) => money(r.costMicros, r.currency) },
+                    ]}
+                  />
+                </Panel>
+                <Panel title="Recent errors">
+                  {o.recentErrors.length === 0 ? (
+                    <p className="py-6 text-center text-sm text-muted-foreground">No recent errors.</p>
+                  ) : (
+                    <ul className="space-y-3">
+                      {o.recentErrors.map((e) => (
+                        <li key={e.id} className="flex gap-3 text-sm">
+                          <BrandMark provider={e.providerKey as ProviderKey} size={24} />
+                          <div className="min-w-0">
+                            <p className="break-words text-foreground">{e.summary}</p>
+                            <p className="text-xs text-muted-foreground">{when(e.createdAt)}</p>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </Panel>
+              </div>
+              <div className="grid gap-5 sm:grid-cols-3">
+                <Panel title="Queue">
+                  <dl className="space-y-1 text-sm">
+                    {['PENDING', 'PROCESSING', 'FAILED', 'DEAD'].map((s) => (
+                      <div key={s} className="flex justify-between"><dt className="text-muted-foreground">{s === 'DEAD' ? 'Gave up' : s.charAt(0) + s.slice(1).toLowerCase()}</dt><dd className="font-mono tabular-nums">{o.jobs[s] || 0}</dd></div>
+                    ))}
+                  </dl>
+                </Panel>
+                <Panel title="Workspace messages">
+                  <dl className="space-y-1 text-sm">
+                    {['EMAIL', 'WHATSAPP'].map((ch) => {
+                      const rows = o.messages.filter((m) => m.channel === ch);
+                      const failed = rows.filter((m) => m.status === 'FAILED').reduce((s, m) => s + m.count, 0);
+                      return <div key={ch} className="flex justify-between"><dt className="text-muted-foreground">{ch === 'EMAIL' ? 'Email' : 'WhatsApp'}</dt><dd className="font-mono tabular-nums">{num(rows.reduce((s, m) => s + m.count, 0))} <span className="text-muted-foreground">({failed} failed)</span></dd></div>;
+                    })}
+                  </dl>
+                </Panel>
+                <Panel title="MCP tool calls">
+                  <dl className="space-y-1 text-sm">
+                    {['OUTBOUND', 'INBOUND'].map((d) => {
+                      const rows = o.toolCalls.filter((m) => m.direction === d);
+                      const blocked = rows.filter((m) => m.status === 'BLOCKED').reduce((s, m) => s + m.count, 0);
+                      return <div key={d} className="flex justify-between"><dt className="text-muted-foreground">{d === 'OUTBOUND' ? 'To connected servers' : 'Into Intellix.Bot'}</dt><dd className="font-mono tabular-nums">{num(rows.reduce((s, m) => s + m.count, 0))} <span className="text-muted-foreground">({blocked} blocked)</span></dd></div>;
+                    })}
+                  </dl>
+                </Panel>
+              </div>
+            </div>
+          )}
+        </LoadState>
+      )}
+
+      {tab === 'policies' && (
+        <LoadState error={policies.error} loading={policies.loading} has={Boolean(policies.data)} onRetry={policies.reload}>
+          <ul className="divide-y divide-border rounded-2xl border border-border bg-surface">
+            {policies.data?.providers.map((p) => (
+              <li key={p.key} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+                <div className="flex min-w-0 items-center gap-3">
+                  <BrandMark provider={p.key} size={36} />
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium">{p.name}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {p.policy.isEnabled ? 'Enabled' : 'Disabled'}
+                      {p.scope === 'WORKSPACE' && !p.policy.allowWorkspaceConnections && ' · workspace connections off'}
+                      {p.policy.allowedPlanCodes.length > 0 && ` · ${p.policy.allowedPlanCodes.length} plan${p.policy.allowedPlanCodes.length === 1 ? '' : 's'}`}
+                      {p.policy.requiredModule && ` · needs ${p.policy.requiredModule}`}
+                      {p.policy.monthlyCallLimit && ` · ${num(p.policy.monthlyCallLimit)} calls a month`}
+                      {p.setup && !p.setup.configured && ' · Google OAuth client missing'}
+                    </div>
+                  </div>
+                </div>
+                <Button size="sm" variant="outline" onClick={() => setEditing(p)} disabled={!can('integrations.manage')}>
+                  Edit policy
+                </Button>
+              </li>
+            ))}
+          </ul>
+          {editing && policies.data && <PolicyDrawer provider={editing} data={policies.data} onClose={() => setEditing(null)} onSaved={() => { void policies.reload(); void overview.reload(); }} />}
+        </LoadState>
+      )}
+
+      {tab === 'connections' && <ConnectionsTab canManage={can('integrations.manage')} />}
+      {tab === 'jobs' && <JobsTab canRetry={can('jobs.manage')} />}
+    </div>
+  );
+}

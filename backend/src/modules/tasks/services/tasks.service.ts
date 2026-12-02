@@ -4491,6 +4491,12 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         previousValue: targetUserId,
       },
     });
+    // Consumers such as calendar sync remove what they mirrored for this person
+    await this.emitTaskEvent('task.assignee.removed', task.workspaceId, userId, taskId, 1, {
+      taskKey: task.taskKey,
+      title: task.title,
+      removedUserId: targetUserId,
+    });
 
     return { success: true, message: 'Assignee removed.' };
   }

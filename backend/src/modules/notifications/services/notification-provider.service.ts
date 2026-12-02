@@ -19,6 +19,15 @@ import { maskSecret, sanitizeIntegrationError } from '../../integrations/integra
 import { NotificationAuditService } from './notification-audit.service';
 import { PushTransportService } from './push-transport.service';
 import { SmtpConnectionConfig, SmtpMailMessage, SmtpSendResult, SmtpTransportService } from './smtp-transport.service';
+import { RouteMeta, channelRouterRegistry } from '../../integrations-hub/core/channel-router.registry';
+
+/** Optional workspace context: lets a workspace's own SMTP server or WhatsApp number carry the message. */
+export interface WorkspaceRouting {
+  workspaceId?: string | null;
+  source?: RouteMeta['source'];
+  deliveryId?: string | null;
+  eventKey?: string | null;
+}
 
 export interface ProviderActor {
   userId?: string;
@@ -817,6 +826,27 @@ export class NotificationProviderService implements OnModuleInit {
    * Returns provider acceptance status without claiming inbox delivery confirmation.
    */
   async sendEmailViaConfiguredProviders(
+    mail: SmtpMailMessage & { preferredProviderId?: string } & WorkspaceRouting,
+  ): Promise<SmtpSendResult & { providerId?: string; providerKey?: string }> {
+    const { workspaceId, source, deliveryId, eventKey: _eventKey, ...message } = mail;
+    const router = channelRouterRegistry.router;
+    if (!workspaceId || !router) return this.sendEmailViaPlatformProviders(message);
+    const meta: RouteMeta = { workspaceId, source: source || 'OTHER', deliveryId };
+    const routed = await router.sendEmail(meta, { to: message.to, subject: message.subject, html: message.html, text: message.text, headers: message.headers });
+    if (routed.handled && routed.result && (routed.result.success || !routed.allowFallback)) {
+      return { ...routed.result, smtpResponseCode: routed.result.smtpResponseCode } as SmtpSendResult & { providerId?: string; providerKey?: string };
+    }
+    if (!routed.handled && routed.platformBlocked) {
+      return { success: false, status: 'CONFIGURATION_ERROR', errorCategory: 'CONFIG', errorMessage: routed.platformBlocked };
+    }
+    const res = await this.sendEmailViaPlatformProviders(message);
+    if (routed.handled) {
+      await router.recordPlatformFallback(meta, 'EMAIL', message.to, res.success, { subject: message.subject, error: res.errorMessage, providerMessageId: res.providerMessageId });
+    }
+    return res;
+  }
+
+  private async sendEmailViaPlatformProviders(
     mail: SmtpMailMessage & { preferredProviderId?: string },
   ): Promise<SmtpSendResult & { providerId?: string; providerKey?: string }> {
     const providers = await this.prisma.notificationProvider.findMany({
@@ -927,6 +957,48 @@ export class NotificationProviderService implements OnModuleInit {
   }
 
   async sendWhatsAppTemplateViaProvider(params: {
+    toPhone: string;
+    templateName: string;
+    languageCode?: string;
+    headerParameters?: Array<{ type: 'text'; text: string }>;
+    bodyParameters?: Array<{ type: 'text'; text: string }>;
+    buttonParameters?: Array<{ index?: string; subType?: 'url' | 'quick_reply'; parameters: Array<{ type: 'text'; text: string }> }>;
+    correlationId?: string;
+  } & WorkspaceRouting): Promise<{
+    success: boolean;
+    status: 'ACCEPTED' | 'FAILED' | 'TIMEOUT' | 'CONFIGURATION_ERROR';
+    providerMessageId?: string;
+    providerId?: string;
+    providerKey?: string;
+    errorCategory?: 'CONFIG' | 'AUTH' | 'NETWORK' | 'TIMEOUT' | 'PROVIDER_REJECTED';
+    errorCode?: string;
+    errorMessage?: string;
+  }> {
+    const { workspaceId, source, deliveryId, eventKey, ...message } = params;
+    const router = channelRouterRegistry.router;
+    if (!workspaceId || !router) return this.sendWhatsAppViaPlatform(message);
+    const meta: RouteMeta = { workspaceId, source: source || 'OTHER', deliveryId };
+    const routed = await router.sendWhatsApp(meta, {
+      toPhone: message.toPhone,
+      eventKey: eventKey || null,
+      platformTemplateName: message.templateName,
+      languageCode: message.languageCode,
+      headerParameters: message.headerParameters,
+      bodyParameters: message.bodyParameters,
+      buttonParameters: message.buttonParameters,
+    });
+    if (routed.handled && routed.result && (routed.result.success || !routed.allowFallback)) return routed.result;
+    if (!routed.handled && routed.platformBlocked) {
+      return { success: false, status: 'CONFIGURATION_ERROR', errorCategory: 'CONFIG', errorCode: 'WORKSPACE_CHANNEL_REQUIRED', errorMessage: routed.platformBlocked };
+    }
+    const res = await this.sendWhatsAppViaPlatform(message);
+    if (routed.handled) {
+      await router.recordPlatformFallback(meta, 'WHATSAPP', message.toPhone, res.success, { template: message.templateName, error: res.errorMessage, providerMessageId: res.providerMessageId });
+    }
+    return res;
+  }
+
+  private async sendWhatsAppViaPlatform(params: {
     toPhone: string;
     templateName: string;
     languageCode?: string;
