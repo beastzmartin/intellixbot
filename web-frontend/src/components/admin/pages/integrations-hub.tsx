@@ -27,7 +27,7 @@ interface Provider {
     config: Record<string, any>;
     updatedAt: string;
   };
-  setup: { configured: boolean; redirectUri: string } | null;
+  setup: { configured: boolean; redirectUri: string; source?: 'PLATFORM' | 'ENVIRONMENT' | 'NONE' } | null;
 }
 interface Policies {
   plans: Array<{ code: string; name: string }>;
@@ -110,7 +110,7 @@ function PolicyDrawer({ provider, data, onClose, onSaved }: { provider: Provider
       </div>
       {provider.setup && (
         <div className={cn('rounded-lg border px-3 py-2 text-sm', provider.setup.configured ? 'border-border text-muted-foreground' : 'border-warning/30 bg-warning/5 text-foreground')}>
-          {provider.setup.configured ? 'Uses the Google OAuth client from Authentication & Auth.' : 'The Google OAuth client is missing. Add it under Authentication & Auth before people can connect.'} Add this redirect URI to the client in Google Cloud:
+          {provider.setup.configured ? 'Uses the separate Google Calendar OAuth client set on the Policies tab.' : 'The Google Calendar OAuth client is not set up yet. Add it at the top of the Policies tab.'} Its redirect URI:
           <code className="mt-1 block break-all font-mono text-xs text-foreground">{f.redirectUri || provider.setup.redirectUri}</code>
         </div>
       )}
@@ -198,6 +198,149 @@ function PolicyDrawer({ provider, data, onClose, onSaved }: { provider: Provider
         />
       )}
     </Drawer>
+  );
+}
+
+interface ManagedClient {
+  key: string;
+  isEnabled: boolean;
+  isConfigured: boolean;
+  status: string;
+  config: { clientId?: string; redirectUri?: string };
+  credentialHints: Record<string, string>;
+  lastTestedAt: string | null;
+  lastTestStatus: string | null;
+  lastError: string | null;
+  updatedAt: string;
+}
+
+/**
+ * The Google Calendar OAuth client, kept apart from Google sign-in: its own client ID, secret and redirect URI.
+ * Stored through the platform credential store: the secret is encrypted, never returned, masked to its last
+ * characters, every change is audited and needs a recent sign-in.
+ */
+function CalendarClientPanel({ defaultRedirect, source, canManage, onSaved }: { defaultRedirect: string; source?: string; canManage: boolean; onSaved: () => void }) {
+  const KEY = 'GOOGLE_CALENDAR_OAUTH';
+  const { data, error, loading, reload } = useAdmin<ManagedClient>(`/integrations/managed/${KEY}`);
+  const [clientId, setClientId] = useState('');
+  const [secret, setSecret] = useState('');
+  const [redirect, setRedirect] = useState('');
+  const [enabled, setEnabled] = useState(true);
+  const [confirm, setConfirm] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!data) return;
+    setClientId(data.config.clientId || '');
+    setRedirect(data.config.redirectUri || '');
+    setEnabled(data.isEnabled || !data.isConfigured);
+  }, [data]);
+
+  const redirectShown = redirect.trim() || defaultRedirect;
+  const changedClient = Boolean(data && (clientId.trim() !== (data.config.clientId || '') || secret));
+  const savedSecret = data?.credentialHints?.clientSecret;
+  const copy = (v: string) => void navigator.clipboard.writeText(v).catch(() => undefined);
+
+  return (
+    <Panel
+      title="Google Calendar OAuth client"
+      hint="Separate from Google sign-in. Users who connect their calendar see this client's consent screen."
+      actions={
+        <span className={cn('text-xs', data?.isEnabled && data.isConfigured ? 'text-success' : 'text-muted-foreground')}>
+          {data?.isEnabled && data.isConfigured ? 'In use' : source === 'ENVIRONMENT' ? 'Using environment variables' : 'Not set up'}
+        </span>
+      }
+    >
+      <LoadState error={error} loading={loading} has={Boolean(data)} onRetry={reload}>
+        <div className="space-y-4">
+          <ol className="list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
+            <li>In Google Cloud, enable the Google Calendar API for your project.</li>
+            <li>Under APIs &amp; Services &gt; Credentials, create an OAuth client ID of type Web application, separate from the sign-in client.</li>
+            <li>Add the redirect URI below to that client, and the scope calendar.app.created to its consent screen.</li>
+            <li>Paste the client ID and secret here, save, then test.</li>
+          </ol>
+          <div>
+            <div className="mb-1 text-sm font-medium">Authorized redirect URI</div>
+            <div className="flex items-center gap-2">
+              <code className="min-w-0 flex-1 truncate rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs">{redirectShown}</code>
+              <Button size="sm" variant="ghost" onClick={() => copy(redirectShown)}>Copy</Button>
+            </div>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field name="Client ID" value={clientId} onChange={setClientId} placeholder="…apps.googleusercontent.com" disabled={!canManage} />
+            <Field
+              name={savedSecret ? 'Replace client secret' : 'Client secret'}
+              type="password"
+              value={secret}
+              onChange={setSecret}
+              disabled={!canManage}
+              hint={savedSecret ? `Saved ${savedSecret}. Leave empty to keep it.` : 'Stored encrypted. It is never shown again.'}
+            />
+          </div>
+          <Field name="Redirect URI override" value={redirect} onChange={setRedirect} placeholder={defaultRedirect} disabled={!canManage} hint="Leave empty to use the API's public address" />
+          <Check name="Use this client for Google Calendar" checked={enabled} onChange={setEnabled} disabled={!canManage} hint="Off: the GOOGLE_CALENDAR_CLIENT_ID and GOOGLE_CALENDAR_CLIENT_SECRET variables are used if set, otherwise Google Calendar cannot be connected" />
+          {changedClient && data?.isConfigured && (
+            <p className="rounded-lg border border-warning/30 bg-warning/5 px-3 py-2 text-sm">
+              Changing the client signs out every connected calendar. People will be asked to reconnect Google Calendar.
+            </p>
+          )}
+          {data?.lastTestedAt && !result && (
+            <p className={cn('text-xs', data.lastTestStatus === 'SUCCESS' ? 'text-muted-foreground' : 'text-destructive')}>
+              Last test {when(data.lastTestedAt).toLowerCase()}: {data.lastTestStatus === 'SUCCESS' ? 'passed' : data.lastError || 'failed'}
+            </p>
+          )}
+          {result && <p className={cn('text-sm', result.ok ? 'text-success' : 'text-destructive')}>{result.text}</p>}
+          {canManage && (
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                variant="outline"
+                loading={testing}
+                disabled={!data?.isConfigured}
+                onClick={async () => {
+                  setTesting(true);
+                  setResult(null);
+                  try {
+                    const r = await adminSend<{ ok: boolean; message: string }>('POST', `/integrations/managed/${KEY}/test`);
+                    setResult({ ok: r.ok, text: r.message });
+                    await reload();
+                  } catch (e) {
+                    setResult({ ok: false, text: (e as Error).message });
+                  } finally {
+                    setTesting(false);
+                  }
+                }}
+              >
+                Test with Google
+              </Button>
+              <Button onClick={() => setConfirm(true)} disabled={!clientId.trim()}>
+                Save client
+              </Button>
+            </div>
+          )}
+        </div>
+      </LoadState>
+      {confirm && (
+        <ActionDialog
+          title="Save the Google Calendar OAuth client"
+          description="The secret is encrypted before it is stored. This change is written to the audit log."
+          confirm="Save"
+          onClose={() => setConfirm(false)}
+          onConfirm={async (reason) => {
+            await adminSend('PUT', `/integrations/managed/${KEY}`, {
+              isEnabled: enabled,
+              config: { clientId: clientId.trim(), redirectUri: redirect.trim() },
+              ...(secret ? { credentials: { clientSecret: secret.trim() } } : {}),
+              reason,
+            });
+            setSecret('');
+            setResult(null);
+            await reload();
+            onSaved();
+          }}
+        />
+      )}
+    </Panel>
   );
 }
 
@@ -313,6 +456,7 @@ export function IntegrationsHubPage() {
   const overview = useAdmin<Overview>(`/integrations-hub/overview?days=${days}`);
   const policies = useAdmin<Policies>('/integrations-hub/policies');
   const [editing, setEditing] = useState<Provider | null>(null);
+  const calendarSetup = policies.data?.providers.find((p) => p.key === 'GOOGLE_CALENDAR')?.setup || null;
   const o = overview.data;
   const totals = o ? o.providers.reduce((s, p) => ({ calls: s.calls + p.calls, errors: s.errors + p.errors, active: s.active + p.active }), { calls: 0, errors: 0, active: 0 }) : null;
   const cost = o ? o.providers.reduce((m, p) => ({ ...m, [p.currency]: (m[p.currency] || 0) + p.costMicros }), {} as Record<string, number>) : {};
@@ -416,6 +560,11 @@ export function IntegrationsHubPage() {
 
       {tab === 'policies' && (
         <LoadState error={policies.error} loading={policies.loading} has={Boolean(policies.data)} onRetry={policies.reload}>
+          {calendarSetup && (
+            <div className="mb-5">
+              <CalendarClientPanel defaultRedirect={calendarSetup.redirectUri} source={calendarSetup.source} canManage={can('integrations.manage')} onSaved={() => void policies.reload()} />
+            </div>
+          )}
           <ul className="divide-y divide-border rounded-2xl border border-border bg-surface">
             {policies.data?.providers.map((p) => (
               <li key={p.key} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
@@ -429,7 +578,7 @@ export function IntegrationsHubPage() {
                       {p.policy.allowedPlanCodes.length > 0 && ` · ${p.policy.allowedPlanCodes.length} plan${p.policy.allowedPlanCodes.length === 1 ? '' : 's'}`}
                       {p.policy.requiredModule && ` · needs ${p.policy.requiredModule}`}
                       {p.policy.monthlyCallLimit && ` · ${num(p.policy.monthlyCallLimit)} calls a month`}
-                      {p.setup && !p.setup.configured && ' · Google OAuth client missing'}
+                      {p.setup && !p.setup.configured && ' · Google Calendar client not set up'}
                     </div>
                   </div>
                 </div>

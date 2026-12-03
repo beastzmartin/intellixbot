@@ -77,20 +77,30 @@ export class GoogleCalendarService implements OnModuleInit, OnModuleDestroy {
 
   // ---- OAuth -------------------------------------------------------------------------------------------------
 
-  private async oauthClient(): Promise<OAuthClient> {
+  /**
+   * The Google Calendar OAuth client. Deliberately separate from Google sign-in: its own client ID, secret,
+   * consent screen and redirect URI, stored encrypted as the GOOGLE_CALENDAR_OAUTH platform integration
+   * (Super Admin > Integrations Hub), with GOOGLE_CALENDAR_CLIENT_ID / _SECRET as an environment fallback.
+   */
+  private async oauthClient(): Promise<OAuthClient & { source: 'PLATFORM' | 'ENVIRONMENT' | 'NONE' }> {
     const policy = await this.core.policy('GOOGLE_CALENDAR');
     const pcfg = this.core.policyConfig<{ redirectUri?: string }>(policy);
-    const plat = await this.platformIntegrations.getInternalProvider('GOOGLE_OAUTH').catch(() => null);
-    const usePlat = Boolean(plat?.isEnabled && plat.isConfigured);
-    const clientId = String((usePlat && plat!.config.clientId) || this.config.get<string>('auth.google.clientId', '') || '').trim();
-    const clientSecret = String((usePlat && plat!.credentials.clientSecret) || this.config.get<string>('auth.google.clientSecret', '') || '').trim();
-    const redirectUri = String(pcfg.redirectUri || `${API_PUBLIC_URL()}/integrations/oauth/google-calendar/callback`).trim();
-    return { clientId, clientSecret, redirectUri };
+    const plat = await this.platformIntegrations.getInternalProvider('GOOGLE_CALENDAR_OAUTH').catch(() => null);
+    const fromPlatform = Boolean(plat?.isEnabled && plat.isConfigured);
+    const envId = String(process.env.GOOGLE_CALENDAR_CLIENT_ID || '').trim();
+    const envSecret = String(process.env.GOOGLE_CALENDAR_CLIENT_SECRET || '').trim();
+    const clientId = fromPlatform ? String(plat!.config.clientId || '').trim() : envId;
+    const clientSecret = fromPlatform ? String(plat!.credentials.clientSecret || '').trim() : envSecret;
+    const redirectUri = String(
+      (fromPlatform && plat!.config.redirectUri) || pcfg.redirectUri || `${API_PUBLIC_URL()}/integrations/oauth/google-calendar/callback`,
+    ).trim();
+    const source = fromPlatform ? 'PLATFORM' : envId && envSecret ? 'ENVIRONMENT' : 'NONE';
+    return { clientId, clientSecret, redirectUri, source };
   }
 
   async setupStatus() {
     const c = await this.oauthClient();
-    return { configured: Boolean(c.clientId && c.clientSecret), redirectUri: c.redirectUri };
+    return { configured: Boolean(c.clientId && c.clientSecret), redirectUri: c.redirectUri, source: c.source };
   }
 
   async startConnect(actor: HubActor & { userId: string }, returnPath?: string) {
@@ -99,7 +109,7 @@ export class GoogleCalendarService implements OnModuleInit, OnModuleDestroy {
     if (!client.clientId || !client.clientSecret) {
       throw new ServiceUnavailableException({
         code: 'GOOGLE_OAUTH_NOT_CONFIGURED',
-        message: 'Google sign-in is not configured on this platform yet. Ask the platform administrator to add the Google OAuth client.',
+        message: 'Google Calendar is not set up on this platform yet. Ask the platform administrator to add the Google Calendar OAuth client.',
       });
     }
     const user = await this.prisma.user.findUnique({ where: { id: actor.userId }, select: { email: true } });
@@ -149,7 +159,7 @@ export class GoogleCalendarService implements OnModuleInit, OnModuleDestroy {
       await this.core.assertAvailable('GOOGLE_CALENDAR', null);
       const client = await this.oauthClient();
       const verifier = this.core.openString(row.verifierEncrypted || '', `oauth-state:${stateHash}`);
-      const tokens = await google.exchangeCode({ ...client, code: params.code, verifier });
+      const tokens = await google.exchangeCode({ clientId: client.clientId, clientSecret: client.clientSecret, redirectUri: client.redirectUri, code: params.code, verifier });
       if (!tokens.scope.split(/\s+/).includes(google.CALENDAR_SCOPE)) {
         await google.revokeToken(tokens.accessToken).catch(() => undefined);
         return back(path, { provider: 'google-calendar', result: 'error', reason: 'scope' });
@@ -183,7 +193,8 @@ export class GoogleCalendarService implements OnModuleInit, OnModuleDestroy {
         });
         calendarId = created.id;
       }
-      const nextSettings = { ...settings, calendarId, calendarName: 'Intellix.Bot' };
+      // Remembered so a later change of the OAuth client asks this person to reconnect
+      const nextSettings = { ...settings, calendarId, calendarName: 'Intellix.Bot', oauthClientId: client.clientId };
       const connection =
         existing ||
         (await this.prisma.integrationConnection.create({
@@ -245,10 +256,18 @@ export class GoogleCalendarService implements OnModuleInit, OnModuleDestroy {
       await this.markNeedsReauth(connection, 'The Google authorization is missing. Reconnect Google Calendar.');
       throw new PermanentJobError('Google Calendar needs to be reconnected.');
     }
+    const client = await this.oauthClient();
+    const madeWith = parseJson<Record<string, any>>(connection.configJson, {}).oauthClientId;
+    if (!client.clientId || !client.clientSecret || (madeWith && madeWith !== client.clientId)) {
+      await this.markNeedsReauth(
+        connection,
+        client.clientId ? 'The platform changed its Google Calendar app. Reconnect Google Calendar.' : 'Google Calendar is not set up on this platform any more.',
+      );
+      throw new PermanentJobError('The Google Calendar OAuth client changed or was removed.');
+    }
     if (creds.oauthAccessToken && connection.tokenExpiresAt && connection.tokenExpiresAt.getTime() - Date.now() > 60_000) {
       return creds.oauthAccessToken;
     }
-    const client = await this.oauthClient();
     try {
       const t = await google.refreshTokens({ clientId: client.clientId, clientSecret: client.clientSecret, refreshToken: creds.oauthRefreshToken });
       const { sealed, hints } = this.core.seal(connection.id, { oauthAccessToken: t.accessToken, oauthRefreshToken: t.refreshToken });

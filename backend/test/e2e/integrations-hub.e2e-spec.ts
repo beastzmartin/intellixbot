@@ -40,7 +40,8 @@ const APP_SECRET = 'meta-app-secret-for-tests';
 const platformSent: Array<{ to: string; template: string; text: string }> = [];
 const waSent: Array<{ to: string; template: string; params: string[] }> = [];
 let calendarSeq = 0;
-const google = { calendars: new Map<string, any>(), events: new Map<string, any>(), calls: [] as string[], revoked: [] as string[] };
+const CAL_CLIENT = 'calendar-app.apps.googleusercontent.com';
+const google = { calendars: new Map<string, any>(), events: new Map<string, any>(), calls: [] as string[], revoked: [] as string[], tokenClients: [] as string[] };
 const stub = http.createServer((req, res) => {
   let b = '';
   req.on('data', (c) => (b += c));
@@ -54,6 +55,8 @@ const stub = http.createServer((req, res) => {
     // Google OAuth
     if (p === '/g/token') {
       const f = new URLSearchParams(b);
+      google.tokenClients.push(f.get('client_id') || '');
+      if (f.get('client_id') !== CAL_CLIENT || f.get('client_secret') !== 'cal-secret-123') return send(401, { error: 'invalid_client', error_description: 'The OAuth client was not found.' });
       if (f.get('grant_type') === 'authorization_code') {
         if (f.get('code') !== 'good-code' || !f.get('code_verifier')) return send(400, { error: 'invalid_grant' });
         return send(200, { access_token: 'g-access-1', refresh_token: 'g-refresh-1', expires_in: 3600, scope: 'openid email https://www.googleapis.com/auth/calendar.app.created' });
@@ -275,7 +278,7 @@ describe('Integrations hub (PostgreSQL)', () => {
       INTELLIX_API_URL: s, INTELLIX_ACCESS_TOKEN: 'x', INTELLIX_INVITATION_TEMPLATE: 'platform_invite', INTELLIX_ACCOUNT_NOTICE_TEMPLATE: 'notice_tpl',
       EMAIL_API_URL: s, EMAIL_API_KEY: 'x', DEFAULT_TEST_OTP: '', ADMIN_PHONE_NUMBER: '', OTP_RESEND_SECONDS: '10',
       PLATFORM_ADMIN_ALLOWED_IPS: '', PLATFORM_ADMIN_MFA_OPTIONAL: 'false',
-      GOOGLE_OAUTH_CLIENT_ID: 'test-client', GOOGLE_OAUTH_CLIENT_SECRET: 'test-secret',
+      GOOGLE_OAUTH_CLIENT_ID: 'signin-client.apps.googleusercontent.com', GOOGLE_OAUTH_CLIENT_SECRET: 'signin-secret', GOOGLE_CALENDAR_CLIENT_ID: '', GOOGLE_CALENDAR_CLIENT_SECRET: '',
       GOOGLE_OAUTH_TOKEN_URL: `${s}/g/token`, GOOGLE_OAUTH_REVOKE_URL: `${s}/g/revoke`, GOOGLE_OAUTH_USERINFO_URL: `${s}/g/userinfo`,
       GOOGLE_CALENDAR_API_BASE: `${s}/g/cal`, WHATSAPP_GRAPH_API_BASE: `${s}/graph`,
       INTEGRATIONS_ALLOW_PRIVATE_NETWORK: 'true', INTEGRATIONS_SMTP_ALLOW_SELF_SIGNED: 'true', APP_WEB_URL: 'http://web.test',
@@ -599,11 +602,37 @@ describe('Integrations hub (PostgreSQL)', () => {
     let taskId: string;
     const events = () => [...google.events.values()];
 
+    it('uses its own OAuth client, set by a platform admin, stored encrypted and separate from Google sign-in', async () => {
+      // The sign-in client exists in the environment but is never used for the calendar
+      const before = await ok(call('get', '/me/integrations/google-calendar', a.token));
+      expect(before.setup).toEqual({ configured: false, redirectUri: `${apiBase}/integrations/oauth/google-calendar/callback`, source: 'NONE' });
+      expect(await err(call('post', '/me/integrations/google-calendar/connect', a.token, {}))).toEqual([503, 'GOOGLE_OAUTH_NOT_CONFIGURED']);
+
+      const KEY = '/platform/integrations/managed/GOOGLE_CALENDAR_OAUTH';
+      expect(await err(call('put', KEY, a.token, { config: { clientId: CAL_CLIENT }, reason: REASON }))).toEqual([403, expect.any(String)]);
+      expect(await err(call('put', KEY, owner.token, { config: { clientId: 'not-a-client-id' }, reason: REASON }))).toEqual([400, 'INVALID_CLIENT_ID']);
+      await ok(call('put', KEY, owner.token, { isEnabled: true, config: { clientId: CAL_CLIENT }, credentials: { clientSecret: 'wrong-secret' }, reason: REASON }));
+      const bad = await ok(call('post', `${KEY}/test`, owner.token));
+      expect(bad.ok).toBe(false);
+      expect(bad.message).toMatch(/rejected the client ID or client secret/);
+      const saved = await ok(call('put', KEY, owner.token, { isEnabled: true, config: { clientId: CAL_CLIENT }, credentials: { clientSecret: 'cal-secret-123' }, reason: REASON }));
+      expect(saved.credentialHints.clientSecret).toMatch(/^•+-123$/);
+      expect(JSON.stringify(saved)).not.toContain('cal-secret-123');
+      const row = await prisma.platformIntegration.findUniqueOrThrow({ where: { key: 'GOOGLE_CALENDAR_OAUTH' } });
+      expect(row.credentialsEncrypted).toBeTruthy();
+      expect(row.credentialsEncrypted).not.toContain('cal-secret-123');
+      expect((await ok(call('post', `${KEY}/test`, owner.token))).ok).toBe(true);
+      // Google sign-in keeps its own, untouched entry
+      const signIn = await prisma.platformIntegration.findUnique({ where: { key: 'GOOGLE_OAUTH' } });
+      expect(signIn?.configJson || '').not.toContain(CAL_CLIENT);
+    });
+
     it('reports whether Google is configured and starts consent with PKCE and the calendar-only scope', async () => {
       const status = await ok(call('get', '/me/integrations/google-calendar', a.token));
-      expect(status).toEqual({ connection: null, setup: { configured: true, redirectUri: `${apiBase}/integrations/oauth/google-calendar/callback` } });
+      expect(status).toEqual({ connection: null, setup: { configured: true, redirectUri: `${apiBase}/integrations/oauth/google-calendar/callback`, source: 'PLATFORM' } });
       const { authorizeUrl } = await ok(call('post', '/me/integrations/google-calendar/connect', a.token, { returnPath: '/integrations/connected' }));
       const u = new URL(authorizeUrl);
+      expect(u.searchParams.get('client_id')).toBe(CAL_CLIENT);
       expect(u.searchParams.get('scope')).toBe('openid email https://www.googleapis.com/auth/calendar.app.created');
       expect(u.searchParams.get('code_challenge_method')).toBe('S256');
       expect(u.searchParams.get('access_type')).toBe('offline');
@@ -706,6 +735,25 @@ describe('Integrations hub (PostgreSQL)', () => {
       const row = await prisma.integrationConnection.findUniqueOrThrow({ where: { id: connId } });
       expect([row.status, row.credentialsEncrypted]).toEqual(['DISCONNECTED', null]);
       expect(await prisma.calendarEventLink.count({ where: { connectionId: connId } })).toBe(0);
+      expect(google.tokenClients.every((c) => c === CAL_CLIENT)).toBe(true);
+    });
+
+    it('asks people to reconnect when the platform replaces the calendar OAuth client', async () => {
+      const { authorizeUrl } = await ok(call('post', '/me/integrations/google-calendar/connect', a.token, {}));
+      await call('get', `/integrations/oauth/google-calendar/callback?code=good-code&state=${new URL(authorizeUrl).searchParams.get('state')}`);
+      const mine = await ok(call('get', '/me/integrations/google-calendar', a.token));
+      expect(mine.connection.status).toBe('CONNECTED');
+      await prisma.integrationJob.updateMany({ where: { status: 'PENDING' }, data: { runAfter: new Date() } });
+      await jobs.drain();
+
+      const KEY = '/platform/integrations/managed/GOOGLE_CALENDAR_OAUTH';
+      await ok(call('put', KEY, owner.token, { config: { clientId: 'another-app.apps.googleusercontent.com' }, reason: REASON }));
+      await ok(call('post', `/me/integrations/google-calendar/${mine.connection.id}/resync`, a.token));
+      await prisma.integrationJob.updateMany({ where: { status: 'PENDING' }, data: { runAfter: new Date() } });
+      await jobs.drain();
+      const after = await ok(call('get', '/me/integrations/google-calendar', a.token));
+      expect(after.connection).toMatchObject({ status: 'NEEDS_REAUTH', lastError: 'The platform changed its Google Calendar app. Reconnect Google Calendar.' });
+      await ok(call('put', KEY, owner.token, { config: { clientId: CAL_CLIENT }, reason: REASON }));
     });
   });
 

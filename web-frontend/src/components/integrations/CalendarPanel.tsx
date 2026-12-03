@@ -137,7 +137,7 @@ export function CalendarPanel({ onChanged }: { onChanged?: () => void }) {
           Intellix.Bot creates its own calendar called Intellix.Bot in your Google account and only writes there. It cannot see your other calendars or events.
         </InlineNotice>
         {!data.setup.configured && (
-          <InlineNotice tone="warning">Google sign-in is not set up on this platform yet. A platform administrator needs to add the Google OAuth client first.</InlineNotice>
+          <InlineNotice tone="warning">Google Calendar is not set up on this platform yet. A platform administrator adds its Google OAuth client under Super Admin, Integrations Hub, Policies.</InlineNotice>
         )}
         {notice && <InlineNotice tone={notice.tone}>{notice.text}</InlineNotice>}
         <Button onClick={connect} loading={busy === 'connect'} disabled={!data.setup.configured}>

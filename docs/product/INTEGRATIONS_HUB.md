@@ -16,7 +16,18 @@ The Integrations Hub connects Intellix.Bot to a person's Google Calendar, to a w
 
 ### Google Calendar (personal)
 - OAuth 2.0 with PKCE. Scopes: `openid email https://www.googleapis.com/auth/calendar.app.created`. This scope only lets the app create its own calendar and manage events in it; other calendars and events are never readable.
-- Reuses the platform Google OAuth client (Super Admin, Authentication & Auth, or `GOOGLE_OAUTH_CLIENT_ID` / `_SECRET`). The calendar redirect URI `${API_PUBLIC_URL}/integrations/oauth/google-calendar/callback` must be added to that client in Google Cloud. It can be overridden in the policy.
+- Uses its own OAuth client, separate from Google sign-in, so the two have different client IDs, secrets, consent screens and redirect URIs. Set it at **Super Admin > Integrations Hub > Policies > Google Calendar OAuth client**:
+  1. In Google Cloud, enable the Google Calendar API.
+  2. Create an OAuth client ID of type Web application (not the sign-in client).
+  3. Add the redirect URI shown in the panel, by default `${API_PUBLIC_URL}/integrations/oauth/google-calendar/callback`, and the `calendar.app.created` scope on the consent screen.
+  4. Paste the client ID and secret, give a reason, save, then press **Test with Google**.
+- The test sends Google a dummy authorization code: Google answers `invalid_grant` for a valid client and `invalid_client` for a wrong ID or secret.
+- Storage: the `GOOGLE_CALENDAR_OAUTH` entry of the platform credential store.
+  - The secret is encrypted with AES-256-GCM, never returned, and shown only as its last 4 characters.
+  - Saving needs `integrations.manage` and a recent sign-in, and every change goes to the integration audit log.
+  - `GOOGLE_CALENDAR_CLIENT_ID` / `GOOGLE_CALENDAR_CLIENT_SECRET` are used only when the stored client is switched off or missing.
+  - The Google sign-in client (`GOOGLE_OAUTH`) is never used for the calendar.
+- Each connection remembers which client it was made with. When the platform replaces the client, connected calendars are marked "Needs reconnecting" instead of failing silently.
 - Creates an "Intellix.Bot" calendar and mirrors tasks assigned to the person that have a due date. Completed, cancelled, deleted, archived and unassigned tasks are removed.
 - Filters: workspace, project, department, priority, status. Reminders default to 30 minutes and 1 day, up to five. Time zone, event length, overdue handling ("Overdue ·" prefix, red event), and automatic sync can all be set.
 - Duplicates are prevented by deterministic event ids and a content hash; an unchanged task makes no Google call.
@@ -83,13 +94,14 @@ The page also covers monitoring: connections and health, calls, errors, cost, th
 | `API_PUBLIC_URL` | Public base of the API for OAuth callbacks and webhooks, e.g. `https://api.example.com/api/v1`. Defaults to localhost. |
 | `INTEGRATION_WORKER_ENABLED` | `false` stops the integration queue on this server (run it on worker nodes only). |
 | `INTEGRATIONS_ALLOW_PRIVATE_NETWORK` | `true` allows local and private addresses outside production, for development only. |
+| `GOOGLE_CALENDAR_CLIENT_ID`, `GOOGLE_CALENDAR_CLIENT_SECRET` | Fallback for the Google Calendar OAuth client when none is saved in Super Admin. Never the sign-in client. |
 | `INTEGRATIONS_SMTP_ALLOW_SELF_SIGNED` | `true` accepts self-signed SMTP certificates outside production, for tests only. |
 
 `GOOGLE_*_URL`, `GOOGLE_CALENDAR_API_BASE` and `WHATSAPP_GRAPH_API_BASE` exist only so tests can use local stand-ins. They are ignored when `NODE_ENV=production`.
 
 ## Needs real credentials to verify
 The automated tests use local stand-ins that speak each protocol. The following have not been exercised against the real services:
-- Google Calendar: a Google OAuth client with the calendar redirect URI, and a real Google account.
+- Google Calendar: a dedicated Google Calendar OAuth client with the redirect URI added, and a real Google account. The client check itself was run against real Google, which rejected a fake client as expected.
 - WhatsApp: a Meta WhatsApp Business account, a system-user token, the app secret, approved templates, and the webhook subscription in the Meta app.
 - SMTP: a real mail server and mailbox.
 - MCP: a third-party remote MCP server, including one using OAuth and one using the earlier SSE transport.

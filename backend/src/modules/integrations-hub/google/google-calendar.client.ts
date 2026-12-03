@@ -32,7 +32,8 @@ export class GoogleApiError extends Error {
     return this.status === 400 || this.status === 401;
   }
   get needsReauth() {
-    return this.reason === 'invalid_grant' || this.status === 401;
+    // invalid_client / unauthorized_client: the token belongs to an OAuth client that was replaced or deleted
+    return this.reason === 'invalid_grant' || this.reason === 'invalid_client' || this.reason === 'unauthorized_client' || this.status === 401;
   }
 }
 

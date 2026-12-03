@@ -27,6 +27,7 @@ export const ALLOWED_MANAGED_INTEGRATIONS = [
   'CLOUDFLARE_R2',
   'GOOGLE_MAPS',
   'GOOGLE_OAUTH',
+  'GOOGLE_CALENDAR_OAUTH',
   'INTELLIX_WHATSAPP',
   'TRANSACTIONAL_EMAIL_SMTP',
 ] as const;
@@ -173,6 +174,13 @@ export class PlatformIntegrationsService {
       ];
       return this.scoreChecks(checks);
     }
+    if (key === 'GOOGLE_CALENDAR_OAUTH') {
+      const checks: Array<[string, boolean]> = [
+        ['clientId', Boolean(String(config.clientId || '').trim())],
+        ['clientSecret', Boolean(String(creds.clientSecret || '').trim())],
+      ];
+      return this.scoreChecks(checks);
+    }
     if (key === 'INTELLIX_WHATSAPP') {
       const checks: Array<[string, boolean]> = [
         ['apiUrl', Boolean(String(config.apiUrl || '').trim())],
@@ -287,6 +295,18 @@ export class PlatformIntegrationsService {
           iosClientId: process.env.GOOGLE_OAUTH_IOS_CLIENT_ID || '',
           scopes: 'openid email profile',
         }),
+      },
+      {
+        // Separate from Google sign-in: its own OAuth client, consent screen and redirect URI
+        key: 'GOOGLE_CALENDAR_OAUTH',
+        category: 'CALENDAR',
+        providerType: 'GOOGLE_CALENDAR_OAUTH',
+        name: 'Google Calendar OAuth client',
+        isEnabled: false,
+        isConfigured: false,
+        isDefault: false,
+        status: 'DISABLED',
+        configJson: JSON.stringify({ clientId: '', redirectUri: '' }),
       },
       {
         key: 'INTELLIX_WHATSAPP',
@@ -645,6 +665,29 @@ export class PlatformIntegrationsService {
       } else {
         mergedConfig.redirectUri = '';
       }
+    }
+
+    if (key === 'GOOGLE_CALENDAR_OAUTH') {
+      mergedConfig.clientId = String(mergedConfig.clientId || '').trim();
+      if (mergedConfig.clientId && !/^[A-Za-z0-9._-]+\.apps\.googleusercontent\.com$/.test(mergedConfig.clientId)) {
+        throw new BadRequestException({
+          code: 'INVALID_CLIENT_ID',
+          message: 'Enter the OAuth client ID from Google Cloud. It ends with .apps.googleusercontent.com.',
+        });
+      }
+      const redirectUri = String(mergedConfig.redirectUri || '').trim();
+      if (redirectUri) {
+        let parsed: URL;
+        try {
+          parsed = new URL(redirectUri);
+        } catch {
+          throw new BadRequestException({ code: 'INVALID_REDIRECT_URI', message: 'Enter a full redirect URI, or leave it empty to use the default.' });
+        }
+        if (parsed.protocol !== 'https:' && process.env.NODE_ENV === 'production') {
+          throw new BadRequestException({ code: 'INVALID_REDIRECT_URI', message: 'The redirect URI must use HTTPS in production.' });
+        }
+      }
+      mergedConfig.redirectUri = redirectUri;
     }
 
     if (key === 'INTELLIX_WHATSAPP') {
@@ -1027,6 +1070,34 @@ export class PlatformIntegrationsService {
         }
         ok = true;
         detail = `Google OAuth credentials present (${String(config.clientId).slice(0, 12)}…) and Google OIDC discovery/JWKS reachable.`;
+      } else if (key === 'GOOGLE_CALENDAR_OAUTH') {
+        // Google checks the client before the code: invalid_grant proves the ID and secret belong together
+        const tokenUrl =
+          process.env.NODE_ENV === 'production'
+            ? 'https://oauth2.googleapis.com/token'
+            : process.env.GOOGLE_OAUTH_TOKEN_URL || 'https://oauth2.googleapis.com/token';
+        const res = await fetch(tokenUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            grant_type: 'authorization_code',
+            code: 'intellix-connection-test',
+            client_id: String(config.clientId || ''),
+            client_secret: String(creds.clientSecret || ''),
+            redirect_uri: String(config.redirectUri || '') || 'https://localhost/unused',
+          }).toString(),
+          signal: AbortSignal.timeout(10_000),
+        });
+        const body: any = await res.json().catch(() => ({}));
+        const err = String(body?.error || '');
+        if (err === 'invalid_client' || err === 'unauthorized_client') {
+          throw new Error('Google rejected the client ID or client secret. Copy both again from Google Cloud > APIs & Services > Credentials.');
+        }
+        if (err !== 'invalid_grant' && err !== 'redirect_uri_mismatch') {
+          throw new Error(`Google answered unexpectedly (HTTP ${res.status}${err ? `, ${err}` : ''}).`);
+        }
+        ok = true;
+        detail = `Google accepted the client ID and secret (${String(config.clientId).slice(0, 12)}…).`;
       } else if (key === 'INTELLIX_WHATSAPP') {
         const base = String(config.apiUrl || '').replace(/\/+$/, '');
         const ver = String(config.apiVersion || 'v19.0');
