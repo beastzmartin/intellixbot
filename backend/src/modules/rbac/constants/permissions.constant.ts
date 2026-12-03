@@ -308,6 +308,11 @@ export enum PermissionKey {
   IDEA_STAGES_MANAGE = 'idea.stages.manage',
   INTEGRATIONS_READ = 'integrations.read',
   INTEGRATIONS_MANAGE = 'integrations.manage',
+
+  // Intellix AI Engine
+  AI_USE = 'ai.use',
+  AI_READ = 'ai.read',
+  AI_MANAGE = 'ai.manage',
 }
 
 export type PermissionCategory =
@@ -344,7 +349,8 @@ export type PermissionCategory =
   | 'NOTIFICATIONS'
   | 'APPROVAL'
   | 'IDEA'
-  | 'INTEGRATIONS';
+  | 'INTEGRATIONS'
+  | 'AI';
 
 export interface PermissionDefinition {
   key: PermissionKey;
@@ -645,6 +651,9 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   def(PermissionKey.IDEA_STAGES_MANAGE, 'Manage Idea Board Stages', 'Add, rename, reorder and limit idea board columns', 'IDEA', 'Ideas', 'Manage Stages'),
   def(PermissionKey.INTEGRATIONS_READ, 'View Integrations', 'View configured workspace integrations', 'INTEGRATIONS', 'Integrations', 'View'),
   def(PermissionKey.INTEGRATIONS_MANAGE, 'Manage Integrations', 'Configure WhatsApp, Email, Calendar, and webhook integrations', 'INTEGRATIONS', 'Integrations', 'Manage'),
+  def(PermissionKey.AI_USE, 'Use AI Features', 'Generate, rewrite, summarize, translate, extract and transcribe with Intellix AI', 'AI', 'AI', 'Use'),
+  def(PermissionKey.AI_READ, 'View AI Usage', 'View AI usage, cost and the request log of the workspace', 'AI', 'AI', 'View'),
+  def(PermissionKey.AI_MANAGE, 'AI Billing Requests', 'See AI usage and billing and ask the platform for more AI credits or a higher limit (AI configuration is managed by the platform)', 'AI', 'AI', 'Manage'),
 ];
 
 /**
@@ -837,6 +846,9 @@ export const WORKSPACE_ROLE_PERMISSIONS: Record<SystemRoleKey, PermissionKey[]> 
     PermissionKey.TIME_TRACKING_APPROVE,
     PermissionKey.TASK_SETTINGS_FIELDS_MANAGE,
     PermissionKey.IDEA_READ,
+    PermissionKey.AI_USE,
+    PermissionKey.AI_READ,
+    PermissionKey.AI_MANAGE,
     PermissionKey.IDEA_CREATE,
     PermissionKey.IDEA_SHARE,
     PermissionKey.IDEA_COLLABORATE,
@@ -1062,6 +1074,8 @@ export const WORKSPACE_ROLE_PERMISSIONS: Record<SystemRoleKey, PermissionKey[]> 
     PermissionKey.CHECKLIST_REVIEW,
     PermissionKey.TIME_TRACKING_APPROVE,
     PermissionKey.IDEA_READ,
+    PermissionKey.AI_USE,
+    PermissionKey.AI_READ,
     PermissionKey.IDEA_CREATE,
     PermissionKey.IDEA_SHARE,
     PermissionKey.IDEA_COLLABORATE,
@@ -1115,6 +1129,7 @@ export const WORKSPACE_ROLE_PERMISSIONS: Record<SystemRoleKey, PermissionKey[]> 
     PermissionKey.NOTIFICATIONS_VIEW,
     PermissionKey.VIEW_MANAGE,
     PermissionKey.IDEA_READ,
+    PermissionKey.AI_USE,
     PermissionKey.IDEA_CREATE,
     PermissionKey.IDEA_SHARE,
     PermissionKey.IDEA_COLLABORATE,
@@ -1196,6 +1211,7 @@ export const WORKSPACE_ROLE_PERMISSIONS: Record<SystemRoleKey, PermissionKey[]> 
     PermissionKey.NOTIFICATIONS_VIEW,
     PermissionKey.VIEW_MANAGE,
     PermissionKey.IDEA_READ,
+    PermissionKey.AI_USE,
     PermissionKey.IDEA_CREATE,
     PermissionKey.IDEA_SHARE,
     PermissionKey.IDEA_COLLABORATE,
@@ -1280,6 +1296,7 @@ export const WORKSPACE_ROLE_PERMISSIONS: Record<SystemRoleKey, PermissionKey[]> 
     PermissionKey.NOTIFICATIONS_VIEW,
     PermissionKey.VIEW_MANAGE,
     PermissionKey.IDEA_READ,
+    PermissionKey.AI_USE,
     PermissionKey.IDEA_CREATE,
     PermissionKey.IDEA_SHARE,
     PermissionKey.IDEA_COLLABORATE,
@@ -1356,6 +1373,7 @@ export const WORKSPACE_ROLE_PERMISSIONS: Record<SystemRoleKey, PermissionKey[]> 
     PermissionKey.APPROVAL_DECIDE,
     PermissionKey.TASK_SETTINGS_VIEW,
     PermissionKey.IDEA_READ,
+    PermissionKey.AI_USE,
     PermissionKey.IDEA_CREATE,
     PermissionKey.IDEA_SHARE,
     PermissionKey.IDEA_COLLABORATE,

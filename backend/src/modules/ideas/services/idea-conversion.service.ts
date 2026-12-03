@@ -117,6 +117,73 @@ export class IdeaConversionService implements OnModuleInit, OnModuleDestroy {
     return this.execute(userId, idea, this.buildTask(idea, task), idea.conversionState);
   }
 
+  /**
+   * Links tasks the person has just created from this idea with the AI Task Creator (which created them through
+   * the normal task engine after the person confirmed the drafts). The same rules as a manual conversion apply:
+   * the person may promote the idea, approval is satisfied, and a private idea needs an explicit share
+   * confirmation. Only the person's own tasks created in the last day can be linked.
+   */
+  async linkCreatedTasks(
+    userId: string,
+    workspaceId: string,
+    ideaId: string,
+    taskIds: string[],
+    confirmShare?: boolean,
+  ) {
+    const { idea, can } = await this.core.context(userId, workspaceId, ideaId);
+    if (idea.linkedTaskId) {
+      throw new ConflictException({
+        code: 'IDEA_ALREADY_CONVERTED',
+        message: 'This idea is already a task.',
+        taskId: idea.linkedTaskId,
+      });
+    }
+    this.core.require(can.promote, 'You cannot turn this idea into a task.');
+    this.assertConvertible(idea, confirmShare);
+    const ids = [...new Set(taskIds)];
+    const tasks = await this.prisma.task.findMany({
+      where: {
+        id: { in: ids },
+        workspaceId,
+        deletedAt: null,
+        createdBy: userId,
+        createdAt: { gte: new Date(Date.now() - 24 * 3_600_000) },
+      },
+      select: { id: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    if (!ids.length || tasks.length !== ids.length) {
+      throw new ConflictException({
+        code: 'IDEA_TASKS_NOT_LINKABLE',
+        message: 'Only tasks you created from this idea in the last day can be linked to it.',
+      });
+    }
+    const stale = new Date(Date.now() - STALE_CLAIM_MS);
+    const claim = await this.prisma.workspaceIdea.updateMany({
+      where: {
+        id: idea.id,
+        linkedTaskId: null,
+        archivedAt: null,
+        deletedAt: null,
+        OR: [{ conversionState: { not: 'PROCESSING' } }, { conversionClaimedAt: { lt: stale } }],
+      },
+      data: { conversionState: 'PROCESSING', conversionClaimedAt: new Date(), conversionOwnerId: userId },
+    });
+    if (claim.count !== 1) {
+      throw new ConflictException({
+        code: 'CONVERSION_IN_PROGRESS',
+        message: 'This idea is already being converted.',
+      });
+    }
+    // The first task created is the idea's primary task; every task is named in the idea's history
+    const order = new Map(tasks.map((t, i) => [t.id, i]));
+    const sorted = [...ids].sort((a, b) => order.get(a)! - order.get(b)!);
+    return {
+      ...(await this.finish(userId, idea, sorted[0], { taskId: sorted[0], taskIds: sorted, viaAi: true })),
+      taskIds: sorted,
+    };
+  }
+
   private assertConvertible(idea: any, confirmShare?: boolean) {
     if (idea.archivedAt) {
       throw new ConflictException({
@@ -193,6 +260,11 @@ export class IdeaConversionService implements OnModuleInit, OnModuleDestroy {
       throw err;
     }
 
+    return this.finish(userId, idea, taskId, { taskId });
+  }
+
+  /** Links a created task, moves the idea to Converted, copies files and tells the people following it. */
+  private async finish(userId: string, idea: any, taskId: string, detail: Record<string, unknown>) {
     const stages = await this.core.ensureStages(idea.workspaceId);
     await this.prisma.workspaceIdea.update({
       where: { id: idea.id },
@@ -215,7 +287,7 @@ export class IdeaConversionService implements OnModuleInit, OnModuleDestroy {
       idea.id,
       taskId,
     );
-    await this.core.touch(idea, userId, 'CONVERTED', { taskId, skippedAttachments });
+    await this.core.touch(idea, userId, 'CONVERTED', { ...detail, skippedAttachments });
     await this.core.notify(
       idea.id,
       [idea.authorId, idea.assigneeId, ...(await this.core.followerIds(idea.id))],

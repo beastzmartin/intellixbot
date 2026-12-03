@@ -16,6 +16,7 @@ import {
   draftFromDrill, drillTitle, filterChips, formatCell, formatInstant, metricText, QUICK_PERIODS, reportFromView, setPrivateTasks, statusLabel, VIEW_LABELS, withDefaults, words,
 } from '@/lib/reports/center-helpers';
 import { cn } from '@/lib/utils';
+import { AiInsightsPanel } from '../ai/AiInsightsPanel';
 import { ChartCard } from './Charts';
 import { CustomFieldFilterList, Field, Help, inputClass, MultiSelect, Notice } from './parts';
 import type { BuilderStart } from './ReportBuilder';
@@ -158,6 +159,7 @@ export function InsightPage({
           <p className="text-xs text-muted-foreground">Live figures, {data.period.label}, as of {formatInstant(data.asOf, data.period.timezone)} ({data.period.timezone})</p>
           {view === 'approvals' && <Link href="/reports/approvals" className="inline-block text-sm text-primary hover:underline">Approver workload, turnaround, rework and more</Link>}
           <MetricGrid metrics={data.metrics} onOpen={open} />
+          <AiInsightsPanel workspaceId={options.workspace.id} source={{ kind: 'live', view, config }} compact />
           {data.charts.length > 0 && (
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
               {data.charts.map((c) => <ChartCard key={c.key} chart={c} onSelect={(p: ChartPoint, title) => p.drill && open(p.drill, title)} />)}

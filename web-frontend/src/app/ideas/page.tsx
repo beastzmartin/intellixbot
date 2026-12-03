@@ -2,7 +2,8 @@
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { CalendarDays, Columns3, LayoutGrid, Lightbulb, List, Plus, Search, SlidersHorizontal, X } from 'lucide-react';
+import { CalendarDays, Columns3, LayoutGrid, Lightbulb, List, Plus, Search, SlidersHorizontal, Wand2, X } from 'lucide-react';
+import { AiIdeaComposer } from '@/components/ideas/ai/AiIdeaComposer';
 import { IdeaBoard } from '@/components/ideas/IdeaBoard';
 import { IdeaCard } from '@/components/ideas/IdeaCard';
 import { IdeaDrawer } from '@/components/ideas/IdeaDrawer';
@@ -65,6 +66,7 @@ function IdeasWorkspace({ workspaceId }: { workspaceId: string }) {
   const [showFilters, setShowFilters] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [form, setForm] = useState<{ idea?: Idea; defaults?: IdeaFormDefaults } | null>(null);
+  const [composing, setComposing] = useState(false);
   const [promoteId, setPromoteId] = useState<string | null>(null);
   const [managingStages, setManagingStages] = useState(false);
   const [version, setVersion] = useState(0);
@@ -400,6 +402,11 @@ function IdeasWorkspace({ workspaceId }: { workspaceId: string }) {
         </h1>
         <div className="flex gap-2">
           {meta.permissions.manageStages && <Button variant="secondary" onClick={() => setManagingStages(true)}>Columns</Button>}
+          {meta.permissions.create && (
+            <Button variant="secondary" onClick={() => setComposing(true)} title="Write or say it roughly; AI structures it">
+              <Wand2 className="h-4 w-4" strokeWidth={1.5} /><span className="hidden sm:inline">Capture with AI</span><span className="sm:hidden">AI</span>
+            </Button>
+          )}
           {meta.permissions.create && <Button onClick={() => setForm({})} title="Shortcut: N"><Plus className="h-4 w-4" />New Idea</Button>}
         </div>
       </div>
@@ -585,12 +592,20 @@ function IdeasWorkspace({ workspaceId }: { workspaceId: string }) {
 
       {openId && (
         <IdeaDrawer workspaceId={workspaceId} ideaId={openId} meta={meta} version={version} onClose={() => openIdea(null)} onChanged={refresh}
-          onEdit={(idea) => setForm({ idea })} onPromote={setPromoteId} menuFor={menuFor} />
+          onEdit={(idea) => setForm({ idea })} onPromote={setPromoteId} menuFor={menuFor} onOpenIdea={(id) => openIdea(id)} />
       )}
       {form && (
         <IdeaFormModal open workspaceId={workspaceId} meta={meta} idea={form.idea} defaults={form.defaults} onClose={() => setForm(null)}
           onSaved={(_, warning) => { setNotice(warning ? { text: warning, bad: true } : { text: 'Idea saved.' }); refresh(); }} />
       )}
+      <AiIdeaComposer
+        open={composing}
+        workspaceId={workspaceId}
+        onClose={() => setComposing(false)}
+        onOpenIdea={(id) => { setComposing(false); openIdea(id); }}
+        // The idea form decides the space (Sketchpad, Open Floor, Team Room) and saves; nothing is shared before that
+        onUse={(d) => { setComposing(false); setForm({ defaults: { title: d.title, description: d.description, category: d.category, priority: d.priority, tags: d.tags } }); }}
+      />
       <PromoteIdea workspaceId={workspaceId} ideaId={promoteId} onClose={() => { setPromoteId(null); refresh(); }}
         onConverted={(text) => { setNotice({ text }); refresh(); }} />
       {managingStages && (

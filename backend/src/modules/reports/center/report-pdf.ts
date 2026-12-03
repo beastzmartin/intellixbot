@@ -641,6 +641,7 @@ export class PdfWriter implements ReportWriter {
     const o = this.extras.options;
     this.cover();
     if (o.statistics) this.statistics();
+    this.aiInsights();
     if (o.charts) this.charts();
     if (this.extras.groups) await this.groupTable(this.extras.groups);
     if (o.detail === 'DETAILED') await this.dataTables();
@@ -757,6 +758,51 @@ export class PdfWriter implements ReportWriter {
       : m.type === 'duration'
         ? formatDuration(m.value)
         : m.value.toLocaleString('en');
+  }
+
+  private paragraph(text: string, size = 9, bold = false, color?: string, indent = 0): void {
+    const w = this.width - indent;
+    const lines = this.text.lines(text, w, size, bold);
+    const lineHeight = size * 1.4;
+    // Long paragraphs continue on the next page instead of running past the footer
+    for (let i = 0; i < lines.length; ) {
+      let fit = Math.floor((this.bottom - this.y) / lineHeight);
+      if (fit < 1) {
+        this.page();
+        fit = Math.floor((this.bottom - this.y) / lineHeight);
+      }
+      const chunk = lines.slice(i, i + fit);
+      this.y += this.text.draw(chunk, this.margin + indent, this.y, w, size, color ? { color } : undefined);
+      i += chunk.length;
+    }
+    this.y += 3;
+  }
+
+  /** AI insights, clearly labelled, each finding followed by the figures it rests on. */
+  private aiInsights(): void {
+    const ai = this.info.aiInsights;
+    if (!ai) return;
+    this.heading(`AI insights by ${ai.siteName}`);
+    if (ai.headline) this.paragraph(ai.headline, 10, true);
+    if (ai.executiveSummary) this.paragraph(ai.executiveSummary);
+    for (const f of ai.findings) {
+      this.y += 2;
+      this.paragraph(f.title, 9, true);
+      this.paragraph(f.summary);
+      if (f.evidence.length) this.paragraph(`Based on: ${f.evidence.join('; ')}`, 7, false, MUTED, 8);
+    }
+    if (ai.recommendations.length) {
+      this.y += 4;
+      this.paragraph('Recommendations', 9, true);
+      ai.recommendations.forEach((r, i) => {
+        this.paragraph(`${i + 1}. ${r.title} (${r.priority.toLowerCase()} priority)${r.detail ? ` – ${r.detail}` : ''}`, 9, false, undefined, 8);
+        if (r.evidence.length) this.paragraph(`Based on: ${r.evidence.join('; ')}`, 7, false, MUTED, 16);
+      });
+    }
+    if (ai.dataGaps.length) this.paragraph(`Data gaps: ${ai.dataGaps.join(' ')}`, 8, false, MUTED);
+    this.paragraph(ai.note, 7, false, MUTED);
+    this.y += 6;
+    this.rule();
   }
 
   private statistics(): void {

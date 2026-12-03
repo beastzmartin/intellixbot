@@ -22,6 +22,18 @@ export interface ReportFileInfo {
   generatedAt: Date;
   filters: string[];
   summary?: { metrics: Metric[]; charts: Chart[]; groups: InsightTable | null };
+  /** AI insights written from `summary`, each finding with the figures it rests on. */
+  aiInsights?: FileInsights | null;
+}
+
+export interface FileInsights {
+  siteName: string;
+  headline: string;
+  executiveSummary: string;
+  findings: Array<{ title: string; summary: string; evidence: string[] }>;
+  recommendations: Array<{ title: string; detail: string; priority: string; evidence: string[] }>;
+  dataGaps: string[];
+  note: string;
 }
 
 export const MIME: Record<ReportFormat, string> = {
@@ -273,6 +285,36 @@ class XlsxWriter implements ReportWriter {
     await new Promise((r) => setImmediate(r));
   }
 
+  private insightsSheet(): void {
+    const ai = this.info.aiInsights;
+    if (!ai) return;
+    const sheet = this.book.addWorksheet('AI insights');
+    sheet.columns = [{ width: 28 }, { width: 90 }, { width: 50 }];
+    const add = (cells: string[], bold = false): void => {
+      const row = sheet.addRow(cells.map((c) => neutraliseFormula(c)));
+      row.alignment = { wrapText: true, vertical: 'top' };
+      if (bold) row.font = { bold: true };
+      row.commit();
+    };
+    add([`AI insights by ${ai.siteName}`, ai.headline], true);
+    add(['Executive summary', ai.executiveSummary]);
+    add([]);
+    add(['Finding', 'What the figures show', 'Based on'], true);
+    for (const f of ai.findings) add([f.title, f.summary, f.evidence.join('; ')]);
+    if (ai.recommendations.length) {
+      add([]);
+      add(['Recommendation', 'Detail', 'Based on'], true);
+      for (const r of ai.recommendations) add([`${r.title} (${r.priority.toLowerCase()})`, r.detail, r.evidence.join('; ')]);
+    }
+    if (ai.dataGaps.length) {
+      add([]);
+      add(['Data gaps', ai.dataGaps.join(' ')]);
+    }
+    add([]);
+    add(['Note', ai.note]);
+    sheet.commit();
+  }
+
   private summarySheet(): void {
     const s = this.info.summary;
     if (!s || (!s.metrics.length && !s.groups)) return;
@@ -336,6 +378,7 @@ class XlsxWriter implements ReportWriter {
     if (!this.sheet) this.openSheet();
     this.closeSheet();
     this.summarySheet();
+    this.insightsSheet();
     const about = this.book.addWorksheet('Report information');
     about.columns = [{ width: 24 }, { width: 90 }];
     const i = this.info;

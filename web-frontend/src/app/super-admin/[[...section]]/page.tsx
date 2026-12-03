@@ -14,6 +14,13 @@ import { IntegrationsPage } from '@/components/admin/pages/integrations';
 import { IntegrationsHubPage } from '@/components/admin/pages/integrations-hub';
 import { AuthenticationPage } from '@/components/admin/pages/authentication';
 import { AnalyticsPage, DashboardPage, HealthPage } from '@/components/admin/pages/overview';
+import { AiConnectionsPage, AiOverviewPage, AiTestingPage } from '@/components/admin/pages/ai-ops';
+import { AiFeatureControlsPage, AiModelsPage } from '@/components/admin/pages/ai-models';
+import { AiLogsPage, AiUsagePage } from '@/components/admin/pages/ai-usage';
+import { AiLimitsPage } from '@/components/admin/pages/ai-limits';
+import { AiBillingPage } from '@/components/admin/pages/ai-billing';
+import { AiWorkspacesPage } from '@/components/admin/pages/ai-workspaces';
+import { AiPromptsPage } from '@/components/admin/pages/ai-prompts';
 import { BillingModulesPage, BillingSettingsPage, PaymentMethodsPage, RevenuePage, VerificationsPage } from '@/components/admin/pages/billing';
 
 const PAGES: Record<string, React.ReactNode> = {
@@ -59,6 +66,17 @@ const PAGES: Record<string, React.ReactNode> = {
   security: <SecurityPage />,
   maintenance: <MaintenancePage />,
   settings: <PlatformSettingsPage />,
+  ai: <AiOverviewPage />,
+  'ai/connections': <AiConnectionsPage />,
+  'ai/models': <AiModelsPage />,
+  'ai/features': <AiFeatureControlsPage />,
+  'ai/usage': <AiUsagePage />,
+  'ai/limits': <AiLimitsPage />,
+  'ai/billing': <AiBillingPage />,
+  'ai/workspaces': <AiWorkspacesPage />,
+  'ai/prompts': <AiPromptsPage />,
+  'ai/logs': <AiLogsPage />,
+  'ai/testing': <AiTestingPage />,
 };
 
 export default function SuperAdminPage() {

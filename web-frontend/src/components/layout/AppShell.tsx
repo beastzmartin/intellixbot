@@ -10,6 +10,7 @@ import { Header } from './Header';
 import { RouteAccessGate } from './RouteAccessGate';
 import { CommandPalette } from './CommandPalette';
 import { QuickCreateTaskModal } from '@/components/tasks/QuickCreateTaskModal';
+import { AiTaskCreatorDialog } from '@/components/tasks/ai/AiTaskCreatorDialog';
 import { AddPersonModal } from '@/components/people/AddPersonModal';
 import { PlatformBanners } from '@/components/saas/PlatformBanners';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
@@ -31,6 +32,7 @@ function AppShellFrame({ children }: { children: React.ReactNode }) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [quickCreateOpen, setQuickCreateOpen] = useState(false);
+  const [aiCreateOpen, setAiCreateOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
 
   useEffect(() => {
@@ -130,6 +132,20 @@ function AppShellFrame({ children }: { children: React.ReactNode }) {
           setCommandPaletteOpen(false);
           setQuickCreateOpen(true);
         }}
+        onOpenAiTask={
+          activeWorkspaceId
+            ? () => {
+                setCommandPaletteOpen(false);
+                setAiCreateOpen(true);
+              }
+            : undefined
+        }
+      />
+
+      <AiTaskCreatorDialog
+        isOpen={aiCreateOpen}
+        onClose={() => setAiCreateOpen(false)}
+        workspaceId={activeWorkspaceId || undefined}
       />
 
       <QuickCreateTaskModal

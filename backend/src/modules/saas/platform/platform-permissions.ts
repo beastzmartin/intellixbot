@@ -26,6 +26,8 @@ export const PLATFORM_PERMISSIONS = {
   'flags.manage': 'Change modules and feature flags',
   'integrations.read': 'View integrations, WhatsApp, email, storage, and maps status',
   'integrations.manage': 'Configure API credentials, storage providers, and connection tests',
+  'ai.read': 'View AI Engine usage, cost, models, prompts and request logs',
+  'ai.manage': 'Configure the AI Engine: OpenRouter key, models, routing, budgets, limits and prompt versions',
   'announcements.read': 'View announcements',
   'announcements.manage': 'Create and send announcements',
   'support.read': 'View support tickets',
@@ -98,6 +100,7 @@ export const SYSTEM_PLATFORM_ROLES: Array<{
     permissions: [
       'health.read', 'jobs.read', 'jobs.manage', 'flags.read', 'flags.manage', 'integrations.read',
       'integrations.manage', 'usage.read', 'workspaces.read', 'settings.read', 'maintenance.manage', 'security.read',
+      'ai.read', 'ai.manage',
       'notifications.read', 'notifications.manage', 'notifications.providers.manage', 'notifications.templates.manage', 'notifications.retry',
       'support.read', 'support.access',
     ],

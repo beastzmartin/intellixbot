@@ -43,6 +43,7 @@ import {
   UserCheck,
   UserPlus,
   Users,
+  Wand2,
   X,
 } from 'lucide-react';
 import { Dialog } from '@/components/ui/Dialog';
@@ -70,6 +71,7 @@ import {
   type CreateUnifiedTaskPayload,
 } from '@/lib/api/tasks.api';
 import { workloadApi } from '@/lib/api/workload.api';
+import { AiTaskCreatorDialog } from './ai/AiTaskCreatorDialog';
 import {
   AddTaskModalTriggerContext,
   buildTaskUpdatePayload,
@@ -400,6 +402,8 @@ export function AdvancedAddTaskModal({
 
   // Core Form Fields
   const [title, setTitle] = useState('');
+  const [aiOpen, setAiOpen] = useState(false);
+  const aiCreated = useRef(false);
   const [description, setDescription] = useState('');
   const [instructions, setInstructions] = useState('');
   const [links, setLinks] = useState<Array<{ label: string; url: string }>>([]);
@@ -1812,6 +1816,24 @@ export function AdvancedAddTaskModal({
 
   return (
     <>
+      {!isEditMode && (
+        <AiTaskCreatorDialog
+          isOpen={isOpen && aiOpen}
+          onClose={() => {
+            setAiOpen(false);
+            // Tasks were created with AI: this empty form has nothing left to do
+            if (aiCreated.current) onClose();
+          }}
+          workspaceId={resolvedWorkspaceId}
+          defaultProjectId={projectId || null}
+          defaultDepartmentId={departmentIds[0] || null}
+          initialInstruction={[title.trim(), description.replace(/<[^>]+>/g, ' ').trim()].filter(Boolean).join('\n')}
+          onCreated={() => {
+            aiCreated.current = true;
+            onCreated?.();
+          }}
+        />
+      )}
       <Dialog
         isOpen={isOpen}
         onClose={handleAttemptClose}
@@ -1842,6 +1864,22 @@ export function AdvancedAddTaskModal({
           </div>
 
           <div className="flex items-center gap-1.5 max-sm:w-full">
+            {!isEditMode && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  aiCreated.current = false;
+                  setAiOpen(true);
+                }}
+                className="gap-1.5"
+                title="Describe or say the work and let AI draft complete tasks"
+              >
+                <Wand2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+                Create with AI
+              </Button>
+            )}
             {/* Template Picker (Create mode only) */}
             {!isEditMode && templates.length > 0 && (
               <select

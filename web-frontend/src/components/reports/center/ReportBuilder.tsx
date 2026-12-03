@@ -14,6 +14,7 @@ import {
   Draft, emptyConfig, filterChips, formatCell, BUCKETS, keepAllowedColumns, setPrivateTasks, startConfig, statusLabel, stepError, withDefaults, words,
 } from '@/lib/reports/center-helpers';
 import { cn } from '@/lib/utils';
+import { aiReportsApi } from '@/lib/api/ai-reports.api';
 import { ColumnPicker } from './ColumnPicker';
 import { ConfirmDialog, CustomFieldFilterList, Field, inputClass, MultiSelect, Notice, TextDialog, Toggle, TYPE_ICONS, VISIBILITY } from './parts';
 
@@ -504,6 +505,11 @@ function PeriodStep({ options: o, type, config, set }: Pick<StepProps, 'options'
 }
 
 function ExportStep({ options: o, config, set }: Pick<StepProps, 'options' | 'config' | 'set'>) {
+  const [aiInsights, setAiInsights] = useState<{ available: boolean; reason: string | null } | null>(null);
+  useEffect(() => {
+    if (o.audience === 'CLIENT') return;
+    aiReportsApi.context(o.workspace.id).then((c) => setAiInsights(c.features.summary)).catch(() => setAiInsights(null));
+  }, [o.audience, o.workspace.id]);
   const locked = config.scope.includePrivateTasks || o.workspace.personal;
   const pdf = (patch: Partial<PdfOptions>) => set('output', { pdf: { ...config.output.pdf, ...patch } });
   return (
@@ -548,6 +554,17 @@ function ExportStep({ options: o, config, set }: Pick<StepProps, 'options' | 'co
         </div>
       )}
       {config.output.format === 'CSV' && <Toggle checked={config.output.bom} onChange={(bom) => set('output', { bom })} label="Excel-friendly CSV" text="Adds a UTF-8 marker so Excel shows every alphabet correctly." />}
+      {o.audience !== 'CLIENT' && config.output.format !== 'CSV' && aiInsights && (
+        <Toggle
+          checked={Boolean(config.output.aiInsights) && aiInsights.available}
+          disabled={!aiInsights.available}
+          onChange={(on) => set('output', { aiInsights: on })}
+          label="Add AI insights"
+          text={aiInsights.available
+            ? 'A short summary and recommendations written by AI from this report’s own figures, each citing the figures it rests on. Uses your workspace’s AI allowance.'
+            : aiInsights.reason || 'AI is not available.'}
+        />
+      )}
       <Field label="Who can open this report">
         {locked && (
           <p className="mb-2 flex items-center gap-2 rounded-xl border border-border bg-muted p-3 text-sm">

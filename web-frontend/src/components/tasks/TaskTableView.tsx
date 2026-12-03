@@ -581,7 +581,7 @@ export function TaskTableView({
         </div>
       </div>
 
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="border-b border-border bg-surface text-xs font-medium text-muted-foreground">

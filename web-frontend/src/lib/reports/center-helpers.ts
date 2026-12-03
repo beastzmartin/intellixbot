@@ -26,7 +26,7 @@ export function emptyConfig(): ReportConfig {
     period: { preset: 'ALL_TIME', basis: 'CREATED', startDate: null, endDate: null, startTime: null, endTime: null },
     columns: [],
     output: {
-      name: '', format: 'XLSX', bom: true, groupBy: 'NONE',
+      name: '', format: 'XLSX', bom: true, groupBy: 'NONE', aiInsights: false,
       pdf: { orientation: 'LANDSCAPE', detail: 'DETAILED', charts: true, statistics: true, branding: true },
     },
     sharing: { visibility: 'PRIVATE', userIds: [], roleIds: [] },

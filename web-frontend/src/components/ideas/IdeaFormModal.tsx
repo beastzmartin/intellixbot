@@ -13,6 +13,11 @@ import { RichText, TagInput, VISIBILITY, errorText, fieldClass } from './IdeaSha
 
 export interface IdeaFormDefaults {
   title?: string;
+  /** From the AI idea composer: the person reviews everything before saving */
+  description?: string;
+  category?: string;
+  priority?: IdeaPriority;
+  tags?: string[];
   visibility?: IdeaVisibility;
   departmentIds?: string[];
   stageId?: string;
@@ -64,8 +69,8 @@ export function IdeaFormModal({ open, onClose, onSaved, workspaceId, meta, idea,
     if (!open) return;
     const next = {
       title: idea?.title || defaults?.title || '',
-      description: idea?.description || '',
-      tags: idea?.tags || [],
+      description: idea?.description || defaults?.description || '',
+      tags: idea?.tags || defaults?.tags || [],
       assigneeId: idea?.assigneeId || '',
       departmentId: idea?.departmentId || '',
       projectId: idea?.projectId || '',
@@ -79,8 +84,8 @@ export function IdeaFormModal({ open, onClose, onSaved, workspaceId, meta, idea,
     setDepartmentId(next.departmentId);
     setTeamAssign(Boolean(idea?.assignDepartmentMembers));
     setProjectId(next.projectId);
-    setPriority(idea?.priority || 'MEDIUM');
-    setCategory(idea?.category || 'GENERAL');
+    setPriority(idea?.priority || defaults?.priority || 'MEDIUM');
+    setCategory(idea?.category || defaults?.category || 'GENERAL');
     setVisibility(next.visibility);
     setShared(next.shared);
     setRequiresApproval(Boolean(idea?.requiresApproval));

@@ -211,7 +211,15 @@ export interface ReportConfig {
     endTime: string | null;
   };
   columns: Array<{ key: string; label: string | null }>;
-  output: { name: string; format: ReportFormat; bom: boolean; groupBy: Grouping; pdf: PdfOptions };
+  output: {
+    name: string;
+    format: ReportFormat;
+    bom: boolean;
+    groupBy: Grouping;
+    pdf: PdfOptions;
+    /** Add AI insights, written from the report's own statistics, to the PDF and Excel file. */
+    aiInsights: boolean;
+  };
   sharing: { visibility: ReportVisibility; userIds: string[]; roleIds: string[] };
 }
 
@@ -506,6 +514,7 @@ export function parseReportConfig(input: unknown): ReportConfig {
     format: o.one('format', FORMATS, 'XLSX'),
     bom: o.bool('bom', true),
     groupBy: o.one('groupBy', GROUPINGS, 'NONE'),
+    aiInsights: o.bool('aiInsights', false),
     pdf: {
       orientation: d.one('orientation', ['PORTRAIT', 'LANDSCAPE'] as const, 'LANDSCAPE'),
       detail: d.one('detail', ['SUMMARY', 'DETAILED'] as const, 'DETAILED'),

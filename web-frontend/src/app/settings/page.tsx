@@ -19,6 +19,7 @@ import {
   CreditCard,
   AlertTriangle,
   Wallet,
+  Wand2,
 } from 'lucide-react';
 import Link from 'next/link';
 import { notificationsApi, QuietHours } from '@/lib/api/notifications.api';
@@ -28,6 +29,7 @@ import { WorkspaceNotificationSettings } from '@/components/settings/WorkspaceNo
 import { NotificationPreferencesTab } from '@/components/account/NotificationPreferencesTab';
 import { WORKSPACE_MODULE_CATALOG } from '@/lib/workspace/module-visibility';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
+import { AiUsageBilling } from '@/components/settings/AiUsageBilling';
 import { useTheme } from '@/components/theme/ThemeProvider';
 import { AccountSettingsLink, WorkspaceSignInPolicy } from '@/components/settings/WorkspaceSignInPolicy';
 import { PersonalAccountSecurityPanel } from '@/components/account/PersonalAccountSecurityPanel';
@@ -44,6 +46,7 @@ type SettingsTabId =
   | 'modules'
   | 'integrations'
   | 'billing'
+  | 'ai'
   | 'notifications';
 
 export default function SettingsPage() {
@@ -113,10 +116,12 @@ export default function SettingsPage() {
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      const paramTab = new URLSearchParams(window.location.search).get('tab');
+      const rawTab = new URLSearchParams(window.location.search).get('tab');
+      // AI notifications link to ?tab=ai-billing
+      const paramTab = rawTab === 'ai-billing' ? 'ai' : rawTab;
       if (
         paramTab &&
-        ['profile', 'notifications', 'appearance', 'security', 'workspace', 'modules', 'integrations', 'billing'].includes(
+        ['profile', 'notifications', 'appearance', 'security', 'workspace', 'modules', 'ai', 'integrations', 'billing'].includes(
           paramTab,
         )
       ) {
@@ -182,6 +187,9 @@ export default function SettingsPage() {
     Boolean(activeWorkspace?.isOwner) ||
     hasPermission('settings.update') ||
     hasPermission('workspace.update');
+  // Owners and admins, or anyone allowed to see billing; the server checks again
+  const canSeeAiBilling =
+    Boolean(activeWorkspace?.isOwner) || hasPermission('ai.manage') || hasPermission('billing.view');
   const canManageNotifications = canManageWorkspace || hasPermission('notifications.manage');
 
   const isPersonalWorkspace = (activeWorkspace?.type || '').toUpperCase() === 'PERSONAL';
@@ -211,6 +219,7 @@ export default function SettingsPage() {
               { id: 'modules', label: 'Modules & Features', icon: Layers },
             ]
             : []),
+          ...(canSeeAiBilling ? [{ id: 'ai', label: 'AI usage & billing', icon: Wand2 }] : []),
           ...(canManageWorkspace && !isPersonalWorkspace
             ? [
               { id: 'integrations', label: 'Integrations', icon: Plug },
@@ -757,6 +766,8 @@ export default function SettingsPage() {
           </Card>
         </div>
       )}
+
+      {activeTab === 'ai' && canSeeAiBilling && activeWorkspaceId && <AiUsageBilling workspaceId={activeWorkspaceId} />}
 
       {activeTab === 'integrations' && canManageWorkspace && !isPersonalWorkspace && (
         <Card>

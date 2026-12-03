@@ -25,6 +25,8 @@
 - **Backend**: NestJS 10 + TypeScript 5.4 + Express + Prisma ORM 5.14 + PostgreSQL 16+ + Redis 7.2+ (`ioredis`) + Pino + Helmet + Throttler + `@nestjs/jwt`.
 - **Authentication**: IntellixAPI WhatsApp OTP + Keyed HMAC-SHA256 + 15m JWT Access Tokens + 30d SHA-256 Hashed Refresh Tokens with Token Family Rotation.
 - **Multi-Tenancy & Authorization**: Dual-scoped RBAC (`ORGANIZATION`, `WORKSPACE`), 38 granular permissions catalog, idempotent system role seeding (`OWNER`, `ADMIN`, `MANAGER`, `MEMBER`, `VIEWER`, `GUEST`), delegation ceiling enforcement, personal workspaces uncoupled from organizations, and mobile number-based invitations with verified phone identity matching.
+- **AI Engine**: OpenRouter via the global `AiModule` (`backend/src/modules/ai/`, `docs/product/AI_ENGINE.md`). All AI features must go through `AiEngineService`/`AiTextService`: no direct provider calls, no hard-coded prices.
+- **AI in modules**: Tasks (AI Task Creator), Ideas and Reports (`docs/product/AI_IDEAS_REPORTS.md`). AI results are drafts the person confirms; report figures are always computed by the Report Center and AI must cite them (fact sheet F1…); features can be switched off or limited per feature (`disabledFeatures`, `featureDailyLimits`).
 - **API Contracts**: OpenAPI 3.1 specifications in `contracts/api/openapi.json` (68KB, 46 endpoints).
 - **Web Frontend (Upcoming)**: Next.js 14+ (App Router, TypeScript) + Tailwind CSS + Radix UI + TanStack Query + Zustand.
 - **Mobile Frontend (Upcoming)**: Independent codebase (Awaiting Phase 8 prompt).

@@ -13,6 +13,7 @@ import { formatCell, formatInstant, metricText } from '@/lib/reports/center-help
 import { cn } from '@/lib/utils';
 import { ChartCard, chartValue } from './Charts';
 import { MetricGrid } from './InsightPage';
+import { AiInsightsPanel } from '../ai/AiInsightsPanel';
 import { inputClass, Notice, VisibilityMark } from './parts';
 
 const WIDE = new Set(['title', 'description', 'session_notes', 'completion_notes', 'request_title']);
@@ -20,8 +21,10 @@ const defaultWidth = (c: PlannedColumn) => (WIDE.has(c.key) ? 280 : c.type === '
 
 /** Shows the stored snapshot. Nothing here reads live task data. */
 export function ReportViewer({
-  api, reportId, links, defaultView, fallbackSiteName, fallbackWorkspaceName, onClose, onRegenerate,
+  api, reportId, links, defaultView, fallbackSiteName, fallbackWorkspaceName, onClose, onRegenerate, workspaceId,
 }: {
+  /** Inside the app only: enables AI insights on completed reports */
+  workspaceId?: string;
   api: ReportCenterApi; reportId: string; /** Task pages exist only inside the app, not in the client portal */ links: boolean; defaultView?: 'summary' | 'detailed';
   fallbackSiteName?: string; fallbackWorkspaceName?: string;
   onClose: () => void; onRegenerate: (r: ReportDetail) => void;
@@ -218,6 +221,9 @@ export function ReportViewer({
       <div className="min-h-0 flex-1 overflow-auto" tabIndex={0} aria-label="Report rows">
         {error && <div className="p-4"><Notice bad text={error} /></div>}
         {!data && !error && (report && !ready ? <p className="p-10 text-center text-sm text-muted-foreground">This report has no results to show.</p> : <div className="p-4"><Skeleton className="h-96" /></div>)}
+        {ready && workspaceId && report?.summaryData && (
+          <div className="px-4 pt-4 sm:px-6"><AiInsightsPanel workspaceId={workspaceId} source={{ kind: 'saved', reportId }} compact /></div>
+        )}
         {summary && report?.summaryData && (
           <div className="space-y-5 p-4 sm:p-6">
             <p className="text-xs text-muted-foreground">Figures of this saved report. They do not change when tasks change.</p>

@@ -27,6 +27,9 @@ import { ReportScopeService } from './center/report-scope.service';
 import { ReportSummaryService } from './center/report-summary.service';
 import { ReportTemplatesService } from './center/report-templates.service';
 import { ReportWorkerService } from './center/report-worker.service';
+import { ReportAiController } from './ai/report-ai.controller';
+import { ReportAiAnalysisService } from './ai/report-ai-analysis.service';
+import { ReportAiService } from './ai/report-ai.service';
 
 @Module({
   imports: [
@@ -40,7 +43,7 @@ import { ReportWorkerService } from './center/report-worker.service';
     ProjectsModule,
     ClientsModule,
   ],
-  controllers: [ReportsController, ReportBuilderController, ReportInsightsController, GeneratedReportsController, ReportTemplatesController],
+  controllers: [ReportsController, ReportBuilderController, ReportInsightsController, GeneratedReportsController, ReportTemplatesController, ReportAiController],
   providers: [
     ReportQueryEngineService,
     ReportsService,
@@ -54,6 +57,8 @@ import { ReportWorkerService } from './center/report-worker.service';
     ReportWorkerService,
     GeneratedReportsService,
     ReportTemplatesService,
+    ReportAiAnalysisService,
+    ReportAiService,
   ],
   exports: [ReportQueryEngineService, ReportsService, ReportWorkerService],
 })

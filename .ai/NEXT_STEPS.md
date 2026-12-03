@@ -1,5 +1,40 @@
 # Prioritized Next Steps Queue
 
+## AI Pricing & Billing Complete (2026-12-03)
+1. With a real OpenRouter key (AICC-001): run Testing & diagnostics, then compare a month of provider spend on Usage & analytics with OpenRouter's activity page.
+2. Set customer pricing (AI pricing & billing → Pricing): markup, fee per request, feature rates (voice and detailed reports usually higher); set the USD → INR rate.
+3. Choose each plan's billing (prepaid credits or included) and allowances; move any workspace on a contract to usage billing or custom pricing in Credit accounts.
+4. Tell workspace owners that AI settings moved to the platform (AIB-004); review their existing rules and limits in Workspace management.
+5. Later: payment gateway for credits and add-ons (AIB-003), tax lines on AI invoices, platform-admin notifications for key/provider alerts (AIB-002).
+
+
+## AI Management & Control Center Complete (2026-12-03)
+1. Platform owner, with a real OpenRouter key: `/super-admin/ai/connections` → Add key, `/super-admin/ai/models` → Sync, `/super-admin/ai/testing` → Run live checks (AICC-001).
+2. Set the USD → INR rate, the platform and default workspace budgets and alert thresholds under Usage & Costs.
+3. Decide per plan whether AI is included and paid by budget or credits, monthly included credit and trial (Limits & Plans → Plans & trials); create and publish add-on packs.
+4. Route the expensive features (`reports.ai_analysis`, `ideas.ai_proposal`) to stronger models and the cheap ones to economy (Models → Feature routing).
+5. Send AI alerts through the notification engine (AICC-003); later a payment gateway for add-ons (AICC-004).
+
+
+## AI Ideas & AI Reports Complete (2026-12-03)
+1. With a real OpenRouter key: structure an idea from English, Hindi and Hinglish notes, run each idea action, a discussion summary and a detailed report analysis; check that findings cite figures and few numbers are flagged unverified (AIR-001).
+2. Choose models per feature in AI settings: keep the economical default for `reports.ai_summary` and `ideas.ai_assist`; consider a stronger model for `reports.ai_analysis` and `ideas.ai_proposal`.
+3. Decide default daily limits per feature for the platform (`featureDailyLimits`) and whether any group should start switched off.
+4. Super Admin web screen for platform AI settings, switches and limits (AIR-007 / AI-006).
+5. Mobile screens once `ISSUE-002` is unblocked; the APIs are ready.
+
+## AI Task Creator Complete (2026-12-03)
+1. After saving a real OpenRouter key: draft from English, Hindi and Hinglish instructions and from a real voice note in Chrome/Safari; check titles, deadlines in the workspace time zone and that unknown names are reported, not invented (AITC-001/002).
+2. Decide whether drafts should also link to existing tasks as dependencies (AITC-003).
+3. Mobile screens for AI task creation once `ISSUE-002` is unblocked; the APIs are ready.
+
+## Intellix AI Engine Complete (2026-12-03)
+1. Platform owner: save the OpenRouter key at `PUT /api/v1/platform/ai/key`, `POST /platform/ai/models/refresh`, then try generate, translate (Hinglish) and a voice note (AI-001); compare costs with the OpenRouter activity page (AI-002).
+2. Decide the data-collection policy (`provider.dataCollection`, AI-004) and the default workspace budget (`defaultWorkspaceMonthlyBudgetUsd`, $5 today) and plan allow-list.
+3. AI Task Creator is built (see the section above this one); try it with a real key and a real microphone (AITC-001/002).
+4. Web screens: workspace AI settings and usage, Super Admin AI console (AI-006).
+5. Later: let AI features call connected MCP tools through the existing approval flow (HUB-003).
+
 ## Integrations Hub Complete (2026-12-02)
 1. Platform owner: add `${API_PUBLIC_URL}/integrations/oauth/google-calendar/callback` to the Google OAuth client and set `API_PUBLIC_URL` in each environment (HUB-002).
 2. Verify with real credentials (HUB-001): connect a Google account, a WhatsApp Business number (paste webhook URL and verify token into the Meta app, sync and map templates), a real SMTP server, and one remote MCP server with OAuth.

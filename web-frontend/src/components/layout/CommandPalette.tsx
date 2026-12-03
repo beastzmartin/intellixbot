@@ -25,6 +25,7 @@ import {
   Briefcase,
   Globe,
   Lightbulb,
+  Wand2,
 } from 'lucide-react';
 import { useTheme } from '@/components/theme/ThemeProvider';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
@@ -35,6 +36,8 @@ interface CommandPaletteProps {
   isOpen: boolean;
   onClose: () => void;
   onOpenQuickTask: () => void;
+  /** Opens the AI Task Creator; the item is hidden when not given. */
+  onOpenAiTask?: () => void;
 }
 
 interface CommandItem {
@@ -63,7 +66,7 @@ interface SearchResults {
   files?: Array<{ id: string; originalFileName: string; taskId?: string; projectId?: string }>;
 }
 
-export function CommandPalette({ isOpen, onClose, onOpenQuickTask }: CommandPaletteProps) {
+export function CommandPalette({ isOpen, onClose, onOpenQuickTask, onOpenAiTask }: CommandPaletteProps) {
   const router = useRouter();
   const { setTheme, resolvedTheme } = useTheme();
   const { activeWorkspace, activeWorkspaceId, isModuleEnabled, hasPermission, isExternalClientOnly } =
@@ -135,6 +138,19 @@ export function CommandPalette({ isOpen, onClose, onOpenQuickTask }: CommandPale
             onOpenQuickTask();
           },
         },
+        ...(onOpenAiTask
+          ? [
+              {
+                id: 'new-task-ai',
+                label: 'Create tasks with AI',
+                icon: Wand2,
+                action: () => {
+                  onClose();
+                  onOpenAiTask();
+                },
+              },
+            ]
+          : []),
         {
           id: 'toggle-theme',
           label: `Switch to ${resolvedTheme === 'dark' ? 'light' : 'dark'} mode`,

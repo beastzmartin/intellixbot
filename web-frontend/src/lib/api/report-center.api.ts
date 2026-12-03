@@ -63,7 +63,11 @@ export interface ReportConfig {
   };
   period: { preset: string; basis: string; startDate: string | null; endDate: string | null; startTime: string | null; endTime: string | null };
   columns: Array<{ key: string; label: string | null }>;
-  output: { name: string; format: ReportFormat; bom: boolean; groupBy: Grouping; pdf: PdfOptions };
+  output: {
+    name: string; format: ReportFormat; bom: boolean; groupBy: Grouping; pdf: PdfOptions;
+    /** Add AI insights, written from the report's own statistics, to PDF and Excel files */
+    aiInsights?: boolean;
+  };
   sharing: { visibility: ReportVisibility; userIds: string[]; roleIds: string[] };
 }
 

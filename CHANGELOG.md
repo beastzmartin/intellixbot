@@ -6,6 +6,61 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Added (AI Pricing & Billing, 2026-12-03)
+- AI pricing: markup, fee per successful request and feature-specific rates, platform-wide and per workspace; every charge stored on the request and in the ledger with the rule it used.
+- Billing modes: prepaid credits, usage-based (postpaid, invoiced monthly), included and free; unlimited workspaces; refunds; credit and limit-increase requests with approval; paid and usage invoices in the normal invoice series with PDF download.
+- Quotas on charges, input and output tokens, per day, week, month or year, with a monthly reset day; reset times in refusals.
+- Per-feature temperature, reasoning effort, timeout and retries.
+- Super Admin: Workspace Management, AI Pricing & Billing, Usage & Analytics (revenue, refunds, profit, retries, weekly/monthly/yearly trends, forecast, CSV export).
+- Settings → AI usage & billing for workspace owners and admins: allowance, credits, limits and what is left, next reset, voice minutes, charges by feature and member, activity, transactions, invoices, requests and feature availability, with CSV export.
+- AI usage, limit, credit and billing notifications through the notification system.
+
+### Changed (AI Pricing & Billing, 2026-12-03)
+- Workspace AI settings, keys, rules and limits are managed by Super Admin only; workspace endpoints refuse changes with `AI_MANAGED_BY_PLATFORM`.
+- Provider costs, prices and markups are removed from every workspace-facing AI response, including AI answers in Tasks, Ideas and Reports.
+- The credit ledger is append-only (database trigger).
+
+### Added (AI Management & Control Center, 2026-12-03)
+- Super Admin → AI Management: Overview, API Connections (OpenRouter key with live check, rotate, disable, health, limit and credits), Models (live catalog and prices, switch on/off, tiers, price history, per-feature primary and fallback models, routing profiles, price ceilings, output caps, provider rules, defaults), Feature Controls (global switch; allow/deny by plan, module, workspace, role or person; "Check a person"), Usage & Costs (spend in USD and INR at historical rates, tokens, audio, latency, success, by workspace, member, model, feature and provider; estimated vs actual; budgets, alerts, markup), Limits & Plans (daily/monthly request, spend, token and audio-minute limits, hard or soft; AI per plan with included and trial credit; add-on packs with manual approval; credit accounts and ledger), Prompt Templates (versions, drafts, playground comparing up to three models with schema validation, activate and roll back), Request Logs (diagnostics, redacted previews, retention, retries and timeouts) and Testing (live smoke tests).
+- Settings → AI features: who in the workspace may use which AI feature, workspace limits within the platform's, AI credits and add-on requests, alerts and use by member.
+- AI credit ledger with one debit per request, idempotent grants and automatic cost corrections; budget, credit, quota, key and model alerts.
+- Migration `20261215000000_ai_control_center` (additive).
+
+
+### Added (AI Ideas & AI Reports, 2026-12-03)
+- Ideas: Capture with AI (typed or spoken rough thoughts → structured idea with objective, benefits, approach, effort, risks, next steps → normal idea form, space chosen by the person) and an AI tab on every idea: Improve, Expand, Summarise, Alternatives, Feasibility, Action plan with confirmed save, discussion summaries with exact counts and cited comments, similar ideas among the ideas you can see, Plan tasks with the AI Task Creator (idea linked and marked converted after you confirm), and editable project proposals that open the project form.
+- Reports: Ask AI (plain-language or voice request → validated report configuration and preview → builder), AI insights on every report page and saved report (executive summary, completion trends, overdue, workload, project health, approval bottlenecks, recommendations, previous-period comparison), each finding showing the figures it rests on, and an optional AI insights section in PDF and Excel files.
+- Settings → AI features: switch AI features on or off per feature, per-person daily limits, monthly spend against budget and 30-day usage and cost per feature.
+
+### Changed (AI Ideas & AI Reports)
+- AI Engine: per-feature switches and daily limits for the platform and each workspace, availability checks before work starts (`AI_FORBIDDEN` for roles without AI), voice features always use speech-to-text models.
+
+### Fixed (AI Ideas & AI Reports)
+- AI Engine: a fresh database could answer 500 when two requests read the AI platform settings for the first time at once.
+
+### Added (Intellix AI Task Creator, 2026-12-03)
+- Create tasks with AI from the Tasks page, the Add Task modal (including global quick-create) and the command palette: type or speak an instruction (English, Hindi, Hinglish), review complete drafts and confirm.
+- Voice input with live waveform, timer, pause and resume, playback, discard, re-record, audio upload and transcription with retry; the transcript is editable before drafting.
+- Drafts with professional titles, descriptions, objectives, deliverables, acceptance criteria, assignees, project, department, priority, type, start and deadline in the workspace time zone with the default due time, estimate, tags, checklist, subtasks, dependencies between drafts, recurrence and custom fields; several tasks from one instruction.
+- AI actions on fields (Improve, Expand, Shorten, Fix grammar, Translate, Generate checklist, Generate subtasks, each with Undo), selective regeneration of chosen parts, missing-field warnings, server re-check and a confirmation step; partial failures can be retried without duplicates.
+- Only real workspace members, projects, departments, tags and fields can be used: the model sees catalogue keys only and every draft is re-checked on the server; tasks are created through the normal task service, so approvals, notifications and audit logs apply.
+
+### Changed
+- AI Engine: structured answers that omit optional fields are accepted; the platform output-token setting is a default rather than a cap; platform settings check only newly added models; platform settings writes create the row when missing.
+- Web API client accepts a per-request timeout for long AI calls.
+
+### Fixed
+- Task table no longer widens the whole page (hidden "Actions" header label escaped its scroll box), which pushed side panels off-screen on phones.
+
+### Added (Intellix AI Engine, 2026-12-03)
+- Migration `20261213000000_ai_engine`: platform and workspace AI settings with sealed OpenRouter keys, live model catalog, prompt versions, AI request ledger and workspace-scoped response cache, with CHECK constraints and a one-active-version index.
+- Global AI Engine (`backend/src/modules/ai/`) on OpenRouter: text generation, rewriting (improve, expand, shorten, fix grammar, formal, friendly, simplify, bulletize), summaries with key points, translation including Hinglish, structured extraction validated against a JSON Schema subset, and speech-to-text from uploads or base64 audio.
+- Live model availability and pricing from OpenRouter; defaults GPT-OSS 20B (fallbacks Gemini 2.5 Flash Lite, GPT-4.1 Nano) and Whisper Large V3 Turbo (fallback Whisper Large V3); per-feature, per-workspace and per-request model choice, allow-lists, provider routing, timeouts, retries and model fallback.
+- English, Hindi, Hinglish and multi-script input detection with answers in the input language.
+- Versioned prompt templates with publish, activate and rollback for Super Admins.
+- Rate limits, member daily caps and workspace and platform monthly budgets enforced under concurrency; ledger of tokens, audio seconds, actual cost, latency and status with cost reconciliation.
+- Permissions `ai.use`, `ai.read`, `ai.manage` (workspace) and `ai.read`, `ai.manage` (platform); workspace and platform APIs under `/workspaces/:id/ai` and `/platform/ai`; `docs/product/AI_ENGINE.md`; unit and PostgreSQL E2E tests.
+
 ### Added (Integrations Hub, 2026-12-02)
 - Migration `20261212000000_integrations_hub`: provider policies, connections, activity log, daily usage and cost, job queue, OAuth states, calendar event links, WhatsApp templates, message log, MCP capabilities, tool executions and MCP server tokens, with partial unique indexes and CHECK constraints.
 - Integrations sidebar group with All integrations, Connected, Activity logs and Settings; configuration drawers with brand marks, health status, loading, empty and error states.

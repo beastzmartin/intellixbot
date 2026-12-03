@@ -29,6 +29,7 @@ import {
   Star,
   Table2,
   Trash2,
+  Wand2,
   X,
 } from 'lucide-react';
 import { Avatar } from '@/components/ui/Avatar';
@@ -47,6 +48,7 @@ import { formatDue, humanize, priorityLabel, statsFromCounts } from '@/lib/tasks
 import { useRealtimeChannel } from '@/lib/realtime/useRealtime';
 import { useTaskCompletionAction } from '@/hooks/useTaskCompletionAction';
 import { AdvancedAddTaskModal } from './AdvancedAddTaskModal';
+import { AiTaskCreatorDialog } from './ai/AiTaskCreatorDialog';
 import { BulkActionToolbar } from './BulkActionToolbar';
 import { LogTimeModal } from './LogTimeModal';
 import { SavedViewsModal } from './SavedViewsModal';
@@ -196,6 +198,7 @@ export function WorkspaceTasksHub({
 
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [addEditModalOpen, setAddEditModalOpen] = useState(false);
+  const [aiCreatorOpen, setAiCreatorOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
   const [quickCreateDueDate, setQuickCreateDueDate] = useState<string | undefined>(undefined);
   const [duplicateTarget, setDuplicateTarget] = useState<TaskItem | null>(null);
@@ -1010,6 +1013,13 @@ export function WorkspaceTasksHub({
           </div>
 
           {canCreateTask && (
+            <Button variant="outline" onClick={() => setAiCreatorOpen(true)} className="gap-1.5">
+              <Wand2 className="h-4 w-4" strokeWidth={1.5} />
+              <span className="hidden sm:inline">Create with AI</span>
+              <span className="sm:hidden">AI</span>
+            </Button>
+          )}
+          {canCreateTask && (
             <Button onClick={() => openCreateTaskModal()} className="gap-1.5">
               <Plus className="h-4 w-4" strokeWidth={1.75} />
               New task
@@ -1749,6 +1759,16 @@ export function WorkspaceTasksHub({
         onClose={() => setSelectedTaskId(null)}
         workspaceId={activeWorkspaceId}
         onTaskUpdated={(updated) => emitWorkspaceTaskChanged(updated)}
+      />
+
+      <AiTaskCreatorDialog
+        isOpen={aiCreatorOpen}
+        onClose={() => setAiCreatorOpen(false)}
+        workspaceId={activeWorkspaceId}
+        onCreated={(r) => {
+          emitWorkspaceTaskChanged();
+          notify(r.created.length === 1 ? `Created "${r.created[0].title}"` : `Created ${r.created.length} tasks with AI`);
+        }}
       />
 
       <AdvancedAddTaskModal

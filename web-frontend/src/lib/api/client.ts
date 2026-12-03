@@ -148,7 +148,7 @@ function isSignInEndpoint(endpoint: string): boolean {
 
 export async function apiClient<T>(
   endpoint: string,
-  options: RequestInit = {},
+  options: RequestInit & { /** Longer limit for slow work such as AI generation. */ timeoutMs?: number } = {},
   attempt: { refreshed?: boolean; reauthenticated?: boolean } = {},
 ): Promise<T> {
   const signIn = isSignInEndpoint(endpoint);
@@ -182,7 +182,7 @@ export async function apiClient<T>(
   const timeoutId = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, API_CONFIG.timeoutMs);
+  }, options.timeoutMs ?? API_CONFIG.timeoutMs);
 
   try {
     const response = await fetch(url, {

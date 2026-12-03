@@ -16,6 +16,8 @@ import { TaskListsModule } from '../task-lists/task-lists.module';
 import { LabelsModule } from '../labels/labels.module';
 import { ClientsModule } from '../clients/clients.module';
 import { TaskRelationsModule } from '../task-relations/task-relations.module';
+import { AiTaskCreatorController } from './ai/ai-task-creator.controller';
+import { AiTaskCreatorService } from './ai/ai-task-creator.service';
 
 @Module({
   imports: [
@@ -33,8 +35,9 @@ import { TaskRelationsModule } from '../task-relations/task-relations.module';
     WorkloadModule,
     forwardRef(() => ApprovalsModule),
   ],
-  controllers: [TasksController],
-  providers: [TasksService, TaskUnifiedService, TaskCompletionEngineService],
+  // The AI routes are registered first so their fixed segments win over parameterised task routes
+  controllers: [AiTaskCreatorController, TasksController],
+  providers: [TasksService, TaskUnifiedService, TaskCompletionEngineService, AiTaskCreatorService],
   exports: [TasksService, TaskUnifiedService, TaskCompletionEngineService],
 })
 export class TasksModule { }

@@ -529,6 +529,15 @@ model Workspace {
   approvalExecutions           ApprovalExecutionLog[]
   integrationConnections       IntegrationConnection[]
   mcpServerTokens              McpServerToken[]
+  aiSettings                   AiWorkspaceSettings?
+  aiRequests                   AiRequest[]
+  aiFeaturePolicies            AiFeaturePolicy[]                  @relation("AiFeaturePolicyWorkspace")
+  aiLimitPolicies              AiLimitPolicy[]                    @relation("AiLimitPolicyWorkspace")
+  aiCreditAccount              AiCreditAccount?                   @relation("AiCreditAccountWorkspace")
+  aiCreditEntries              AiCreditEntry[]                    @relation("AiCreditEntryWorkspace")
+  aiAddonOrders                AiAddonOrder[]                     @relation("AiAddonOrderWorkspace")
+  aiBillingRequests            AiBillingRequest[]                 @relation("AiBillingRequestWorkspace")
+  aiResponseCache              AiResponseCache[]
 
   @@index([organizationId, status])
   @@index([ownerId, type])
@@ -3060,6 +3069,7 @@ model GeneratedReport {
   periodEnd             DateTime? @map("period_end")
   timezone              String    @default("UTC")
   summaryData           Json?     @map("summary_data") // Statistics and charts of this snapshot
+  aiInsights            Json?     @map("ai_insights") // AI insights written from summary_data, with their evidence
   brandingSnapshot      Json?     @map("branding_snapshot") // Website and workspace branding captured at generation
   isSummary             Boolean   @default(false) @map("is_summary") // Rows are totals, not single records
   scopeProjectIds       String[]  @default([]) @map("scope_project_ids") // Every project the data comes from
@@ -6135,4 +6145,471 @@ model McpServerToken {
   @@index([workspaceId])
   @@index([userId])
   @@map("mcp_server_tokens")
+}
+
+// ============================================================================================================
+// Intellix AI Engine (OpenRouter): settings, sealed keys, live model catalog, prompt versions, request ledger
+// ============================================================================================================
+
+/// Platform-wide AI configuration. A single row with id 'platform'. The OpenRouter key is sealed with AES-256-GCM.
+model AiPlatformSettings {
+  id                 String    @id @default("platform")
+  configJson         String    @default("{}") @map("config_json")
+  apiKeyEncrypted    String?   @map("api_key_encrypted")
+  apiKeyHint         String?   @map("api_key_hint")
+  apiKeyVerifiedAt   DateTime? @map("api_key_verified_at")
+  apiKeyDisabledAt   DateTime? @map("api_key_disabled_at")
+  catalogRefreshedAt DateTime? @map("catalog_refreshed_at")
+  catalogError       String?   @map("catalog_error")
+  updatedBy          String?   @map("updated_by")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  @@map("ai_platform_settings")
+}
+
+/// Per-workspace AI settings, budget and an optional workspace-owned OpenRouter key (sealed per workspace).
+model AiWorkspaceSettings {
+  workspaceId      String    @id @map("workspace_id")
+  configJson       String    @default("{}") @map("config_json")
+  apiKeyEncrypted  String?   @map("api_key_encrypted")
+  apiKeyHint       String?   @map("api_key_hint")
+  apiKeyVerifiedAt DateTime? @map("api_key_verified_at")
+  updatedBy        String?   @map("updated_by")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+  workspace        Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@map("ai_workspace_settings")
+}
+
+/// Model availability and pricing as last fetched from OpenRouter. Prices are USD per unit as published (strings).
+model AiModel {
+  id                  String   @id
+  kind                String // TEXT or TRANSCRIPTION
+  name                String
+  contextLength       Int?     @map("context_length")
+  maxCompletionTokens Int?     @map("max_completion_tokens")
+  promptPrice         String   @default("0") @map("prompt_price")
+  completionPrice     String   @default("0") @map("completion_price")
+  requestPrice        String   @default("0") @map("request_price")
+  audioPrice          String   @default("0") @map("audio_price")
+  pricingJson         String   @default("{}") @map("pricing_json")
+  inputModalities     String   @default("[]") @map("input_modalities")
+  outputModalities    String   @default("[]") @map("output_modalities")
+  supportedParameters String   @default("[]") @map("supported_parameters")
+  expirationDate      String?  @map("expiration_date")
+  isAvailable         Boolean  @default(true) @map("is_available")
+  firstSeenAt         DateTime @default(now()) @map("first_seen_at")
+  lastSeenAt          DateTime @default(now()) @map("last_seen_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  @@index([kind, isAvailable])
+  @@map("ai_models")
+}
+
+/// Published versions of prompt templates. Code ships version 0 of each template; ACTIVE rows override it.
+model AiPromptVersion {
+  id           String    @id @default(uuid())
+  templateKey  String    @map("template_key")
+  version      Int
+  systemPrompt String    @map("system_prompt")
+  userPrompt   String    @map("user_prompt")
+  notes        String?
+  status       String    @default("DRAFT") // DRAFT, ACTIVE, RETIRED
+  createdBy    String?   @map("created_by")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  activatedAt  DateTime? @map("activated_at")
+
+  @@unique([templateKey, version])
+  @@index([templateKey, status])
+  @@map("ai_prompt_versions")
+}
+
+/// One row per AI request: who, what, which model, tokens, audio seconds, actual cost, latency and outcome.
+/// Prompt and output text are never stored here.
+model AiRequest {
+  id                 String     @id @default(uuid())
+  workspaceId        String?    @map("workspace_id")
+  userId             String?    @map("user_id")
+  feature            String
+  operation          String // GENERATE, REWRITE, SUMMARIZE, TRANSLATE, EXTRACT, TRANSCRIBE, TEST
+  templateKey        String?    @map("template_key")
+  templateVersion    Int?       @map("template_version")
+  requestedModel     String?    @map("requested_model")
+  model              String?
+  provider           String?
+  generationId       String?    @map("generation_id")
+  keySource          String     @default("PLATFORM") @map("key_source") // PLATFORM or WORKSPACE
+  status             String // PENDING, SUCCESS, FAILED, CACHED, REJECTED
+  errorCode          String?    @map("error_code")
+  errorMessage       String?    @map("error_message")
+  attempts           Int        @default(0)
+  fallbackUsed       Boolean    @default(false) @map("fallback_used")
+  cacheHit           Boolean    @default(false) @map("cache_hit")
+  promptTokens       Int        @default(0) @map("prompt_tokens")
+  completionTokens   Int        @default(0) @map("completion_tokens")
+  reasoningTokens    Int        @default(0) @map("reasoning_tokens")
+  cachedTokens       Int        @default(0) @map("cached_tokens")
+  audioSeconds       Float      @default(0) @map("audio_seconds")
+  costNanos          BigInt     @default(0) @map("cost_nanos") // USD billionths: OpenRouter reports sub-micro costs
+  estimatedCostNanos BigInt     @default(0) @map("estimated_cost_nanos")
+  chargedNanos       BigInt?    @map("charged_nanos") // customer-facing charge (cost + markup + fee) × feature rate
+  billingMode        String?    @map("billing_mode") // CREDITS, BUDGET, USAGE, FREE when charged
+  costSource         String     @default("NONE") @map("cost_source") // PROVIDER, GENERATION, ESTIMATED, NONE
+  latencyMs          Int?       @map("latency_ms")
+  inputChars         Int        @default(0) @map("input_chars")
+  inputBytes         Int        @default(0) @map("input_bytes")
+  inputHash          String?    @map("input_hash")
+  language           String?
+  createdAt          DateTime   @default(now()) @map("created_at")
+  completedAt        DateTime?  @map("completed_at")
+  workspace          Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, createdAt])
+  @@index([workspaceId, userId, createdAt])
+  @@index([status, costSource])
+  @@index([createdAt])
+  @@map("ai_requests")
+}
+
+/// Workspace-scoped cache of successful deterministic results. The key covers workspace, template version,
+/// model chain and input, so entries never cross workspaces or prompt versions.
+model AiResponseCache {
+  cacheKey     String    @id @map("cache_key")
+  workspaceId  String    @map("workspace_id")
+  feature      String
+  model        String
+  responseJson String    @map("response_json")
+  hitCount     Int       @default(0) @map("hit_count")
+  expiresAt    DateTime  @map("expires_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  workspace    Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+  @@index([expiresAt])
+  @@map("ai_response_cache")
+}
+
+// =============================================================================================================
+// AI Management & Control Center (migration 20261215000000_ai_control_center)
+// Policies, routes, credits, add-ons, exchange rates, price history, alerts and diagnostics around the AI Engine.
+// =============================================================================================================
+
+/// Single row of control-center settings that the engine's own config does not hold: credit billing, markup,
+/// privacy, retention and alert thresholds.
+model AiControlSettings {
+  id         String   @id @default("platform")
+  configJson String   @default("{}") @map("config_json")
+  updatedBy  String?  @map("updated_by")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@map("ai_control_settings")
+}
+
+/// Allow or deny an AI feature rule (`*`, a group such as `ideas`, or a feature) for a scope.
+/// PLATFORM rules: GLOBAL, PLAN (plan code), MODULE (entitlement key), WORKSPACE, ROLE (role key), USER.
+/// WORKSPACE rules (workspace_id set) only narrow what the platform allows: WORKSPACE, ROLE or USER inside it.
+/// The most specific matching scope decides; on a tie DENY wins.
+model AiFeaturePolicy {
+  id          String     @id @default(uuid())
+  ownerType   String     @map("owner_type") // PLATFORM or WORKSPACE
+  workspaceId String?    @map("workspace_id")
+  featureRule String     @map("feature_rule")
+  scopeType   String     @map("scope_type") // GLOBAL, PLAN, MODULE, WORKSPACE, ROLE, USER
+  scopeId     String?    @map("scope_id")
+  effect      String // ALLOW or DENY
+  reason      String?
+  createdBy   String?    @map("created_by")
+  createdAt   DateTime   @default(now()) @map("created_at")
+  workspace   Workspace? @relation("AiFeaturePolicyWorkspace", fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([ownerType, workspaceId, featureRule, scopeType, scopeId])
+  @@index([workspaceId])
+  @@map("ai_feature_policies")
+}
+
+/// A quota: requests, cost, tokens or audio minutes per day or month, for every workspace, a plan, one
+/// workspace, a role or a user; per member or for the workspace total. HARD refuses, SOFT only alerts.
+model AiLimitPolicy {
+  id             String     @id @default(uuid())
+  ownerType      String     @map("owner_type") // PLATFORM or WORKSPACE
+  workspaceId    String?    @map("workspace_id")
+  name           String
+  featureRule    String?    @map("feature_rule") // null: every AI feature
+  scopeType      String     @map("scope_type") // GLOBAL, PLAN, WORKSPACE, ROLE, USER
+  scopeId        String?    @map("scope_id")
+  metric         String // REQUESTS, COST_USD, CHARGE_USD, TOKENS, INPUT_TOKENS, OUTPUT_TOKENS, AUDIO_MINUTES
+  period         String // DAY, WEEK, MONTH or YEAR (UTC)
+  resetAnchorDay Int?       @map("reset_anchor_day") // MONTH only: the day of the month the quota resets (1-28)
+  perMember      Boolean    @default(false) @map("per_member")
+  limitValue     Decimal    @map("limit_value") @db.Decimal(20, 6)
+  enforcement    String     @default("HARD") // HARD or SOFT
+  alertAtPct     Int?       @map("alert_at_pct")
+  isActive       Boolean    @default(true) @map("is_active")
+  createdBy      String?    @map("created_by")
+  createdAt      DateTime   @default(now()) @map("created_at")
+  updatedAt      DateTime   @updatedAt @map("updated_at")
+  workspace      Workspace? @relation("AiLimitPolicyWorkspace", fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([ownerType, isActive])
+  @@index([workspaceId])
+  @@map("ai_limit_policies")
+}
+
+/// Per-feature routing: primary and fallback models, profile, price ceilings, output cap and provider rules.
+model AiFeatureRoute {
+  feature             String   @id
+  primaryModel        String?  @map("primary_model")
+  fallbackModels      String   @default("[]") @map("fallback_models")
+  profile             String   @default("BALANCED") // ECONOMY, BALANCED, QUALITY
+  maxPromptPerMillion Decimal? @map("max_prompt_per_million") @db.Decimal(14, 6)
+  maxOutputPerMillion Decimal? @map("max_output_per_million") @db.Decimal(14, 6)
+  maxOutputTokens     Int?     @map("max_output_tokens")
+  providerOnly        String   @default("[]") @map("provider_only")
+  providerIgnore      String   @default("[]") @map("provider_ignore")
+  temperature         Decimal? @db.Decimal(4, 2)
+  reasoningEffort     String?  @map("reasoning_effort") // NONE, LOW, MEDIUM, HIGH
+  timeoutMs           Int?     @map("timeout_ms")
+  maxRetries          Int?     @map("max_retries")
+  updatedBy           String?  @map("updated_by")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  @@map("ai_feature_routes")
+}
+
+/// Administrator choices about catalog models: switched off, label, tier and notes. The price stays live.
+model AiModelOverride {
+  modelId   String   @id @map("model_id")
+  enabled   Boolean  @default(true)
+  label     String?
+  tier      String? // ECONOMY, BALANCED, QUALITY
+  notes     String?
+  updatedBy String?  @map("updated_by")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("ai_model_overrides")
+}
+
+/// Published model prices over time; a row is written whenever a synced price differs from the last one.
+model AiPriceSnapshot {
+  id              String   @id @default(uuid())
+  modelId         String   @map("model_id")
+  promptPrice     String   @map("prompt_price")
+  completionPrice String   @map("completion_price")
+  requestPrice    String   @map("request_price")
+  audioPrice      String   @map("audio_price")
+  capturedAt      DateTime @default(now()) @map("captured_at")
+
+  @@index([modelId, capturedAt])
+  @@map("ai_price_snapshots")
+}
+
+/// USD → INR rates; the rate in force at a request's time converts it.
+model AiFxRate {
+  id            String   @id @default(uuid())
+  quote         String   @default("INR")
+  rate          Decimal  @db.Decimal(14, 6)
+  effectiveFrom DateTime @default(now()) @map("effective_from")
+  note          String?
+  createdBy     String?  @map("created_by")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([quote, effectiveFrom])
+  @@map("ai_fx_rates")
+}
+
+/// AI credits included in a plan each month, trial credits, and whether that plan's workspaces pay with credits.
+model AiPlanAllowance {
+  planCode             String   @id @map("plan_code")
+  monthlyIncludedNanos BigInt   @default(0) @map("monthly_included_nanos")
+  trialNanos           BigInt   @default(0) @map("trial_nanos")
+  trialDays            Int      @default(14) @map("trial_days")
+  enforceCredits       Boolean  @default(false) @map("enforce_credits")
+  updatedBy            String?  @map("updated_by")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  @@map("ai_plan_allowances")
+}
+
+/// A workspace's AI credit balance in USD nanos, held in three buckets used in order: included, trial, purchased.
+model AiCreditAccount {
+  workspaceId           String    @id @map("workspace_id")
+  includedNanos         BigInt    @default(0) @map("included_nanos")
+  includedPeriod        String?   @map("included_period") // YYYY-MM the included bucket belongs to
+  trialNanos            BigInt    @default(0) @map("trial_nanos")
+  trialExpiresAt        DateTime? @map("trial_expires_at")
+  trialGrantedAt        DateTime? @map("trial_granted_at")
+  purchasedNanos        BigInt    @default(0) @map("purchased_nanos")
+  modeOverride          String?   @map("mode_override") // CREDITS, BUDGET, USAGE or FREE; null follows the plan
+  lowBalanceNanos       BigInt?   @map("low_balance_nanos")
+  unlimited             Boolean   @default(false) // no plan-wide quotas and no credit checks for this workspace
+  markupBpsOverride     Int?      @map("markup_bps_override")
+  fixedFeeNanosOverride BigInt?   @map("fixed_fee_nanos_override")
+  featureRatesJson      String    @default("{}") @map("feature_rates_json") // { "<feature or group>": rate bps, 10000 = 1x }
+  pricingNote           String?   @map("pricing_note")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+  workspace             Workspace @relation("AiCreditAccountWorkspace", fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@map("ai_credit_accounts")
+}
+
+/// Append-only credit ledger. A request is debited at most once (unique request_id per USAGE entry), and every
+/// grant carries an idempotency key, so retries never charge or grant twice.
+model AiCreditEntry {
+  id                String    @id @default(uuid())
+  workspaceId       String    @map("workspace_id")
+  entryType         String    @map("entry_type") // INCLUDED_GRANT, INCLUDED_EXPIRY, TRIAL_GRANT, TRIAL_EXPIRY, ADDON_GRANT, REQUEST_GRANT, ADJUSTMENT, USAGE, REFUND
+  amountNanos       BigInt    @map("amount_nanos") // signed: grants positive, usage negative
+  bucket            String // INCLUDED, TRIAL, PURCHASED, MIXED
+  balanceAfterNanos BigInt    @map("balance_after_nanos")
+  requestId         String?   @unique @map("request_id")
+  costNanos         BigInt?   @map("cost_nanos")
+  markupBps         Int?      @map("markup_bps")
+  fixedFeeNanos     BigInt?   @map("fixed_fee_nanos")
+  rateBps           Int?      @map("rate_bps")
+  refundOf          String?   @unique @map("refund_of") // the USAGE entry a REFUND returns
+  idempotencyKey    String?   @unique @map("idempotency_key")
+  reference         String?
+  reason            String?
+  createdBy         String?   @map("created_by")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  workspace         Workspace @relation("AiCreditEntryWorkspace", fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, createdAt])
+  @@map("ai_credit_entries")
+}
+
+/// Sellable AI add-on packs. Bought by request and approved manually; no payment gateway.
+model AiAddonPlan {
+  id           String   @id @default(uuid())
+  code         String   @unique
+  name         String
+  description  String?
+  creditsNanos BigInt   @map("credits_nanos")
+  priceMinor   Int      @map("price_minor")
+  currency     String   @default("INR")
+  markupBps    Int      @default(0) @map("markup_bps")
+  status       String   @default("DRAFT") // DRAFT, PUBLISHED, ARCHIVED
+  sortOrder    Int      @default(0) @map("sort_order")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@map("ai_addon_plans")
+}
+
+model AiAddonOrder {
+  id           String    @id @default(uuid())
+  workspaceId  String    @map("workspace_id")
+  addonPlanId  String    @map("addon_plan_id")
+  planCode     String    @map("plan_code")
+  planName     String    @map("plan_name")
+  creditsNanos BigInt    @map("credits_nanos")
+  priceMinor   Int       @map("price_minor")
+  currency     String
+  status       String    @default("PENDING") // PENDING, APPROVED, REJECTED, CANCELLED
+  note         String?
+  requestedBy  String    @map("requested_by")
+  decidedBy    String?   @map("decided_by")
+  decidedAt    DateTime? @map("decided_at")
+  decisionNote String?   @map("decision_note")
+  invoiceId    String?   @map("invoice_id")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  workspace    Workspace @relation("AiAddonOrderWorkspace", fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@index([workspaceId, createdAt])
+  @@map("ai_addon_orders")
+}
+
+/// A workspace asks a platform administrator for more AI credits or a higher limit (no payment gateway: payment is
+/// confirmed by hand before approval).
+model AiBillingRequest {
+  id                    String    @id @default(uuid())
+  workspaceId           String    @map("workspace_id")
+  kind                  String // CREDITS or LIMIT_INCREASE
+  status                String    @default("PENDING") // PENDING, APPROVED, REJECTED, CANCELLED
+  requestedCreditsNanos BigInt?   @map("requested_credits_nanos")
+  limitId               String?   @map("limit_id")
+  requestedLimitValue   Decimal?  @map("requested_limit_value") @db.Decimal(20, 6)
+  priceMinor            Int?      @map("price_minor")
+  currency              String?
+  paymentReference      String?   @map("payment_reference")
+  message               String
+  requestedBy           String    @map("requested_by")
+  decidedBy             String?   @map("decided_by")
+  decidedAt             DateTime? @map("decided_at")
+  decisionNote          String?   @map("decision_note")
+  grantedCreditsNanos   BigInt?   @map("granted_credits_nanos")
+  grantedLimitId        String?   @map("granted_limit_id")
+  invoiceId             String?   @map("invoice_id")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  workspace             Workspace @relation("AiBillingRequestWorkspace", fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@index([workspaceId, createdAt])
+  @@map("ai_billing_requests")
+}
+
+/// Budget, credit, quota, key and model alerts (one open alert per dedupe key).
+model AiAlert {
+  id             String    @id @default(uuid())
+  kind           String
+  severity       String // INFO, WARNING, CRITICAL
+  workspaceId    String?   @map("workspace_id")
+  dedupeKey      String    @unique @map("dedupe_key")
+  message        String
+  dataJson       String    @default("{}") @map("data_json")
+  status         String    @default("OPEN") // OPEN, ACKNOWLEDGED, RESOLVED
+  acknowledgedBy String?   @map("acknowledged_by")
+  acknowledgedAt DateTime? @map("acknowledged_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@index([status, createdAt])
+  @@index([workspaceId, status])
+  @@map("ai_alerts")
+}
+
+/// Key lifecycle history: masked hints only, never the key.
+model AiKeyEvent {
+  id        String   @id @default(uuid())
+  scope     String // PLATFORM or WORKSPACE
+  scopeId   String?  @map("scope_id")
+  action    String
+  hint      String?
+  outcome   String?
+  actorId   String?  @map("actor_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([scope, createdAt])
+  @@map("ai_key_events")
+}
+
+/// Optional redacted previews of a request's input and output, deleted when they expire.
+model AiRequestPayload {
+  requestId     String   @id @map("request_id")
+  workspaceId   String?  @map("workspace_id")
+  inputPreview  String?  @map("input_preview")
+  outputPreview String?  @map("output_preview")
+  expiresAt     DateTime @map("expires_at")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([expiresAt])
+  @@map("ai_request_payloads")
+}
+
+/// Live diagnostic runs from Testing & Diagnostics.
+model AiTestRun {
+  id          String   @id @default(uuid())
+  kind        String
+  status      String
+  resultsJson String   @map("results_json")
+  costNanos   BigInt   @default(0) @map("cost_nanos")
+  startedBy   String?  @map("started_by")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([kind, createdAt])
+  @@map("ai_test_runs")
 }

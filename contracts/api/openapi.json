@@ -10262,6 +10262,308 @@
         ]
       }
     },
+    "/api/v1/workspaces/{workspaceId}/tasks/ai/context": {
+      "get": {
+        "operationId": "AiTaskCreatorController_context",
+        "summary": "Whether AI is available, and the members, projects, departments, tags and fields a draft may use",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Tasks · AI Task Creator"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/tasks/ai/transcribe": {
+      "post": {
+        "operationId": "AiTaskCreatorController_transcribeJson",
+        "summary": "Voice note (base64) to an editable transcript",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiTaskTranscribeJsonDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Tasks · AI Task Creator"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/tasks/ai/transcribe/upload": {
+      "post": {
+        "operationId": "AiTaskCreatorController_transcribeUpload",
+        "summary": "Recorded or uploaded audio file (field \"file\") to an editable transcript",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/AiTaskTranscribeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Tasks · AI Task Creator"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/tasks/ai/drafts": {
+      "post": {
+        "operationId": "AiTaskCreatorController_draft",
+        "summary": "One or more structured task drafts from an instruction, using only real workspace entities",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiTaskDraftRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Tasks · AI Task Creator"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/tasks/ai/drafts/regenerate": {
+      "post": {
+        "operationId": "AiTaskCreatorController_regenerate",
+        "summary": "Regenerate chosen sections of one draft, keeping the rest",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiTaskRegenerateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Tasks · AI Task Creator"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/tasks/ai/drafts/validate": {
+      "post": {
+        "operationId": "AiTaskCreatorController_validate",
+        "summary": "Check edited drafts on the server (ids, permissions, project eligibility, required fields)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiTaskDraftsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Tasks · AI Task Creator"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/tasks/ai/assist": {
+      "post": {
+        "operationId": "AiTaskCreatorController_assist",
+        "summary": "Improve, expand, shorten, fix grammar, translate, or suggest checklist items or subtasks",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiTaskAssistDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Tasks · AI Task Creator"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/tasks/ai/create": {
+      "post": {
+        "operationId": "AiTaskCreatorController_create",
+        "summary": "Create confirmed drafts through the standard task creation (approvals, notifications, audit)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiTaskCreateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Tasks · AI Task Creator"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{workspaceId}/tasks/archived": {
       "get": {
         "operationId": "TasksController_listArchivedTasks",
@@ -23318,6 +23620,273 @@
         ]
       }
     },
+    "/api/v1/workspaces/{workspaceId}/ai/reports/context": {
+      "get": {
+        "operationId": "ReportAiController_context",
+        "summary": "Which AI report features you can use here, and why not",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Reports · AI"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/reports/transcribe": {
+      "post": {
+        "operationId": "ReportAiController_transcribeJson",
+        "summary": "Spoken report request (base64) to text",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportAiTranscribeJsonDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Reports · AI"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/reports/transcribe/upload": {
+      "post": {
+        "operationId": "ReportAiController_transcribeUpload",
+        "summary": "Recorded or uploaded audio (field \"file\") to text",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportAiTranscribeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Reports · AI"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/reports/build": {
+      "post": {
+        "operationId": "ReportAiController_build",
+        "summary": "Report request in plain language to a validated report configuration and preview",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportAiBuildDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Reports · AI"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/reports/analyze": {
+      "post": {
+        "operationId": "ReportAiController_analyze",
+        "summary": "Grounded insights for a report page: figures from the Report Center, words from AI",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportAiAnalyzeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Reports · AI"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/reports/generated/{reportId}/insights": {
+      "get": {
+        "operationId": "ReportAiController_saved",
+        "summary": "AI insights saved on a generated report",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "reportId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Reports · AI"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "ReportAiController_write",
+        "summary": "Write (or rewrite) AI insights for a generated report from its stored statistics",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "reportId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportAiSavedDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Reports · AI"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{workspaceId}/activity": {
       "get": {
         "operationId": "ActivityController_getWorkspaceActivity",
@@ -35978,6 +36547,408 @@
         ]
       }
     },
+    "/api/v1/workspaces/{workspaceId}/ai/ideas/context": {
+      "get": {
+        "operationId": "IdeaAiController_context",
+        "summary": "Which AI idea features you can use here, and why not",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Ideas · AI"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/ideas/transcribe": {
+      "post": {
+        "operationId": "IdeaAiController_transcribeJson",
+        "summary": "Voice note (base64) to an editable transcript",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdeaAiTranscribeJsonDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Ideas · AI"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/ideas/transcribe/upload": {
+      "post": {
+        "operationId": "IdeaAiController_transcribeUpload",
+        "summary": "Recorded or uploaded audio (field \"file\") to an editable transcript",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/IdeaAiTranscribeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Ideas · AI"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/ideas/structure": {
+      "post": {
+        "operationId": "IdeaAiController_structure",
+        "summary": "Rough thoughts to a structured idea draft (not saved)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdeaAiStructureDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Ideas · AI"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/ideas/actions": {
+      "post": {
+        "operationId": "IdeaAiController_action",
+        "summary": "Improve, expand, summarise, alternatives, feasibility or action plan (not saved)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdeaAiActionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Ideas · AI"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/ideas/similar": {
+      "post": {
+        "operationId": "IdeaAiController_similar",
+        "summary": "Similar ideas you can see; with explain, the AI confirms and explains the matches",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdeaAiSimilarDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Ideas · AI"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/ideas/{ideaId}/discussion-summary": {
+      "post": {
+        "operationId": "IdeaAiController_discussion",
+        "summary": "Summary of comments, suggestions, votes and reactions (figures are exact counts)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ideaId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdeaAiOutputDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Ideas · AI"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/ideas/{ideaId}/proposal": {
+      "post": {
+        "operationId": "IdeaAiController_proposal",
+        "summary": "Editable project proposal drafted from the idea (no project is created)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ideaId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdeaAiProposalDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Ideas · AI"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/ideas/{ideaId}/task-plan": {
+      "get": {
+        "operationId": "IdeaAiController_taskPlan",
+        "summary": "Instruction for the AI Task Creator built from an approved idea (no AI call)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ideaId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Ideas · AI"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/ideas/{ideaId}/link-tasks": {
+      "post": {
+        "operationId": "IdeaAiController_linkTasks",
+        "summary": "Mark the idea converted by the tasks you just created from it with the AI Task Creator",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ideaId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdeaAiLinkTasksDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Ideas · AI"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{workspaceId}/integrations/catalog": {
       "get": {
         "operationId": "WorkspaceIntegrationsController_catalog",
@@ -37756,6 +38727,3305 @@
         "security": [
           {
             "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/generate": {
+      "post": {
+        "operationId": "WorkspaceAiController_generate",
+        "summary": "Write new text from an instruction (English, Hindi, Hinglish and other languages)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Engine"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/rewrite": {
+      "post": {
+        "operationId": "WorkspaceAiController_rewrite",
+        "summary": "Improve, expand, shorten, fix grammar, change tone, simplify or bulletize a text",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RewriteDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Engine"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/summarize": {
+      "post": {
+        "operationId": "WorkspaceAiController_summarize",
+        "summary": "Summary and key points",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SummarizeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Engine"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/translate": {
+      "post": {
+        "operationId": "WorkspaceAiController_translate",
+        "summary": "Translate, including to and from Hinglish",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TranslateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Engine"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/extract": {
+      "post": {
+        "operationId": "WorkspaceAiController_extract",
+        "summary": "Structured data that matches a JSON Schema (validated)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExtractDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Engine"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/transcribe": {
+      "post": {
+        "operationId": "WorkspaceAiController_transcribeJson",
+        "summary": "Speech to text from base64 audio (wav, mp3, flac, m4a, ogg, webm, aac)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TranscribeJsonDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Engine"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/transcribe/upload": {
+      "post": {
+        "operationId": "WorkspaceAiController_transcribeUpload",
+        "summary": "Speech to text from an uploaded audio file (multipart field \"file\")",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/TranscribeFormDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Engine"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/models": {
+      "get": {
+        "operationId": "WorkspaceAiController_models",
+        "summary": "Models this workspace may use, with current OpenRouter prices",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Engine"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai": {
+      "get": {
+        "operationId": "WorkspaceAiController_overview",
+        "summary": "AI availability, your rights, settings, defaults and budget for this workspace",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Engine"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/usage": {
+      "get": {
+        "operationId": "WorkspaceAiController_usage",
+        "summary": "Requests, tokens, audio seconds, actual cost and latency by day, feature and model",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Engine"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/requests": {
+      "get": {
+        "operationId": "WorkspaceAiController_requests",
+        "summary": "AI request log (no prompt or output text is stored)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Engine"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/settings": {
+      "put": {
+        "operationId": "WorkspaceAiController_updateSettings",
+        "summary": "Refused: workspace AI settings are managed by platform administrators",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Engine"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/key": {
+      "put": {
+        "operationId": "WorkspaceAiController_setKey",
+        "summary": "Refused: OpenRouter keys are managed by platform administrators",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Engine"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "WorkspaceAiController_removeKey",
+        "summary": "Refused: OpenRouter keys are managed by platform administrators",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Engine"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/key/test": {
+      "post": {
+        "operationId": "WorkspaceAiController_testKey",
+        "summary": "Refused: OpenRouter keys are managed by platform administrators",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Engine"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/overview": {
+      "get": {
+        "operationId": "PlatformAiController_overview",
+        "summary": "Key status, catalog status, spend against budgets, usage and top workspaces",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Engine"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/settings": {
+      "get": {
+        "operationId": "PlatformAiController_settings",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Engine"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "PlatformAiController_updateSettings",
+        "summary": "Default and fallback models, feature models, routing, limits, budgets (audited)",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlatformAiSettingsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Engine"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/key": {
+      "put": {
+        "operationId": "PlatformAiController_setKey",
+        "summary": "Save the platform OpenRouter key (verified, stored encrypted, never returned)",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlatformApiKeyDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform AI Engine"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "PlatformAiController_removeKey",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiReasonDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform AI Engine"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/key/test": {
+      "post": {
+        "operationId": "PlatformAiController_testKey",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Engine"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/models": {
+      "get": {
+        "operationId": "PlatformAiController_models",
+        "summary": "Live OpenRouter catalog with current prices",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Engine"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/models/refresh": {
+      "post": {
+        "operationId": "PlatformAiController_refresh",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Engine"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/requests": {
+      "get": {
+        "operationId": "PlatformAiController_requests",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Engine"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/reconcile": {
+      "post": {
+        "operationId": "PlatformAiController_reconcile",
+        "summary": "Replace estimated costs with recorded costs, release abandoned reservations, prune cache",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Engine"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/prompts": {
+      "get": {
+        "operationId": "PlatformAiController_prompts",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Engine"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/prompts/{key}/versions": {
+      "post": {
+        "operationId": "PlatformAiController_createVersion",
+        "parameters": [
+          {
+            "name": "key",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromptVersionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Engine"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/prompts/{key}/versions/{version}/activate": {
+      "post": {
+        "operationId": "PlatformAiController_activate",
+        "parameters": [
+          {
+            "name": "key",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiReasonDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Engine"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/control": {
+      "get": {
+        "operationId": "WorkspaceAiControlController_overview",
+        "summary": "Features with the platform decision, workspace rules, limits, credits and alerts",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Control (workspace)"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/control/my-limits": {
+      "get": {
+        "operationId": "WorkspaceAiControlController_myLimits",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Control (workspace)"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/control/explain/{userId}": {
+      "get": {
+        "operationId": "WorkspaceAiControlController_explain",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Control (workspace)"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/control/rules": {
+      "put": {
+        "operationId": "WorkspaceAiControlController_saveRule",
+        "summary": "Refused: AI feature rules are managed by platform administrators",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Control (workspace)"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/control/rules/{id}": {
+      "delete": {
+        "operationId": "WorkspaceAiControlController_deleteRule",
+        "summary": "Refused: AI feature rules are managed by platform administrators",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Control (workspace)"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/control/limits": {
+      "post": {
+        "operationId": "WorkspaceAiControlController_createLimit",
+        "summary": "Refused: AI limits are managed by platform administrators",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Control (workspace)"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/control/limits/{id}": {
+      "put": {
+        "operationId": "WorkspaceAiControlController_updateLimit",
+        "summary": "Refused: AI limits are managed by platform administrators",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Control (workspace)"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "WorkspaceAiControlController_deleteLimit",
+        "summary": "Refused: AI limits are managed by platform administrators",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Control (workspace)"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/control/usage": {
+      "get": {
+        "operationId": "WorkspaceAiControlController_usage",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Control (workspace)"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/control/usage/breakdown": {
+      "get": {
+        "operationId": "WorkspaceAiControlController_breakdown",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Control (workspace)"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/control/requests": {
+      "get": {
+        "operationId": "WorkspaceAiControlController_requests",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Control (workspace)"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/control/credits": {
+      "get": {
+        "operationId": "WorkspaceAiControlController_credit",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Control (workspace)"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/control/addons": {
+      "get": {
+        "operationId": "WorkspaceAiControlController_addons",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Control (workspace)"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/control/addons/request": {
+      "post": {
+        "operationId": "WorkspaceAiControlController_requestAddon",
+        "summary": "Ask for an AI add-on; credits arrive when a platform administrator approves it",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddonRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Control (workspace)"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/control/addons/orders/{id}/cancel": {
+      "post": {
+        "operationId": "WorkspaceAiControlController_cancel",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Control (workspace)"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/control/alerts/{id}/acknowledge": {
+      "post": {
+        "operationId": "WorkspaceAiControlController_ack",
+        "summary": "Refused: alerts close by themselves or in Super Admin",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Control (workspace)"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/overview": {
+      "get": {
+        "operationId": "PlatformAiControlController_overview",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/kill-switch": {
+      "put": {
+        "operationId": "PlatformAiControlController_killSwitch",
+        "summary": "Switch every AI feature off (or back on) for the whole platform",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KillSwitchDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/settings": {
+      "get": {
+        "operationId": "PlatformAiControlController_settings",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "PlatformAiControlController_updateSettings",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ControlSettingsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/fx-rates": {
+      "get": {
+        "operationId": "PlatformAiControlController_fxRates",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "PlatformAiControlController_addFxRate",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FxRateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/connection": {
+      "get": {
+        "operationId": "PlatformAiControlController_connection",
+        "summary": "Key status, OpenRouter limit and credits where the key can read them, and request health",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/connection/key": {
+      "put": {
+        "operationId": "PlatformAiControlController_rotateKey",
+        "summary": "Save or rotate the platform key; the new key must pass a live check first",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RotateKeyDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/connection/key/state": {
+      "put": {
+        "operationId": "PlatformAiControlController_setKeyState",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeyStateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/connection/history": {
+      "get": {
+        "operationId": "PlatformAiControlController_keyHistory",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/models": {
+      "get": {
+        "operationId": "PlatformAiControlController_models",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/models/sync": {
+      "post": {
+        "operationId": "PlatformAiControlController_sync",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/models/defaults": {
+      "put": {
+        "operationId": "PlatformAiControlController_defaults",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DefaultsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/models/prices": {
+      "get": {
+        "operationId": "PlatformAiControlController_priceHistory",
+        "parameters": [
+          {
+            "name": "model",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/models/{provider}/{name}": {
+      "put": {
+        "operationId": "PlatformAiControlController_updateModel",
+        "parameters": [
+          {
+            "name": "provider",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelUpdateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/routes": {
+      "get": {
+        "operationId": "PlatformAiControlController_routes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/routes/{feature}": {
+      "put": {
+        "operationId": "PlatformAiControlController_saveRoute",
+        "parameters": [
+          {
+            "name": "feature",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RouteDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "PlatformAiControlController_deleteRoute",
+        "parameters": [
+          {
+            "name": "feature",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/policies": {
+      "get": {
+        "operationId": "PlatformAiControlController_policies",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "PlatformAiControlController_savePolicy",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlatformPolicyDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/policies/{id}": {
+      "delete": {
+        "operationId": "PlatformAiControlController_deletePolicy",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/explain": {
+      "get": {
+        "operationId": "PlatformAiControlController_explain",
+        "summary": "What one member gets for every AI feature, and which rule decided",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/limits": {
+      "get": {
+        "operationId": "PlatformAiControlController_limits",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "PlatformAiControlController_createLimit",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlatformLimitDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/limits/{id}": {
+      "put": {
+        "operationId": "PlatformAiControlController_updateLimit",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlatformLimitDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "PlatformAiControlController_deleteLimit",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/plans": {
+      "get": {
+        "operationId": "PlatformAiControlController_plans",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/plans/{code}": {
+      "put": {
+        "operationId": "PlatformAiControlController_savePlan",
+        "parameters": [
+          {
+            "name": "code",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanAllowanceDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/addons": {
+      "get": {
+        "operationId": "PlatformAiControlController_addons",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "PlatformAiControlController_createAddon",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddonPlanDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/addons/{id}": {
+      "put": {
+        "operationId": "PlatformAiControlController_updateAddon",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddonPlanDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/addon-orders": {
+      "get": {
+        "operationId": "PlatformAiControlController_orders",
+        "parameters": [
+          {
+            "name": "status",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/addon-orders/{id}/decision": {
+      "post": {
+        "operationId": "PlatformAiControlController_decide",
+        "summary": "Approve (grants the credits once) or reject an add-on request",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideOrderDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/credits": {
+      "get": {
+        "operationId": "PlatformAiControlController_accounts",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/credits/{workspaceId}": {
+      "get": {
+        "operationId": "PlatformAiControlController_account",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/credits/{workspaceId}/adjust": {
+      "post": {
+        "operationId": "PlatformAiControlController_adjust",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdjustCreditsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/credits/refund": {
+      "post": {
+        "operationId": "PlatformAiControlController_refund",
+        "summary": "Refund one charged request in full, once",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefundDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/workspaces": {
+      "get": {
+        "operationId": "PlatformAiControlController_workspaces",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/workspaces/{workspaceId}": {
+      "get": {
+        "operationId": "PlatformAiControlController_workspace",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/workspaces/{workspaceId}/settings": {
+      "put": {
+        "operationId": "PlatformAiControlController_workspaceSettings",
+        "summary": "Workspace AI settings: on/off, features, daily limits, budget, models, cache, data policy",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceSettingsAdminDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/workspaces/{workspaceId}/key": {
+      "put": {
+        "operationId": "PlatformAiControlController_workspaceKey",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RotateKeyDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "PlatformAiControlController_removeWorkspaceKey",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/workspaces/{workspaceId}/rules": {
+      "put": {
+        "operationId": "PlatformAiControlController_workspaceRule",
+        "summary": "A feature rule inside one workspace (the workspace, one of its roles or members)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlatformPolicyDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/workspaces/{workspaceId}/rules/{id}": {
+      "delete": {
+        "operationId": "PlatformAiControlController_deleteWorkspaceRule",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/workspaces/{workspaceId}/limits": {
+      "post": {
+        "operationId": "PlatformAiControlController_createWorkspaceLimit",
+        "summary": "A limit counted inside one workspace (the workspace, one of its roles or members)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlatformLimitDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/workspaces/{workspaceId}/limits/{id}": {
+      "put": {
+        "operationId": "PlatformAiControlController_updateWorkspaceLimit",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlatformLimitDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "PlatformAiControlController_deleteWorkspaceLimit",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/billing-requests": {
+      "get": {
+        "operationId": "PlatformAiControlController_billingRequests",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/billing-requests/{id}/decision": {
+      "post": {
+        "operationId": "PlatformAiControlController_decideBillingRequest",
+        "summary": "Approve (grants the credit or raises the limit once, optionally with a paid invoice) or reject a request",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideBillingRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/billing/usage-invoice": {
+      "post": {
+        "operationId": "PlatformAiControlController_usageInvoice",
+        "summary": "Issue the usage invoice of a postpaid workspace for one month",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UsageInvoiceDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/analytics/financials": {
+      "get": {
+        "operationId": "PlatformAiControlController_financials",
+        "summary": "Provider cost, customer charges, refunds, revenue and profit margin",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/analytics/trend": {
+      "get": {
+        "operationId": "PlatformAiControlController_trend",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/analytics/forecast": {
+      "get": {
+        "operationId": "PlatformAiControlController_forecast",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/analytics/export": {
+      "get": {
+        "operationId": "PlatformAiControlController_export",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/credits/{workspaceId}/options": {
+      "put": {
+        "operationId": "PlatformAiControlController_accountOptions",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountOptionsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/usage": {
+      "get": {
+        "operationId": "PlatformAiControlController_usage",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/usage/breakdown": {
+      "get": {
+        "operationId": "PlatformAiControlController_breakdown",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/requests": {
+      "get": {
+        "operationId": "PlatformAiControlController_requests",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/errors": {
+      "get": {
+        "operationId": "PlatformAiControlController_errors",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/alerts": {
+      "get": {
+        "operationId": "PlatformAiControlController_listAlerts",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/alerts/{id}/acknowledge": {
+      "post": {
+        "operationId": "PlatformAiControlController_ack",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/upkeep": {
+      "post": {
+        "operationId": "PlatformAiControlController_upkeep",
+        "summary": "Run retention, price history, credit corrections and model/key checks now",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/tests/smoke": {
+      "post": {
+        "operationId": "PlatformAiControlController_smoke",
+        "summary": "Live checks with the platform key: key, catalog, text, structured output, speech-to-text",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SmokeTestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/tests": {
+      "get": {
+        "operationId": "PlatformAiControlController_tests",
+        "parameters": [
+          {
+            "name": "kind",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/playground": {
+      "post": {
+        "operationId": "PlatformAiControlController_playground",
+        "summary": "Run a prompt version or draft on up to three models and validate the answers",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaygroundDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/billing": {
+      "get": {
+        "operationId": "WorkspaceAiBillingController_overview",
+        "summary": "Allowance, credits, limits and what is left, next reset, voice minutes, features and this month",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Usage & Billing (workspace)"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/billing/usage": {
+      "get": {
+        "operationId": "WorkspaceAiBillingController_usage",
+        "summary": "Usage and charges by feature, member and day (filters: date, member, feature)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Usage & Billing (workspace)"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/billing/activity": {
+      "get": {
+        "operationId": "WorkspaceAiBillingController_activity",
+        "summary": "AI activity log of the workspace (no prompt or answer text)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Usage & Billing (workspace)"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/billing/credits": {
+      "get": {
+        "operationId": "WorkspaceAiBillingController_credits",
+        "summary": "Credit transactions: grants, usage charges, refunds, adjustments",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Usage & Billing (workspace)"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/billing/invoices": {
+      "get": {
+        "operationId": "WorkspaceAiBillingController_invoices",
+        "summary": "AI invoices (download through Billing → invoice PDF)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Usage & Billing (workspace)"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/billing/requests": {
+      "get": {
+        "operationId": "WorkspaceAiBillingController_requests",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Usage & Billing (workspace)"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "WorkspaceAiBillingController_createRequest",
+        "summary": "Ask for more AI credits or a higher limit; a platform administrator decides",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BillingRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Usage & Billing (workspace)"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/billing/requests/{id}/cancel": {
+      "post": {
+        "operationId": "WorkspaceAiBillingController_cancelRequest",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Usage & Billing (workspace)"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/ai/billing/export": {
+      "get": {
+        "operationId": "WorkspaceAiBillingController_export",
+        "summary": "CSV of requests, members, features or credit transactions",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Usage & Billing (workspace)"
+        ],
+        "security": [
+          {
+            "access-token": []
           }
         ]
       }
@@ -41682,6 +45952,48 @@
         "required": [
           "sortOrder"
         ]
+      },
+      "AiTaskTranscribeJsonDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "AiTaskTranscribeDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "AiTaskDraftRequestDto": {
+        "type": "object",
+        "properties": {
+          "instruction": {
+            "type": "string",
+            "description": "What to create, typed or from the edited transcript. English, Hindi, Hinglish and other languages."
+          },
+          "outputLanguage": {
+            "type": "string",
+            "description": "Language of the drafts, e.g. \"English\", \"Hindi\", \"Hinglish\". Empty: same as the instruction."
+          }
+        }
+      },
+      "AiTaskRegenerateDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "AiTaskDraftsDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "AiTaskAssistDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "AiTaskCreateDto": {
+        "type": "object",
+        "properties": {
+          "idempotencyKey": {
+            "type": "string",
+            "description": "Same key on a retry: tasks already created are returned instead of created twice."
+          }
+        }
       },
       "InlineTagInputDto": {
         "type": "object",
@@ -48065,6 +52377,26 @@
         "type": "object",
         "properties": {}
       },
+      "ReportAiTranscribeJsonDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "ReportAiTranscribeDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "ReportAiBuildDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "ReportAiAnalyzeDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "ReportAiSavedDto": {
+        "type": "object",
+        "properties": {}
+      },
       "UpdateRemindersSettingsDto": {
         "type": "object",
         "properties": {
@@ -49378,15 +53710,7 @@
       },
       "RefundDto": {
         "type": "object",
-        "properties": {
-          "reason": {
-            "type": "string",
-            "description": "Recorded in the audit log"
-          }
-        },
-        "required": [
-          "reason"
-        ]
+        "properties": {}
       },
       "CouponDto": {
         "type": "object",
@@ -50109,6 +54433,38 @@
         "type": "object",
         "properties": {}
       },
+      "IdeaAiTranscribeJsonDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "IdeaAiTranscribeDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "IdeaAiStructureDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "IdeaAiActionDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "IdeaAiSimilarDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "IdeaAiOutputDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "IdeaAiProposalDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "IdeaAiLinkTasksDto": {
+        "type": "object",
+        "properties": {}
+      },
       "SetEnabledDto": {
         "type": "object",
         "properties": {}
@@ -50186,6 +54542,222 @@
         "properties": {}
       },
       "PolicyUpdateDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "GenerateDto": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Ask for this OpenRouter model first; it must be allowed and available."
+          }
+        }
+      },
+      "RewriteDto": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Ask for this OpenRouter model first; it must be allowed and available."
+          }
+        }
+      },
+      "SummarizeDto": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Ask for this OpenRouter model first; it must be allowed and available."
+          }
+        }
+      },
+      "TranslateDto": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Ask for this OpenRouter model first; it must be allowed and available."
+          },
+          "targetLanguage": {
+            "type": "string",
+            "example": "hinglish",
+            "description": "A language name or code, including \"hinglish\"."
+          }
+        }
+      },
+      "ExtractDto": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Ask for this OpenRouter model first; it must be allowed and available."
+          },
+          "schema": {
+            "type": "object",
+            "description": "JSON Schema (supported subset) describing an object."
+          }
+        }
+      },
+      "TranscribeJsonDto": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Ask for this OpenRouter model first; it must be allowed and available."
+          },
+          "audioBase64": {
+            "type": "string",
+            "description": "Base64 audio (no data: prefix). Alternatively upload multipart field \"file\"."
+          }
+        }
+      },
+      "TranscribeFormDto": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Ask for this OpenRouter model first; it must be allowed and available."
+          }
+        }
+      },
+      "PlatformAiSettingsDto": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "object",
+            "description": "order, ignore, allowFallbacks, dataCollection (\"allow\"|\"deny\"), sort (\"price\"|\"throughput\"|\"latency\"|null)"
+          },
+          "disabledFeatures": {
+            "description": "Feature rules switched off, e.g. [\"ideas\", \"reports.ai_analysis\"]",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "featureDailyLimits": {
+            "type": "object",
+            "description": "Requests per member per UTC day for a feature rule, e.g. {\"reports.ai_analysis\": 5}"
+          }
+        }
+      },
+      "PlatformApiKeyDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "AiReasonDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "PromptVersionDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "AddonRequestDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "KillSwitchDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "ControlSettingsDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "FxRateDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "RotateKeyDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "KeyStateDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "DefaultsDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "ModelUpdateDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "RouteDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "PlatformPolicyDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "PlatformLimitDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "PlanAllowanceDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "AddonPlanDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "DecideOrderDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "AdjustCreditsDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "WorkspaceSettingsAdminDto": {
+        "type": "object",
+        "properties": {
+          "monthlyBudgetUsd": {
+            "type": "object",
+            "description": "USD per calendar month; null uses the platform default."
+          },
+          "featureModels": {
+            "type": "object",
+            "description": "Per-feature model, e.g. {\"text.summarize\": {\"model\": \"google/gemini-2.5-flash-lite\"}}"
+          },
+          "disabledFeatures": {
+            "description": "Feature rules switched off, e.g. [\"ideas\", \"reports.ai_analysis\"]",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "featureDailyLimits": {
+            "type": "object",
+            "description": "Requests per member per UTC day for a feature rule, e.g. {\"reports.ai_analysis\": 5}"
+          }
+        }
+      },
+      "DecideBillingRequestDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "UsageInvoiceDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "AccountOptionsDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "SmokeTestDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "PlaygroundDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "BillingRequestDto": {
         "type": "object",
         "properties": {}
       },

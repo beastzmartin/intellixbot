@@ -13,9 +13,10 @@ import { CONVERSION_LABELS, REVIEW_LABELS, formatBytes, timeAgo, titleCase, toLo
 import { cn } from '@/lib/utils';
 import { ConversionDraft, ConversionFields, EMPTY_CONVERSION, conversionProblem, toConversionSettings } from './ConversionFields';
 import { IdeaDiscussion } from './IdeaDiscussion';
+import { IdeaAiPanel } from './ai/IdeaAiPanel';
 import { ActionMenu, Chip, Markdown, MenuItem, PriorityMark, RichText, VisibilityMark, areaClass, conversionTone, errorText, fieldClass, reviewTone } from './IdeaShared';
 
-type Tab = 'overview' | 'discussion' | 'suggestions' | 'voters' | 'files' | 'approval' | 'activity' | 'tasks';
+type Tab = 'overview' | 'ai' | 'discussion' | 'suggestions' | 'voters' | 'files' | 'approval' | 'activity' | 'tasks';
 
 interface Props {
   workspaceId: string;
@@ -28,6 +29,8 @@ interface Props {
   onEdit: (idea: Idea) => void;
   onPromote: (ideaId: string) => void;
   menuFor: (idea: Idea) => MenuItem[];
+  /** Opens another idea, e.g. a similar one found by AI */
+  onOpenIdea?: (id: string) => void;
 }
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
@@ -298,7 +301,7 @@ function Conversion({ workspaceId, idea, run, busy, onPromote }: { workspaceId: 
   );
 }
 
-export function IdeaDrawer({ workspaceId, ideaId, meta, version, onClose, onChanged, onEdit, onPromote, menuFor }: Props) {
+export function IdeaDrawer({ workspaceId, ideaId, meta, version, onClose, onChanged, onEdit, onPromote, menuFor, onOpenIdea }: Props) {
   const [idea, setIdea] = useState<Idea | null>(null);
   const [tab, setTab] = useState<Tab>('overview');
   const [error, setError] = useState('');
@@ -358,7 +361,7 @@ export function IdeaDrawer({ workspaceId, ideaId, meta, version, onClose, onChan
 
   const tabs: Array<[Tab, string]> = idea
     ? [
-        ['overview', 'Overview'], ['discussion', `Discussion ${idea.commentCount}`], ['suggestions', `Suggestions ${idea.suggestionCount}`],
+        ['overview', 'Overview'], ['ai', 'AI'], ['discussion', `Discussion ${idea.commentCount}`], ['suggestions', `Suggestions ${idea.suggestionCount}`],
         ['voters', `Voters ${idea.voteCount}`], ['files', `Files ${idea.attachmentCount}`], ['approval', 'Approval'],
         ['activity', 'Activity'], ['tasks', 'Linked Task'],
       ]
@@ -493,6 +496,7 @@ export function IdeaDrawer({ workspaceId, ideaId, meta, version, onClose, onChan
           <IdeaDiscussion key={tab} workspaceId={workspaceId} idea={idea} meta={meta} version={version}
             kind={tab === 'suggestions' ? 'SUGGESTION' : 'COMMENT'} onChanged={refresh} />
         )}
+        {idea && !gone && tab === 'ai' && <IdeaAiPanel workspaceId={workspaceId} idea={idea} onChanged={refresh} onOpenIdea={onOpenIdea} />}
         {idea && !gone && tab === 'voters' && <Voters workspaceId={workspaceId} ideaId={idea.id} version={tabVersion} />}
         {idea && !gone && tab === 'files' && <Files workspaceId={workspaceId} idea={idea} version={tabVersion} onChanged={refresh} />}
         {idea && !gone && tab === 'approval' && <Review workspaceId={workspaceId} idea={idea} meta={meta} version={tabVersion} run={run} busy={busy} />}

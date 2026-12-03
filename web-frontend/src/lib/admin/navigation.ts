@@ -56,6 +56,22 @@ export const ADMIN_NAV: AdminNavGroup[] = [
     ],
   },
   {
+    name: 'AI Management',
+    items: [
+      i('ai', 'Overview', 'Gauge', 'ai.read'),
+      i('ai/connections', 'API Connections', 'KeyRound', 'ai.read'),
+      i('ai/models', 'AI Models', 'Cpu', 'ai.read'),
+      i('ai/features', 'Feature Management', 'ToggleRight', 'ai.read'),
+      i('ai/workspaces', 'Workspace Management', 'Building2', 'ai.read'),
+      i('ai/usage', 'Usage & Analytics', 'ChartLine', 'ai.read'),
+      i('ai/limits', 'Limits & Quotas', 'Scale', 'ai.read'),
+      i('ai/billing', 'AI Pricing & Billing', 'Receipt', 'ai.read'),
+      i('ai/prompts', 'Prompt Templates', 'FileCode', 'ai.read'),
+      i('ai/logs', 'Request Logs', 'ListTree', 'ai.read'),
+      i('ai/testing', 'Testing & Diagnostics', 'FlaskConical', 'ai.read'),
+    ],
+  },
+  {
     name: 'Platform Management',
     items: [
       i('modules', 'Modules', 'Blocks', 'flags.read'),

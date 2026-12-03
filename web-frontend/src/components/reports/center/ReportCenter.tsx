@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { BarChart3, History, ListChecks, MoreHorizontal, Plus, RefreshCw, Settings, SlidersHorizontal, Star, LayoutTemplate, Search, User, Users, Download, Eye, ShieldCheck } from 'lucide-react';
+import { Wand2, BarChart3, History, ListChecks, MoreHorizontal, Plus, RefreshCw, Settings, SlidersHorizontal, Star, LayoutTemplate, Search, User, Users, Download, Eye, ShieldCheck } from 'lucide-react';
 import { ActionMenu, errorText, MenuItem } from '@/components/ideas/IdeaShared';
 import { isRequestAborted } from '@/lib/api/client';
 import { Button } from '@/components/ui/Button';
@@ -22,6 +22,7 @@ import { BuilderStart, ReportBuilder } from './ReportBuilder';
 import { AuditDialog, SettingsDialog, ShareDialog } from './ReportDialogs';
 import { ConfirmDialog, FormatIcon, inputClass, Notice, StatusMark, TextDialog, TYPE_ICONS, VISIBILITY, VisibilityMark } from './parts';
 import { ReportViewer } from './ReportViewer';
+import { AiReportRequest } from '../ai/AiReportRequest';
 
 const TABS = [
   ['tasks', 'Task Reports', ListChecks], ['workload', 'Team Workload', Users], ['mine', 'My Tasks Report', User], ['templates', 'Saved Templates', LayoutTemplate],
@@ -75,6 +76,7 @@ export function ReportCenter({
   const [loadError, setLoadError] = useState('');
   const [notice, setNotice] = useState<{ text: string; bad?: boolean } | null>(null);
   const [builder, setBuilder] = useState<BuilderStart | null>(null);
+  const [asking, setAsking] = useState(false);
   const [renaming, setRenaming] = useState<ReportCard | null>(null);
   const [templating, setTemplating] = useState<ReportCard | null>(null);
   const [deleting, setDeleting] = useState<ReportCard | null>(null);
@@ -253,6 +255,11 @@ export function ReportCenter({
           <Button variant="secondary" size="icon" aria-label="Refresh" onClick={() => { refresh(); loadOptions(); }}><RefreshCw className="h-4 w-4" /></Button>
           {canAudit && <Button variant="secondary" size="icon" aria-label="Report activity" onClick={() => setDialog('audit')}><History className="h-4 w-4" /></Button>}
           {options && !client && <Button variant="secondary" size="icon" aria-label="Report settings" onClick={() => setDialog('settings')}><Settings className="h-4 w-4" /></Button>}
+          {!client && canGenerate && (
+            <Button variant="secondary" onClick={() => setAsking(true)} title="Describe the report in your own words or by voice">
+              <Wand2 className="h-4 w-4" strokeWidth={1.5} /><span className="hidden sm:inline">Ask AI</span>
+            </Button>
+          )}
           <Button disabled={!canGenerate} title={options && !options.formats.length ? 'You may open reports but not generate them' : undefined} onClick={() => setBuilder({ draft: {}, type: tab === 'mine' ? 'MY_TASKS' : options?.settings.defaultType })}><Plus className="h-4 w-4" /> New Report</Button>
         </div>
       </header>
@@ -412,7 +419,11 @@ export function ReportCenter({
           onClose={() => { setBuilder(null); readDraft(); }} onQueued={queued} onTemplateSaved={refresh} onDirty={onDirty}
         />
       )}
-      {openId && <ReportViewer key={openId} api={api} reportId={openId} links={!client} defaultView={options?.preferences.reportView} fallbackSiteName={siteName} fallbackWorkspaceName={workspaceName} onClose={() => { go({ report: null }); refresh(); }} onRegenerate={(r) => { go({ report: null }); regenerate(r); }} />}
+      {asking && (
+        <AiReportRequest open workspaceId={workspaceId} onClose={() => setAsking(false)}
+          onOpenBuilder={(config) => { setAsking(false); setBuilder({ draft: config, step: 6 }); }} />
+      )}
+      {openId && <ReportViewer key={openId} api={api} reportId={openId} workspaceId={client ? undefined : workspaceId} links={!client} defaultView={options?.preferences.reportView} fallbackSiteName={siteName} fallbackWorkspaceName={workspaceName} onClose={() => { go({ report: null }); refresh(); }} onRegenerate={(r) => { go({ report: null }); regenerate(r); }} />}
       {sharing && options && <ShareDialog api={api} reportId={sharing} options={options} onClose={() => { setSharing(null); refresh(); }} onDone={(text) => { setSharing(null); setNotice({ text }); refresh(); }} />}
       {dialog === 'settings' && options && types && <SettingsDialog api={api} options={options} types={types} onClose={() => setDialog(null)} onSaved={() => { setDialog(null); setNotice({ text: 'Settings saved.' }); loadOptions(); }} />}
       {dialog === 'audit' && <AuditDialog api={api} onClose={() => setDialog(null)} />}

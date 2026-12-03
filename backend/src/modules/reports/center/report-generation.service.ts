@@ -1,4 +1,4 @@
-import { HttpException, Injectable, Logger } from '@nestjs/common';
+import { HttpException, Injectable, Logger, Optional } from '@nestjs/common';
 import { GeneratedReport, Prisma, ReportGenerationJob } from '@prisma/client';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -24,6 +24,8 @@ import { ReportQueryService, ReportRow } from './report-query.service';
 import { ReportScopeService } from './report-scope.service';
 import { ReportSummaryService } from './report-summary.service';
 import { reportType, TOTALS } from './report-types.registry';
+import { ReportAiAnalysisService } from '../ai/report-ai-analysis.service';
+import { toFileInsights } from '../ai/report-ai';
 
 /** Will fail again in the same way, so it is not retried. */
 export class PermanentReportError extends Error {
@@ -34,9 +36,9 @@ export class PermanentReportError extends Error {
     super(code);
   }
 }
-export class ReportCancelled extends Error { }
+export class ReportCancelled extends Error {}
 /** Another worker took the job over; this one must not write anything more. */
-export class LeaseLost extends Error { }
+export class LeaseLost extends Error {}
 
 /** Totals columns read only their own figures. */
 const NO_CONTEXT = {} as RecordContext;
@@ -58,7 +60,8 @@ export class ReportGenerationService {
     private readonly metering: MeteringService,
     private readonly facts: ReportFactsService,
     private readonly insights: ReportInsightsService,
-  ) { }
+    @Optional() private readonly aiAnalysis?: ReportAiAnalysisService,
+  ) {}
 
   /** Runs one leased job to its end. Throws only for the worker to classify. */
   async run(job: ReportGenerationJob): Promise<void> {
@@ -154,11 +157,11 @@ export class ReportGenerationService {
       const [logo, siteLogo] =
         format === 'PDF'
           ? await Promise.all([
-            settings.pdfBranding && config.output.pdf.branding
-              ? this.logo(report.workspaceId)
-              : Promise.resolve(null),
-            this.siteLogo(branding.siteLogoUrl),
-          ])
+              settings.pdfBranding && config.output.pdf.branding
+                ? this.logo(report.workspaceId)
+                : Promise.resolve(null),
+              this.siteLogo(branding.siteLogoUrl),
+            ])
           : [null, null];
 
       let written = 0;
@@ -168,6 +171,7 @@ export class ReportGenerationService {
         groups: null,
       };
       let projectIds: string[] = [];
+      let aiInsights: Record<string, unknown> | null = null;
       let writer: ReportWriter | null = null;
       const save = async (rows: ReportRow[]): Promise<void> => {
         // Atomically fence on job.lockToken + cancelRequested before writing rows,
@@ -236,24 +240,24 @@ export class ReportGenerationService {
           for (let i = 0; i < ids.length; i += size) {
             const rows = totals
               ? totals.slice(i, i + size).map((t) => ({
-                taskId: null,
-                projectId: kind === 'PROJECT' ? t.id : null,
-                subjectUserId: kind === 'MEMBER' ? t.id : null,
-                cells: plan.columns.map((c) =>
-                  c.value(
-                    { t: null, s: { ...t.values, label: t.label, department: t.note } },
-                    NO_CONTEXT,
+                  taskId: null,
+                  projectId: kind === 'PROJECT' ? t.id : null,
+                  subjectUserId: kind === 'MEMBER' ? t.id : null,
+                  cells: plan.columns.map((c) =>
+                    c.value(
+                      { t: null, s: { ...t.values, label: t.label, department: t.note } },
+                      NO_CONTEXT,
+                    ),
                   ),
-                ),
-              }))
+                }))
               : await this.query.rows(
-                actor,
-                plan,
-                ids.slice(i, i + size),
-                now,
-                this.webBaseUrl(),
-                tx,
-              );
+                  actor,
+                  plan,
+                  ids.slice(i, i + size),
+                  now,
+                  this.webBaseUrl(),
+                  tx,
+                );
             await save(rows);
             await stage(
               'WRITING',
@@ -261,6 +265,39 @@ export class ReportGenerationService {
             );
           }
         }, limits.timeoutMs());
+        if (config.output.aiInsights && this.aiAnalysis && format !== 'CSV') {
+          await stage('WRITING', 91);
+          // Outside the database snapshot: an AI call must never hold a transaction open. A failure leaves the
+          // file without insights and is recorded on the report; it never fails the report itself.
+          try {
+            const result = await this.aiAnalysis.run(actor, {
+              views: [
+                {
+                  view: 'report',
+                  insight: {
+                    metrics: summaryData.metrics,
+                    charts: summaryData.charts,
+                    table: summaryData.groups || undefined,
+                  },
+                },
+              ],
+              depth: 'quick',
+              context: `Saved report "${report.name}". Period: ${period.label} (${period.timezone}).`,
+            });
+            aiInsights = result as unknown as Record<string, unknown>;
+            info.aiInsights = toFileInsights(result);
+          } catch (err: unknown) {
+            const e = err as { message?: string; getResponse?: () => { message?: string } };
+            const message =
+              e?.getResponse?.()?.message || e?.message || 'AI insights could not be written.';
+            aiInsights = {
+              status: 'FAILED',
+              message: String(message).slice(0, 300),
+              generatedAt: new Date().toISOString(),
+            };
+            this.logger.warn(`AI insights skipped for report ${report.id}: ${e?.message}`);
+          }
+        }
         await writer!.finish();
       } catch (err) {
         await (writer as ReportWriter | null)?.abort();
@@ -322,6 +359,7 @@ export class ReportGenerationService {
             scopeLevel: plan.scopeLevel,
             recordCount: written,
             summaryData: summaryData as unknown as Prisma.InputJsonValue,
+            ...(aiInsights ? { aiInsights: aiInsights as unknown as Prisma.InputJsonValue } : {}),
             ...(report.brandingSnapshot
               ? {}
               : { brandingSnapshot: branding as unknown as Prisma.InputJsonValue }),
@@ -591,8 +629,8 @@ export class ReportGenerationService {
       const id = ws?.logoUrl?.match(/\/files\/assets\/([A-Za-z0-9_-]+)\/download/)?.[1];
       const asset = id
         ? await this.db.storedFileAsset.findFirst({
-          where: { id, workspaceId, entityType: 'WORKSPACE_LOGO', deletedAt: null },
-        })
+            where: { id, workspaceId, entityType: 'WORKSPACE_LOGO', deletedAt: null },
+          })
         : null;
       if (!asset || asset.sizeBytes > 3_000_000) return null;
       const b = await this.storage.downloadObject(asset);

@@ -32,6 +32,8 @@ interface ProjectFormModalProps {
   project?: Project | null;
   currentUserId?: string;
   initialTemplateId?: string;
+  /** Prefill a new project, e.g. from an AI project proposal the person has reviewed */
+  initialValues?: { name?: string; description?: string };
   onSaved?: (project?: Project) => void;
 }
 
@@ -47,6 +49,7 @@ export function ProjectFormModal({
   project,
   currentUserId,
   initialTemplateId,
+  initialValues,
   onSaved,
 }: ProjectFormModalProps) {
   const isEdit = Boolean(project);
@@ -112,9 +115,9 @@ export function ProjectFormModal({
       setDueDate(project.dueDate ? project.dueDate.slice(0, 10) : '');
       setShowAdvanced(true);
     } else {
-      setName('');
+      setName(initialValues?.name || '');
       setIdentifierPrefix('');
-      setDescription('');
+      setDescription(initialValues?.description || '');
       setStartDate('');
       setDueDate('');
       setPriority('MEDIUM');
@@ -129,6 +132,7 @@ export function ProjectFormModal({
       setShowAdvanced(Boolean(initialTemplateId));
     }
     setError(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- initial values are read when the form opens
   }, [isOpen, workspaceId, project, currentUserId, isEdit, initialTemplateId]);
 
   const addInlineTag = () => {
