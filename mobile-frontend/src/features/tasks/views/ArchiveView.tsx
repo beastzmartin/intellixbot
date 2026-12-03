@@ -2,17 +2,21 @@
  * Archive view: GET /workspaces/{id}/tasks/archived (at most 200, updatedAt desc).
  */
 
-import React, {useCallback} from 'react';
-import {ActivityIndicator, FlatList, StyleSheet, Text, View} from 'react-native';
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
+import React, {useCallback} from 'react';
+import {ActivityIndicator, FlatList, StyleSheet, Text, View} from 'react-native';
 
-import type {ConfirmedScope} from '../../workspaces/types';
+import {useCapability} from '../../../access/usePermission';
+import {useScopedQuery} from '../../../api/scoped';
+import {Button} from '../../../design/components/Button';
 import {useTheme, spacing} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
-import {useScopedQuery} from '../../../api/scoped';
-import {fetchArchivedTasks} from '../api/tasks';
 import type {TasksStackParamList} from '../../../navigation/types';
+import type {ConfirmedScope} from '../../workspaces/types';
+import {fetchArchivedTasks} from '../api/tasks';
+
+import {BulkActionBar, useBulkSelection} from './BulkSelection';
 import {TaskRowItem} from './TaskRowItem';
 
 interface Props {
@@ -29,6 +33,9 @@ export function ArchiveView({scope}: Props): React.JSX.Element {
     enabled: true,
     load: useCallback((signal: AbortSignal) => fetchArchivedTasks(scope, signal), [scope]),
   });
+
+  const selection = useBulkSelection();
+  const canSelect = useCapability('tasks.bulk', scope) === 'allowed';
 
   const handlePress = useCallback(
     (taskId: string) => navigation.navigate('TaskDetail', {taskId, workspaceId: scope.workspaceId}),
@@ -53,11 +60,24 @@ export function ArchiveView({scope}: Props): React.JSX.Element {
     );
   }
 
+  const items = query.data ?? [];
   return (
+    <View style={styles.flex}>
+    {canSelect && items.length > 0 && !selection.active && (
+      <View style={styles.selectRow}>
+        <Button label="Select" variant="ghost" size="sm" onPress={() => selection.start()} accessibilityLabel="Select several archived tasks" />
+      </View>
+    )}
     <FlatList
-      data={query.data ?? []}
+      data={items}
       keyExtractor={item => item.id}
-      renderItem={({item}) => <TaskRowItem task={item} onPress={handlePress} />}
+      renderItem={({item}) => (
+        <TaskRowItem
+          task={item}
+          onPress={handlePress}
+          selection={canSelect ? {active: selection.active, selected: selection.selected.has(item.id), onToggle: selection.toggle, onStart: selection.start} : undefined}
+        />
+      )}
       refreshing={query.refreshing}
       onRefresh={query.refresh}
       contentContainerStyle={(query.data ?? []).length === 0 ? styles.emptyContainer : undefined}
@@ -68,10 +88,14 @@ export function ArchiveView({scope}: Props): React.JSX.Element {
       }
       style={{backgroundColor: tokens.canvas}}
     />
+    <BulkActionBar scope={scope} selection={selection} visibleIds={items.map(i => i.id)} variant="archive" onDone={query.refresh} />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  flex: {flex: 1},
+  selectRow: {flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: spacing.sm},
   center: {flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl},
   emptyContainer: {flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl},
   message: {fontSize: 14, textAlign: 'center'},

@@ -92,6 +92,9 @@ export function registerApprovalSyncHandlers(): void {
       return workspaceContext.isCurrent(scope.epoch);
     },
     executor: async (scope: ConfirmedScope, mutation: OutboxMutation): Promise<SyncHandlerOutcome> => {
+      if (mutation.kind !== 'approval.decision') {
+        return {outcome: 'failed', message: 'Not an approval decision.'};
+      }
       const {payload} = mutation;
       // 1. Re-fetch authoritative state before replaying queued decision
       const current = await fetchApprovalDetails(scope, payload.approvalId);

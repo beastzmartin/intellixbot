@@ -98,13 +98,20 @@ export async function scopedWrite<T>(
   scope: ConfirmedScope,
   path: string,
   schema: ZodType<T, ZodTypeDef, unknown>,
-  options: Pick<RequestOptions, 'method' | 'body' | 'idempotencyKey' | 'timeout'>,
+  options: Pick<RequestOptions, 'method' | 'body' | 'idempotencyKey' | 'timeout'> & {
+    /**
+     * Only for writes the person can cancel explicitly (file uploads, repo unit 10).
+     * A scope change never aborts a write; only this caller-owned signal does.
+     */
+    userCancelSignal?: AbortSignal | undefined;
+  },
 ): Promise<ScopedWriteResult<T>> {
   const raw = await sessionManager.performProtectedRequest<unknown>(path, {
     method: options.method ?? 'POST',
     body: options.body,
     idempotencyKey: options.idempotencyKey,
     timeout: options.timeout,
+    signal: options.userCancelSignal,
   });
   return {result: parseResult(raw, schema), stillCurrent: workspaceContext.isCurrent(scope.epoch)};
 }

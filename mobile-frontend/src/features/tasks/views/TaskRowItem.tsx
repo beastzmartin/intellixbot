@@ -59,9 +59,11 @@ interface Props {
   task: TaskRow;
   onPress: (taskId: string) => void;
   showProject?: boolean;
+  /** Repo unit 10 multi-select: when set, a tap toggles selection instead of opening the task. */
+  selection?: {active: boolean; selected: boolean; onToggle: (taskId: string) => void; onStart: (taskId: string) => void} | undefined;
 }
 
-export function TaskRowItem({task, onPress, showProject = true}: Props): React.JSX.Element {
+export function TaskRowItem({task, onPress, showProject = true, selection}: Props): React.JSX.Element {
   const tokens = useTheme();
   const dueDateLabel = formatDueDate(task.dueDate, task.isAllDay);
   const overdue = isPastDue(task.dueDate) && task.completedAt == null;
@@ -69,11 +71,19 @@ export function TaskRowItem({task, onPress, showProject = true}: Props): React.J
 
   return (
     <Pressable
-      onPress={() => onPress(task.id)}
-      style={({pressed}) => [styles.row, {backgroundColor: pressed ? tokens.surfaceElevated : tokens.surface, borderBottomColor: tokens.hairline}]}
-      accessibilityRole="button"
+      onPress={() => (selection?.active === true ? selection.onToggle(task.id) : onPress(task.id))}
+      onLongPress={selection != null && !selection.active ? () => selection.onStart(task.id) : undefined}
+      style={({pressed}) => [styles.row, {backgroundColor: pressed || selection?.selected === true ? tokens.surfaceElevated : tokens.surface, borderBottomColor: tokens.hairline}]}
+      accessibilityRole={selection?.active === true ? 'checkbox' : 'button'}
+      accessibilityState={selection?.active === true ? {checked: selection.selected} : {}}
       accessibilityLabel={task.title}
+      accessibilityHint={selection != null && !selection.active ? 'Long press to select several tasks' : undefined}
     >
+      {selection?.active === true && (
+        <View style={styles.checkWrap}>
+          <View style={[styles.check, {borderColor: selection.selected ? tokens.brandPrimary : tokens.borderDefault, backgroundColor: selection.selected ? tokens.brandPrimary : 'transparent'}]} />
+        </View>
+      )}
       <View style={[styles.priorityBar, {backgroundColor: task.priority ? (PRIORITY_COLOR[task.priority] ?? tokens.borderSubtle) : tokens.borderSubtle}]} />
 
       <View style={styles.body}>
@@ -115,7 +125,7 @@ export function TaskRowItem({task, onPress, showProject = true}: Props): React.J
       </View>
 
       {task.taskKey != null && (
-        <Text style={[styles.taskKey, {fontFamily: fontFamilies.mono, color: tokens.textDisabled}]}>{task.taskKey}</Text>
+        <Text style={[styles.taskKey, {fontFamily: fontFamilies.monoRegular, color: tokens.textDisabled}]}>{task.taskKey}</Text>
       )}
     </Pressable>
   );
@@ -128,6 +138,8 @@ const styles = StyleSheet.create({
     borderBottomWidth: 0.5,
     minHeight: 56,
   },
+  checkWrap: {width: 44, alignItems: 'center', justifyContent: 'center'},
+  check: {width: 20, height: 20, borderRadius: 4, borderWidth: 1.5},
   priorityBar: {
     width: 3,
     borderRadius: 0,

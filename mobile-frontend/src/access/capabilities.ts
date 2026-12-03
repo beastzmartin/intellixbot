@@ -118,6 +118,38 @@ export const CAPABILITIES = {
   'labels.create': {scope: 'workspace', all: ['label.create'], source: 'labels.service.ts createLabel()'},
   'relations.manage': {scope: 'workspace', all: ['task.update'], source: 'task-relations.service.ts addRelationship(), removeRelationship()'},
   'dependencies.manage': {scope: 'workspace', all: ['dependency.manage'], source: 'task-relations.service.ts addDependency(), removeDependency()'},
+  // ---------------------------------------------------------------- repo unit 10: editing & collaboration
+  // The backend checks task.* keys for comments and attachments; the separate
+  // comment.* / attachment.* keys exist in the catalog but are not asserted
+  // anywhere (KNOWN_ISSUES MOB10-002), so they are not used here.
+  /** Assignee add/remove and reparent-with-assignees: tasks.service.ts assignUsers(), removeAssignee() (task.assign). */
+  'tasks.assign': {scope: 'workspace', all: ['task.assign'], source: 'tasks.service.ts assignUsers(), removeAssignee()'},
+  /** POST /tasks/{id}/move: tasks.service.ts moveTask() (task.move + project access). */
+  'tasks.move': {scope: 'workspace', all: ['task.move'], source: 'tasks.service.ts moveTask()'},
+  /** POST /tasks/bulk-move-project: per task, bulkMoveTasksToProject() (task.update + create on target). */
+  'tasks.bulkMove': {scope: 'workspace', all: ['task.update', 'task.create'], source: 'tasks.service.ts bulkMoveTasksToProject()'},
+  /** POST /tasks/{id}/duplicate: tasks.service.ts duplicateTask() (task.create). */
+  'tasks.duplicate': {scope: 'workspace', all: ['task.create'], source: 'tasks.service.ts duplicateTask()'},
+  /** Reorder / reparent: tasks.service.ts reorderTask(), reparentTask() (task.update + project edit). */
+  'tasks.structure': {scope: 'workspace', all: ['task.update'], source: 'tasks.service.ts reorderTask(), reparentTask()'},
+  /** POST /tasks/bulk: bulkOperations() asserts task.update, then each task's own action check. */
+  'tasks.bulk': {scope: 'workspace', all: ['task.update'], source: 'tasks.service.ts bulkOperations()'},
+  /** Read comments, react, watch yourself, read attachments and activity: task.read (+ project view). */
+  'tasks.discuss.read': {scope: 'workspace', all: ['task.read'], source: 'tasks.service.ts getTaskComments(), toggleCommentReaction(), getTaskActivity(); task-relations addWatcher(self)'},
+  /** Post / delete comments: tasks.service.ts createTaskComment(), deleteTaskComment() (task.update + project edit). */
+  'tasks.comment': {scope: 'workspace', all: ['task.update'], source: 'tasks.service.ts createTaskComment(), deleteTaskComment()'},
+  /** Upload / link / remove attachments: tasks.service.ts createTaskAttachment(), deleteTaskAttachment() (task.update). */
+  'tasks.attach': {scope: 'workspace', all: ['task.update'], source: 'tasks.service.ts createTaskAttachment(), uploadTaskAttachmentBinary(), deleteTaskAttachment()'},
+  /** Add or remove someone else as a watcher, or replace the list: task-relations setWatchers()/addWatcher(other) (task.update). */
+  'tasks.watchers.manage': {scope: 'workspace', all: ['task.update'], source: 'task-relations.service.ts setWatchers(), addWatcher(), removeWatcher()'},
+  /** Rename / delete label definitions: labels.service.ts updateLabel(), deleteLabel() (workspace.update). */
+  'labels.manage': {scope: 'workspace', all: ['workspace.update'], source: 'labels.service.ts updateLabel(), deleteLabel()'},
+  /** Inline project creation from the picker: projects.service.ts createProject() (project.create). */
+  'projects.create': {scope: 'workspace', all: ['project.create'], source: 'projects.service.ts createProject()'},
+  /** Inline task-list creation from the picker: task-lists.service.ts createTaskList() (task_list.create). */
+  'taskLists.create': {scope: 'workspace', all: ['task_list.create'], source: 'task-lists.service.ts createTaskList()'},
+  /** Stored workspace files (link existing asset): files.controller.ts getAssetMetadata()/uploadWorkspaceFile() (workspace.read). */
+  'files.workspace': {scope: 'workspace', all: ['workspace.read'], source: 'files.controller.ts assertCanReadAsset(), uploadWorkspaceFile()'},
   /** Tick / untick: checklists.service.ts assertChecklistPermission('complete'). */
   'checklist.toggle': {
     scope: 'workspace',
@@ -131,6 +163,43 @@ export const CAPABILITIES = {
     all: [],
     any: ['checklist.manage', 'checklist.configure', 'task.update'],
     source: "checklists.service.ts assertChecklistPermission('edit')",
+  },
+  // ---------------------------------------------------------------- repo unit 11: recurrence, proof, location, templates, checklists
+  /** Recurrence and reminders change the task: tasks.service.ts upsertTaskRecurrence(), deleteTaskRecurrence(), updateTask(reminders) (task.update). */
+  'tasks.schedule': {scope: 'workspace', all: ['task.update'], source: 'tasks.service.ts upsertTaskRecurrence(), generateNextRecurrenceOccurrence(), updateTask(reminders)'},
+  /** Submit completion proof: task-completion-engine.service.ts submitCompletionProof() (task.update + project edit). */
+  'tasks.proof.submit': {scope: 'workspace', all: ['task.update'], source: 'task-completion-engine.service.ts submitCompletionProof()'},
+  /** Review proof and location exceptions: task-completion-engine.service.ts reviewCompletionProof(), reviewLocationException() (task.approve). */
+  'tasks.approve': {scope: 'workspace', all: ['task.approve'], source: 'task-completion-engine.service.ts reviewCompletionProof(), reviewLocationException()'},
+  /** Verify location / request an exception: verifyTaskLocation(), requestLocationException() (task.read). */
+  'tasks.location': {scope: 'workspace', all: ['task.read'], source: 'task-completion-engine.service.ts verifyTaskLocation(), requestLocationException()'},
+  /** Request approval from the task: approvals.service.ts createApprovalRequest() (approval.submit). */
+  'tasks.requestApproval': {scope: 'workspace', all: ['approval.submit'], source: 'approvals.service.ts createApprovalRequest()'},
+  /** Templates: list/resolve (task.read), create (task.create), edit (task.update), delete (task.delete). Personal templates: owner only (server). */
+  'templates.read': {scope: 'workspace', all: ['task.read'], source: 'task-unified.service.ts listTaskTemplates(), resolveTemplateForAddTask()'},
+  'templates.create': {scope: 'workspace', all: ['task.create'], source: 'task-unified.service.ts createTaskTemplate()'},
+  'templates.update': {scope: 'workspace', all: ['task.update'], source: 'task-unified.service.ts updateTaskTemplate()'},
+  'templates.delete': {scope: 'workspace', all: ['task.delete'], source: 'task-unified.service.ts deleteTaskTemplate()'},
+  /** Review checklist proof: checklists.service.ts reviewChecklistItem() (any of these). */
+  'checklist.review': {
+    scope: 'workspace',
+    all: [],
+    any: ['checklist.review', 'checklist.manage', 'checklist.configure', 'task.approve'],
+    source: 'checklists.service.ts reviewChecklistItem()',
+  },
+  /** Change mandatory / proof / approval settings of items: assertChecklistPermission('configure'). */
+  'checklist.configure': {
+    scope: 'workspace',
+    all: [],
+    any: ['checklist.configure', 'checklist.manage', 'task_settings.checklists.manage', 'approval.manage'],
+    source: "checklists.service.ts assertChecklistPermission('configure')",
+  },
+  /** Workspace checklist review queue: checklists.service.ts listReviewQueue() (task.read) — offered with checklist.review. */
+  'checklist.reviewQueue': {
+    scope: 'workspace',
+    all: ['task.read'],
+    any: ['checklist.review', 'checklist.manage', 'checklist.configure', 'task.approve'],
+    source: 'checklists.service.ts listReviewQueue()',
   },
   'time.read': {scope: 'workspace', all: ['time_tracking.read'], source: 'time-tracking.service.ts listTaskTimeEntries()'},
   /** Start/stop own timer, manual entry, edit own entry. */

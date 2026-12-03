@@ -37,9 +37,14 @@ import {generateAiTaskDrafts} from '../../ai/api/aiApi';
 import {AiTextActionMenu} from '../../ai/components/AiTextActionMenu';
 import {VoiceCaptureBar} from '../../ai/components/VoiceCaptureBar';
 import type {ConfirmedScope} from '../../workspaces/types';
+import {createTaskInList, createTaskInProject} from '../api/collaboration';
 import type {CreateContext} from '../api/schemas';
 import {createUnifiedTask, fetchCreateContext, saveTaskDraft, deleteTaskDraft} from '../api/tasks';
+import {fetchTemplates, resolveTemplate} from '../api/unit11';
+import type {ResolvedTemplate, TaskTemplate} from '../api/unit11Schemas';
 import {DeadlinePicker} from '../deadlines/DeadlinePicker';
+import {OptionPickerSheet} from '../pickers/OptionPickerSheet';
+import {TaskPickerFields, loadStateOf, type PickerValues} from '../pickers/TaskPickerFields';
 
 function newIdempotencyKey(): string {
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
@@ -49,7 +54,7 @@ function newIdempotencyKey(): string {
 }
 
 interface FieldIssue {
-  field: string;
+  field?: string | undefined;
   message: string;
 }
 
@@ -60,10 +65,22 @@ interface Props {
   onCreated: (taskId: string) => void;
   defaultProjectId?: string;
   defaultTaskListId?: string;
+  /**
+   * Repo unit 10: when the sheet is opened from inside a task list or project
+   * (Inbox quick capture, project screens), the task is created there with
+   * POST /task-lists/{id}/tasks or POST /projects/{id}/tasks; the parent is fixed.
+   */
+  parent?: {kind: 'list'; id: string} | {kind: 'project'; id: string};
 }
 
-export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProjectId, defaultTaskListId}: Props): React.JSX.Element {
+export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProjectId, defaultTaskListId, parent}: Props): React.JSX.Element {
   const tokens = useTheme();
+  const canAssign = useCapability('tasks.assign', scope) === 'allowed';
+  const canLabel = useCapability('labels.attach', scope) === 'allowed';
+  const [projectId, setProjectId] = useState<string | null>(defaultProjectId ?? null);
+  const [taskListId, setTaskListId] = useState<string | null>(defaultTaskListId ?? null);
+  const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
+  const [labelIds, setLabelIds] = useState<string[]>([]);
   const canAiTasks = useCapability('ai.tasks', scope) === 'allowed';
   const idempotencyKey = useRef(newIdempotencyKey());
   const [entryMode, setEntryMode] = useState<'manual' | 'ai' | 'voice'>('manual');
@@ -71,6 +88,18 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
   const [aiDrafting, setAiDrafting] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [title, setTitle] = useState('');
+  // Repo unit 11: template chosen and resolved on the server; its fields prefill the form and stay editable.
+  const canTemplates = useCapability('templates.read', scope) === 'allowed';
+  const [pickingTemplate, setPickingTemplate] = useState(false);
+  const [template, setTemplate] = useState<ResolvedTemplate | null>(null);
+  const [templateError, setTemplateError] = useState<string | null>(null);
+  const [resolving, setResolving] = useState(false);
+  const templates = useScopedQuery<TaskTemplate[]>({
+    scope,
+    key: ['task-templates'],
+    enabled: visible && canTemplates && pickingTemplate,
+    load: useCallback((signal: AbortSignal) => fetchTemplates(scope, signal), [scope]),
+  });
   const [description, setDescription] = useState('');
   const [priority, setPriority] = useState<string | null>(null);
   const [statusId, setStatusId] = useState<string | null>(null);
@@ -100,8 +129,36 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
       setIsAllDay(true);
       setDueTimezone(null);
       setFieldErrors([]);
+      setProjectId(defaultProjectId ?? null);
+      setTaskListId(defaultTaskListId ?? null);
+      setAssigneeIds([]);
+      setLabelIds([]);
+      setTemplate(null);
+      setTemplateError(null);
     }
-  }, [visible]);
+  }, [visible, defaultProjectId, defaultTaskListId]);
+
+  const pickerValues: PickerValues = {projectId, taskListId, statusId, priority, assigneeIds, labelIds};
+  const onPickerChange = useCallback((next: Partial<PickerValues>) => {
+    if (next.projectId !== undefined) {
+      setProjectId(next.projectId);
+    }
+    if (next.taskListId !== undefined) {
+      setTaskListId(next.taskListId);
+    }
+    if (next.statusId !== undefined) {
+      setStatusId(next.statusId);
+    }
+    if (next.priority !== undefined) {
+      setPriority(next.priority);
+    }
+    if (next.assigneeIds !== undefined) {
+      setAssigneeIds(next.assigneeIds);
+    }
+    if (next.labelIds !== undefined) {
+      setLabelIds(next.labelIds);
+    }
+  }, []);
 
   // Auto-select default status when context loads
   useEffect(() => {
@@ -160,41 +217,109 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
     setFieldErrors([]);
     try {
       const trimmedDesc = description.trim();
-      const {result, stillCurrent} = await createUnifiedTask(scope, {
+      const common = {
         title: title.trim(),
         ...(trimmedDesc !== '' ? {description: trimmedDesc} : {}),
         ...(priority != null ? {priority} : {}),
         ...(statusId != null ? {statusId} : {}),
         ...(dueDate != null ? {dueDate, isAllDay, hasExplicitTime: !isAllDay} : {}),
         ...(dueTimezone != null ? {dueTimezone} : {}),
-        ...(defaultProjectId != null ? {projectId: defaultProjectId} : {}),
-        ...(defaultTaskListId != null ? {taskListId: defaultTaskListId} : {}),
+        ...(assigneeIds.length > 0 ? {assigneeIds} : {}),
+        ...(labelIds.length > 0 ? {labelIds} : {}),
         idempotencyKey: idempotencyKey.current,
-      });
-      if (!stillCurrent) {
-        return;
+      };
+      let createdId: string | null = null;
+      let failure: {problem: {detail?: string | undefined; fieldIssues?: FieldIssue[] | undefined}} | null = null;
+      if (parent != null) {
+        const w = parent.kind === 'list' ? await createTaskInList(scope, parent.id, common) : await createTaskInProject(scope, parent.id, {...common, ...(taskListId != null ? {taskListId} : {})});
+        if (!w.stillCurrent) {
+          return;
+        }
+        if (w.result.ok) {
+          createdId = w.result.data.id;
+        } else {
+          failure = w.result;
+        }
+      } else {
+        const tf = template?.resolvedFields;
+        const {result, stillCurrent} = await createUnifiedTask(scope, {
+          ...common,
+          ...(projectId != null ? {projectId} : {}),
+          ...(taskListId != null ? {taskListId} : {}),
+          ...(template != null && tf != null
+            ? {
+                templateId: template.template.id,
+                ...(tf.checklists != null && tf.checklists.length > 0 ? {checklists: tf.checklists.map(c => ({title: c.title, items: c.items ?? []}))} : {}),
+                ...(tf.subtasks != null && tf.subtasks.length > 0 ? {subtasks: tf.subtasks} : {}),
+                ...(tf.estimatedMinutes != null ? {estimatedMinutes: tf.estimatedMinutes} : {}),
+                ...(tf.requiresCompletionProof === true ? {requiresCompletionProof: true} : {}),
+                ...(tf.completionProofType != null ? {completionProofType: tf.completionProofType} : {}),
+                ...(tf.completionProofPrompt != null ? {completionProofPrompt: tf.completionProofPrompt} : {}),
+              }
+            : {}),
+        });
+        if (!stillCurrent) {
+          return;
+        }
+        if (result.ok) {
+          createdId = result.data.primaryTask?.id ?? null;
+        } else {
+          failure = result;
+        }
       }
-      if (result.ok) {
+      if (failure == null) {
         await deleteTaskDraft(scope);
-        const createdId = result.data.primaryTask?.id;
         if (createdId != null) {
           onCreated(createdId);
         } else {
           onClose();
         }
       } else {
-        const problemObj = result.problem as {fieldIssues?: FieldIssue[]};
-        const issues: FieldIssue[] = problemObj.fieldIssues ?? [];
+        const issues: FieldIssue[] = (failure.problem.fieldIssues ?? []).map(i => ({field: i.field ?? 'other', message: i.message}));
         if (issues.length > 0) {
           setFieldErrors(issues);
         } else {
-          Alert.alert('Could not create task', result.problem.detail ?? 'Something went wrong.');
+          Alert.alert('Could not create task', failure.problem.detail ?? 'Something went wrong. Try again; the same request will not create a duplicate.');
         }
       }
     } finally {
       setSubmitting(false);
     }
-  }, [scope, title, description, priority, statusId, dueDate, isAllDay, dueTimezone, defaultProjectId, defaultTaskListId, onCreated, onClose]);
+  }, [scope, title, description, priority, statusId, dueDate, isAllDay, dueTimezone, assigneeIds, labelIds, projectId, taskListId, parent, template, onCreated, onClose]);
+
+  /** POST …/task-templates/{id}/resolve, then prefill. Nothing is created until the person taps Create. */
+  const applyTemplate = useCallback(
+    async (templateId: string) => {
+      setPickingTemplate(false);
+      setResolving(true);
+      setTemplateError(null);
+      try {
+        const {result, stillCurrent} = await resolveTemplate(scope, templateId, projectId);
+        if (!stillCurrent) {
+          return;
+        }
+        if (!result.ok) {
+          setTemplateError(result.problem.detail ?? 'This template could not be used.');
+          return;
+        }
+        const f = result.data.resolvedFields;
+        setTemplate(result.data);
+        setTitle(f.title);
+        setDescription(f.description);
+        setPriority(f.priority === 'NONE' ? null : f.priority);
+        if (f.projectId != null) {
+          setProjectId(f.projectId);
+          setTaskListId(null);
+        }
+        if (f.assigneeIds != null && f.assigneeIds.length > 0) {
+          setAssigneeIds(f.assigneeIds);
+        }
+      } finally {
+        setResolving(false);
+      }
+    },
+    [scope, projectId],
+  );
 
   const handleDraftWithAi = useCallback(async () => {
     const trimmed = aiPrompt.trim();
@@ -234,7 +359,6 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
   }, [aiPrompt, aiDrafting, scope, defaultProjectId]);
 
   const titleError = fieldErrors.find(e => e.field === 'title');
-  const ctx = ctxQuery.data;
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={handleDismiss}>
@@ -341,6 +465,47 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
             </View>
           )}
 
+          {/* Template (repo unit 11) */}
+          {canTemplates && parent == null && (
+            <View style={styles.fieldGroup}>
+              <Pressable
+                onPress={() => setPickingTemplate(true)}
+                disabled={resolving}
+                accessibilityRole="button"
+                accessibilityLabel={template != null ? `Template ${template.template.name}. Change template` : 'Start from a template'}
+                style={[styles.pickerRow, {borderColor: tokens.hairline}]}
+              >
+                <Text style={[styles.fieldLabel, {fontFamily: fontFamilies.sansRegular, color: tokens.textSecondary}]}>Template</Text>
+                <Text style={[styles.fieldValue, {fontFamily: fontFamilies.sansRegular, color: template != null ? tokens.textPrimary : tokens.brandPrimary}]}>
+                  {resolving ? 'Loading…' : template != null ? template.template.name : 'Start from a template'}
+                </Text>
+              </Pressable>
+              {template != null && (
+                <Text style={[styles.fieldError, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>
+                  {[
+                    (template.resolvedFields.checklists ?? []).length > 0 ? `${(template.resolvedFields.checklists ?? []).length} checklist(s)` : null,
+                    (template.resolvedFields.subtasks ?? []).length > 0 ? `${(template.resolvedFields.subtasks ?? []).length} subtask(s)` : null,
+                    template.resolvedFields.requiresCompletionProof === true ? 'needs completion proof' : null,
+                    template.resolvedFields.requiresApproval === true ? 'needs approval' : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ') || 'Fields filled in below; change anything before creating.'}
+                </Text>
+              )}
+              {(template?.warnings ?? []).map((w, i) => (
+                <Text key={i} style={[styles.fieldError, {fontFamily: fontFamilies.sansRegular, color: tokens.semanticWarning}]}>
+                  {w}
+                </Text>
+              ))}
+              {templateError != null && <Text style={[styles.fieldError, {fontFamily: fontFamilies.sansRegular, color: tokens.semanticDanger}]}>{templateError}</Text>}
+              {template != null && (
+                <Pressable onPress={() => setTemplate(null)} accessibilityRole="button" style={styles.headerBtn}>
+                  <Text style={[styles.fieldError, {fontFamily: fontFamilies.sansRegular, color: tokens.brandPrimary}]}>Don't use the template</Text>
+                </Pressable>
+              )}
+            </View>
+          )}
+
           {/* Title */}
           <View style={styles.fieldGroup}>
             <TextInput
@@ -387,68 +552,26 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
             />
           </View>
 
-          {/* Priority picker */}
-          <View style={[styles.pickerRow, {borderColor: tokens.hairline}]}>
-            <Text style={[styles.fieldLabel, {fontFamily: fontFamilies.sansRegular, color: tokens.textSecondary}]}>Priority</Text>
-            <View style={styles.chipRow}>
-              {['LOW', 'MEDIUM', 'HIGH', 'URGENT'].map(p => (
-                <Pressable
-                  key={p}
-                  onPress={() => setPriority(priority === p ? null : p)}
-                  style={[
-                    styles.chip,
-                    {
-                      borderColor: priority === p ? tokens.brandPrimary : tokens.borderDefault,
-                      backgroundColor: priority === p ? tokens.brandPrimary : 'transparent',
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.chipText,
-                      {
-                        fontFamily: fontFamilies.sansRegular,
-                        color: priority === p ? tokens.textOnBrand : tokens.textSecondary,
-                      },
-                    ]}
-                  >
-                    {p.charAt(0) + p.slice(1).toLowerCase()}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-          </View>
-
-          {/* Status picker */}
-          {ctx != null && ctx.statuses.length > 0 && (
-            <View style={[styles.pickerRow, {borderColor: tokens.hairline}]}>
-              <Text style={[styles.fieldLabel, {fontFamily: fontFamilies.sansRegular, color: tokens.textSecondary}]}>Status</Text>
-              <View style={styles.chipRow}>
-                {ctx.statuses.map(s => (
-                  <Pressable
-                    key={s.id}
-                    onPress={() => setStatusId(s.id)}
-                    style={[
-                      styles.chip,
-                      {
-                        borderColor: statusId === s.id ? tokens.brandPrimary : tokens.borderDefault,
-                        backgroundColor: statusId === s.id ? tokens.brandPrimary : 'transparent',
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.chipText,
-                        {fontFamily: fontFamilies.sansRegular, color: statusId === s.id ? tokens.textOnBrand : tokens.textSecondary},
-                      ]}
-                    >
-                      {s.name}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-            </View>
-          )}
+          {/* Shared pickers (repo unit 10): status, priority, project, list, assignees, labels */}
+          <TaskPickerFields
+            scope={scope}
+            enabled={visible}
+            values={pickerValues}
+            onChange={onPickerChange}
+            fields={[
+              'status',
+              'priority',
+              ...(parent == null ? (['project', 'taskList'] as const) : parent.kind === 'project' ? (['taskList'] as const) : []),
+              ...(canAssign ? (['assignees'] as const) : []),
+              ...(canLabel ? (['labels'] as const) : []),
+            ]}
+            fieldErrors={{
+              assignees: fieldErrors.find(e => e.field === 'assigneeIds')?.message,
+              labels: fieldErrors.find(e => e.field === 'labelIds')?.message,
+              project: fieldErrors.find(e => e.field === 'projectId')?.message,
+              taskList: fieldErrors.find(e => e.field === 'taskListId')?.message,
+            }}
+          />
 
           {/* Deadline */}
           <View style={[styles.pickerRow, {borderColor: tokens.hairline}]}>
@@ -461,6 +584,27 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      {pickingTemplate && (
+        <OptionPickerSheet
+          visible
+          title="Templates"
+          options={(templates.data ?? []).filter(t => t.isActive !== false).map(t => ({id: t.id, label: t.name, detail: t.description ?? null}))}
+          state={loadStateOf(templates)}
+          errorMessage={templates.error}
+          onRetry={templates.refresh}
+          mode="single"
+          selected={template != null ? [template.template.id] : []}
+          emptyMessage="No templates in this workspace yet."
+          onDismiss={() => setPickingTemplate(false)}
+          onConfirm={ids => {
+            const id = ids[0];
+            if (id != null) {
+              void applyTemplate(id);
+            }
+          }}
+        />
+      )}
 
       {showDeadline && (
         <DeadlinePicker

@@ -3,19 +3,22 @@
  * All use GET /api/v1/me/tasks?filter= (at most 150 rows, no pagination).
  */
 
-import React, {useCallback} from 'react';
-import {ActivityIndicator, FlatList, StyleSheet, Text, View} from 'react-native';
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
+import React, {useCallback} from 'react';
+import {ActivityIndicator, FlatList, StyleSheet, Text, View} from 'react-native';
 
-import type {ConfirmedScope} from '../../workspaces/types';
+import {useCapability} from '../../../access/usePermission';
+import {useScopedQuery} from '../../../api/scoped';
+import {Button} from '../../../design/components/Button';
 import {useTheme, spacing} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
-import {useScopedQuery, scopedKey} from '../../../api/scoped';
-import {fetchMyTasks} from '../api/tasks';
-import type {TaskRow} from '../api/schemas';
 import type {TasksStackParamList} from '../../../navigation/types';
+import type {ConfirmedScope} from '../../workspaces/types';
+import type {TaskRow} from '../api/schemas';
+import {fetchMyTasks} from '../api/tasks';
 
+import {BulkActionBar, useBulkSelection} from './BulkSelection';
 import {TaskRowItem} from './TaskRowItem';
 
 type Filter = 'all' | 'today' | 'upcoming' | 'overdue';
@@ -41,10 +44,13 @@ export function MyTasksView({scope, filter}: Props): React.JSX.Element {
     key: ['me-tasks', filter],
     enabled: true,
     load: useCallback(
-      (signal: AbortSignal) => fetchMyTasks(scope, filter === 'all' ? 'all' : filter, signal) as Promise<any>,
+      (signal: AbortSignal) => fetchMyTasks(scope, filter === 'all' ? 'all' : filter, signal),
       [scope, filter],
     ),
   });
+
+  const selection = useBulkSelection();
+  const canSelect = useCapability('tasks.bulk', scope) === 'allowed';
 
   const handlePress = useCallback(
     (taskId: string) => {
@@ -74,10 +80,22 @@ export function MyTasksView({scope, filter}: Props): React.JSX.Element {
   const items = query.data ?? [];
 
   return (
+    <View style={styles.flex}>
+    {canSelect && items.length > 0 && !selection.active && (
+      <View style={[styles.selectRow, {backgroundColor: tokens.canvas}]}>
+        <Button label="Select" variant="ghost" size="sm" onPress={() => selection.start()} accessibilityLabel="Select several tasks" />
+      </View>
+    )}
     <FlatList
       data={items}
       keyExtractor={item => item.id}
-      renderItem={({item}) => <TaskRowItem task={item} onPress={handlePress} />}
+      renderItem={({item}) => (
+        <TaskRowItem
+          task={item}
+          onPress={handlePress}
+          selection={canSelect ? {active: selection.active, selected: selection.selected.has(item.id), onToggle: selection.toggle, onStart: selection.start} : undefined}
+        />
+      )}
       refreshing={query.refreshing}
       onRefresh={query.refresh}
       contentContainerStyle={items.length === 0 ? styles.emptyContainer : undefined}
@@ -88,10 +106,14 @@ export function MyTasksView({scope, filter}: Props): React.JSX.Element {
       }
       style={{backgroundColor: tokens.canvas}}
     />
+    <BulkActionBar scope={scope} selection={selection} visibleIds={items.map(i => i.id)} variant="active" onDone={query.refresh} />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  flex: {flex: 1},
+  selectRow: {flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: spacing.sm},
   center: {flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl},
   emptyContainer: {flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl},
   message: {fontSize: 14, textAlign: 'center'},

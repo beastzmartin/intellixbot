@@ -15,7 +15,7 @@ import NetInfo from '@react-native-community/netinfo';
 
 import type {ConfirmedScope} from '../../features/workspaces/types';
 
-import {outboxQueue, type OutboxMutation} from './outboxQueue';
+import {outboxQueue, type OutboxMutation, type OutboxMutationKind} from './outboxQueue';
 
 export interface SyncHandlerOutcome {
   readonly outcome: 'succeeded' | 'conflict' | 'failed' | 'reauth_required' | 'retry_later';
@@ -28,12 +28,16 @@ export type ApprovalSyncExecutor = (
   mutation: OutboxMutation,
 ) => Promise<SyncHandlerOutcome>;
 
+/** A handler for one allowlisted outbox kind (repo unit 10 registers task.comment / task.patch). */
+export type KindSyncExecutor = (scope: ConfirmedScope, mutation: OutboxMutation) => Promise<SyncHandlerOutcome>;
+
 export type ScopeRevalidator = (scope: ConfirmedScope) => Promise<boolean>;
 
 type SyncListener = (summary: {syncing: boolean; lastRunAt: number | null}) => void;
 
 class OfflineSyncEngineImpl {
   private executor: ApprovalSyncExecutor | null = null;
+  private readonly kindExecutors = new Map<OutboxMutationKind, KindSyncExecutor>();
   private revalidator: ScopeRevalidator | null = null;
   private inFlight: Promise<void> | null = null;
   private unsubscribeNetInfo: (() => void) | null = null;
@@ -47,6 +51,18 @@ class OfflineSyncEngineImpl {
   }): void {
     this.executor = config.executor;
     this.revalidator = config.revalidator;
+  }
+
+  /** Registers the executor for one non-approval kind. Revalidation still comes from `configure`. */
+  registerKind(kind: Exclude<OutboxMutationKind, 'approval.decision'>, executor: KindSyncExecutor): void {
+    this.kindExecutors.set(kind, executor);
+  }
+
+  private executorFor(kind: OutboxMutationKind): KindSyncExecutor | null {
+    if (kind === 'approval.decision') {
+      return this.executor;
+    }
+    return this.kindExecutors.get(kind) ?? null;
   }
 
   subscribe(listener: SyncListener): () => void {
@@ -94,13 +110,13 @@ class OfflineSyncEngineImpl {
   }
 
   private async runFlush(scope: ConfirmedScope): Promise<void> {
-    if (this.executor == null || this.revalidator == null) {
+    if (this.revalidator == null) {
       return;
     }
     await outboxQueue.ensureLoaded();
     const pending = outboxQueue
       .getForScope(scope)
-      .filter(item => item.status === 'queued');
+      .filter(item => item.status === 'queued' && this.executorFor(item.kind) != null);
 
     if (pending.length === 0) {
       return;
@@ -117,19 +133,24 @@ class OfflineSyncEngineImpl {
 
       for (const item of pending) {
         await outboxQueue.updateStatus(item.localMutationId, 'syncing');
-        const result = await this.executor(scope, item);
+        const executor = this.executorFor(item.kind);
+        if (executor == null) {
+          await outboxQueue.updateStatus(item.localMutationId, 'queued');
+          continue;
+        }
+        const result = await executor(scope, item);
 
         if (result.outcome === 'succeeded') {
           await outboxQueue.remove(item.localMutationId);
         } else if (result.outcome === 'conflict') {
           await outboxQueue.updateStatus(item.localMutationId, 'conflict', {
             conflictCode: result.code,
-            lastError: result.message ?? 'This approval was already decided on the server.',
+            lastError: result.message ?? 'The server state changed before this queued change synced.',
           });
         } else if (result.outcome === 'reauth_required') {
           await outboxQueue.updateStatus(item.localMutationId, 'failed', {
             conflictCode: 'REAUTH_REQUIRED',
-            lastError: 'Fresh authentication is required to submit this approval decision.',
+            lastError: 'Fresh authentication is required to submit this queued change.',
           });
         } else if (result.outcome === 'retry_later') {
           await outboxQueue.updateStatus(item.localMutationId, 'queued', {
@@ -139,7 +160,7 @@ class OfflineSyncEngineImpl {
         } else {
           await outboxQueue.updateStatus(item.localMutationId, 'failed', {
             conflictCode: result.code,
-            lastError: result.message ?? 'Could not synchronize decision.',
+            lastError: result.message ?? 'Could not synchronize this queued change.',
           });
         }
       }

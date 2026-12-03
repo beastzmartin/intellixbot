@@ -1,5 +1,22 @@
 # Prioritized Next Steps Queue
 
+## Mobile Part 11 (repo unit 11) Complete (2026-12-03)
+1. Owner review, then commit Parts 10–11 on `feat/mobile-app`.
+2. Approve (or reject) the geolocation module (DEC-136) and document picker (DEC-132) so on-site checks and proof uploads work from the phone.
+3. Next stage: new Part 3 = repo unit 12 (projects, milestones, folders, task lists, project access).
+4. Backend follow-ups if wanted: MOB11-001 (occurrence preview), MOB11-002 (self-review guard on task proof / location exceptions), MOB11-003 (validate the reminders body, return warnings), MOB11-005 (reorder membership check).
+
+## Mobile Part 10 (repo unit 10) Complete (2026-12-03)
+1. Owner review, then commit Part 10 on `feat/mobile-app` (Parts 8–9 are already committed in 53825be; the DEC-127 browser-preview files are also still uncommitted).
+2. Approve (or reject) a document/image picker (DEC-132, PROPOSED) so uploads from the phone work; `react-native-blob-util` (MOB9-002) for opening PDFs and other non-image files.
+3. Next stage: new Part 2 = repo unit 11 (recurrence, templates, completion proof, reviews) from `mobile-frontend/docs/NEXT_PARTS_MASTER_PROMPTS.md`.
+4. Backend follow-ups if wanted: MOB10-001 (double `removeAssignee` in bulk; archive fast path permission), MOB10-002 (unused `comment.*`/`attachment.*` keys), MOB10-003 (comment/activity paging, stored-file list), MOB10-006 (forward `currentVersion` on 409).
+5. Verify linked stored-file downloads with a cloud storage provider (MOB10-005); give the preview launcher macOS folder access; native builds and device checks (MOB3-001).
+
+## Mobile Roadmap: Parts 10–24 Prompts Written (2026-12-03)
+1. Master prompts for every remaining mobile part are in `mobile-frontend/docs/NEXT_PARTS_MASTER_PROMPTS.md` (shared preamble, all-in-one prompt, Parts 10–24, skip list, exclusions). Run them in order, starting with Part 10 (task edit sheet, pickers, assignees, comments, attachments, bulk; closes MOB4-002..004, MOB9-004).
+2. Owner decisions needed before the matching part: store-billing policy (Part 22), Firebase messaging approval (Part 13), file/image picker, geolocation and date-time picker libraries (Parts 10, 11, 15, 24).
+
 ## Mobile Part 9 Complete (2026-12-03)
 1. Review and commit `feat/mobile-app` (Part 8 + Part 9 are uncommitted).
 3. Decide on `react-native-blob-util` (PROPOSED, MOB9-002) for PDF/XLSX save/preview.

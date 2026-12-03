@@ -1,22 +1,33 @@
 /**
- * Inbox view: personal quick-capture task list.
- * GET /workspaces/{id}/inbox → taskListId → query tasks in that list.
+ * Inbox view: the person's own quick-capture task list.
+ *
+ * GET /workspaces/{id}/inbox → the inbox task list id, then
+ * POST /tasks/query {workspaceId, taskListId} in pages of 50.
+ * Repo unit 10: this view previously always showed an empty list (it never
+ * read the tasks); it now lists them, supports multi-select bulk actions and
+ * quick capture straight into the inbox (POST /task-lists/{id}/tasks).
  */
 
-import React, {useCallback} from 'react';
-import {ActivityIndicator, FlatList, StyleSheet, Text, View} from 'react-native';
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
+import React, {useCallback, useState} from 'react';
+import {ActivityIndicator, FlatList, StyleSheet, View} from 'react-native';
 
-import type {ConfirmedScope} from '../../workspaces/types';
-import {useTheme, spacing} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
-import {useScopedQuery} from '../../../api/scoped';
-import {fetchInbox} from '../api/tasks';
+import {useCapability} from '../../../access/usePermission';
+import {useScopedPagedList, useScopedQuery} from '../../../api/scoped';
+import {Button} from '../../../design/components/Button';
+import {ScreenState} from '../../../design/components/ScreenState';
+import {spacing, useTheme} from '../../../design/theme';
 import type {TasksStackParamList} from '../../../navigation/types';
-
-import {TaskRowItem} from './TaskRowItem';
+import type {ConfirmedScope} from '../../workspaces/types';
 import type {TaskRow} from '../api/schemas';
+import {fetchInbox, fetchInboxTasks} from '../api/tasks';
+import {CreateTaskSheet} from '../editor/CreateTaskSheet';
+
+import {BulkActionBar, useBulkSelection} from './BulkSelection';
+import {TaskRowItem} from './TaskRowItem';
+
+const PAGE = 50;
 
 interface Props {
   scope: ConfirmedScope;
@@ -25,12 +36,37 @@ interface Props {
 export function InboxView({scope}: Props): React.JSX.Element {
   const tokens = useTheme();
   const navigation = useNavigation<NativeStackNavigationProp<TasksStackParamList>>();
+  const canCreate = useCapability('tasks.create', scope) === 'allowed';
+  const canSelect = useCapability('tasks.bulk', scope) === 'allowed';
+  const selection = useBulkSelection();
+  const [capturing, setCapturing] = useState(false);
 
   const inboxQuery = useScopedQuery({
     scope,
     key: ['inbox-list'],
     enabled: true,
     load: useCallback((signal: AbortSignal) => fetchInbox(scope, signal), [scope]),
+  });
+  const listId = inboxQuery.data?.id ?? null;
+
+  const tasks = useScopedPagedList<TaskRow>({
+    scope,
+    key: ['inbox-tasks', listId],
+    enabled: listId != null,
+    pageSize: PAGE,
+    loadPage: useCallback(
+      async (pageIndex: number) => {
+        if (listId == null) {
+          return null;
+        }
+        const r = await fetchInboxTasks(scope, listId, pageIndex * PAGE, PAGE);
+        if (r == null || !r.ok) {
+          return r;
+        }
+        return {...r, data: {items: r.data.data.filter(t => t.deletedAt == null && t.isArchived !== true), total: r.data.meta.total}};
+      },
+      [scope, listId],
+    ),
   });
 
   const handlePress = useCallback(
@@ -41,47 +77,74 @@ export function InboxView({scope}: Props): React.JSX.Element {
   );
 
   if (inboxQuery.status === 'loading') {
+    return <ScreenState kind="loading" />;
+  }
+  if (inboxQuery.data == null) {
     return (
-      <View style={styles.center}>
-        <ActivityIndicator color={tokens.textMuted} />
-      </View>
+      <ScreenState
+        kind={inboxQuery.status === 'denied' ? 'denied' : inboxQuery.status === 'offline' ? 'offline' : 'error'}
+        message={inboxQuery.error}
+        onRetry={inboxQuery.refresh}
+      />
     );
   }
 
-  if (inboxQuery.status === 'error' || inboxQuery.status === 'offline' || inboxQuery.status === 'denied') {
-    return (
-      <View style={styles.center}>
-        <Text style={[styles.message, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>
-          {inboxQuery.error ?? 'Could not load inbox.'}
-        </Text>
-      </View>
-    );
-  }
-
-  // The inbox endpoint returns a task list; tasks are queried from that list via the workspace task query.
-  // For simplicity, the inbox renders an empty state directing users to add tasks from the create sheet.
-  const items: TaskRow[] = [];
+  const items = tasks.items;
 
   return (
-    <FlatList
-      data={items}
-      keyExtractor={item => item.id}
-      renderItem={({item}) => <TaskRowItem task={item} onPress={handlePress} showProject={false} />}
-      refreshing={inboxQuery.refreshing}
-      onRefresh={inboxQuery.refresh}
-      contentContainerStyle={styles.emptyContainer}
-      ListEmptyComponent={
-        <Text style={[styles.message, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>
-          Your quick-capture inbox is empty.
-        </Text>
-      }
-      style={{backgroundColor: tokens.canvas}}
-    />
+    <View style={styles.flex}>
+      <View style={styles.toolbar}>
+        {canCreate && listId != null && <Button label="Capture" size="sm" onPress={() => setCapturing(true)} accessibilityLabel="Add a task to your inbox" />}
+        {canSelect && items.length > 0 && !selection.active && (
+          <Button label="Select" variant="ghost" size="sm" onPress={() => selection.start()} accessibilityLabel="Select several inbox tasks" />
+        )}
+      </View>
+      {tasks.status === 'loading' ? (
+        <ScreenState kind="loading" />
+      ) : tasks.status !== 'ready' && items.length === 0 ? (
+        <ScreenState kind={tasks.status === 'denied' ? 'denied' : tasks.status === 'offline' ? 'offline' : 'error'} message={tasks.error} onRetry={tasks.refresh} />
+      ) : (
+        <FlatList
+          data={items}
+          keyExtractor={item => item.id}
+          renderItem={({item}) => (
+            <TaskRowItem
+              task={item}
+              onPress={handlePress}
+              showProject={false}
+              selection={canSelect ? {active: selection.active, selected: selection.selected.has(item.id), onToggle: selection.toggle, onStart: selection.start} : undefined}
+            />
+          )}
+          refreshing={tasks.refreshing}
+          onRefresh={tasks.refresh}
+          onEndReached={tasks.loadMore}
+          onEndReachedThreshold={0.4}
+          ListFooterComponent={tasks.loadingMore ? <ActivityIndicator style={styles.more} color={tokens.textMuted} /> : null}
+          contentContainerStyle={items.length === 0 ? styles.emptyContainer : undefined}
+          ListEmptyComponent={<ScreenState kind="empty" message="Your quick-capture inbox is empty." />}
+          style={{backgroundColor: tokens.canvas}}
+        />
+      )}
+      <BulkActionBar scope={scope} selection={selection} visibleIds={items.map(i => i.id)} variant="active" onDone={tasks.refresh} />
+      {capturing && listId != null && (
+        <CreateTaskSheet
+          scope={scope}
+          visible={capturing}
+          parent={{kind: 'list', id: listId}}
+          onClose={() => setCapturing(false)}
+          onCreated={() => {
+            setCapturing(false);
+            tasks.refresh();
+          }}
+        />
+      )}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  center: {flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl},
+  flex: {flex: 1},
+  toolbar: {flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.xs, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs},
   emptyContainer: {flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl},
-  message: {fontSize: 14, textAlign: 'center'},
+  more: {padding: spacing.base},
 });

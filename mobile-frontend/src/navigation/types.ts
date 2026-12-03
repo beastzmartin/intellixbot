@@ -10,9 +10,15 @@
 
 import type {NavigatorScreenParams} from '@react-navigation/native';
 
+/** Task detail route params. `tab` opens Comments / Files / Activity directly (repo unit 10 links). */
+export type TaskDetailParams = {taskId: string; workspaceId: string; tab?: 'details' | 'comments' | 'files' | 'activity'};
+
 export type TasksStackParamList = {
   TasksHome: undefined;
-  TaskDetail: {taskId: string; workspaceId: string};
+  // Repo unit 11
+  ChecklistReview: undefined;
+  TaskTemplates: undefined;
+  TaskDetail: TaskDetailParams;
   AiTaskCreator:
     | {
         ideaId?: string;
@@ -26,7 +32,7 @@ export type TasksStackParamList = {
 export type ApprovalsStackParamList = {
   ApprovalsInbox: undefined;
   ApprovalDetail: {approvalId: string; workspaceId: string};
-  TaskDetail: {taskId: string; workspaceId: string};
+  TaskDetail: TaskDetailParams;
 };
 
 export type IdeasStackParamList = {
@@ -41,7 +47,7 @@ export type IdeasStackParamList = {
         confirmShare?: boolean;
       }
     | undefined;
-  TaskDetail: {taskId: string; workspaceId: string};
+  TaskDetail: TaskDetailParams;
 };
 
 export type WorkspaceStackParamList = {
@@ -62,7 +68,7 @@ export type WorkspaceStackParamList = {
       }
     | undefined;
   // Part 9 — dashboard destinations (reached from the Workspace home "More" list)
-  TaskDetail: {taskId: string; workspaceId: string};
+  TaskDetail: TaskDetailParams;
   Analytics: undefined;
   Workload: undefined;
   WorkloadMember: {workspaceId: string; userId: string; name: string};

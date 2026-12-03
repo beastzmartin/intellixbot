@@ -1,3 +1,26 @@
+# AI Agent Handoff Brief — 2026-12-03 (Mobile Part 11 / repo unit 11 Complete)
+
+## State
+- **Status**: Repo unit 11 (recurrence, reminders, readiness-driven completion with proof/location/approval, checklist extensions, review queue, templates) complete in `mobile-frontend/` on `feat/mobile-app`; nothing committed for Parts 10–11. Stopped after this part.
+- **Read first**: `mobile-frontend/docs/PART_11_IMPLEMENTATION_REPORT.md`, `.ai/KNOWN_ISSUES.md` §30 (MOB11-001..007), DEC-136..139; Part 10 handoff below still applies.
+- **Verification (after the final code edit)**: `npm run typecheck` 0 errors in `src/` (7 pre-existing in test fixtures); `npm run lint` 0 errors in `src/` and new tests (16 pre-existing in `tests/unit/tasks/schemas.test.ts`); `npm test` 36 suites passed, 4 skipped, **577 passed** / 26 skipped (unit 11: 3 suites, 75 tests); API + permission drift OK; iOS 3,111,476 B and Android 3,120,001 B release JS bundles; live `tests/integration/live-part11.test.ts` **8/8** on isolated DB `task_management_mobile11_test` with two fictitious accounts (owner/reviewer + invited worker). Native binaries, devices and browser preview not run.
+- **Live QA recipe**: same launcher as Part 10 with `DATABASE_URL` → `task_management_mobile11_test`; two fresh fictitious numbers: `MOBILE_QA_PHONE` (owner/reviewer) and `MOBILE_QA_PHONE_2` (worker, invited with `sendViaWhatsapp: false` and accepted in the test).
+- **Running processes**: none (QA API stopped). Databases `task_management_mobile10_test` and `task_management_mobile11_test` left in place (disposable).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-03 (Mobile Part 10 / repo unit 10 Complete)
+
+## State
+- **Status**: Repo unit 10 (task editing, pickers, assignees, collaboration, bulk, workload reassign) complete in `mobile-frontend/` on branch `feat/mobile-app`; nothing committed for this part (Parts 1–4 and 8–9 are committed in 2370dc9 and 53825be; Part 10 and the DEC-127 browser-preview files are uncommitted). Stopped after this part as instructed. Leave `.ai/PR_AI_PHASE.md` alone (the owner's OpenAPI tag edit is no longer in the working tree).
+- **Read first**: `mobile-frontend/docs/PART_10_IMPLEMENTATION_REPORT.md` (contract matrix, offline matrix, events, closure evidence), `.ai/KNOWN_ISSUES.md` §29 (MOB10-001..008), DEC-132..135.
+- **Concurrent / earlier work found**: at session start the tree already held uncommitted unit 10 groundwork (`collaboration.ts`, `collabSchemas.ts`, `editDiff.ts`, `api.ts`/`tasks.ts` path fixes) from an earlier attempt; it was kept, reviewed against the backend and built on (`editDiff` now routes project/list changes to `/move`, DEC-134). The DEC-127 browser-preview files from another agent are unchanged.
+- **Verification (after the final code edit)**: `npm run typecheck` 0 errors in `src/` (7 pre-existing in test fixtures); `npm run lint` 0 errors in `src/` and new tests (16 pre-existing in `tests/unit/tasks/schemas.test.ts`); `npm test` 33 suites passed, 3 skipped, 502 passed / 18 skipped (unit 10: 132); API + permission drift OK; iOS 3,001,196 B / Android 3,009,718 B release JS bundles; live `tests/integration/live-part10.test.ts` 9/9 on `task_management_mobile10_test`. Native binaries, devices and browser preview not run.
+- **Live QA recipe (this session)**: scratchpad launcher loaded `backend/.env` line by line, forced `DATABASE_URL` to `task_management_mobile10_test` (refuses any non-`_test` name), `APP_PORT=4310`, `INTELLIX_API_URL=http://127.0.0.1:9`, empty `INTELLIX_ACCESS_TOKEN`, AI and email pointed at a dead port, ran `prisma migrate deploy`, then `node dist/main.js`. Run with `MOBILE_API_URL=http://127.0.0.1:4310 MOBILE_QA_PHONE=<fresh +919000000xxx> MOBILE_QA_OTP=<DEFAULT_TEST_OTP>`; the test refuses non-localhost APIs.
+- **Running processes**: none (QA API stopped). `.claude/launch.json` restored byte-for-byte after a failed preview attempt (macOS denied folder access). Database `task_management_mobile10_test` left in place (disposable).
+
+---
+
 # AI Agent Handoff Brief — 2026-12-03 (Mobile Part 9 Complete)
 
 ## State
@@ -7,7 +30,7 @@
 - **Verification (after the final code edit)**: `tsc --noEmit` 0 errors in Part 9 files (38 pre-existing elsewhere, count unchanged); ESLint 0 errors on Part 9 files and tests; `npm test` 28 suites passed, 2 skipped, **369 passed** / 9 skipped (Part 9: 6 suites, 80 tests); API and permission drift OK; iOS 2,841,591 B and Android 2,850,107 B release bundles; live API `tests/integration/live-part9.test.ts` 5/5 on isolated DB `task_management_mobile9_test` (dashboard, workload, reports end to end; attendance/leave confirmed refused where the module is off; HR write flows not exercised, MOB9-005). Native builds/devices not run.
 - **Live QA recipe**: scratchpad scripts loaded `backend/.env` line by line (its `source` fails on an unquoted space), set `DATABASE_URL` to `task_management_mobile9_test`, `INTELLIX_API_URL=http://127.0.0.1:9`, port 4310, ran `prisma migrate deploy` then `node dist/main` from the shell (the preview launcher is denied the folder). Each QA phone can sign in only a few times per hour (429).
 - **Running processes**: none. `.claude/launch.json` restored byte-for-byte. Database `task_management_mobile9_test` left in place (disposable).
-- **Concurrent work**: another agent's browser-preview work (DEC-127: `package.json`, `package-lock.json`, `vite.web.config.ts`, `web-preview/`, `AuthBrandHeader.tsx`, part of `navigation/index.tsx`) is in the working tree but not in the Part 8/9 commit.
+- **Concurrent work**: another agent edited `mobile-frontend/package.json`, `package-lock.json`, `src/navigation/index.tsx`, `src/features/auth/components/AuthBrandHeader.tsx` and added `vite.web.config.ts` + `web-preview/` (DEC-127 browser preview) between 21:20 and 21:36 during Part 9. Those changes are not Part 9's; the Part 9 verification runs (21:49) include them.
 
 ---
 
@@ -21,8 +44,8 @@
   - **ESLint**: `0` errors across all Part 8, touched files, and `tests/unit/part8/**`.
   - **Tests (`npm test`)**: **22 passed** suites, 1 skipped (`live-contract.test.ts` — 4 skipped tests), **289 passed** tests (102 new Part 8 tests in `tests/unit/part8/{contract-part8,approvals,automations,ideas,ai,infrastructure}.test.ts`).
   - **Drift**: `check:api-drift` OK; `check:permissions-drift` OK (230 keys).
-  - **Bundles**: iOS (`2,688,232` B) and Android (`2,696,725` B) release JS bundles built cleanly.
-- **Running processes**: none.
+  - **Bundles**: iOS (`2,688,232` B) and Android (`2,696,725` B) release JS bundles built cleanly; Vite `react-native-web` production build (`vite build --config vite.web.config.ts`) transformed 762 modules cleanly and browser preview verified live on `http://127.0.0.1:5173/` (`IntellixBot` branding + WhatsApp/Email sign-in buttons, 0 console/network errors).
+- **Running processes**: Vite `react-native-web` dev preview (`npm run web:preview`) on `http://127.0.0.1:5173/` (`task-627`), proxying `/api` and `/socket.io` to `http://localhost:4000`.
 
 ---
 

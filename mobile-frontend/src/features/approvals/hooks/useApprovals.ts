@@ -163,7 +163,7 @@ export function useApprovalDetail(scope: ConfirmedScope, approvalId: string) {
 
   const syncStore = useSyncExternalStore(
     cb => outboxQueue.subscribe(() => cb()),
-    () => outboxQueue.getForScope(scope).find(m => m.payload.approvalId === approvalId) ?? null,
+    () => outboxQueue.getForScope(scope).find(m => m.kind === 'approval.decision' && m.payload.approvalId === approvalId) ?? null,
   );
 
   return {

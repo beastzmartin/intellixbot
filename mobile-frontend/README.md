@@ -1,4 +1,4 @@
-# ATMP Mobile — Parts 1–4 & Part 8
+# ATMP Mobile — Parts 1–4, 8, 9, 10 & 11
 
 Bare React Native 0.76 app (iOS + Android). Part 1 is the foundation (transport,
 vault, biometric lock, refresh, branding, Graphite). Part 2 is sign-in, MFA, the
@@ -299,6 +299,27 @@ Full report, endpoint inventory, realtime events and offline matrix: [`docs/PART
 - Read-only offline snapshots: `src/infrastructure/offline/useCachedScopedQuery.ts` (always labelled with `SyncNotice`).
 - Check-in/out, leave decisions, report generation, downloads and AI summaries are online only.
 - Live checks: `tests/integration/live-part9.test.ts` (same env vars as `live-contract.test.ts`; optional `MOBILE_QA_WORKSPACE_ID`).
+
+## Part 10 (repo unit 10) — Task editing, pickers & collaboration (2026-12-03)
+
+Full report with the contract matrix, offline matrix, realtime events and closure evidence: [`docs/PART_10_IMPLEMENTATION_REPORT.md`](docs/PART_10_IMPLEMENTATION_REPORT.md).
+
+- Task screen: **Edit** (`editor/EditTaskSheet.tsx`, save rules in `editor/editSave.ts`), tabs Details / Comments / Files / Activity, watchers, duplicate, reparent, label manager. Moves go through `POST /tasks/{id}/move` (DEC-134).
+- Shared pickers: `pickers/OptionPickerSheet.tsx`, `pickers/TaskPickerFields.tsx` (one create-context read per scope + project).
+- Bulk: `views/BulkSelection.tsx` with `collab/bulkOutcome.ts` + `collab/bulkRunner.ts` (per-task outcomes from server evidence, DEC-135).
+- Offline: outbox kinds `task.comment` and `task.patch` only (DEC-133, `collab/taskOfflineService.ts`).
+- Files: `infrastructure/files/filePicker.ts` fails closed until a picker is approved (DEC-132); previews via `infrastructure/downloads/secureAttachment.ts`.
+- Live checks: `tests/integration/live-part10.test.ts` (`MOBILE_API_URL`, `MOBILE_QA_PHONE`, `MOBILE_QA_OTP`; localhost only unless `MOBILE_QA_ALLOW_REMOTE=1`).
+
+## Part 11 (repo unit 11) — Recurring work, proof and checklists (2026-12-03)
+
+Report: [`docs/PART_11_IMPLEMENTATION_REPORT.md`](docs/PART_11_IMPLEMENTATION_REPORT.md).
+
+- Completion is readiness-first: `detail/CompletionSheet.tsx` with `ProofPanel` and `LocationPanel` (DEC-138); location adapter `infrastructure/location/locationAdapter.ts` fails closed (DEC-136, PROPOSED).
+- Repeat and reminders: `detail/ScheduleSection.tsx` (`collab/recurrenceForm.ts`, `collab/completionRules.ts`).
+- Checklists: `structure/ChecklistsSection.tsx` + `ChecklistItemPanel.tsx`; review queue `views/ChecklistReviewScreen.tsx`; offline kinds `checklist.toggle` / `checklist.reorder` (DEC-137).
+- Templates: `views/TaskTemplatesScreen.tsx`; resolve-before-create in `CreateTaskSheet` (DEC-139).
+- Live checks: `tests/integration/live-part11.test.ts` (adds `MOBILE_QA_PHONE_2` for the worker account).
 
 ## Blocked
 

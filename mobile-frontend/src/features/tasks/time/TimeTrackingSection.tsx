@@ -20,13 +20,13 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Alert, Pressable, StyleSheet, Text, View} from 'react-native';
 import {AppState, type AppStateStatus} from 'react-native';
 
-import type {ConfirmedScope} from '../../workspaces/types';
+import {useCapability} from '../../../access/usePermission';
+import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
 import {useTheme, spacing, radius} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
-import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
-import {fetchActiveTimer, fetchTaskTimeEntries, startTimer, stopTimer} from '../api/tasks';
-import {useCapability} from '../../../access/usePermission';
+import type {ConfirmedScope} from '../../workspaces/types';
 import type {TimeEntry} from '../api/schemas';
+import {fetchActiveTimer, fetchTaskTimeEntries, startTimer, stopTimer, deleteTimeEntry} from '../api/tasks';
 
 function formatDuration(seconds: number): string {
   const h = Math.floor(seconds / 3600);
@@ -155,7 +155,6 @@ export function TimeTrackingSection({scope, taskId}: Props): React.JSX.Element {
 
   const handleDelete = useCallback(
     async (entryId: string) => {
-      const {deleteTimeEntry} = await import('../api/tasks');
       const {result, stillCurrent} = await deleteTimeEntry(scope, entryId);
       if (stillCurrent) {
         if (result.ok) {
@@ -181,7 +180,7 @@ export function TimeTrackingSection({scope, taskId}: Props): React.JSX.Element {
       <View style={styles.headerRow}>
         <Text style={[styles.sectionTitle, {fontFamily: fontFamilies.sansSemiBold, color: tokens.textPrimary}]}>Time tracking</Text>
         {totalSeconds > 0 && (
-          <Text style={[styles.total, {fontFamily: fontFamilies.mono, color: tokens.textSecondary}]}>
+          <Text style={[styles.total, {fontFamily: fontFamilies.monoRegular, color: tokens.textSecondary}]}>
             Total: {formatDuration(totalSeconds)}
           </Text>
         )}
@@ -193,7 +192,7 @@ export function TimeTrackingSection({scope, taskId}: Props): React.JSX.Element {
           {isTimerForThisTask ? (
             <View style={styles.timerActive}>
               <View style={[styles.dot, {backgroundColor: tokens.semanticDanger}]} />
-              <Text style={[styles.elapsedText, {fontFamily: fontFamilies.mono, color: tokens.textPrimary}]}>
+              <Text style={[styles.elapsedText, {fontFamily: fontFamilies.monoRegular, color: tokens.textPrimary}]}>
                 {formatDuration(elapsed)}
               </Text>
               <Pressable
@@ -230,7 +229,7 @@ export function TimeTrackingSection({scope, taskId}: Props): React.JSX.Element {
             <Text style={[styles.entryUser, {fontFamily: fontFamilies.sansRegular, color: tokens.textSecondary}]}>
               {entry.user?.displayName ?? 'Member'}
             </Text>
-            <Text style={[styles.entryTime, {fontFamily: fontFamilies.mono, color: tokens.textMuted}]}>
+            <Text style={[styles.entryTime, {fontFamily: fontFamilies.monoRegular, color: tokens.textMuted}]}>
               {formatTime(entry.startedAt)}
               {entry.endedAt != null ? ` → ${formatTime(entry.endedAt)}` : ' (running)'}
             </Text>
@@ -240,7 +239,7 @@ export function TimeTrackingSection({scope, taskId}: Props): React.JSX.Element {
               </Text>
             )}
           </View>
-          <Text style={[styles.entryDuration, {fontFamily: fontFamilies.mono, color: tokens.textPrimary}]}>
+          <Text style={[styles.entryDuration, {fontFamily: fontFamilies.monoRegular, color: tokens.textPrimary}]}>
             {entry.durationSeconds != null ? formatDuration(entry.durationSeconds) : '—'}
           </Text>
           {(canManageOthers === 'allowed' || entry.userId === scope.accountId) && (

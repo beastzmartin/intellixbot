@@ -7,13 +7,13 @@
 import React, {useCallback} from 'react';
 import {Alert, Pressable, StyleSheet, Text, View} from 'react-native';
 
-import type {ConfirmedScope} from '../../workspaces/types';
+import {useCapability} from '../../../access/usePermission';
+import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
 import {useTheme, spacing, radius} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
-import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
-import {fetchRelationships, removeRelationship} from '../api/tasks';
-import {useCapability} from '../../../access/usePermission';
+import type {ConfirmedScope} from '../../workspaces/types';
 import type {Relationship} from '../api/schemas';
+import {fetchRelationships, removeRelationship} from '../api/tasks';
 
 const REL_LABEL: Record<string, string> = {
   BLOCKS: 'Blocks',
@@ -75,7 +75,7 @@ export function RelationsSection({scope, taskId}: Props): React.JSX.Element {
               {peer?.title ?? 'Unknown task'}
             </Text>
             {peer?.taskKey != null && (
-              <Text style={[styles.taskKey, {fontFamily: fontFamilies.mono, color: tokens.textMuted}]}>{peer.taskKey}</Text>
+              <Text style={[styles.taskKey, {fontFamily: fontFamilies.monoRegular, color: tokens.textMuted}]}>{peer.taskKey}</Text>
             )}
             {canManage === 'allowed' && (
               <Pressable onPress={() => void handleRemove(rel.id)} style={styles.removeBtn}>

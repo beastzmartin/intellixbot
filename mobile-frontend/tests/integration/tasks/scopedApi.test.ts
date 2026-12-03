@@ -11,7 +11,6 @@
  */
 
 import * as scopedModule from '../../../src/api/scoped';
-import type {ConfirmedScope} from '../../../src/features/workspaces/types';
 import {
   fetchMyTasks,
   fetchArchivedTasks,
@@ -30,6 +29,7 @@ import {
   removeRelationship,
   removeDependency,
 } from '../../../src/features/tasks/api/tasks';
+import type {ConfirmedScope} from '../../../src/features/workspaces/types';
 
 jest.mock('../../../src/api/scoped', () => ({
   scopedRead: jest.fn(),
@@ -66,8 +66,8 @@ const mockWriteResult = {result: mockOkResult, stillCurrent: true};
 beforeEach(() => {
   mockScopedRead.mockClear();
   mockScopedWrite.mockClear();
-  mockScopedRead.mockResolvedValue(mockOkResult as any);
-  mockScopedWrite.mockResolvedValue(mockWriteResult as any);
+  mockScopedRead.mockResolvedValue(mockOkResult as never);
+  mockScopedWrite.mockResolvedValue(mockWriteResult as never);
 });
 
 test('fetchMyTasks calls scopedRead with /me/tasks and filter query', async () => {
@@ -249,23 +249,25 @@ test('createSubtask passes idempotencyKey', async () => {
   );
 });
 
-test('removeRelationship calls DELETE /task-relationships/{id}', async () => {
+// Repo unit 10: the backend routes DELETE /relationships/{id} and /dependencies/{id};
+// the Part 4 paths below were never routed (task-relations.controller.ts).
+test('removeRelationship calls DELETE /relationships/{id}', async () => {
   await removeRelationship(scope, 'rel-abc');
 
   expect(mockScopedWrite).toHaveBeenCalledWith(
     scope,
-    '/task-relationships/rel-abc',
+    '/relationships/rel-abc',
     expect.anything(),
     {method: 'DELETE'},
   );
 });
 
-test('removeDependency calls DELETE /task-dependencies/{id}', async () => {
+test('removeDependency calls DELETE /dependencies/{id}', async () => {
   await removeDependency(scope, 'dep-xyz');
 
   expect(mockScopedWrite).toHaveBeenCalledWith(
     scope,
-    '/task-dependencies/dep-xyz',
+    '/dependencies/dep-xyz',
     expect.anything(),
     {method: 'DELETE'},
   );

@@ -13,13 +13,15 @@
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import React, {useState} from 'react';
-import {Pressable, StyleSheet, Text, View} from 'react-native';
+import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
+import {invalidateScoped} from '../../../api/scoped';
 import {useTheme, spacing} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
 import type {TasksStackParamList} from '../../../navigation/types';
 import {useScope} from '../../workspaces';
+import {CreateTaskSheet} from '../editor/CreateTaskSheet';
 
 import {ArchiveView} from './ArchiveView';
 import {InboxView} from './InboxView';
@@ -48,6 +50,11 @@ export function TasksHomeScreen(): React.JSX.Element {
   const [activeView, setActiveView] = useState<ViewKey>('my-tasks');
 
   const canAiTasks = useCapability('ai.tasks');
+  // Repo unit 10: CreateTaskSheet existed but was never mounted, so the app had no create entry point.
+  const canCreate = useCapability('tasks.create');
+  const canReviewQueue = useCapability('checklist.reviewQueue');
+  const canTemplates = useCapability('templates.read');
+  const [creating, setCreating] = useState(false);
   const canInbox = useCapability('tasks.inbox');
   const canArchive = useCapability('tasks.archiveView');
   const canTrash = useCapability('tasks.trashView');
@@ -66,7 +73,12 @@ export function TasksHomeScreen(): React.JSX.Element {
 
   return (
     <View style={[styles.container, {backgroundColor: tokens.canvas}]}>
-      <View style={[styles.pickerRow, {backgroundColor: tokens.surface, borderBottomColor: tokens.hairline}]}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={[styles.pickerScroll, {backgroundColor: tokens.surface, borderBottomColor: tokens.hairline}]}
+        contentContainerStyle={styles.pickerRow}
+      >
         {[...PRIMARY_VIEWS, ...availableMoreViews].map(v => (
           <Pressable
             key={v.key}
@@ -88,10 +100,30 @@ export function TasksHomeScreen(): React.JSX.Element {
             </Text>
           </Pressable>
         ))}
+        {canCreate === 'allowed' && (
+          <Pressable
+            onPress={() => setCreating(true)}
+            style={styles.pickerItem}
+            accessibilityRole="button"
+            accessibilityLabel="New task"
+          >
+            <Text style={[styles.pickerLabel, {fontFamily: fontFamilies.sansSemiBold, color: tokens.brandPrimary}]}>New</Text>
+          </Pressable>
+        )}
+        {canReviewQueue === 'allowed' && (
+          <Pressable onPress={() => navigation.navigate('ChecklistReview')} style={styles.pickerItem} accessibilityRole="button" accessibilityLabel="Checklist reviews">
+            <Text style={[styles.pickerLabel, {fontFamily: fontFamilies.sansMedium, color: tokens.textSecondary}]}>Reviews</Text>
+          </Pressable>
+        )}
+        {canTemplates === 'allowed' && (
+          <Pressable onPress={() => navigation.navigate('TaskTemplates')} style={styles.pickerItem} accessibilityRole="button" accessibilityLabel="Task templates">
+            <Text style={[styles.pickerLabel, {fontFamily: fontFamilies.sansMedium, color: tokens.textSecondary}]}>Templates</Text>
+          </Pressable>
+        )}
         {canAiTasks === 'allowed' && (
           <Pressable
             onPress={() => navigation.navigate('AiTaskCreator')}
-            style={[styles.pickerItem, {marginLeft: 'auto'}]}
+            style={styles.pickerItem}
             accessibilityRole="button"
             accessibilityLabel="Create tasks with AI"
           >
@@ -100,7 +132,7 @@ export function TasksHomeScreen(): React.JSX.Element {
             </Text>
           </Pressable>
         )}
-      </View>
+      </ScrollView>
 
       <View style={styles.content}>
         {(activeView === 'my-tasks' || activeView === 'today' || activeView === 'upcoming' || activeView === 'overdue') && (
@@ -110,18 +142,32 @@ export function TasksHomeScreen(): React.JSX.Element {
         {activeView === 'archive' && <ArchiveView scope={scope} />}
         {activeView === 'trash' && <TrashView scope={scope} />}
       </View>
+      {creating && (
+        <CreateTaskSheet
+          scope={scope}
+          visible={creating}
+          onClose={() => setCreating(false)}
+          onCreated={taskId => {
+            setCreating(false);
+            invalidateScoped(['me-tasks'], scope);
+            navigation.navigate('TaskDetail', {taskId, workspaceId: scope.workspaceId});
+          }}
+        />
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {flex: 1},
+  pickerScroll: {flexGrow: 0, borderBottomWidth: 0.5},
   pickerRow: {
     flexDirection: 'row',
     paddingHorizontal: spacing.base,
-    borderBottomWidth: 0.5,
   },
   pickerItem: {
+    minHeight: 44,
+    justifyContent: 'center',
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.sm,
     marginRight: spacing.xs,

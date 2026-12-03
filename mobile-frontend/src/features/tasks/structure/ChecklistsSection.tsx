@@ -1,196 +1,365 @@
 /**
- * Checklists section on the task detail screen.
- * GET /tasks/{taskId}/checklists
- * PATCH /checklists/{checklistId}/items/{itemId} to toggle
- * POST /checklists/{checklistId}/items to add items
- * POST /tasks/{taskId}/checklists to create a new checklist
+ * Checklists on the task detail screen.
+ *
+ * Part 4: list, tick, add item, add checklist.
+ * Repo unit 11: rename, duplicate, delete and reorder checklists; reorder
+ * items with Up / Down buttons (the accessible alternative to drag); item
+ * edit, duplicate, archive / restore, delete, proof, submissions and review
+ * (ChecklistItemPanel); show archived items.
+ *
+ * Offline (DEC-137): ticking an item and reordering items are queued and
+ * replayed only if the list still matches (checklistOrder.ts). Items that need
+ * proof or review cannot be ticked offline. Everything else is online only.
+ * After any write, or a replay conflict, the canonical list is re-read.
  */
 
-import React, {useCallback, useState} from 'react';
-import {Alert, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
+import React, {useCallback, useEffect, useState} from 'react';
+import {Alert, Pressable, StyleSheet, Switch, TextInput, View} from 'react-native';
 
-import type {ConfirmedScope} from '../../workspaces/types';
+import {useCapability} from '../../../access/usePermission';
+import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
+import {Button} from '../../../design/components/Button';
+import {StatusTag} from '../../../design/components/StatusTag';
+import {Text} from '../../../design/components/Text';
 import {useTheme, spacing, radius} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
-import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
-import {fetchChecklists, toggleChecklistItem, addChecklistItem} from '../api/tasks';
-import {useCapability} from '../../../access/usePermission';
-import type {Checklist} from '../api/schemas';
+import {outboxQueue, type OutboxMutation} from '../../../infrastructure/offline/outboxQueue';
+import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
+import type {ConfirmedScope} from '../../workspaces/types';
+import {addChecklistItem, createChecklist} from '../api/tasks';
+import {
+  deleteChecklist,
+  duplicateChecklist,
+  fetchChecklistsFull,
+  renameChecklist,
+  reorderChecklistItems,
+  reorderChecklists,
+  updateChecklistItem,
+} from '../api/unit11';
+import type {ChecklistFull, ChecklistItemFull} from '../api/unit11Schemas';
+import {moveId} from '../collab/checklistOrder';
+import {proofStatusLabel} from '../collab/completionRules';
+
+import {ChecklistItemPanel} from './ChecklistItemPanel';
 
 interface Props {
   scope: ConfirmedScope;
   taskId: string;
 }
 
+type Write = Promise<{result: {ok: boolean; problem?: {detail?: string | undefined}}; stillCurrent: boolean}>;
+
 export function ChecklistsSection({scope, taskId}: Props): React.JSX.Element {
   const tokens = useTheme();
+  const online = useIsOnline();
   const canToggle = useCapability('checklist.toggle');
   const canEdit = useCapability('checklist.edit');
+  const [showArchived, setShowArchived] = useState(false);
   const [addingTo, setAddingTo] = useState<string | null>(null);
   const [newItem, setNewItem] = useState('');
+  const [newList, setNewList] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<{id: string; title: string} | null>(null);
+  const [openItem, setOpenItem] = useState<string | null>(null);
   const [acting, setActing] = useState<string | null>(null);
+  const [queued, setQueued] = useState<ReadonlyArray<OutboxMutation>>([]);
 
-  const query = useScopedQuery<Checklist[]>({
+  const query = useScopedQuery<ChecklistFull[]>({
     scope,
-    key: ['task-checklists', taskId],
+    key: ['task-checklists', taskId, showArchived ? 'all' : 'active'],
     enabled: true,
-    load: useCallback((signal: AbortSignal) => fetchChecklists(scope, taskId, signal), [scope, taskId]),
+    load: useCallback((signal: AbortSignal) => fetchChecklistsFull(scope, taskId, showArchived, signal), [scope, taskId, showArchived]),
   });
 
-  const checklists: Checklist[] = query.data ?? [];
-
-  const handleToggle = useCallback(
-    async (checklistId: string, itemId: string, current: boolean) => {
-      if (canToggle !== 'allowed') {
-        return;
-      }
-      setActing(itemId);
-      try {
-        const {result, stillCurrent} = await toggleChecklistItem(scope, checklistId, itemId, !current);
-        if (stillCurrent) {
-          if (result.ok) {
-            invalidateScoped(['task-checklists', taskId], scope);
-            query.refresh();
-          } else {
-            Alert.alert('Could not update item', result.problem.detail ?? 'Something went wrong.');
-          }
-        }
-      } finally {
-        setActing(null);
-      }
-    },
-    [scope, taskId, canToggle, query],
+  useEffect(() => {
+    void outboxQueue.ensureLoaded().then(() => setQueued(outboxQueue.getForScope(scope)));
+    return outboxQueue.subscribe(() => setQueued(outboxQueue.getForScope(scope)));
+  }, [scope]);
+  const mine = queued.filter(
+    (m): m is Extract<OutboxMutation, {kind: 'checklist.toggle' | 'checklist.reorder'}> =>
+      (m.kind === 'checklist.toggle' || m.kind === 'checklist.reorder') && m.payload.taskId === taskId,
   );
 
-  const handleAddItem = useCallback(
-    async (checklistId: string) => {
-      if (newItem.trim().length === 0) {
+  const reload = useCallback(() => {
+    invalidateScoped(['task-checklists', taskId], scope);
+    invalidateScoped(['task-readiness', taskId], scope);
+    query.refresh();
+  }, [scope, taskId, query]);
+
+  const run = async (name: string, op: () => Write, done?: () => void): Promise<void> => {
+    if (acting != null) {
+      return;
+    }
+    setActing(name);
+    try {
+      const {result, stillCurrent} = await op();
+      if (!stillCurrent) {
         return;
       }
-      setActing(`add-${checklistId}`);
-      try {
-        const {result, stillCurrent} = await addChecklistItem(scope, checklistId, newItem.trim());
-        if (stillCurrent) {
-          if (result.ok) {
-            invalidateScoped(['task-checklists', taskId], scope);
-            query.refresh();
-            setNewItem('');
-            setAddingTo(null);
-          } else {
-            Alert.alert('Could not add item', result.problem.detail ?? 'Something went wrong.');
-          }
-        }
-      } finally {
-        setActing(null);
+      if (result.ok) {
+        done?.();
+      } else {
+        Alert.alert('Checklist not changed', result.problem?.detail ?? 'Something went wrong.');
       }
-    },
-    [scope, taskId, newItem, query],
-  );
+      reload();
+    } finally {
+      setActing(null);
+    }
+  };
 
-  if (checklists.length === 0) {
+  const toggle = async (checklist: ChecklistFull, item: ChecklistItemFull): Promise<void> => {
+    if (canToggle !== 'allowed' || item.isArchived === true) {
+      return;
+    }
+    if (!item.isCompleted && (item.proofRequired === true || item.approvalRequired === true)) {
+      setOpenItem(item.id);
+      return; // ticking needs proof / review: open the item instead
+    }
+    if (!online) {
+      await outboxQueue.enqueueChecklistToggle(scope, {taskId, checklistId: checklist.id, itemId: item.id, isCompleted: !item.isCompleted});
+      return;
+    }
+    await run(item.id, () => updateChecklistItem(scope, item.id, {isCompleted: !item.isCompleted}));
+  };
+
+  const moveItem = async (checklist: ChecklistFull, itemId: string, dir: 'up' | 'down'): Promise<void> => {
+    const active = checklist.items.filter(i => i.isArchived !== true).map(i => i.id);
+    const next = moveId(active, itemId, dir);
+    if (next == null) {
+      return;
+    }
+    if (!online) {
+      await outboxQueue.enqueueChecklistReorder(scope, {taskId, checklistId: checklist.id, orderedItemIds: next});
+      return;
+    }
+    await run(`move-${itemId}`, () => reorderChecklistItems(scope, checklist.id, next));
+  };
+
+  const moveList = async (ids: string[], id: string, dir: 'up' | 'down'): Promise<void> => {
+    const next = moveId(ids, id, dir);
+    if (next != null) {
+      await run(`list-${id}`, () => reorderChecklists(scope, taskId, next));
+    }
+  };
+
+  const checklists = [...(query.data ?? [])].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+  const listIds = checklists.map(c => c.id);
+  const input = [styles.addInput, {fontFamily: fontFamilies.sansRegular, color: tokens.textPrimary, borderColor: tokens.borderFocus}];
+
+  if (checklists.length === 0 && canEdit !== 'allowed') {
     return <></>;
   }
 
   return (
-    <View style={{gap: spacing.sm}}>
+    <View style={styles.gap}>
+      <View style={styles.topRow}>
+        <Text variant="labelSm">Checklists</Text>
+        <View style={styles.inline}>
+          <Text variant="bodySm" color="secondary">
+            Show archived
+          </Text>
+          <Switch value={showArchived} onValueChange={setShowArchived} accessibilityLabel="Show archived checklist items" />
+        </View>
+      </View>
+
+      {mine.length > 0 && (
+        <View style={[styles.notice, {backgroundColor: tokens.semanticWarningSurface}]} accessibilityLiveRegion="polite">
+          {mine.map(m => (
+            <Text key={m.localMutationId} variant="bodySm">
+              {m.kind === 'checklist.toggle' ? 'Tick' : 'New order'}: {m.status === 'queued' || m.status === 'syncing' ? 'waiting to sync' : m.lastError ?? 'not applied'}
+              {(m.status === 'conflict' || m.status === 'failed') && ' The list below is the current one.'}
+            </Text>
+          ))}
+          {mine.some(m => m.status === 'conflict' || m.status === 'failed') && (
+            <Button
+              label="Dismiss"
+              variant="ghost"
+              size="sm"
+              onPress={() => void Promise.all(mine.filter(m => m.status === 'conflict' || m.status === 'failed').map(m => outboxQueue.remove(m.localMutationId)))}
+            />
+          )}
+        </View>
+      )}
+
       {checklists.map(checklist => {
-        const doneCount = checklist.items.filter(i => i.isCompleted).length;
-        const totalCount = checklist.items.length;
+        const active = checklist.items.filter(i => i.isArchived !== true);
+        const doneCount = active.filter(i => i.isCompleted).length;
         return (
           <View key={checklist.id} style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.hairline}]}>
             <View style={styles.headerRow}>
-              <Text style={[styles.sectionTitle, {fontFamily: fontFamilies.sansSemiBold, color: tokens.textPrimary}]}>
-                {checklist.title}
-              </Text>
-              <Text style={[styles.progress, {fontFamily: fontFamilies.mono, color: tokens.textMuted}]}>
-                {doneCount}/{totalCount}
-              </Text>
-            </View>
-
-            {checklist.items.map(item => (
-              <Pressable
-                key={item.id}
-                onPress={() => void handleToggle(checklist.id, item.id, item.isCompleted)}
-                disabled={acting === item.id || canToggle !== 'allowed'}
-                style={[styles.itemRow, {borderTopColor: tokens.hairline}]}
-              >
-                <View
-                  style={[
-                    styles.checkbox,
-                    {
-                      borderColor: item.isCompleted ? tokens.semanticSuccess : tokens.borderDefault,
-                      backgroundColor: item.isCompleted ? tokens.semanticSuccess : 'transparent',
-                    },
-                  ]}
-                />
-                <Text
-                  style={[
-                    styles.itemTitle,
-                    {
-                      fontFamily: fontFamilies.sansRegular,
-                      color: item.isCompleted ? tokens.textMuted : tokens.textPrimary,
-                      textDecorationLine: item.isCompleted ? 'line-through' : 'none',
-                    },
-                  ]}
-                >
-                  {item.title}
-                </Text>
-                {item.isRequired === true && (
-                  <Text style={[styles.required, {fontFamily: fontFamilies.sansRegular, color: tokens.semanticDanger}]}>*</Text>
-                )}
-              </Pressable>
-            ))}
-
-            {canEdit === 'allowed' && (
-              addingTo === checklist.id ? (
-                <View style={[styles.addRow, {borderTopColor: tokens.hairline}]}>
-                  <TextInput
-                    style={[styles.addInput, {fontFamily: fontFamilies.sansRegular, color: tokens.textPrimary, borderColor: tokens.borderFocus}]}
-                    placeholder="New item"
-                    placeholderTextColor={tokens.textDisabled}
-                    value={newItem}
-                    onChangeText={setNewItem}
-                    autoFocus
-                    returnKeyType="done"
-                    onSubmitEditing={() => void handleAddItem(checklist.id)}
+              {renaming?.id === checklist.id ? (
+                <>
+                  <TextInput value={renaming.title} onChangeText={t => setRenaming({id: checklist.id, title: t})} maxLength={100} autoFocus accessibilityLabel="Checklist name" style={[...input, styles.flex]} />
+                  <Button
+                    label="Save"
+                    size="sm"
+                    disabled={!online || renaming.title.trim() === ''}
+                    onPress={() => void run('rename', () => renameChecklist(scope, checklist.id, renaming.title.trim()), () => setRenaming(null))}
                   />
-                  <Pressable
-                    onPress={() => void handleAddItem(checklist.id)}
-                    disabled={acting === `add-${checklist.id}`}
-                    style={[styles.saveBtn, {backgroundColor: tokens.brandPrimary}]}
-                  >
-                    <Text style={[styles.saveBtnText, {fontFamily: fontFamilies.sansMedium, color: tokens.textOnBrand}]}>Add</Text>
-                  </Pressable>
+                </>
+              ) : (
+                <>
+                  <Text style={[styles.sectionTitle, {fontFamily: fontFamilies.sansSemiBold, color: tokens.textPrimary}]}>{checklist.title}</Text>
+                  <Text style={[styles.progress, {fontFamily: fontFamilies.monoRegular, color: tokens.textMuted}]} accessibilityLabel={`${doneCount} of ${active.length} done`}>
+                    {doneCount}/{active.length}
+                  </Text>
+                </>
+              )}
+            </View>
+            {canEdit === 'allowed' && renaming?.id !== checklist.id && (
+              <View style={[styles.listActions, {borderTopColor: tokens.hairline}]}>
+                <SmallBtn label="Rename" disabled={!online} onPress={() => setRenaming({id: checklist.id, title: checklist.title})} />
+                <SmallBtn label="Up" a11y={`Move ${checklist.title} up`} disabled={!online || listIds[0] === checklist.id} onPress={() => void moveList(listIds, checklist.id, 'up')} />
+                <SmallBtn label="Down" a11y={`Move ${checklist.title} down`} disabled={!online || listIds[listIds.length - 1] === checklist.id} onPress={() => void moveList(listIds, checklist.id, 'down')} />
+                <SmallBtn label="Duplicate" disabled={!online} onPress={() => void run('dup-list', () => duplicateChecklist(scope, checklist.id))} />
+                <SmallBtn
+                  label="Delete"
+                  danger
+                  disabled={!online}
+                  onPress={() =>
+                    Alert.alert('Delete this checklist?', 'All its items are removed. Required items need checklist configuration rights.', [
+                      {text: 'Cancel', style: 'cancel'},
+                      {text: 'Delete', style: 'destructive', onPress: () => void run('del-list', () => deleteChecklist(scope, checklist.id))},
+                    ])
+                  }
+                />
+              </View>
+            )}
+
+            {checklist.items.map(item => {
+              const activeIdx = active.findIndex(a => a.id === item.id);
+              const status =
+                item.approvalStatus != null && item.approvalStatus !== 'NOT_REQUIRED' ? proofStatusLabel(item.approvalStatus) : null;
+              return (
+                <View key={item.id}>
+                  <View style={[styles.itemRow, {borderTopColor: tokens.hairline, opacity: item.isArchived === true ? 0.6 : 1}]}>
+                    <Pressable
+                      onPress={() => void toggle(checklist, item)}
+                      disabled={acting === item.id || canToggle !== 'allowed' || item.isArchived === true}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{checked: item.isCompleted, disabled: canToggle !== 'allowed' || item.isArchived === true}}
+                      accessibilityLabel={`${item.title}${item.isRequired === true ? ', required' : ''}${item.proofRequired === true ? ', needs proof' : ''}`}
+                      style={styles.checkHit}
+                    >
+                      <View
+                        style={[
+                          styles.checkbox,
+                          {borderColor: item.isCompleted ? tokens.semanticSuccess : tokens.borderDefault, backgroundColor: item.isCompleted ? tokens.semanticSuccess : 'transparent'},
+                        ]}
+                      />
+                    </Pressable>
+                    <Pressable onPress={() => setOpenItem(o => (o === item.id ? null : item.id))} style={styles.itemBody} accessibilityRole="button" accessibilityLabel={`More for ${item.title}`}>
+                      <Text
+                        style={[
+                          styles.itemTitle,
+                          {fontFamily: fontFamilies.sansRegular, color: item.isCompleted ? tokens.textMuted : tokens.textPrimary, textDecorationLine: item.isCompleted ? 'line-through' : 'none'},
+                        ]}
+                      >
+                        {item.title}
+                        {item.isRequired === true ? ' *' : ''}
+                      </Text>
+                      <View style={styles.inline}>
+                        {item.proofRequired === true && <StatusTag label="Proof" semantic="info" />}
+                        {status != null && <StatusTag label={status.label} semantic={status.tone} />}
+                        {item.isArchived === true && <StatusTag label="Archived" semantic="neutral" />}
+                      </View>
+                    </Pressable>
+                    {canEdit === 'allowed' && item.isArchived !== true && (
+                      <>
+                        <SmallBtn label="Up" a11y={`Move ${item.title} up`} disabled={activeIdx <= 0 || acting != null} onPress={() => void moveItem(checklist, item.id, 'up')} />
+                        <SmallBtn
+                          label="Down"
+                          a11y={`Move ${item.title} down`}
+                          disabled={activeIdx < 0 || activeIdx >= active.length - 1 || acting != null}
+                          onPress={() => void moveItem(checklist, item.id, 'down')}
+                        />
+                      </>
+                    )}
+                  </View>
+                  {openItem === item.id && <ChecklistItemPanel scope={scope} item={item} onChanged={reload} />}
+                </View>
+              );
+            })}
+
+            {canEdit === 'allowed' &&
+              (addingTo === checklist.id ? (
+                <View style={[styles.addRow, {borderTopColor: tokens.hairline}]}>
+                  <TextInput style={input} placeholder="New item" placeholderTextColor={tokens.textDisabled} value={newItem} onChangeText={setNewItem} autoFocus returnKeyType="done" maxLength={255} accessibilityLabel="New item" />
+                  <Button
+                    label="Add"
+                    size="sm"
+                    disabled={!online || newItem.trim() === '' || acting != null}
+                    onPress={() =>
+                      void run(
+                        `add-${checklist.id}`,
+                        () => addChecklistItem(scope, checklist.id, newItem.trim()),
+                        () => {
+                          setNewItem('');
+                          setAddingTo(null);
+                        },
+                      )
+                    }
+                  />
                 </View>
               ) : (
                 <Pressable
-                  onPress={() => { setAddingTo(checklist.id); setNewItem(''); }}
+                  onPress={() => {
+                    setAddingTo(checklist.id);
+                    setNewItem('');
+                  }}
+                  disabled={!online}
                   style={[styles.addTrigger, {borderTopColor: tokens.hairline}]}
+                  accessibilityRole="button"
                 >
-                  <Text style={[styles.addText, {fontFamily: fontFamilies.sansRegular, color: tokens.brandPrimary}]}>+ Add item</Text>
+                  <Text style={[styles.addText, {fontFamily: fontFamilies.sansRegular, color: online ? tokens.brandPrimary : tokens.textDisabled}]}>+ Add item</Text>
                 </Pressable>
-              )
-            )}
+              ))}
           </View>
         );
       })}
+
+      {canEdit === 'allowed' &&
+        (newList != null ? (
+          <View style={styles.addRow}>
+            <TextInput style={input} value={newList} onChangeText={setNewList} placeholder="Checklist name" placeholderTextColor={tokens.textDisabled} maxLength={100} autoFocus accessibilityLabel="New checklist name" />
+            <Button label="Create" size="sm" disabled={!online || newList.trim() === ''} onPress={() => void run('new-list', () => createChecklist(scope, taskId, newList.trim()), () => setNewList(null))} />
+          </View>
+        ) : (
+          <Button label="Add checklist" variant="ghost" size="sm" disabled={!online} onPress={() => setNewList('')} />
+        ))}
     </View>
   );
 }
 
+function SmallBtn({label, a11y, onPress, disabled, danger}: {label: string; a11y?: string; onPress: () => void; disabled?: boolean; danger?: boolean}): React.JSX.Element {
+  const tokens = useTheme();
+  return (
+    <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={a11y ?? label} accessibilityState={{disabled: disabled === true}} style={styles.small}>
+      <Text variant="bodySm" style={{color: disabled === true ? tokens.textDisabled : danger === true ? tokens.semanticDanger : tokens.brandPrimary}}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
+  gap: {gap: spacing.sm},
+  topRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},
+  inline: {flexDirection: 'row', alignItems: 'center', gap: 4, flexWrap: 'wrap'},
+  notice: {padding: spacing.sm, borderRadius: radius.md, gap: 2},
   card: {borderRadius: radius.md, borderWidth: 0.5, overflow: 'hidden'},
-  headerRow: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: spacing.base},
+  headerRow: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: spacing.base, gap: spacing.xs},
+  listActions: {flexDirection: 'row', flexWrap: 'wrap', borderTopWidth: 0.5, paddingHorizontal: spacing.sm},
   sectionTitle: {fontSize: 14, flex: 1},
   progress: {fontSize: 12},
-  itemRow: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.base, paddingVertical: spacing.sm, borderTopWidth: 0.5, gap: spacing.sm},
+  itemRow: {flexDirection: 'row', alignItems: 'center', paddingRight: spacing.xs, borderTopWidth: 0.5},
+  checkHit: {width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center'},
   checkbox: {width: 18, height: 18, borderRadius: 4, borderWidth: 1.5},
-  itemTitle: {flex: 1, fontSize: 13},
-  required: {fontSize: 14},
+  itemBody: {flex: 1, minHeight: 44, justifyContent: 'center', paddingVertical: 6, gap: 2},
+  itemTitle: {fontSize: 13},
   addRow: {flexDirection: 'row', alignItems: 'center', padding: spacing.sm, borderTopWidth: 0.5, gap: spacing.sm},
-  addInput: {flex: 1, fontSize: 13, borderWidth: 1, borderRadius: radius.sm, paddingHorizontal: spacing.sm, paddingVertical: 6},
-  saveBtn: {paddingHorizontal: spacing.sm, paddingVertical: 6, borderRadius: radius.sm},
-  saveBtnText: {fontSize: 13},
+  addInput: {flex: 1, fontSize: 13, borderWidth: 1, borderRadius: radius.sm, paddingHorizontal: spacing.sm, minHeight: 40},
   addTrigger: {padding: spacing.base, borderTopWidth: 0.5},
   addText: {fontSize: 13},
+  small: {minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4},
+  flex: {flex: 1},
 });

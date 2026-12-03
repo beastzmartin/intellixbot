@@ -7,13 +7,15 @@
 import React, {useCallback, useState} from 'react';
 import {Alert, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
 
-import type {ConfirmedScope} from '../../workspaces/types';
+import {useCapability} from '../../../access/usePermission';
+import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
 import {useTheme, spacing, radius} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
-import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
-import {fetchTaskDetail, createSubtask} from '../api/tasks';
-import {useCapability} from '../../../access/usePermission';
+import type {ConfirmedScope} from '../../workspaces/types';
+import {reorderTask, reparentTask} from '../api/collaboration';
 import type {Subtask} from '../api/schemas';
+import {fetchTaskDetail, createSubtask} from '../api/tasks';
+import {sortOrderForMove} from '../collab/structureOps';
 
 function newKey(): string {
   return Math.random().toString(36).slice(2);
@@ -27,6 +29,9 @@ interface Props {
 export function SubtasksSection({scope, taskId}: Props): React.JSX.Element {
   const tokens = useTheme();
   const canCreate = useCapability('tasks.create');
+  // Reorder / reparent (repo unit 10): buttons are the accessible alternative to drag.
+  const canStructure = useCapability('tasks.structure') === 'allowed';
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [creating, setCreating] = useState(false);
@@ -65,6 +70,32 @@ export function SubtasksSection({scope, taskId}: Props): React.JSX.Element {
     }
   }, [scope, taskId, newTitle, taskQuery]);
 
+  const runStructure = useCallback(
+    async (subId: string, op: () => Promise<{result: {ok: boolean; problem?: {detail?: string | undefined}}; stillCurrent: boolean}>) => {
+      if (busyId != null) {
+        return;
+      }
+      setBusyId(subId);
+      try {
+        const {result, stillCurrent} = await op();
+        if (!stillCurrent) {
+          return;
+        }
+        if (!result.ok) {
+          Alert.alert('Could not change the order', result.problem?.detail ?? 'Something went wrong.');
+        }
+        invalidateScoped(['task-detail', taskId], scope);
+        invalidateScoped(['task-detail', subId], scope);
+        taskQuery.refresh();
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [busyId, scope, taskId, taskQuery],
+  );
+
+  const ordered = [...subtasks].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+
   if (subtasks.length === 0 && canCreate !== 'allowed') {
     return <></>;
   }
@@ -82,7 +113,7 @@ export function SubtasksSection({scope, taskId}: Props): React.JSX.Element {
         )}
       </View>
 
-      {subtasks.map(sub => (
+      {ordered.map(sub => (
         <View key={sub.id} style={[styles.row, {borderTopColor: tokens.hairline}]}>
           <View style={[styles.checkbox, {borderColor: sub.completedAt != null ? tokens.semanticSuccess : tokens.borderDefault, backgroundColor: sub.completedAt != null ? tokens.semanticSuccessSurface : 'transparent'}]} />
           <Text
@@ -100,6 +131,42 @@ export function SubtasksSection({scope, taskId}: Props): React.JSX.Element {
           </Text>
           {sub.status != null && (
             <Text style={[styles.subStatus, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>{sub.status.name}</Text>
+          )}
+          {canStructure && (
+            <View style={styles.orderBtns}>
+              {(['up', 'down'] as const).map(dir => {
+                const target = sortOrderForMove(ordered, sub.id, dir);
+                return (
+                  <Pressable
+                    key={dir}
+                    disabled={target == null || busyId != null}
+                    onPress={() => target != null && void runStructure(sub.id, () => reorderTask(scope, sub.id, target))}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Move ${sub.title} ${dir}`}
+                    accessibilityState={{disabled: target == null || busyId != null}}
+                    style={styles.orderBtn}
+                  >
+                    <Text style={[styles.subStatus, {fontFamily: fontFamilies.sansMedium, color: target == null ? tokens.textDisabled : tokens.brandPrimary}]}>
+                      {dir === 'up' ? 'Up' : 'Down'}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+              <Pressable
+                disabled={busyId != null}
+                onPress={() =>
+                  Alert.alert('Make a separate task?', `“${sub.title}” will no longer be a subtask of this task.`, [
+                    {text: 'Cancel', style: 'cancel'},
+                    {text: 'Make separate', onPress: () => void runStructure(sub.id, () => reparentTask(scope, sub.id, null))},
+                  ])
+                }
+                accessibilityRole="button"
+                accessibilityLabel={`Make ${sub.title} a separate task`}
+                style={styles.orderBtn}
+              >
+                <Text style={[styles.subStatus, {fontFamily: fontFamilies.sansMedium, color: tokens.brandPrimary}]}>Detach</Text>
+              </Pressable>
+            </View>
           )}
         </View>
       ))}
@@ -135,6 +202,8 @@ const styles = StyleSheet.create({
   checkbox: {width: 16, height: 16, borderRadius: 4, borderWidth: 1.5},
   subTitle: {flex: 1, fontSize: 13},
   subStatus: {fontSize: 11},
+  orderBtns: {flexDirection: 'row', gap: 2},
+  orderBtn: {minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center'},
   addRow: {flexDirection: 'row', alignItems: 'center', padding: spacing.sm, borderTopWidth: 0.5, gap: spacing.sm},
   addInput: {flex: 1, fontSize: 13, borderWidth: 1, borderRadius: radius.sm, paddingHorizontal: spacing.sm, paddingVertical: 6},
   saveBtn: {paddingHorizontal: spacing.sm, paddingVertical: 6, borderRadius: radius.sm},

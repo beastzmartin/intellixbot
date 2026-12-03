@@ -5,16 +5,13 @@
 
 import React, {useCallback, useState} from 'react';
 import {ActivityIndicator, Alert, FlatList, Pressable, StyleSheet, Text, View} from 'react-native';
-import {useNavigation} from '@react-navigation/native';
-import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 
-import type {ConfirmedScope} from '../../workspaces/types';
+import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
 import {useTheme, spacing} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
-import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
-import {fetchTrashedTasks, restoreFromTrash} from '../api/tasks';
-import type {TasksStackParamList} from '../../../navigation/types';
+import type {ConfirmedScope} from '../../workspaces/types';
 import type {TaskRow} from '../api/schemas';
+import {fetchTrashedTasks, restoreFromTrash} from '../api/tasks';
 
 interface Props {
   scope: ConfirmedScope;

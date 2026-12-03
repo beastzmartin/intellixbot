@@ -1,5 +1,22 @@
 # Project Milestone Progress & Verification Record
 
+## Mobile Part 11 (repo unit 11) — Recurring Work, Proof and Checklists (`mobile-frontend/`) (2026-12-03)
+
+- **Status**: `COMPLETED` in code; `PARTIALLY VERIFIED` (native/devices/browser preview not run; no real GPS or device upload — adapters PROPOSED).
+- **Scope**: readiness-driven completion (proof submit/review, on-site verification with exception path, approval request into the inbox), recurrence (DTO-only form, server next date, explicit next occurrence, pause, edit scope), reminders (server re-read with cap/recipient explanation, delivery log), checklist rename/duplicate/delete/reorder (Up/Down), item edit/duplicate/archive/restore/delete/proof/submissions/review, workspace review queue, task templates (manage; resolve-before-create), outbox kinds `checklist.toggle` / `checklist.reorder`. Report: `mobile-frontend/docs/PART_11_IMPLEMENTATION_REPORT.md`.
+- **Verification (after the final code edit)**: `npm run typecheck` 0 errors in `src/` (7 pre-existing in test fixtures); `npm run lint` 0 errors in `src/` and new tests (16 pre-existing in `tests/unit/tasks/schemas.test.ts`); `npm test` 36 suites passed, 4 skipped, **577 passed** / 26 skipped (unit 11: 3 suites, 75 tests); API + permission drift OK; iOS 3,111,476 B and Android 3,120,001 B release JS bundles; live `tests/integration/live-part11.test.ts` **8/8** on isolated DB `task_management_mobile11_test` with two fictitious accounts (owner/reviewer + invited worker). Native binaries, devices and browser preview not run.
+
+---
+
+## Mobile Part 10 (repo unit 10) — Task Editing, Pickers, Assignees & Collaboration (`mobile-frontend/`) (2026-12-03)
+
+- **Status**: `COMPLETED` in code; `PARTIALLY VERIFIED` (native builds/devices and browser preview not run).
+- **Scope**: EditTaskSheet (dirty-field patch, move, assignees, labels, 409 recovery, offline simple-field save), shared searchable pickers (member/label/project/list/status/priority, inline create behind grants), task detail tabs (Comments with mentions/reactions/typing/offline queue, Files with upload/cancel/retry/link stored file/secure preview/remove, Activity), watchers, duplicate, reparent, reorder, dependency lag, label manager, multi-select bulk actions (My Tasks, Inbox, Archive) with evidence-based per-task outcomes, Workload → Reassign, task-room realtime, deep links to tabs. Fixed Part 4 path bugs and two dead UI paths (CreateTaskSheet never mounted, Inbox always empty). Report: `mobile-frontend/docs/PART_10_IMPLEMENTATION_REPORT.md`.
+- **Closed**: MOB4-002, MOB4-003, MOB4-004, MOB9-004.
+- **Verification (after the final code edit)**: `npm run typecheck` 0 errors in `src/` (7 pre-existing in Part 8/Part 4 test fixtures); `npm run lint` 0 errors in `src/` and new tests (16 pre-existing in `tests/unit/tasks/schemas.test.ts`); `npm test` 33 suites passed, 3 skipped, **502 passed** / 18 skipped (unit 10: 5 suites, 132 tests); API drift OK; permissions drift OK (230 keys); iOS 3,001,196 B and Android 3,009,718 B release JS bundles; live `tests/integration/live-part10.test.ts` **9/9** on isolated DB `task_management_mobile10_test` (API :4310, `INTELLIX_API_URL=http://127.0.0.1:9`, fresh fictitious number per run). Native binaries, devices and browser preview not run (MOB3-001; preview launcher denied folder access).
+
+---
+
 ## Mobile Part 9 — Dashboards, Analytics, Workload, Attendance, Leave & Reports (`mobile-frontend/`) (2026-12-03)
 
 - **Status**: `COMPLETED` in code; `PARTIALLY VERIFIED` (native builds/devices and live HR write flows not run).

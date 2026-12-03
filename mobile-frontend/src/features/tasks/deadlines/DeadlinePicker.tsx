@@ -23,9 +23,9 @@ import {
   View,
 } from 'react-native';
 
-import type {ConfirmedScope} from '../../workspaces/types';
 import {useTheme, spacing, radius} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
+import type {ConfirmedScope} from '../../workspaces/types';
 import {resolveDueTime} from '../api/tasks';
 
 const TIMEZONES = [
@@ -124,7 +124,7 @@ export function DeadlinePicker({scope, initialDate, initialIsAllDay, initialTime
           <View style={[styles.row, {borderBottomColor: tokens.hairline}]}>
             <Text style={[styles.label, {fontFamily: fontFamilies.sansRegular, color: tokens.textSecondary}]}>Date</Text>
             <TextInput
-              style={[styles.input, {fontFamily: fontFamilies.mono, color: tokens.textPrimary, borderColor: tokens.borderDefault}]}
+              style={[styles.input, {fontFamily: fontFamilies.monoRegular, color: tokens.textPrimary, borderColor: tokens.borderDefault}]}
               value={dateStr}
               onChangeText={setDateStr}
               placeholder="YYYY-MM-DD"
@@ -156,7 +156,7 @@ export function DeadlinePicker({scope, initialDate, initialIsAllDay, initialTime
                 )}
               </View>
               <TextInput
-                style={[styles.input, {fontFamily: fontFamilies.mono, color: tokens.textPrimary, borderColor: tokens.borderDefault}]}
+                style={[styles.input, {fontFamily: fontFamilies.monoRegular, color: tokens.textPrimary, borderColor: tokens.borderDefault}]}
                 value={timeStr}
                 onChangeText={setTimeStr}
                 placeholder="HH:MM"

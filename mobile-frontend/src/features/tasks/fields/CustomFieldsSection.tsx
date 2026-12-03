@@ -13,13 +13,14 @@
 import React, {useCallback, useState} from 'react';
 import {Alert, Pressable, StyleSheet, Switch, Text, TextInput, View} from 'react-native';
 
-import type {ConfirmedScope} from '../../workspaces/types';
+import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
 import {useTheme, spacing, radius} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
-import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
-import {fetchTaskFieldForm, setTaskFieldValues} from '../api/tasks';
+import type {ConfirmedScope} from '../../workspaces/types';
 import type {TaskFieldForm, FieldDefinition} from '../api/schemas';
-import {specForType, decodeDisplay} from './fieldTypes';
+import {fetchTaskFieldForm, setTaskFieldValues} from '../api/tasks';
+
+import {specForType} from './fieldTypes';
 
 interface FieldIssue {
   field: string;
@@ -33,7 +34,7 @@ interface Props {
   canEdit: boolean;
 }
 
-export function CustomFieldsSection({scope, taskId, taskVersion, canEdit}: Props): React.JSX.Element {
+export function CustomFieldsSection({scope, taskId, taskVersion: _taskVersion, canEdit}: Props): React.JSX.Element {
   const tokens = useTheme();
   const [localValues, setLocalValues] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
@@ -53,7 +54,7 @@ export function CustomFieldsSection({scope, taskId, taskVersion, canEdit}: Props
   }
 
   const getLocalValue = (fieldId: string, serverValue: string): string => {
-    return localValues[fieldId] !== undefined ? localValues[fieldId] : serverValue;
+    return localValues[fieldId] ?? serverValue;
   };
 
   const handleChange = (fieldId: string, value: string) => {
@@ -78,7 +79,7 @@ export function CustomFieldsSection({scope, taskId, taskVersion, canEdit}: Props
           invalidateScoped(['task-fields', taskId], scope);
           query.refresh();
         } else {
-          const issues: FieldIssue[] = (result.problem as any).fieldIssues ?? [];
+          const issues: FieldIssue[] = (result.problem.fieldIssues ?? []).map(i => ({field: i.customFieldId ?? i.field ?? '', message: i.message}));
           if (issues.length > 0) {
             setFieldErrors(issues);
           } else {
@@ -110,9 +111,7 @@ export function CustomFieldsSection({scope, taskId, taskVersion, canEdit}: Props
 
       {form.fields.map(field => {
         const value = getLocalValue(field.id, field.value);
-        const spec = specForType(field.fieldType);
         const fieldError = fieldErrors.find(e => e.field === field.id || e.field === field.name);
-        const displayValue = decodeDisplay(field.fieldType, value, field.options?.map(o => ({key: o.key, label: o.label})));
 
         return (
           <View key={field.id} style={[styles.fieldRow, {borderTopColor: tokens.hairline}]}>
@@ -161,7 +160,7 @@ function FieldControl({field, value, canEdit, tokens, onChange}: {
   field: FieldDefinition & {value: string; display: string};
   value: string;
   canEdit: boolean;
-  tokens: any;
+  tokens: ReturnType<typeof useTheme>;
   onChange: (v: string) => void;
 }): React.JSX.Element {
   const spec = specForType(field.fieldType);
@@ -195,7 +194,7 @@ function FieldControl({field, value, canEdit, tokens, onChange}: {
               },
             ]}
           >
-            <Text style={{fontSize: 12, fontFamily: tokens.sansRegular, color: value === opt.key ? tokens.textOnBrand : tokens.textSecondary}}>
+            <Text style={{fontSize: 12, fontFamily: fontFamilies.sansRegular, color: value === opt.key ? tokens.textOnBrand : tokens.textSecondary}}>
               {opt.label}
             </Text>
           </Pressable>

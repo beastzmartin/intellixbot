@@ -6,6 +6,28 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Added (Mobile Part 11 / repo unit 11 — Recurring work, proof and checklists, 2026-12-03)
+- **Completing a task shows what it still needs**: proof (note, link or the task's files), an on-site check with an exception request when location is unavailable or denied, and approval requests that open in the approvals inbox. Reviewers accept, ask for changes or reject proof and decide location exceptions on the phone.
+- **Repeat and reminders** on the task screen: set up, pause, stop or create the next occurrence on request; reminders show what the workspace actually scheduled and a delivery log.
+- **Checklists**: rename, duplicate, delete and reorder (with buttons), edit, archive and restore items, submit item proof, see submissions and review them; a workspace review queue; ticks and reorders made offline sync safely.
+- **Templates**: start a task from a template (resolved by the server, editable before creating) and manage templates.
+- Docs and tests: `mobile-frontend/docs/PART_11_IMPLEMENTATION_REPORT.md`, `tests/unit/part11/` (75 tests), `tests/integration/live-part11.test.ts` (8/8 live with two accounts).
+
+### Added (Mobile Part 10 / repo unit 10 — Task editing & collaboration, 2026-12-03)
+- **Edit tasks on mobile**: Edit sheet on the task screen with only-changed-field saves, project/list moves, assignees and labels; when someone else changed the task first, it shows what changed and lets you use the latest version or reapply your changes. Title, description, status, priority, dates and estimate can be saved offline.
+- **Pickers**: searchable member, label, project, list, status and priority pickers in create, edit, workload and bulk actions, with inline creation of labels, projects and lists for people allowed to create them.
+- **Collaboration**: Comments (mentions, reactions, typing indicator, delete, offline queue), Files (upload from the device where supported, cancel, retry, link a stored file, image/text preview, remove) and Activity tabs; watchers; duplicate; move under another task; reorder subtasks with buttons; dependency lag edit; workspace label manager.
+- **Bulk actions**: select several tasks in My Tasks, Inbox and Archive to complete, archive, unarchive, trash, assign, label or move; results are shown per task, failed ones stay selected and only confirmed failures can be retried.
+- **Workload → Reassign** for each task (closes MOB9-004). Tasks home has a **New** button; Inbox lists its tasks and has **Capture**.
+- Docs and tests: `mobile-frontend/docs/PART_10_IMPLEMENTATION_REPORT.md`, `tests/unit/part10/` (132 tests), `tests/integration/live-part10.test.ts` (9/9 live).
+
+### Fixed (Mobile, found in repo unit 10)
+- Part 4 task calls that used routes the backend does not have (task query, inbox tasks, checklist item toggle, relationship and dependency removal, dependency create body) and the label list schema.
+- The create sheet was never shown anywhere and the Inbox always looked empty; the task screen now refuses a link for another workspace; the Tasks view row scrolls instead of overflowing.
+
+### Added (Mobile roadmap prompts, 2026-12-03)
+- `mobile-frontend/docs/NEXT_PARTS_MASTER_PROMPTS.md`: contract coverage analysis (mobile calls about 260 of 1,177 operations; 252 platform-admin operations are excluded) and master prompts for mobile Parts 10–24, covering only operations that are not yet built.
+
 ### Added (Mobile Part 9 — Dashboards, Analytics, Workload, Attendance, Leave & Reports, 2026-12-03)
 - **Dashboard**: Workspace home now opens with a server-driven dashboard (overview, progress, today's attendance with check-in/out, upcoming tasks, pending approvals, permission-gated team task summary, team workload, department overview, team attendance, recent activity, default custom dashboard widgets) above the "More" list.
 - **Analytics**: personal/project/department/organization views with Today / This week / This month / Custom filters, metric cards, donut, bar and progress charts.
@@ -23,6 +45,7 @@ All notable changes, architectural decisions, and project milestones are recorde
 - **Module C — Ideas Management & Conversion (`src/features/ideas/`)**: `IdeasHomeScreen` (`ALL`/`SKETCHPAD`/`OPEN`/`TEAM`, search, sort, multi-tenant local `ideaDraftStore`), `QuickIdeaCaptureSheet` (text + voice transcription + optional AI structuring preserving raw text on error), `IdeaDetailScreen` (inline edits, vote, follow, comments, review decision, `IdeaAiEnhanceSheet` with explicit overwrite confirmation), and `IdeaConvertScreen` (single-task `/convert` and multi-task AI plan via `/ai/ideas/:id/task-plan` -> `AiTaskCreator` -> `/link-tasks`, enforcing approval and `PRIVATE` share confirmation).
 - **Module D — AI Assistant & Voice Task Creation (`src/features/ai/`)**: Centralized `aiCapabilityRegistry`, explicit 14-state `aiProcessingStateMachine`, scope-isolated `aiDraftStore`, reusable `AiTextActionMenu` with side-by-side Original vs Proposed comparison, `Manual | AI text | Voice` mode bar integrated into `CreateTaskSheet`, `AiTaskCreatorScreen` (`GET /tasks/ai/context`, JSON base64 or `FormData` upload transcription, NL drafting, inline card editing, regeneration, server/local validation, idempotent batch create), and `AiAssistantScreen` (`/ai/generate`, `/summarize`, `/rewrite`, `/translate`, read-only `/ai` & `/ai/billing` allowance telemetry without provider keys).
 - **Infrastructure & Reports (`src/infrastructure/`, `mobile-frontend/docs/`)**: Persistent scope-keyed cache & FIFO outbox sync engine (`offline/`), lightweight Engine.IO v4 / Socket.IO `/realtime` WebSocket transport with `eventId` LRU dedupe (`realtime/`), fail-closed native audio adapter (`audio/`), and `atmp://` / `https://app.atmp.io` scope-checked deep linking (`deep-linking/`); [`PART8_CONTRACT_MATRIX.md`](mobile-frontend/docs/PART8_CONTRACT_MATRIX.md), [`PART_08_IMPLEMENTATION_REPORT.md`](mobile-frontend/docs/PART_08_IMPLEMENTATION_REPORT.md), and 102 new Part 8 unit & contract tests across 6 suites (`tests/unit/part8/`, total suite 289/289 passing).
+- **Localhost React Native Web Preview (`mobile-frontend/web-preview/`, `vite.web.config.ts`)**: Owner-approved `react-native-web` + Vite preview (`npm run web:preview` at `http://127.0.0.1:5173/`) proxying `/api` & `/socket.io` to `http://localhost:4000`, with browser shims (`web-preview/shims/*`); also fixed browser `fetch` body abort in `src/api/client.ts`, initial bootstrap `authCoordinator.reset()` race in `src/navigation/index.tsx`, and live branding subscription in `src/features/auth/components/AuthBrandHeader.tsx`.
 
 ### Added (Mobile Part 4 — Core Task Engine, 2026-12-03)
 - Seven productivity views under a Tasks tab: My Tasks, Today, Upcoming, Overdue (all via `GET /me/tasks?filter=`), Inbox, Archive, Trash; view picker in `TasksHomeScreen`, capability-gated.

@@ -1,0 +1,460 @@
+/**
+ * Task files (repo unit 10).
+ *
+ * - List: GET /tasks/{id}/attachments (task.read).
+ * - Upload from the device: POST /tasks/{id}/attachments/upload (multipart,
+ *   25 MB), online only. Needs a native document picker (PROPOSED, DEC-132);
+ *   without it the action explains why and the rest of the tab still works.
+ *   The file is validated before sending; Cancel aborts the request; a failed
+ *   upload keeps the picked file for Retry. fetch has no upload-progress
+ *   events, so progress is shown as "Uploading N MB" with elapsed time
+ *   (MOB10-004), never as a fake percentage.
+ * - Link an existing stored file: the person enters the file id they were
+ *   given; GET /files/assets/{id}?workspaceId= returns the server-checked
+ *   metadata, shown for confirmation, then POST /tasks/{id}/attachments.
+ * - Preview: images via <Image> with the auth header, small text files in
+ *   memory (secureAttachment.ts). Other types need a native file module.
+ * - Remove: DELETE /attachments/{id} (task.update + project edit).
+ */
+
+import React, {useCallback, useEffect, useRef, useState} from 'react';
+import {ActivityIndicator, Alert, Image, Modal, Pressable, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+
+import {useCapability} from '../../../access/usePermission';
+import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
+import {Button} from '../../../design/components/Button';
+import {ScreenState} from '../../../design/components/ScreenState';
+import {Text} from '../../../design/components/Text';
+import {radius, spacing, useTheme} from '../../../design/theme';
+import {fontFamilies} from '../../../design/typography';
+import {attachmentImageSource, fetchAttachmentText} from '../../../infrastructure/downloads/secureAttachment';
+import {getFilePicker, type PickedFile} from '../../../infrastructure/files/filePicker';
+import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
+import type {ConfirmedScope} from '../../workspaces/types';
+import {deleteAttachment, fetchAttachments, fetchFileAsset, linkAssetToTask, uploadTaskAttachment} from '../api/collaboration';
+import type {FileAsset, TaskAttachment} from '../api/collabSchemas';
+import {formatBytes, previewKind, validateUpload} from '../collab/uploadRules';
+
+type UploadState =
+  | {phase: 'idle'}
+  | {phase: 'uploading'; file: PickedFile; startedAt: number}
+  | {phase: 'failed'; file: PickedFile; message: string}
+  | {phase: 'invalid'; message: string};
+
+interface Props {
+  scope: ConfirmedScope;
+  taskId: string;
+}
+
+export function FilesTab({scope, taskId}: Props): React.JSX.Element {
+  const tokens = useTheme();
+  const online = useIsOnline();
+  const canRead = useCapability('tasks.discuss.read', scope) === 'allowed';
+  const canAttach = useCapability('tasks.attach', scope) === 'allowed';
+  const canUseFiles = useCapability('files.workspace', scope) === 'allowed';
+  const pickerAvailable = getFilePicker().isAvailable();
+  const [upload, setUpload] = useState<UploadState>({phase: 'idle'});
+  const [now, setNow] = useState(Date.now());
+  const cancelRef = useRef<AbortController | null>(null);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [preview, setPreview] = useState<TaskAttachment | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+
+  const q = useScopedQuery<TaskAttachment[]>({
+    scope,
+    key: ['task-attachments', taskId],
+    enabled: canRead,
+    load: useCallback((signal: AbortSignal) => fetchAttachments(scope, taskId, signal), [scope, taskId]),
+  });
+
+  useEffect(() => {
+    if (upload.phase !== 'uploading') {
+      return;
+    }
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [upload.phase]);
+
+  // Abort an in-flight upload when the tab goes away.
+  useEffect(() => () => cancelRef.current?.abort(), []);
+
+  const send = useCallback(
+    async (file: PickedFile) => {
+      const issue = validateUpload(file);
+      if (issue != null) {
+        setUpload({phase: 'invalid', message: issue.message});
+        return;
+      }
+      const controller = new AbortController();
+      cancelRef.current = controller;
+      setUpload({phase: 'uploading', file, startedAt: Date.now()});
+      const {result, stillCurrent} = await uploadTaskAttachment(scope, taskId, {uri: file.uri, name: file.name, mimeType: file.mimeType}, controller.signal);
+      cancelRef.current = null;
+      if (!stillCurrent) {
+        return;
+      }
+      if (result.ok) {
+        setUpload({phase: 'idle'});
+        invalidateScoped(['task-attachments', taskId], scope);
+        q.refresh();
+        return;
+      }
+      if (result.isCancelled) {
+        setUpload({phase: 'idle'});
+        // A cancel after the server finished still attaches the file: re-read to show the truth.
+        q.refresh();
+        return;
+      }
+      const fieldMsg = result.problem.fieldIssues?.[0]?.message;
+      setUpload({
+        phase: 'failed',
+        file,
+        message: result.isNetworkError ? 'The connection dropped. Check whether the file appears below before retrying.' : fieldMsg ?? result.problem.detail ?? 'The upload failed.',
+      });
+      q.refresh();
+    },
+    [scope, taskId, q],
+  );
+
+  const pick = useCallback(async () => {
+    try {
+      const file = await getFilePicker().pickFile();
+      if (file != null) {
+        await send(file);
+      }
+    } catch (e) {
+      setUpload({phase: 'invalid', message: e instanceof Error ? e.message.replace(/^[A-Z_]+: /, '') : 'Could not open the file picker.'});
+    }
+  }, [send]);
+
+  const remove = useCallback(
+    (a: TaskAttachment) => {
+      Alert.alert('Remove file?', `“${a.originalFileName}” will be removed from this task.`, [
+        {text: 'Cancel', style: 'cancel'},
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              setRemoving(a.id);
+              try {
+                const {result, stillCurrent} = await deleteAttachment(scope, a.id);
+                if (!stillCurrent) {
+                  return;
+                }
+                if (!result.ok) {
+                  Alert.alert('Could not remove', result.problem.detail ?? 'You may not be allowed to remove this file.');
+                }
+                invalidateScoped(['task-attachments', taskId], scope);
+                q.refresh();
+              } finally {
+                setRemoving(null);
+              }
+            })();
+          },
+        },
+      ]);
+    },
+    [scope, taskId, q],
+  );
+
+  if (!canRead) {
+    return <ScreenState kind="denied" message="You cannot see this task's files." />;
+  }
+
+  const items = q.data ?? [];
+
+  return (
+    <View style={styles.wrap}>
+      {canAttach && (
+        <View style={[styles.box, {borderColor: tokens.hairline, backgroundColor: tokens.surface}]}>
+          {upload.phase === 'uploading' ? (
+            <View style={styles.uploadRow} accessibilityLiveRegion="polite">
+              <ActivityIndicator color={tokens.brandPrimary} />
+              <View style={styles.flex}>
+                <Text numberOfLines={1}>{upload.file.name}</Text>
+                <Text variant="bodySm" color="muted">
+                  Uploading {formatBytes(upload.file.sizeBytes)} · {Math.max(0, Math.round((now - upload.startedAt) / 1000))}s
+                </Text>
+              </View>
+              <Button label="Cancel" variant="secondary" size="sm" onPress={() => cancelRef.current?.abort()} accessibilityLabel="Cancel upload" />
+            </View>
+          ) : (
+            <>
+              <View style={styles.actions}>
+                <Button
+                  label="Upload from device"
+                  size="sm"
+                  disabled={!online || !pickerAvailable}
+                  onPress={() => void pick()}
+                  accessibilityLabel="Upload a file from this device"
+                />
+                {canUseFiles && <Button label="Link a stored file" variant="secondary" size="sm" disabled={!online} onPress={() => setLinkOpen(true)} />}
+              </View>
+              {!online && (
+                <Text variant="bodySm" color="muted">
+                  Uploading and linking files need a connection.
+                </Text>
+              )}
+              {online && !pickerAvailable && (
+                <Text variant="bodySm" color="muted">
+                  Picking files from this device is not available in this build yet. You can still link a stored file by its id.
+                </Text>
+              )}
+              {upload.phase === 'invalid' && (
+                <Text variant="bodySm" color="danger" accessibilityLiveRegion="polite">
+                  {upload.message}
+                </Text>
+              )}
+              {upload.phase === 'failed' && (
+                <View style={styles.failed} accessibilityLiveRegion="polite">
+                  <Text variant="bodySm" color="danger">
+                    {upload.file.name}: {upload.message}
+                  </Text>
+                  <View style={styles.actions}>
+                    <Button label="Retry" size="sm" disabled={!online} onPress={() => void send(upload.file)} />
+                    <Button label="Dismiss" variant="ghost" size="sm" onPress={() => setUpload({phase: 'idle'})} />
+                  </View>
+                </View>
+              )}
+            </>
+          )}
+        </View>
+      )}
+
+      {q.status === 'loading' && <ScreenState kind="loading" />}
+      {q.data == null && (q.status === 'error' || q.status === 'offline' || q.status === 'denied') && (
+        <ScreenState kind={q.status === 'denied' ? 'denied' : q.status === 'offline' ? 'offline' : 'error'} message={q.error} onRetry={q.refresh} />
+      )}
+      {q.data != null && items.length === 0 && <ScreenState kind="empty" message="No files on this task." />}
+
+      {items.map(a => {
+        const kind = previewKind(a.mimeType, a.sizeBytes);
+        return (
+          <View key={a.id} style={[styles.file, {borderColor: tokens.hairline, backgroundColor: tokens.surface}]}>
+            <View style={styles.flex}>
+              <Text numberOfLines={1}>{a.originalFileName}</Text>
+              <Text variant="bodySm" color="muted">
+                {formatBytes(a.sizeBytes)} · {a.uploader?.displayName ?? 'Member'}
+                {a.status != null && a.status !== 'ATTACHED' ? ` · ${a.status.toLowerCase()}` : ''}
+              </Text>
+            </View>
+            {a.downloadEnabled !== false && (
+              <Pressable
+                onPress={() =>
+                  kind === 'none'
+                    ? Alert.alert('Preview not available', 'Opening this file type on the phone needs a file module that is not in this build yet. Open it from the web app.')
+                    : setPreview(a)
+                }
+                accessibilityRole="button"
+                accessibilityLabel={`Preview ${a.originalFileName}`}
+                style={styles.iconBtn}
+              >
+                <Text variant="bodySm" color={kind === 'none' ? 'muted' : 'brand'}>
+                  Open
+                </Text>
+              </Pressable>
+            )}
+            {canAttach && (
+              <Pressable
+                onPress={() => remove(a)}
+                disabled={removing === a.id}
+                accessibilityRole="button"
+                accessibilityLabel={`Remove ${a.originalFileName}`}
+                style={styles.iconBtn}
+              >
+                <Text variant="bodySm" color="danger">
+                  {removing === a.id ? '…' : 'Remove'}
+                </Text>
+              </Pressable>
+            )}
+          </View>
+        );
+      })}
+
+      {linkOpen && (
+        <LinkAssetSheet
+          scope={scope}
+          taskId={taskId}
+          onClose={() => setLinkOpen(false)}
+          onLinked={() => {
+            setLinkOpen(false);
+            invalidateScoped(['task-attachments', taskId], scope);
+            q.refresh();
+          }}
+        />
+      )}
+      {preview != null && <PreviewSheet attachment={preview} onClose={() => setPreview(null)} />}
+    </View>
+  );
+}
+
+function LinkAssetSheet({scope, taskId, onClose, onLinked}: {scope: ConfirmedScope; taskId: string; onClose: () => void; onLinked: () => void}): React.JSX.Element {
+  const tokens = useTheme();
+  const [assetId, setAssetId] = useState('');
+  const [asset, setAsset] = useState<FileAsset | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const look = async (): Promise<void> => {
+    const id = assetId.trim();
+    if (!/^[A-Za-z0-9_-]{8,64}$/.test(id) || busy) {
+      setError('Enter the file id exactly as you received it.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setAsset(null);
+    try {
+      const r = await fetchFileAsset(scope, id, undefined);
+      if (r == null) {
+        return;
+      }
+      if (!r.ok) {
+        setError(r.status === 403 || r.status === 404 ? 'No file with this id is available to you in this workspace.' : r.problem.detail ?? 'Could not read this file.');
+        return;
+      }
+      const issue = validateUpload({name: r.data.originalFileName, mimeType: r.data.mimeType, sizeBytes: r.data.sizeBytes});
+      if (issue != null) {
+        setError(issue.message);
+        return;
+      }
+      setAsset(r.data);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const link = async (): Promise<void> => {
+    if (asset == null || busy) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const {result, stillCurrent} = await linkAssetToTask(scope, taskId, asset);
+      if (!stillCurrent) {
+        return;
+      }
+      if (result.ok) {
+        onLinked();
+      } else {
+        setError(result.problem.detail ?? 'The file could not be linked.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <View style={[styles.sheet, {backgroundColor: tokens.canvas}]}>
+        <Text variant="headingSm" accessibilityRole="header">
+          Link a stored file
+        </Text>
+        <Text variant="bodySm" color="secondary">
+          Files uploaded to this workspace have an id. Enter it to attach the same file to this task.
+        </Text>
+        <TextInput
+          value={assetId}
+          onChangeText={t => {
+            setAssetId(t);
+            setAsset(null);
+          }}
+          autoCapitalize="none"
+          autoCorrect={false}
+          placeholder="File id"
+          placeholderTextColor={tokens.textDisabled}
+          accessibilityLabel="File id"
+          style={[styles.input, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}]}
+        />
+        {asset != null && (
+          <View style={[styles.box, {borderColor: tokens.hairline, backgroundColor: tokens.surface}]}>
+            <Text>{asset.originalFileName}</Text>
+            <Text variant="bodySm" color="muted">
+              {asset.mimeType} · {formatBytes(asset.sizeBytes)}
+            </Text>
+          </View>
+        )}
+        {error != null && (
+          <Text variant="bodySm" color="danger" accessibilityLiveRegion="polite">
+            {error}
+          </Text>
+        )}
+        <View style={styles.actions}>
+          <Button label="Cancel" variant="ghost" onPress={onClose} />
+          {asset == null ? <Button label="Find file" loading={busy} onPress={() => void look()} /> : <Button label="Attach to task" loading={busy} onPress={() => void link()} />}
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+function PreviewSheet({attachment, onClose}: {attachment: TaskAttachment; onClose: () => void}): React.JSX.Element {
+  const tokens = useTheme();
+  const kind = previewKind(attachment.mimeType, attachment.sizeBytes);
+  const [text, setText] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const image = kind === 'image' ? attachmentImageSource(attachment.id) : null;
+
+  useEffect(() => {
+    if (kind !== 'text') {
+      return;
+    }
+    let live = true;
+    void fetchAttachmentText(attachment.id, attachment.mimeType).then(r => {
+      if (!live) {
+        return;
+      }
+      if (r.ok) {
+        setText(r.text);
+      } else {
+        setError(r.message);
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [attachment.id, attachment.mimeType, kind]);
+
+  return (
+    <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <View style={[styles.sheet, {backgroundColor: tokens.canvas}]}>
+        <View style={styles.previewHead}>
+          <Text variant="headingSm" numberOfLines={1} style={styles.flex}>
+            {attachment.originalFileName}
+          </Text>
+          <Button label="Close" variant="ghost" size="sm" onPress={onClose} />
+        </View>
+        {image != null && image.ok && (
+          <Image source={image.source} resizeMode="contain" style={styles.image} accessibilityLabel={`Image ${attachment.originalFileName}`} onError={() => setError('The image could not be loaded.')} />
+        )}
+        {image != null && !image.ok && <Text color="danger">{image.message}</Text>}
+        {kind === 'text' && text == null && error == null && <ActivityIndicator color={tokens.textMuted} />}
+        {text != null && (
+          <ScrollView style={[styles.textBox, {borderColor: tokens.hairline}]}>
+            <Text selectable style={{fontFamily: fontFamilies.monoRegular}}>
+              {text}
+            </Text>
+          </ScrollView>
+        )}
+        {error != null && <Text color="danger">{error}</Text>}
+      </View>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  wrap: {gap: spacing.sm},
+  flex: {flex: 1},
+  box: {padding: spacing.sm, borderRadius: radius.md, borderWidth: 0.5, gap: spacing.xs},
+  actions: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center'},
+  uploadRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
+  failed: {gap: spacing.xs},
+  file: {flexDirection: 'row', alignItems: 'center', padding: spacing.sm, borderRadius: radius.md, borderWidth: 0.5, gap: spacing.xs},
+  iconBtn: {minWidth: 56, minHeight: 44, alignItems: 'center', justifyContent: 'center'},
+  sheet: {flex: 1, padding: spacing.base, gap: spacing.sm},
+  input: {minHeight: 44, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.sm, fontSize: 15},
+  previewHead: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
+  image: {flex: 1, width: '100%'},
+  textBox: {flex: 1, borderWidth: 0.5, borderRadius: radius.md, padding: spacing.sm},
+});

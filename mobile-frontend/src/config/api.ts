@@ -309,4 +309,84 @@ export const apiPaths = {
     `/workspaces/${enc(workspaceId)}/ai/reports/context`,
   reportAiInsights: (workspaceId: string, reportId: string): string =>
     `/workspaces/${enc(workspaceId)}/ai/reports/generated/${enc(reportId)}/insights`,
+
+  // Part 10 (repo unit 10) — task editing & collaboration. Controllers: tasks.controller.ts,
+  // task-relations.controller.ts, labels.controller.ts, task-statuses.controller.ts,
+  // projects.controller.ts, task-lists.controller.ts, integrations/files.controller.ts.
+  taskQuery: (): string => '/tasks/query',
+  taskBulk: (): string => '/tasks/bulk',
+  taskBulkMoveProject: (): string => '/tasks/bulk-move-project',
+  task: (taskId: string): string => `/tasks/${enc(taskId)}`,
+  taskAssignees: (taskId: string): string => `/tasks/${enc(taskId)}/assignees`,
+  taskAssignee: (taskId: string, userId: string): string =>
+    `/tasks/${enc(taskId)}/assignees/${enc(userId)}`,
+  taskMove: (taskId: string): string => `/tasks/${enc(taskId)}/move`,
+  taskReorder: (taskId: string): string => `/tasks/${enc(taskId)}/reorder`,
+  taskReparent: (taskId: string): string => `/tasks/${enc(taskId)}/reparent`,
+  taskDuplicate: (taskId: string): string => `/tasks/${enc(taskId)}/duplicate`,
+  projectTasks: (projectId: string): string => `/projects/${enc(projectId)}/tasks`,
+  taskListTasks: (taskListId: string): string => `/task-lists/${enc(taskListId)}/tasks`,
+  workspaceTaskStatuses: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/task-statuses`,
+  workspaceTaskCreateContext: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/tasks/create-context`,
+  workspaceLabels: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/labels`,
+  label: (labelId: string): string => `/labels/${enc(labelId)}`,
+  taskLabels: (taskId: string): string => `/tasks/${enc(taskId)}/labels`,
+  taskLabel: (taskId: string, labelId: string): string =>
+    `/tasks/${enc(taskId)}/labels/${enc(labelId)}`,
+  projectTaskLists: (projectId: string): string => `/projects/${enc(projectId)}/task-lists`,
+  taskWatchers: (taskId: string): string => `/tasks/${enc(taskId)}/watchers`,
+  taskWatcher: (taskId: string, userId: string): string =>
+    `/tasks/${enc(taskId)}/watchers/${enc(userId)}`,
+  taskComments: (taskId: string): string => `/tasks/${enc(taskId)}/comments`,
+  taskCommentReactions: (taskId: string, commentId: string): string =>
+    `/tasks/${enc(taskId)}/comments/${enc(commentId)}/reactions`,
+  comment: (commentId: string): string => `/comments/${enc(commentId)}`,
+  taskAttachments: (taskId: string): string => `/tasks/${enc(taskId)}/attachments`,
+  taskAttachmentUpload: (taskId: string): string => `/tasks/${enc(taskId)}/attachments/upload`,
+  attachmentDownload: (attachmentId: string): string =>
+    `/attachments/${enc(attachmentId)}/download`,
+  attachment: (attachmentId: string): string => `/attachments/${enc(attachmentId)}`,
+  workspaceFileUpload: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/files/upload`,
+  fileAsset: (assetId: string): string => `/files/assets/${enc(assetId)}`,
+  fileAssetPresignedUrl: (assetId: string): string => `/files/assets/${enc(assetId)}/presigned-url`,
+  fileAssetDownload: (assetId: string): string => `/files/assets/${enc(assetId)}/download`,
+  taskActivity: (taskId: string): string => `/tasks/${enc(taskId)}/activity`,
+  dependency: (dependencyId: string): string => `/dependencies/${enc(dependencyId)}`,
+  relationship: (relationshipId: string): string => `/relationships/${enc(relationshipId)}`,
+  taskDependencies: (taskId: string): string => `/tasks/${enc(taskId)}/dependencies`,
+  taskRelationships: (taskId: string): string => `/tasks/${enc(taskId)}/relationships`,
+  checklistItem: (itemId: string): string => `/checklist-items/${enc(itemId)}`,
+
+  // Repo unit 11 — recurrence, reminders, completion proof, location, templates, checklists.
+  // Controllers: tasks.controller.ts, checklists.controller.ts, approvals.controller.ts.
+  taskRecurrence: (taskId: string): string => `/tasks/${enc(taskId)}/recurrence`,
+  taskRecurrenceNext: (taskId: string): string => `/tasks/${enc(taskId)}/recurrence/next`,
+  taskReminders: (taskId: string): string => `/tasks/${enc(taskId)}/reminders`,
+  taskReminderLogs: (taskId: string): string => `/tasks/${enc(taskId)}/reminders/logs`,
+  taskCompletionReadiness: (taskId: string): string => `/tasks/${enc(taskId)}/completion-readiness`,
+  taskCompletionProof: (taskId: string): string => `/tasks/${enc(taskId)}/completion-proof`,
+  taskCompletionProofs: (taskId: string): string => `/tasks/${enc(taskId)}/completion-proofs`,
+  taskCompletionProofReview: (taskId: string): string => `/tasks/${enc(taskId)}/completion-proofs/review`,
+  taskLocationVerify: (taskId: string): string => `/tasks/${enc(taskId)}/location/verify`,
+  taskLocationException: (taskId: string): string => `/tasks/${enc(taskId)}/location/exception`,
+  taskLocationExceptionReview: (taskId: string): string => `/tasks/${enc(taskId)}/location/exception/review`,
+  taskLocationVerifications: (taskId: string): string => `/tasks/${enc(taskId)}/location/verifications`,
+  taskApprovalRequests: (taskId: string): string => `/tasks/${enc(taskId)}/approval-requests`,
+  workspaceTaskTemplates: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/task-templates`,
+  taskTemplate: (templateId: string): string => `/task-templates/${enc(templateId)}`,
+  workspaceTaskTemplateResolve: (workspaceId: string, templateId: string): string =>
+    `/workspaces/${enc(workspaceId)}/task-templates/${enc(templateId)}/resolve`,
+  taskChecklists: (taskId: string): string => `/tasks/${enc(taskId)}/checklists`,
+  taskChecklistsReorder: (taskId: string): string => `/tasks/${enc(taskId)}/checklists/reorder`,
+  checklist: (checklistId: string): string => `/checklists/${enc(checklistId)}`,
+  checklistDuplicate: (checklistId: string): string => `/checklists/${enc(checklistId)}/duplicate`,
+  checklistItems: (checklistId: string): string => `/checklists/${enc(checklistId)}/items`,
+  checklistItemsReorder: (checklistId: string): string => `/checklists/${enc(checklistId)}/items/reorder`,
+  checklistItemAction: (itemId: string, action: 'duplicate' | 'archive' | 'restore' | 'submit-proof' | 'review'): string =>
+    `/checklist-items/${enc(itemId)}/${action}`,
+  checklistItemSubmissions: (itemId: string): string => `/checklist-items/${enc(itemId)}/submissions`,
+  workspaceChecklistReviewQueue: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/checklists/review-queue`,
 } as const;

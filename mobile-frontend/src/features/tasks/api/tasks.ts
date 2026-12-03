@@ -7,8 +7,11 @@
  * No Socket.IO connections, no invented enums, no guessed routes.
  */
 
+import {z} from 'zod';
+
 import type {ApiResult} from '../../../api/client';
 import {scopedRead, scopedWrite} from '../../../api/scoped';
+import {apiPaths} from '../../../config/api';
 import type {ConfirmedScope} from '../../workspaces/types';
 
 import {
@@ -86,21 +89,26 @@ export async function fetchInbox(scope: ConfirmedScope, signal: AbortSignal) {
   return scopedRead(scope, `${BASE}/workspaces/${scope.workspaceId}/inbox`, InboxListSchema, {signal});
 }
 
-/** POST /api/v1/workspaces/{id}/tasks/query — paged workspace task list */
+/**
+ * POST /tasks/query — paged task list. Repo unit 10 fix: this was
+ * `/workspaces/{id}/tasks/query`, a route the backend does not have; the real
+ * route takes `workspaceId` in the body (tasks.controller.ts queryTasks).
+ */
 export async function queryTasks(
   scope: ConfirmedScope,
   body: {
     statusCategory?: string;
     projectId?: string;
+    taskListId?: string;
     assigneeId?: string;
     search?: string;
     offset?: number;
     limit?: number;
   },
 ): Promise<ApiResult<TaskQueryResponse> | null> {
-  const {stillCurrent, result} = await scopedWrite(scope, `${BASE}/workspaces/${scope.workspaceId}/tasks/query`, TaskQueryResponseSchema, {
+  const {stillCurrent, result} = await scopedWrite(scope, apiPaths.taskQuery(), TaskQueryResponseSchema, {
     method: 'POST',
-    body,
+    body: {...body, workspaceId: scope.workspaceId},
   });
   if (!stillCurrent) {
     return null;
@@ -108,18 +116,17 @@ export async function queryTasks(
   return result;
 }
 
-/** GET /api/v1/workspaces/{id}/inbox tasks (inbox taskListId → query) */
+/**
+ * Tasks in the person's inbox list: POST /tasks/query {workspaceId, taskListId}.
+ * Repo unit 10 fix: this was a GET to a route that does not exist.
+ */
 export async function fetchInboxTasks(
   scope: ConfirmedScope,
   taskListId: string,
-  signal: AbortSignal,
-) {
-  return scopedRead(
-    scope,
-    `${BASE}/workspaces/${scope.workspaceId}/tasks/query`,
-    TaskQueryResponseSchema,
-    {signal, query: {taskListId, limit: 100}},
-  );
+  offset: number,
+  limit: number,
+): Promise<ApiResult<TaskQueryResponse> | null> {
+  return queryTasks(scope, {taskListId, offset, limit});
 }
 
 // ---------------------------------------------------------------- create context
@@ -170,6 +177,13 @@ export async function createUnifiedTask(
     estimatedMinutes?: number;
     idempotencyKey: string;
     draftId?: string;
+    // Repo unit 11: fields a resolved template carries into the create (CreateUnifiedTaskDto).
+    templateId?: string;
+    checklists?: Array<{title: string; items?: Array<{title: string}>}>;
+    subtasks?: Array<{title: string}>;
+    requiresCompletionProof?: boolean;
+    completionProofType?: string;
+    completionProofPrompt?: string;
   },
 ): Promise<{result: ApiResult<CreateUnifiedResponse>; stillCurrent: boolean}> {
   return scopedWrite(scope, `${BASE}/workspaces/${scope.workspaceId}/tasks/unified`, CreateUnifiedResponseSchema, {
@@ -246,9 +260,12 @@ export async function createChecklist(scope: ConfirmedScope, taskId: string, tit
   return scopedWrite(scope, `${BASE}/tasks/${taskId}/checklists`, TaskIdentitySchema, {method: 'POST', body: {title}});
 }
 
-/** PATCH /api/v1/checklists/{checklistId}/items/{itemId} */
-export async function toggleChecklistItem(scope: ConfirmedScope, checklistId: string, itemId: string, isCompleted: boolean) {
-  return scopedWrite(scope, `${BASE}/checklists/${checklistId}/items/${itemId}`, AckSchema, {
+/**
+ * PATCH /checklist-items/{itemId} {isCompleted}. Repo unit 10 fix: this was
+ * `/checklists/{checklistId}/items/{itemId}`, which the backend does not route.
+ */
+export async function toggleChecklistItem(scope: ConfirmedScope, _checklistId: string, itemId: string, isCompleted: boolean) {
+  return scopedWrite(scope, apiPaths.checklistItem(itemId), AckSchema, {
     method: 'PATCH',
     body: {isCompleted},
   });
@@ -261,14 +278,12 @@ export async function addChecklistItem(scope: ConfirmedScope, checklistId: strin
 
 // ---------------------------------------------------------------- labels
 
-/** GET /api/v1/workspaces/{id}/labels */
-export async function fetchWorkspaceLabels(scope: ConfirmedScope, signal: AbortSignal) {
-  const {z} = await import('zod');
-  const LabelsResponseSchema = z.object({
-    labels: z.array(z.object({id: z.string(), name: z.string(), color: z.string().nullable().optional()})),
-  });
-  return scopedRead(scope, `${BASE}/workspaces/${scope.workspaceId}/labels`, LabelsResponseSchema, {signal});
-}
+/**
+ * GET /workspaces/{id}/labels. Repo unit 10 fix: the backend returns a plain
+ * array (labels.service.ts listLabels), not `{labels}`; the old schema rejected
+ * every answer. Kept as an alias of the unit 10 picker read (one binding per operation).
+ */
+export {fetchLabels as fetchWorkspaceLabels} from './collaboration';
 
 /** PUT /api/v1/tasks/{taskId}/labels */
 export async function setTaskLabels(scope: ConfirmedScope, taskId: string, labelIds: string[]) {
@@ -290,10 +305,11 @@ export async function addRelationship(scope: ConfirmedScope, taskId: string, tar
   });
 }
 
-/** DELETE /api/v1/task-relationships/{relationshipId} */
-export async function removeRelationship(scope: ConfirmedScope, relationshipId: string) {
-  return scopedWrite(scope, `${BASE}/task-relationships/${relationshipId}`, AckSchema, {method: 'DELETE'});
-}
+/**
+ * DELETE /relationships/{relationshipId}. Repo unit 10 fix: `/task-relationships/{id}`
+ * is not routed by the backend. Alias of the unit 10 binding (one binding per operation).
+ */
+export {deleteRelationship as removeRelationship} from './collaboration';
 
 // ---------------------------------------------------------------- dependencies
 
@@ -302,19 +318,24 @@ export async function fetchDependencies(scope: ConfirmedScope, taskId: string, s
   return scopedRead(scope, `${BASE}/tasks/${taskId}/dependencies`, DependenciesSchema, {signal});
 }
 
-/** POST /api/v1/tasks/{taskId}/dependencies */
+/**
+ * POST /tasks/{predecessorTaskId}/dependencies {successorTaskId, dependencyType?, lagMinutes?}.
+ * Repo unit 10 fix: the path task is the predecessor; `predecessorTaskId` in the body
+ * was rejected by the whitelist validator (CreateDependencyDto has no such field).
+ */
 export async function addDependency(
   scope: ConfirmedScope,
-  taskId: string,
-  body: {predecessorTaskId: string; successorTaskId: string; dependencyType: string},
+  predecessorTaskId: string,
+  body: {successorTaskId: string; dependencyType?: string; lagMinutes?: number},
 ) {
-  return scopedWrite(scope, `${BASE}/tasks/${taskId}/dependencies`, TaskIdentitySchema, {method: 'POST', body});
+  return scopedWrite(scope, apiPaths.taskDependencies(predecessorTaskId), TaskIdentitySchema, {method: 'POST', body});
 }
 
-/** DELETE /api/v1/task-dependencies/{dependencyId} */
-export async function removeDependency(scope: ConfirmedScope, dependencyId: string) {
-  return scopedWrite(scope, `${BASE}/task-dependencies/${dependencyId}`, AckSchema, {method: 'DELETE'});
-}
+/**
+ * DELETE /dependencies/{dependencyId}. Repo unit 10 fix: `/task-dependencies/{id}` is
+ * not routed by the backend. Alias of the unit 10 binding (one binding per operation).
+ */
+export {deleteDependency as removeDependency} from './collaboration';
 
 // ---------------------------------------------------------------- custom fields
 
@@ -362,7 +383,6 @@ export async function clearTaskFieldValue(scope: ConfirmedScope, taskId: string,
 
 /** GET /api/v1/workspaces/{id}/task-settings/due-time/resolve?date= */
 export async function resolveDueTime(scope: ConfirmedScope, date: string, signal: AbortSignal) {
-  const {z} = await import('zod');
   const DueTimeSchema = z.object({time: z.string(), timezone: z.string(), source: z.string()});
   return scopedRead(scope, `${BASE}/workspaces/${scope.workspaceId}/task-settings/due-time/resolve`, DueTimeSchema, {signal, query: {date}});
 }

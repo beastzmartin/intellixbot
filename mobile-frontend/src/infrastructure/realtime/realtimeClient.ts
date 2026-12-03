@@ -126,6 +126,17 @@ export class RealtimeClient {
     }
   }
 
+  /**
+   * Sends a client presence message the gateway accepts (repo unit 10:
+   * `typing:start|stop`, `viewing:start|stop` with `{taskId}`). Allowlisted so a
+   * caller cannot emit arbitrary socket events. Dropped while disconnected.
+   */
+  sendPresence(event: 'typing:start' | 'typing:stop' | 'viewing:start' | 'viewing:stop', taskId: string): void {
+    if (this.namespaceReady) {
+      this.sendNamespaceEvent(event, {taskId});
+    }
+  }
+
   leaveChannel(channel: string): void {
     if (!this.activeChannels.has(channel)) {
       return;

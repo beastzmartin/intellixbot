@@ -10,7 +10,13 @@
 export type DeepLinkTarget =
   | {readonly kind: 'approvals_home'; readonly workspaceId?: string | undefined}
   | {readonly kind: 'approval'; readonly workspaceId?: string | undefined; readonly approvalId: string}
-  | {readonly kind: 'task'; readonly workspaceId?: string | undefined; readonly taskId: string}
+  | {
+      readonly kind: 'task';
+      readonly workspaceId?: string | undefined;
+      readonly taskId: string;
+      /** Repo unit 10: `/tasks/{id}/comments|files|activity` opens that tab. */
+      readonly tab?: 'comments' | 'files' | 'activity' | undefined;
+    }
   | {readonly kind: 'automations_home'; readonly workspaceId?: string | undefined}
   | {
       readonly kind: 'automation';
@@ -22,6 +28,7 @@ export type DeepLinkTarget =
   | {readonly kind: 'idea'; readonly workspaceId?: string | undefined; readonly ideaId: string}
   | {readonly kind: 'ai_home'; readonly workspaceId?: string | undefined}
   | {readonly kind: 'ai_tasks'; readonly workspaceId?: string | undefined}
+  | {readonly kind: 'checklist_reviews'; readonly workspaceId?: string | undefined}
   // Part 9
   | {readonly kind: 'analytics_home'; readonly workspaceId?: string | undefined}
   | {readonly kind: 'workload_home'; readonly workspaceId?: string | undefined}
@@ -38,6 +45,7 @@ const ALLOWED_HOSTS = new Set([
   'automations',
   'ideas',
   'tasks',
+  'checklists',
   'ai',
   'analytics',
   'workload',
@@ -61,6 +69,12 @@ function parseSectionSegments(
     return {kind: 'approvals_home', workspaceId};
   }
   if (section === 'tasks' && entityId != null) {
+    if (sub === 'comments' || sub === 'files' || sub === 'activity') {
+      return {kind: 'task', workspaceId, taskId: entityId, tab: sub};
+    }
+    if (sub != null) {
+      return null; // unknown task sub-route: refuse rather than guess
+    }
     return {kind: 'task', workspaceId, taskId: entityId};
   }
   if (section === 'automations') {
@@ -97,6 +111,9 @@ function parseSectionSegments(
       return {kind: 'report', workspaceId, reportId: entityId};
     }
     return {kind: 'reports_home', workspaceId};
+  }
+  if (section === 'checklists' && entityId === 'review') {
+    return {kind: 'checklist_reviews', workspaceId};
   }
   if (section === 'ai') {
     if (entityId === 'tasks' || entityId === 'create-task') {

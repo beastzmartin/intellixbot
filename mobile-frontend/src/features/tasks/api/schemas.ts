@@ -167,6 +167,13 @@ export const TaskDetailSchema = TaskRowSchema.extend({
   completionProofPrompt: nstr,
   requiresClientApproval: nbool,
   clientApprovalStatus: nstr,
+  // Repo unit 11 (tasks.service.ts getTask returns the full row)
+  completionProofStatus: nstr,
+  requiresLocationVerification: nbool,
+  locationVerificationStatus: nstr,
+  recurrenceSeriesId: nstr,
+  isRecurrenceOccurrence: nbool,
+  remindersDisabled: nbool,
   subtasks: z.array(SubtaskSchema).optional(),
   checklists: z.array(ChecklistSchema).optional(),
 });

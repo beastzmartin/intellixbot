@@ -267,7 +267,7 @@ export function ApprovalsInboxScreen({navigation}: Props): React.JSX.Element {
               item.department?.name ?? item.project?.name ?? item.module ?? 'Workspace',
               statusLabel(item.displayStatus),
             ];
-            const queued = outboxItems.find(m => m.payload.approvalId === item.id);
+            const queued = outboxItems.find(m => m.kind === 'approval.decision' && m.payload.approvalId === item.id);
 
             return (
               <Pressable

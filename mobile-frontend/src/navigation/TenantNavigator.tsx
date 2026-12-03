@@ -46,8 +46,12 @@ import {MyLeaveScreen} from '../features/leave/screens/MyLeaveScreen';
 import {ReportDetailScreen} from '../features/reports/screens/ReportDetailScreen';
 import {ReportGenerateScreen} from '../features/reports/screens/ReportGenerateScreen';
 import {ReportsHomeScreen} from '../features/reports/screens/ReportsHomeScreen';
+import {registerChecklistSyncHandlers} from '../features/tasks/collab/checklistOfflineService';
+import {registerTaskSyncHandlers} from '../features/tasks/collab/taskOfflineService';
 import {TaskDetailScreen} from '../features/tasks/detail/TaskDetailScreen';
+import {ChecklistReviewScreen} from '../features/tasks/views/ChecklistReviewScreen';
 import {TasksHomeScreen} from '../features/tasks/views/TasksHomeScreen';
+import {TaskTemplatesScreen} from '../features/tasks/views/TaskTemplatesScreen';
 import {WorkloadMemberScreen} from '../features/workload/screens/WorkloadMemberScreen';
 import {WorkloadScreen} from '../features/workload/screens/WorkloadScreen';
 import {useScope} from '../features/workspaces';
@@ -188,6 +192,8 @@ function TasksTabStack(): React.JSX.Element {
       <TasksStack.Screen name="TasksHome" component={TasksHomeScreen} options={{headerTitle: renderWorkspaceHeader}} />
       <TasksStack.Screen name="TaskDetail" component={TaskDetailScreen} options={{title: 'Task'}} />
       <TasksStack.Screen name="AiTaskCreator" component={AiTaskCreatorScreen} options={{title: 'AI Task Creator'}} />
+      <TasksStack.Screen name="ChecklistReview" component={ChecklistReviewScreen} options={{title: 'Checklist reviews'}} />
+      <TasksStack.Screen name="TaskTemplates" component={TaskTemplatesScreen} options={{title: 'Task templates'}} />
     </TasksStack.Navigator>
   );
 }
@@ -232,6 +238,8 @@ export function TenantNavigator(): React.JSX.Element {
 
   useEffect(() => {
     registerApprovalSyncHandlers();
+    registerTaskSyncHandlers();
+    registerChecklistSyncHandlers();
     void offlineSyncEngine.flushScope(scope);
     return offlineSyncEngine.startNetworkListener(() => scope);
   }, [scope]);
@@ -259,7 +267,10 @@ export function TenantNavigator(): React.JSX.Element {
       } else if (target.kind === 'task') {
         rootNavigation.navigate('Tenant', {
           screen: 'TasksTab',
-          params: {screen: 'TaskDetail', params: {taskId: target.taskId, workspaceId: resolvedWorkspaceId}},
+          params: {
+            screen: 'TaskDetail',
+            params: {taskId: target.taskId, workspaceId: resolvedWorkspaceId, ...(target.tab != null ? {tab: target.tab} : {})},
+          },
         });
       } else if (target.kind === 'automations_home') {
         rootNavigation.navigate('Tenant', {
@@ -289,6 +300,8 @@ export function TenantNavigator(): React.JSX.Element {
           screen: 'WorkspaceTab',
           params: {screen: 'AiAssistant'},
         });
+      } else if (target.kind === 'checklist_reviews') {
+        rootNavigation.navigate('Tenant', {screen: 'TasksTab', params: {screen: 'ChecklistReview'}});
       } else if (target.kind === 'ai_tasks') {
         rootNavigation.navigate('Tenant', {
           screen: 'TasksTab',
