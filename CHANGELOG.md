@@ -6,6 +6,26 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Added (Mobile Part 4 — Core Task Engine, 2026-12-03)
+- Seven productivity views under a Tasks tab: My Tasks, Today, Upcoming, Overdue (all via `GET /me/tasks?filter=`), Inbox, Archive, Trash; view picker in `TasksHomeScreen`, capability-gated.
+- Full create→detail path: `CreateTaskSheet` with UUID v4 idempotency key (stable per action across retries), debounced draft persistence to `saveTaskDraft`, RFC 7807 `fieldIssues` shown inline per field, unsaved-change guard on dismiss; `TaskDetailScreen` with all lifecycle actions (complete, reopen, archive, restore, trash, restore-from-trash) gated by capabilities.
+- Task structure: `SubtasksSection` (create with idempotency), `ChecklistsSection` (progress display, toggle, add items), `RelationsSection` (BLOCKS/BLOCKED_BY/RELATES_TO/DUPLICATES/IS_DUPLICATED_BY), `DependenciesSection` (predecessors/successors).
+- 14 custom field types in `src/features/tasks/fields/fieldTypes.ts` (TEXT, TEXTAREA, NUMBER, CURRENCY, PERCENTAGE, DATE, DATETIME, CHECKBOX, SELECT, MULTI_SELECT, MEMBER, MULTI_MEMBER, LABEL, URL); `CustomFieldsSection` renders native controls per type, batch-saves, shows field history.
+- Timezone-safe deadline input: `DeadlinePicker` reads workspace default from `resolveDueTime`, presents YYYY-MM-DD / HH:MM / all-day toggle / IANA timezone picker; stores wall-clock + zone (UTC conversion on the server).
+- Time tracking: `TimeTrackingSection` ticks from server `startedAt` (never local clock), reconciles on `AppState` foreground, timer exclusivity hint when active timer belongs to another task; start/stop/manual entry/delete with `time.manageOthers` gate.
+- 34-operation API binding in `src/features/tasks/api/tasks.ts`; all reads/writes scoped to accountId + workspaceId + organizationId; zero Socket.IO connections.
+- 62 new tests: schema round-trips (46), field-type specs (14), idempotency (4), scoped-API integration (16), timer reconciliation (5); total unit 187/187.
+- `mobile-frontend/README.md` updated with 34-operation inventory, 14-row field matrix, Part 4 architecture notes.
+
+### Added (Mobile Part 3, 2026-12-03)
+- Mobile app shell: confirmed workspace context, Personal/Organization switching in a native sheet, keyed navigation reset per scope, native bottom tabs (Workspace, Directory, Account) with a stack per tab.
+- Dual-scoped RBAC on mobile: backend permission keys mirrored (230), one capability map and `usePermission` / `useCapability` hooks driving tabs, routes, row actions and requests.
+- People, Departments and Teams directories with search, pagination and distinct empty/denied/offline/error states; invitations (Received/Sent, create with review, accept, decline, resend, revoke); Account Security (sessions, password change with step-up).
+- Contract tooling: OpenAPI type generation with drift check, permission registry drift check, live contract integration tests.
+
+### Fixed (Mobile Parts 1–2, 2026-12-03)
+- Parts 1–2 moved into the repository and rebound to the contract: double `/api/v1` prefix, request/response shapes, refresh parsing, step-up and phone-gate endpoints, onboarding gate no longer fails open or submits empty steps, provider discovery fails closed, branding `logoUrl`, type errors, package configuration and exact dependency pins.
+
 ### Added (AI Pricing & Billing, 2026-12-03)
 - AI pricing: markup, fee per successful request and feature-specific rates, platform-wide and per workspace; every charge stored on the request and in the ledger with the rule it used.
 - Billing modes: prepaid credits, usage-based (postpaid, invoiced monthly), included and free; unlimited workspaces; refunds; credit and limit-increase requests with approval; paid and usage invoices in the normal invoice series with PDF download.

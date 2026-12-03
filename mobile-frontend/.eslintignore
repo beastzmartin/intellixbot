@@ -1,0 +1,4 @@
+src/api/generated/openapi.ts
+node_modules/
+android/
+ios/

@@ -6,8 +6,8 @@
   - **Status**: `RESOLVED` (IntellixAPI WhatsApp Meta integration implemented, tested, and verified).
 - **ISSUE-002**: **Missing Mobile Application Master Prompt**
   - **Severity**: High (Blocks Phase 8)
-  - **Status**: `BLOCKED`
-  - **Impact**: Mobile frontend implementation is halted pending prompt delivery.
+  - **Status**: `RESOLVED` (2026-12-03) — the mobile master prompt series is being supplied in parts (Parts 1–3 received and implemented in `mobile-frontend/`).
+  - **Impact**: None; see section 25 for mobile issues.
 - **ISSUE-003**: **Missing IntellixAPI Invitation Template Documentation & Email Provider Config**
   - **Severity**: Medium (Impacts Automated WhatsApp & Email Invitation / Scheduled Report Delivery)
   - **Status**: `CONFIGURABLE / BLOCKED FOR LIVE SEND WITHOUT CREDENTIALS`
@@ -275,3 +275,21 @@
 - **AIB-004** (`OPEN`, behaviour change): Workspace owners can no longer change AI settings, keys, rules or limits themselves (DEC-108). Existing workspace-owned rules and limits stay in force and are now managed in Super Admin → Workspace management.
 - **AIB-005** (`OPEN`, verification): Feature-level reasoning effort and temperature are sent to OpenRouter as given; confirm with a real key that the routed models accept `reasoning` (models that do not ignore it).
 - **AIB-006** (`OPEN`, pre-existing): `http-exception.filter.ts` has three Prettier warnings on lines not touched by this work.
+
+## 26. Mobile Part 4 (2026-12-03)
+- **MOB4-001** (`BLOCKED`, environment): Native builds and device checks for Part 4 views not run; same blocker as MOB3-001 (no Xcode / Android SDK on this machine).
+- **MOB4-002** (`OPEN`, Part 4 gap): `EditTaskSheet` (full field-by-field edit of an existing task) is not yet built; the `updateTask` API binding and `TaskDetailScreen` action buttons exist but the edit sheet itself is deferred to Part 5.
+- **MOB4-003** (`OPEN`, Part 4 gap): Member, label, project and task-list pickers for `CreateTaskSheet` and `EditTaskSheet` are not built (deferred to Part 5); `fetchCreateContext` and `fetchApplicableFields` are already bound.
+- **MOB4-004** (`OPEN`, Part 4 gap): Bulk-select actions (complete/archive/trash multiple tasks) are not built in the list views (deferred to Part 5).
+
+## 25. Mobile Parts 1–3 (2026-12-03)
+- **MOB3-001** (`BLOCKED`, environment): Native builds and device checks not run. `ios/` and `android/` native projects were never generated (Part 1), and this machine has no Xcode, CocoaPods, JDK or Android SDK. Release JS bundles build for both platforms. Checklist: `mobile-frontend/tests/device/README.md`.
+- **MOB3-002** (`OPEN`, contract): `openapi.json` reuses operationIds on path aliases (`AuthController_sendOtp`, `_verifyOtp`, `_resendOtp`, `ReportsController_listReports`). Mobile generation suffixes duplicates in a temporary copy (`scripts/normalize-spec.js`). Fix in the backend Swagger decorators.
+- **MOB3-003** (`OPEN`, contract): `SwitchWorkspaceDto` in the contract omits the required `workspaceId` (no `@ApiProperty` on `@IsEntityId`). The mobile binding adds it; add the decorator in `user-context.controller.ts`.
+- **MOB3-004** (`OPEN`, contract gap): No operation returns effective organization-scope permissions, so Teams visibility is settled only by `GET /organizations/{id}/teams` (403 = denied).
+- **MOB3-005** (`OPEN`, contract): People list query parameters are all marked `required` in the contract though the backend treats them as optional; most operations declare no response schema (mobile uses runtime schemas in `src/api/responses.ts`).
+- **MOB3-006** (`BLOCKED`, verification): Live integration/staging checks not run (no staging origin or QA accounts; the local QA backend launcher was denied folder access by macOS). Tests are ready: `mobile-frontend/tests/integration/live-contract.test.ts`.
+- **MOB3-007** (`OPEN`, backend, low): `GET /me/invitations` and `/me/context.pendingInvitations` return full invitation rows including `tokenHash`; mobile strips it, but the API should select fields.
+- **MOB2-001** (`OPEN`, Part 2 gap): Native onboarding step screens are not built; the gate names the server step and sends the person to the web. Mobile registration (`REGISTRATION_REQUIRED`) is not built either.
+- **MOB2-002** (`OPEN`, Part 1, low): The iOS vault uses `USER_PRESENCE` access control even without biometric lock, which may prompt on every refresh-token read. Review in Part 1 hardening.
+

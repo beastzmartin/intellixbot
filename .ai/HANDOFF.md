@@ -1,3 +1,26 @@
+# AI Agent Handoff Brief — 2026-12-03 (Mobile Part 4 Complete)
+
+## State
+- **Status**: Mobile Parts 1–4 in `mobile-frontend/` on branch `feat/mobile-app` (cut from `feat/ai-phase`). Nothing committed. The working tree also carries the owner's own uncommitted `contracts/api/openapi.json` tag edit and `.ai/PR_AI_PHASE.md`; leave them alone.
+- **Origin**: Parts 1–2 were copied from the sibling folder `~/Documents/Task Management System` (no backend, no contract) and rebound; that folder still holds the unbound originals.
+- **Read first**: `mobile-frontend/README.md` (full operation inventory, field matrix, Part 4 architecture), `.ai/KNOWN_ISSUES.md` §25, DEC-114..120.
+- **Verification**: typecheck 0; ESLint 0 errors; unit 187/187 (Part 4 adds 62); integration skipped (no QA env); API and permission drift OK. Native builds, devices and live checks NOT run (MOB3-001, MOB4-001).
+- **Running processes**: none.
+- **Part 5 entry points**: `fetchCreateContext`, `fetchApplicableFields`, `fetchWorkspaceLabels` are already in `src/features/tasks/api/tasks.ts`; member/label/project/task-list pickers are the first work.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-03 (Mobile Part 3 Complete)
+
+## State
+- **Status**: Mobile Parts 1–3 in `mobile-frontend/` on branch `feat/mobile-app` (cut from `feat/ai-phase`). Nothing committed. The working tree also carries the owner's own uncommitted `contracts/api/openapi.json` tag edit and `.ai/PR_AI_PHASE.md`; leave them alone.
+- **Origin**: Parts 1–2 were copied from the sibling folder `~/Documents/Task Management System` (no backend, no contract) and rebound; that folder still holds the unbound originals.
+- **Read first**: `mobile-frontend/README.md` (inventory, conventions, Part 4 handoff), `.ai/KNOWN_ISSUES.md` §25, DEC-114..119.
+- **Verification**: typecheck 0; ESLint 0 errors; unit 125/125; integration skipped (no QA env); API and permission drift OK; iOS/Android release bundles OK. Native builds, devices and live checks NOT run (MOB3-001, MOB3-006).
+- **Running processes**: none. `.claude/launch.json` gained `backend-mobile-qa` (port 4310, `task_management_test` only); it failed to start from this session because macOS denied the launcher access to the folder.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-03 (AI Pricing & Billing Engine Complete)
 
 ## State

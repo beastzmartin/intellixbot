@@ -13,7 +13,7 @@
 | **Phase 6** | Complete Advanced Task Management Web Interface (Kanban, Table, Calendar, Gantt, Detail Modal) | `COMPLETED` | **100%** | ✅ Verified |
 | **Phase 7** | Real-Time Sync, Live Collaboration & Multi-Channel Notifications | `COMPLETED` | **100%** | ✅ Verified |
 | **Phase 8** | Automations, Custom Workflows, Approvals, Analytics & Role Dashboards (Parts 1–3) | `COMPLETED` | **100%** | ✅ Approvals, Task Settings, Reports & Dashboards Parts 1–3 Verified |
-| **Phase 9** | Mobile Application Development | `BLOCKED` (Prompt) | 0% | ❌ |
+| **Phase 9** | Mobile Application Development (Parts 1–4 of 10) | `IN PROGRESS` | **40%** | ⚠️ Unit 187/187, typecheck, lint, API + permission drift, iOS/Android release bundles; native builds, device and live checks not run |
 | **Phase 10** | Security Hardening & Performance QA | `COMPLETED` (Unified Auth + Google Sign-In Added) | **100%** | ✅ Backend Unit `34/34` (`281/281`), Integration `7/7` (`33/33`), Verified E2E `4/4` (`multi-login-http` `46/46`, `people-accounts` `31/31`, `auth` `3/3`, `saas-platform` `56/56`), Web `31/31` (`140/140`) + `next build` + Headless Chrome CDP |
 | **Phase 11** | Production Infrastructure & Deployment | `IN_PROGRESS` | **90%** | ✅ Part 03A–03B Ready on Code/Runbook/Smoke (`docs/operations/PRODUCTION_DEPLOYMENT_RUNBOOK.md`); Docker Host Build, `pg_dump`, External Secrets & Cloud Cutover Pending |
 | **Phase 12** | Future AI & Next-Gen Capabilities | `IN_PROGRESS` (AI Engine, AI Task Creator, AI Ideas, AI Reports, AI Management & Control Center, AI Pricing & Billing done) | **80%** | ✅ Five AI phases verified together on PostgreSQL against an OpenRouter stand-in (E2E `47/47` + `36/36` + `11/11` + `14/14`); live OpenRouter run pending (AICC-001) |
@@ -404,6 +404,16 @@
 - [x] Verification after final edits: Backend `tsc --noEmit` (`0` errors), `22/22` unit suites (`158/158` PASS), `7/7` integration suites (`31/31` PASS), `nest build` clean, Frontend `typecheck` (`0` errors), `15/15` unit suites (`58/58` PASS), `next build` (`47/47` routes), OpenAPI exported, and live `PART1_LIVE_E2E_ALL_PASSED` (`VERIFIED`)
 
 ---
+
+## Mobile Part 4 — Core Task Engine and Productivity Views (2026-12-03)
+- **Status**: `COMPLETED` (code) & `PARTIALLY VERIFIED`. Branch `feat/mobile-app`, not committed.
+- **Scope**: Seven productivity views (My Tasks/Today/Upcoming/Overdue/Inbox/Archive/Trash); Tasks tab registered in `TENANT_TABS`; full create→detail path with idempotent create (UUID v4), `CreateTaskSheet` with draft persistence and RFC 7807 field-level errors; `TaskDetailScreen` with all lifecycle actions; `SubtasksSection`, `ChecklistsSection`, `RelationsSection`, `DependenciesSection`; `CustomFieldsSection` with 14 custom field types; `DeadlinePicker` (timezone-safe, `resolveDueTime`); `TimeTrackingSection` (server `startedAt` clock, `AppState` reconciliation, timer exclusivity hint); Zero Socket.IO. All writes scoped to accountId + workspaceId + organizationId.
+- **Verification**: Jest unit 16 suites **187/187** (Part 4 adds 62: 46 schema + 14 field-type + 4 idempotency + 16 integration + 5 device); typecheck 0 errors; lint 0 errors/70 warnings; API drift OK; permission drift OK. Not run: native builds, simulator/device checks, live/staging integration.
+
+## Mobile Part 3 — App shell, workspaces and multi-tenant context (2026-12-03)
+- **Status**: `COMPLETED` (code) & `PARTIALLY VERIFIED`. Branch `feat/mobile-app` (from `feat/ai-phase`), not committed.
+- **Also done**: Parts 1–2 moved here from the sibling `~/Documents/Task Management System` folder (written without the contract) and rebound to `contracts/api/openapi.json`.
+- **Verification**: `tsc --noEmit` 0; ESLint 0 errors / 70 warnings; Jest unit 11 suites **125/125**; integration 4 skipped (no QA env); `check:api-drift` OK; `check:permissions-drift` OK (230 keys); `react-native bundle` release for iOS (2.37 MB) and Android (2.38 MB) OK. Not run: native builds, simulator/device checks, live/staging integration (see MOB3-001, MOB3-006).
 
 ## 2. Advanced Project Management, Teams, Departments & Client Portal Verification Checklist
 

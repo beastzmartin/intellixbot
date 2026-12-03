@@ -1,5 +1,21 @@
 # Active Task Specification
 
+## Completed (2026-12-03): Mobile Part 4 — Core Task Engine and Productivity Views (`mobile-frontend/`)
+
+- **Status**: `COMPLETED` (code) & `PARTIALLY VERIFIED`. Branch `feat/mobile-app`, not committed.
+- **Deliverables**: Seven productivity views (My Tasks/Today/Upcoming/Overdue/Inbox/Archive/Trash) under a single Tasks tab in `TENANT_TABS`; `TasksHomeScreen` with segmented picker; `TaskRowItem`; `TaskDetailScreen` with full lifecycle (complete, reopen, archive, restore, trash, restore-from-trash), subtasks, checklists, relations, dependencies, custom fields and time tracking; `CreateTaskSheet` (idempotent UUID v4 key, draft persistence, RFC 7807 field errors, unsaved-change guard); `CustomFieldsSection` with 14 field types (`src/features/tasks/fields/fieldTypes.ts`); `DeadlinePicker` (timezone-safe, `resolveDueTime`); `TimeTrackingSection` (server `startedAt`, `AppState` reconciliation, timer exclusivity hint). Zero Socket.IO. All 34 API operations scoped to accountId + workspaceId + organizationId. `mobile-frontend/README.md` updated with operation inventory (34 ops), custom field matrix (14 rows) and Part 4 architecture notes.
+- **Tests**: 62 new tests (Jest unit 16 suites **187/187**): `tests/unit/tasks/schemas.test.ts` (46), `tests/unit/tasks/fieldTypes.test.ts` (14), `tests/unit/tasks/idempotency.test.ts` (4), `tests/integration/tasks/scopedApi.test.ts` (16), `tests/device/tasks/timerReconciliation.test.ts` (5). All pass.
+- **Not verified**: native builds, simulator/device checks, live/staging integration.
+
+---
+
+## Completed (2026-12-03): Mobile Part 3 — app shell, navigation, workspaces, multi-tenant context (`mobile-frontend/`)
+
+- **Status**: `COMPLETED` in code; `PARTIALLY VERIFIED` (no native toolchain, no QA backend/staging). Branch `feat/mobile-app`, not committed.
+- **Deliverables**: workspace context store (`src/features/workspaces/contextStore.ts`: server default, hint validation, serialized switch writes, canonical read after a lost response, epoch + abort per scope, revalidation on foreground / access denial / invitation changes, sign-out reset); `src/access/` (230 mirrored backend permission keys, one capability map, `usePermission` / `useCapability`); `src/api/scoped.ts` (scoped reads/writes, scope-keyed cache, paged lists); root navigator with keyed tenant group, native bottom tabs (Workspace, Directory, Account) with per-tab native stacks, native form-sheet switcher; directories (People, Departments, Teams + details); invitations (Received/Sent, create with review, accept/decline/resend/revoke); Account Security (overview, sessions current vs other, password change through step-up); step-up broker + native sheet; README inventory and Part 4 handoff.
+- **Part 2 rebinding** (same branch): double `/api/v1` prefix, request bodies, login outcome parsing, refresh shape, step-up endpoints, in-session phone gate, onboarding gate (no fail-open, no fake step submit), provider fail-closed, branding `logoUrl`, 130 type errors, package fixes and exact pins.
+- **Verification**: see `.ai/PROGRESS.md` (Mobile Part 3). Device checklist: `mobile-frontend/tests/device/README.md`.
+
 ## Completed (2026-12-03): AI Pricing & Billing Engine, Workspace AI Usage & Billing, read-only workspace AI (`backend/` + `web-frontend/`)
 
 - **Status**: `COMPLETED` & `VERIFIED` against a local OpenRouter stand-in (AICC-001 still open for a real key). Committed on branch `feat/ai-phase`. `mobile-frontend/` untouched (`ISSUE-002`).

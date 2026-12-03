@@ -4,14 +4,32 @@
     {
       "name": "web-frontend",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev", "--prefix", "web-frontend"],
+      "runtimeArgs": [
+        "run",
+        "dev",
+        "--prefix",
+        "web-frontend"
+      ],
       "port": 3000
     },
     {
       "name": "backend",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "start:dev", "--prefix", "backend"],
+      "runtimeArgs": [
+        "run",
+        "start:dev",
+        "--prefix",
+        "backend"
+      ],
       "port": 4000
+    },
+    {
+      "name": "backend-mobile-qa",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "mobile-frontend/scripts/qa-backend.sh"
+      ],
+      "port": 4310
     }
   ]
 }

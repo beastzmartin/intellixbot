@@ -1,0 +1,168 @@
+# Android Native Configuration
+
+## 1. Network Security Config
+
+Create `android/app/src/main/res/xml/network_security_config.xml`:
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+  <!-- Development: allow cleartext to localhost -->
+  <domain-config cleartextTrafficPermitted="true">
+    <domain includeSubdomains="false">localhost</domain>
+    <domain includeSubdomains="false">10.0.2.2</domain>
+  </domain-config>
+
+  <!-- Production: enforce TLS + certificate pinning (BLOCKED — pins not yet available) -->
+  <!--
+  <domain-config>
+    <domain includeSubdomains="true">api.atmp.example.com</domain>
+    <pin-set expiration="2027-01-01">
+      <pin digest="SHA-256">PRIMARY_SPKI_HASH_BASE64=</pin>
+      <pin digest="SHA-256">BACKUP_SPKI_HASH_BASE64=</pin>
+    </pin-set>
+  </domain-config>
+  -->
+</network-security-config>
+```
+
+Reference in `android/app/src/main/AndroidManifest.xml`:
+```xml
+<application
+  android:networkSecurityConfig="@xml/network_security_config"
+  ...>
+```
+
+## 2. Biometric / Keystore Permissions (AndroidManifest.xml)
+
+```xml
+<uses-permission android:name="android.permission.USE_BIOMETRIC" />
+<uses-permission android:name="android.permission.USE_FINGERPRINT" />
+```
+
+## 3. Keystore-Backed Storage (react-native-keychain)
+
+react-native-keychain uses the Android Keystore automatically on API 23+.
+The app verifies hardware backing in `CredentialVault.ts` via `getSecurityLevel()`.
+
+For the keystore entry:
+- Algorithm: AES-256-GCM
+- Non-exportable: `setIsStrongBoxBacked(true)` on API 28+ where available
+- No backup: set `FLAG_SECURE` on the Activity and exclude from cloud backup
+
+In `android/app/src/main/AndroidManifest.xml`:
+```xml
+<application
+  android:allowBackup="false"
+  android:fullBackupContent="false"
+  ...>
+```
+
+## 4. App Switcher Privacy (FLAG_SECURE)
+
+In `MainActivity.kt`:
+```kotlin
+override fun onResume() {
+  super.onResume()
+  if (!biometricLockEnabled) {
+    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+  }
+}
+
+override fun onPause() {
+  super.onPause()
+  if (biometricLockEnabled) {
+    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+  }
+}
+```
+
+## 5. Splash Screen
+
+Place a `splash.xml` layer-list drawable at `android/app/src/main/res/drawable/`:
+- Background: #fafafa (canvas token)
+- Center logo or app name text
+- No animated vectors — renders before JavaScript.
+
+## 6. Font Linking
+
+After running `npx react-native-asset`, fonts appear under:
+`android/app/src/main/assets/fonts/`
+
+## 7. ProGuard / R8 (Release builds)
+
+In `android/app/proguard-rules.pro`, keep the keychain and biometrics classes:
+```
+-keep class com.oblador.keychain.** { *; }
+-keep class androidx.biometric.** { *; }
+```
+
+---
+
+## 9. Google Sign-In via Credential Manager (Part 2)
+
+`@react-native-google-signin/google-signin` v13+ uses Android's Credential Manager
+API (replaces the older Play Services sign-in dialog).
+
+### 9.1 Register ATMP in Google Cloud Console
+
+BLOCKED: Create an **Android OAuth Client** with:
+- Package name: `com.atmp.mobile`
+- SHA-1 fingerprint from your debug/release keystore
+
+You will also need the **Web/Server OAuth Client ID** (same as iOS).
+
+### 9.2 google-services.json
+
+Download `google-services.json` from Google Cloud Console → Android client.
+Place it at `android/app/google-services.json`.
+
+Add the Google Services plugin to `android/build.gradle`:
+```groovy
+buildscript {
+  dependencies {
+    classpath 'com.google.gms:google-services:4.4.1'
+  }
+}
+```
+
+Apply it in `android/app/build.gradle`:
+```groovy
+apply plugin: 'com.google.gms.google-services'
+```
+
+### 9.3 Credential Manager dependencies
+
+The package requires these in `android/app/build.gradle`:
+```groovy
+dependencies {
+    implementation 'androidx.credentials:credentials:1.3.0'
+    implementation 'androidx.credentials:credentials-play-services-auth:1.3.0'
+    implementation 'com.google.android.libraries.identity.googleid:googleid:1.1.1'
+}
+```
+
+### 9.4 minSdkVersion
+
+Credential Manager requires `minSdkVersion 23`. Confirm in `android/app/build.gradle`:
+```groovy
+android {
+  defaultConfig {
+    minSdkVersion 23
+  }
+}
+```
+
+### 9.5 Environment Variable
+
+Set in your build env / `.env.development` / `.env.production`:
+```
+GOOGLE_WEB_CLIENT_ID=YOUR_SERVER_CLIENT_ID.apps.googleusercontent.com
+```
+
+### 9.6 ProGuard
+
+Add to `android/app/proguard-rules.pro`:
+```
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+-keep class androidx.credentials.** { *; }
+```

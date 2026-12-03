@@ -1,5 +1,19 @@
 # Prioritized Next Steps Queue
 
+## Mobile Part 4 Complete (2026-12-03)
+1. Commit `feat/mobile-app` branch (Parts 1–4) once the team is ready for a code review; the branch is clean except for `.ai/` and `CHANGELOG.md` updates.
+2. Generate the RN 0.76 native projects, install Xcode/CocoaPods and JDK/Android SDK, run both native builds and the device checklist (MOB3-001, MOB4-001).
+3. Supply a staging origin + approved QA accounts and run `npm run test:integration` (MOB3-006).
+4. Part 5 (task creation pickers — member, label, project, task-list pickers; full edit sheet; bulk actions): builds on `fetchCreateContext`, `fetchApplicableFields`, `fetchWorkspaceLabels` already in `src/features/tasks/api/tasks.ts`.
+5. Part 2 gaps: native onboarding steps and registration (MOB2-001).
+6. Backend contract fixes still open: unique operationIds (MOB3-002), `workspaceId` on `SwitchWorkspaceDto` (MOB3-003), optional People params and response schemas (MOB3-005), field selection on pending invitations (MOB3-007).
+
+## Mobile Part 3 Complete (2026-12-03)
+1. Generate the RN 0.76 native projects, install Xcode/CocoaPods and JDK/Android SDK, run both native builds and the device checklist (MOB3-001).
+2. Supply a staging origin + approved QA accounts (Personal; two workspaces with different grants; restricted guest/client; pending invitation; no workspace) and run `npm run test:integration` (MOB3-006).
+3. Backend contract fixes: unique operationIds (MOB3-002), `workspaceId` on `SwitchWorkspaceDto` (MOB3-003), optional People params and response schemas (MOB3-005), field selection on pending invitations (MOB3-007); consider an organization effective-permissions read (MOB3-004).
+4. Part 2 gaps: native onboarding steps and registration (MOB2-001).
+
 ## AI Pricing & Billing Complete (2026-12-03)
 1. With a real OpenRouter key (AICC-001): run Testing & diagnostics, then compare a month of provider spend on Usage & analytics with OpenRouter's activity page.
 2. Set customer pricing (AI pricing & billing → Pricing): markup, fee per request, feature rates (voice and detailed reports usually higher); set the USD → INR rate.
