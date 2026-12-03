@@ -12,7 +12,7 @@ import { useAdminAccess } from '@/components/admin/AdminShell';
 import { ActionDialog, Check, Choice, Drawer, Field, LoadState, PageHeader, Panel, PlainTable, Stat, Status, Tabs, adminSend, useAdmin } from '@/components/admin/kit';
 import { label, queryString, when } from '@/lib/admin/format';
 import { BILLING_MODES, limitPayload, limitUnit, modeLabel, periodWord } from '@/lib/admin/ai-control';
-import { AI, Dot, FEATURE_RULE_LABEL, KeyValue, adminDelete, pct, usd } from '@/components/admin/ai/shared';
+import { AI, Dot, FEATURE_RULE_LABEL, KeyValue, adminDelete, featureRuleOptions, pct, usd } from '@/components/admin/ai/shared';
 import { LimitForm } from '@/components/admin/pages/ai-limits';
 
 export function AiWorkspacesPage() {
@@ -169,7 +169,7 @@ function Overview({ d }: { d: any }) {
       </Panel>
       <Panel title="Features">
         <ul className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
-          {d.features.flatMap((g: any) =>
+          {d.features.filter((g: any) => !g.crossGroup).flatMap((g: any) =>
             g.features.map((x: any) => (
               <li key={x.key} className="flex justify-between gap-2" title={x.reason || undefined}>
                 <span className="min-w-0 truncate">
@@ -204,7 +204,7 @@ function Settings({ d, workspaceId, canManage, onChanged }: { d: any; workspaceI
   const [key, setKey] = useState<null | 'set' | 'remove'>(null);
   const [v, setV] = useState<any>({});
   const [apiKey, setApiKey] = useState('');
-  const groups: Array<[string, string]> = d.features.flatMap((g: any) => [[g.key, `${g.label} (all)`], ...g.features.map((f: any) => [f.key, `${g.label} · ${f.label}`])]);
+  const groups = featureRuleOptions(d.features);
   return (
     <>
       <Panel
@@ -334,7 +334,7 @@ function Rules({ d, workspaceId, catalog, canManage, onChanged }: { d: any; work
   const [removing, setRemoving] = useState<any | null>(null);
   const [v, setV] = useState<any>({ featureRule: '*', scopeType: 'ROLE', scopeId: '', effect: 'DENY' });
   const scopeName = (r: any) => (r.scopeType === 'WORKSPACE' ? 'Whole workspace' : r.scopeType === 'ROLE' ? d.roles.find((x: any) => x.key === r.scopeId)?.name || r.scopeId : r.scopeName || d.members.find((m: any) => m.userId === r.scopeId)?.name || 'Member');
-  const featureOptions: Array<[string, string]> = [['*', 'All AI features'], ...catalog.flatMap((g: any) => [[g.key, `${g.label} (all)`] as [string, string], ...g.features.map((f: any) => [f.key, `${g.label} · ${f.label}`] as [string, string])])];
+  const featureOptions = featureRuleOptions(catalog, ['*', 'All AI features']);
   return (
     <>
       <Panel

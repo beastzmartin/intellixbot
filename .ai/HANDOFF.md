@@ -1,3 +1,14 @@
+# AI Agent Handoff Brief — 2026-12-03 (AI gap closure)
+
+## State
+- **Status**: `COMPLETED` & `VERIFIED` against a local OpenRouter stand-in, **not committed**. Work is in the git worktree `/Users/muzammil/Documents/tms-ai-gaps` (branch `feat/ai-phase`); the main folder is on `feat/mobile-app` with another session's work. `backend/node_modules` and `web-frontend/node_modules` in the worktree are symlinks to the main folder's (do not commit them).
+- **Running processes**: none (verify servers stopped; main folder `.claude/launch.json` restored byte-for-byte to the mobile session's version).
+- **Databases**: `task_management_ai_gaps_test` (E2E) and `task_management_ai_gaps_browse_test` (browser check) created with all migrations; no new migration in this work.
+- **Read first**: `docs/product/AI_CONTROL_CENTER.md` §10, DEC-114..116, AIB-002 (resolved), AIG-001..002.
+- **Verification**: Backend `tsc` (0), `nest build` (0), ESLint clean on `src/modules/ai` and `src/modules/tasks/ai`, unit `41/41` suites `413/413` (4 new in `ai-control-center.spec.ts`), integration `7/7` `33/33`; PostgreSQL E2E on own database `task_management_ai_gaps_test`: `ai-control-center` `51/51` (4 new), `ai-engine` 36/36, `ai-task-creator` 11/11 (assist assertion updated for the split keys), `ai-ideas-reports` 14/14, `notification-management` 5/5, `cross-tenant-security` 11/11, `modular-billing` 29/29; `contracts/api/openapi.json` re-exported. Web `tsc` (0), `npm test` 161/161 (1 new), production `next build` (0). Browser (isolated API :4105, web :3105, OpenRouter stand-in :4199 on `task_management_ai_gaps_browse_test`): Feature management shows Voice transcription and AI Business Insights panels and separate task rows; the rule dialog lists each switch once; with `voice` denied the Task Creator has no recorder; a rejected key on a live request opened a Key problem alert with a red sidebar count; after the key recovered the overview cleared the alert without a reload; the outage threshold saved through Alerts and markup; workspace AI usage & billing shows no cross-group switches.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-03 (AI Pricing & Billing Engine Complete)
 
 ## State

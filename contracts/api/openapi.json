@@ -41600,6 +41600,26 @@
         ]
       }
     },
+    "/api/v1/platform/ai/control/alerts/summary": {
+      "get": {
+        "operationId": "PlatformAiControlController_alertSummary",
+        "summary": "Open AI alerts and how many are critical (sidebar badge)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/platform/ai/control/alerts": {
       "get": {
         "operationId": "PlatformAiControlController_listAlerts",
@@ -42380,6 +42400,10 @@
       "description": "WhatsApp OTP login, verification, token rotation, and multi-device sessions"
     },
     {
+      "name": "Account Security",
+      "description": "Login methods, password, two-factor authentication, step-up, and security activity"
+    },
+    {
       "name": "User Profile & Onboarding",
       "description": "Authenticated user profile and onboarding setup"
     },
@@ -42446,14 +42470,6 @@
     {
       "name": "Time Tracking",
       "description": "Server-authoritative timer tracking and manual logs"
-    },
-    {
-      "name": "Workload Management",
-      "description": "Team workload balance, criteria thresholds, and capacity planning"
-    },
-    {
-      "name": "Task Settings",
-      "description": "Centralized hierarchical workspace task configuration engine"
     },
     {
       "name": "Productivity & Views",

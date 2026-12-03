@@ -7,7 +7,7 @@ import { Notice } from '@/components/auth/AuthShell';
 import { useAdminAccess } from '@/components/admin/AdminShell';
 import { ActionDialog, Check, Choice, Drawer, Field, LoadState, PageHeader, Panel, PlainTable, Stat, Status, Tabs, adminSend, useAdmin } from '@/components/admin/kit';
 import { label, queryString, when } from '@/lib/admin/format';
-import { AI, KeyValue, Range, RangePicker, Ranked, SpendChart, inr, lastDays, ms, pct, rangeQuery, tokens, usd } from '@/components/admin/ai/shared';
+import { AI, AI_LIVE_MS, KeyValue, Range, RangePicker, Ranked, SpendChart, inr, lastDays, ms, pct, rangeQuery, tokens, usd } from '@/components/admin/ai/shared';
 import { AlertList } from '@/components/admin/pages/ai-ops';
 import { Download } from 'lucide-react';
 import { apiDownloadBlob } from '@/lib/api/client';
@@ -22,12 +22,12 @@ export function AiUsagePage() {
   const [filters, setFilters] = useState<{ workspaceId?: string; feature?: string; model?: string }>({});
   const [dim, setDim] = useState<Dim>('workspace');
   const q = (extra: Record<string, string | number | undefined> = {}) => rangeQuery(range, { ...filters, ...extra });
-  const totals = useAdmin<any>(`${AI}/usage${q()}`);
-  const daily = useAdmin<any[]>(`${AI}/usage/breakdown${q({ by: 'day', limit: 400 })}`);
-  const breakdown = useAdmin<any[]>(`${AI}/usage/breakdown${q({ by: dim, limit: 12 })}`);
-  const alerts = useAdmin<any[]>(`${AI}/alerts?status=OPEN`);
+  const totals = useAdmin<any>(`${AI}/usage${q()}`, { live: AI_LIVE_MS });
+  const daily = useAdmin<any[]>(`${AI}/usage/breakdown${q({ by: 'day', limit: 400 })}`, { live: AI_LIVE_MS });
+  const breakdown = useAdmin<any[]>(`${AI}/usage/breakdown${q({ by: dim, limit: 12 })}`, { live: AI_LIVE_MS });
+  const alerts = useAdmin<any[]>(`${AI}/alerts?status=OPEN`, { live: AI_LIVE_MS });
   const workspaces = useAdmin<any[]>(`${AI}/usage/breakdown${rangeQuery(range, { by: 'workspace', limit: 100 })}`);
-  const money = useAdmin<any>(`${AI}/analytics/financials${q()}`);
+  const money = useAdmin<any>(`${AI}/analytics/financials${q()}`, { live: AI_LIVE_MS });
   const forecast = useAdmin<any>(`${AI}/analytics/forecast${queryString({ workspaceId: filters.workspaceId })}`);
   const [grain, setGrain] = useState<Grain>('day');
   const trend = useAdmin<any[]>(grain === 'day' ? null : `${AI}/analytics/trend${q({ granularity: grain })}`);
@@ -256,6 +256,8 @@ export function MoneySettings({ canManage }: { canManage: boolean }) {
   const [markup, setMarkup] = useState('');
   const [lowCredit, setLowCredit] = useState('');
   const [providerLow, setProviderLow] = useState('');
+  const [adminEmails, setAdminEmails] = useState(true);
+  const [failures, setFailures] = useState('');
   const [budget, setBudget] = useState('');
   const [wsBudget, setWsBudget] = useState('');
   const c = settings.data?.config;
@@ -274,6 +276,8 @@ export function MoneySettings({ canManage }: { canManage: boolean }) {
                 ['Credit markup', `${(c.defaultMarkupBps / 100).toLocaleString()}%`],
                 ['Low-credit warning below', usd(c.lowCreditUsd)],
                 ['OpenRouter low-limit warning', usd(c.providerLowCreditUsd)],
+                ['Outage alert after', `${c.providerFailureThreshold ?? 5} failed requests in 15 minutes`],
+                ['E-mail administrators', c.adminAlertEmails === false ? 'Off' : 'Key, credit, outage and model alerts'],
               ]}
             />
             {canManage && (
@@ -300,6 +304,8 @@ export function MoneySettings({ canManage }: { canManage: boolean }) {
                     setMarkup(String(c.defaultMarkupBps / 100));
                     setLowCredit(String(c.lowCreditUsd));
                     setProviderLow(String(c.providerLowCreditUsd));
+                    setAdminEmails(c.adminAlertEmails !== false);
+                    setFailures(String(c.providerFailureThreshold ?? 5));
                     setDialog('alerts');
                   }}
                 >
@@ -369,6 +375,8 @@ export function MoneySettings({ canManage }: { canManage: boolean }) {
               defaultMarkupBps: Math.round(Number(markup) * 100) || 0,
               lowCreditUsd: Number(lowCredit) || 0,
               providerLowCreditUsd: Number(providerLow) || 0,
+              adminAlertEmails: adminEmails,
+              providerFailureThreshold: Math.min(1000, Math.max(2, Math.round(Number(failures)) || 5)),
               reason,
             });
             await settings.reload();
@@ -378,6 +386,8 @@ export function MoneySettings({ canManage }: { canManage: boolean }) {
           <Field name="Markup on credits, %" type="number" value={markup} onChange={setMarkup} hint="Added to provider cost when a workspace pays with credits" />
           <Field name="Low-credit warning below, USD" type="number" value={lowCredit} onChange={setLowCredit} />
           <Field name="OpenRouter limit warning below, USD" type="number" value={providerLow} onChange={setProviderLow} />
+          <Field name="Outage alert after failed requests" type="number" value={failures} onChange={setFailures} hint="Failures on the platform key within 15 minutes, when at least half of the requests failed" />
+          <Check name="E-mail platform administrators with AI access about key, credit, outage and model alerts" checked={adminEmails} onChange={setAdminEmails} />
         </ActionDialog>
       )}
     </Panel>
@@ -416,7 +426,7 @@ function RequestLog() {
   const [feature, setFeature] = useState('');
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState<any | null>(null);
-  const { data, error, loading, reload } = useAdmin<any>(`${AI}/requests${rangeQuery(range, { status: status || undefined, feature: feature.trim() || undefined, page, limit: 25 })}`);
+  const { data, error, loading, reload } = useAdmin<any>(`${AI}/requests${rangeQuery(range, { status: status || undefined, feature: feature.trim() || undefined, page, limit: 25 })}`, { live: AI_LIVE_MS });
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">

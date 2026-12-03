@@ -10,6 +10,7 @@ import { Notice } from '@/components/auth/AuthShell';
 import { apiClient } from '@/lib/api/client';
 import { label, num, queryString, toneOf } from '@/lib/admin/format';
 import { cn } from '@/lib/utils';
+import { useLiveRefresh } from '@/lib/hooks/useLiveRefresh';
 
 // ------------------------------------------------------------------ Data
 
@@ -24,7 +25,8 @@ export const adminSend = <T = any,>(method: 'POST' | 'PUT' | 'PATCH', path: stri
   apiClient<T>(`/platform${path}`, { method, body: JSON.stringify(body) });
 
 /** Loads once per path, ignores out-of-order answers, and keeps the old data visible while reloading. */
-export function useAdmin<T>(path: string | null) {
+/** Loads an admin endpoint. `live` (ms) refreshes it in the background while the tab is visible. */
+export function useAdmin<T>(path: string | null, opts?: { live?: number }) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(Boolean(path));
@@ -51,6 +53,7 @@ export function useAdmin<T>(path: string | null) {
       seq.current++;
     };
   }, [reload]);
+  useLiveRefresh(reload, opts?.live ?? 0, Boolean(path && opts?.live));
   return { data, error, loading, reload, setData };
 }
 

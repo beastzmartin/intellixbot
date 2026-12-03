@@ -106,3 +106,18 @@ export function recentMonths(n: number, now = new Date()): string[] {
   for (let i = 0; i < n; i++) out.push(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1)).toISOString().slice(0, 7));
   return out;
 }
+
+/** Feature groups from the server. `crossGroup` entries (voice, insights) are switches that span groups. */
+export type AiFeatureCatalog = Array<{ key: string; label: string; crossGroup?: boolean; features: Array<{ key: string; label: string }> }>;
+
+/**
+ * Choices for a feature rule: optionally "all", then each group with its features. A cross-group switch is one
+ * choice; its members are already listed under their own groups.
+ */
+export const featureRuleOptions = (catalog: AiFeatureCatalog | undefined, all?: [string, string]): Array<[string, string]> => [
+  ...(all ? [all] : []),
+  ...(catalog || []).flatMap((g) => [
+    [g.key, g.crossGroup ? `${g.label} (every group)` : `${g.label} (all)`] as [string, string],
+    ...(g.crossGroup ? [] : g.features.map((f) => [f.key, `${g.label} · ${f.label}`] as [string, string])),
+  ]),
+];

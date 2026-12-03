@@ -9,7 +9,7 @@ import { Notice } from '@/components/auth/AuthShell';
 import { useAdminAccess } from '@/components/admin/AdminShell';
 import { ActionDialog, Check, Field, LoadState, PageHeader, Panel, PlainTable, Stat, Status, adminSend, useAdmin } from '@/components/admin/kit';
 import { label, when } from '@/lib/admin/format';
-import { AI, Dot, KeyValue, ms, pct, usd, inr } from '@/components/admin/ai/shared';
+import { AI, AI_LIVE_MS, Dot, KeyValue, ms, pct, usd, inr } from '@/components/admin/ai/shared';
 
 const SEVERITY_TONE: Record<string, 'ok' | 'warn' | 'bad' | 'off'> = { INFO: 'off', WARNING: 'warn', CRITICAL: 'bad' };
 
@@ -44,7 +44,7 @@ export function AlertList({ alerts, onAck }: { alerts: any[]; onAck?: (id: strin
 
 export function AiOverviewPage() {
   const { can } = useAdminAccess();
-  const { data, error, loading, reload } = useAdmin<any>(`${AI}/overview`);
+  const { data, error, loading, reload } = useAdmin<any>(`${AI}/overview`, { live: AI_LIVE_MS });
   const [kill, setKill] = useState(false);
   const d = data;
   return (

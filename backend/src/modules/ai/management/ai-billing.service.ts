@@ -10,7 +10,7 @@ import { PrismaService } from '../../../core/database/prisma.service';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { PlatformActor, PlatformAuditService } from '../../saas/core/platform-audit.service';
 import { PlatformSettingsService } from '../../saas/core/platform-settings.service';
-import { NANOS_PER_USD } from '../core/ai.constants';
+import { featureMatches, NANOS_PER_USD } from '../core/ai.constants';
 import { redactInternals } from '../core/redact-internals.interceptor';
 import { AiAdminService } from '../services/ai-admin.service';
 import { AiSettingsService } from '../services/ai-settings.service';
@@ -180,27 +180,29 @@ export class AiBillingService {
     const planAllowed =
       platform.allowedPlanCodes.length === 0 ||
       (subject.planCode ? platform.allowedPlanCodes.includes(subject.planCode) : false);
-    const off = (list: string[], key: string) =>
-      list.some((r) => key === r || key.startsWith(`${r}.`));
-    return featureCatalog().map((g) => ({
-      key: g.key,
-      label: g.label,
-      features: g.features.map((f) => {
-        const d = decideFeature(platformRules, wsRules, subject, f.key);
-        const reason = !platform.enabled
-          ? 'AI is switched off on the platform.'
-          : !ws.enabled
-            ? 'AI is switched off for this workspace.'
-            : !planAllowed
-              ? 'Not included in your plan.'
-              : off(platform.disabledFeatures, f.key) || off(ws.disabledFeatures, f.key)
-                ? 'Not available for this workspace.'
-                : !d.allowed
-                  ? `Not available for ${d.rule ? describeScope(d.rule) : 'this workspace'}.`
-                  : null;
-        return { key: f.key, label: f.label, available: reason === null, reason };
-      }),
-    }));
+    const off = (list: string[], key: string) => list.some((r) => featureMatches(r, key));
+    // Cross-group switches repeat features listed in their own groups; the workspace sees each feature once
+    return featureCatalog()
+      .filter((g) => !g.crossGroup)
+      .map((g) => ({
+        key: g.key,
+        label: g.label,
+        features: g.features.map((f) => {
+          const d = decideFeature(platformRules, wsRules, subject, f.key);
+          const reason = !platform.enabled
+            ? 'AI is switched off on the platform.'
+            : !ws.enabled
+              ? 'AI is switched off for this workspace.'
+              : !planAllowed
+                ? 'Not included in your plan.'
+                : off(platform.disabledFeatures, f.key) || off(ws.disabledFeatures, f.key)
+                  ? 'Not available for this workspace.'
+                  : !d.allowed
+                    ? `Not available for ${d.rule ? describeScope(d.rule) : 'this workspace'}.`
+                    : null;
+          return { key: f.key, label: f.label, available: reason === null, reason };
+        }),
+      }));
   }
 
   async workspaceUsage(userId: string, workspaceId: string, f: UsageFilter) {

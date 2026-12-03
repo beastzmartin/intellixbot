@@ -33,6 +33,16 @@ type Tx = Prisma.TransactionClient;
  * The control center's side of the engine: feature policies, per-feature routes, switched-off models, quotas,
  * credits, alerts and redacted previews. Registered as AI_CONTROL_HOOKS.
  */
+/** Provider-side failures that count towards an outage alert (not input errors or refusals). */
+const OUTAGE_CODES = new Set([
+  'AI_PROVIDER_UNAVAILABLE',
+  'AI_PROVIDER_RATE_LIMITED',
+  'AI_PROVIDER_REJECTED',
+  'AI_MODEL_UNAVAILABLE',
+  'AI_TIMEOUT',
+  'AI_NETWORK',
+]);
+
 @Injectable()
 export class AiControlHooksService implements AiControlHooks {
   private readonly logger = new Logger(AiControlHooksService.name);
@@ -253,12 +263,84 @@ export class AiControlHooksService implements AiControlHooks {
     try {
       const req = await this.prisma.aiRequest.findUnique({
         where: { id: requestId },
-        select: { workspaceId: true, userId: true, feature: true },
+        select: {
+          workspaceId: true,
+          userId: true,
+          feature: true,
+          status: true,
+          errorCode: true,
+          keySource: true,
+        },
       });
       if (req?.workspaceId && req.userId)
         await this.evaluateAlerts(req.workspaceId, req.userId, req.feature);
+      if (req?.keySource === 'PLATFORM') await this.providerHealth(req.status, req.errorCode);
     } catch (err) {
       this.logger.warn(`AI alerts evaluation failed: ${(err as Error).message}`);
+    }
+  }
+
+  /** Platform alerts raised by this process and not yet seen cleared, so successes skip the update. */
+  private openProviderAlerts = new Set<string>();
+
+  /**
+   * Live requests on the platform key report problems as they happen, without waiting for upkeep: a rejected key,
+   * exhausted OpenRouter credit, and outages (many failures in 15 minutes). A success clears key and outage alerts.
+   */
+  async providerHealth(status: string, errorCode: string | null) {
+    if (status === 'SUCCESS') {
+      for (const key of [...this.openProviderAlerts]) {
+        await this.alerts.resolve(key);
+        this.openProviderAlerts.delete(key);
+      }
+      return;
+    }
+    if (status !== 'FAILED' || !errorCode) return;
+    if (errorCode === 'AI_KEY_INVALID') {
+      await this.alerts.raise({
+        kind: 'KEY_PROBLEM',
+        severity: 'CRITICAL',
+        dedupeKey: 'key:platform',
+        message:
+          'OpenRouter rejected the platform key on a live request. AI requests on the platform key fail until it is replaced.',
+      });
+      this.openProviderAlerts.add('key:');
+      return;
+    }
+    if (errorCode === 'AI_PROVIDER_CREDITS') {
+      await this.alerts.raise({
+        kind: 'PROVIDER_LOW_CREDITS',
+        severity: 'CRITICAL',
+        dedupeKey: 'provider-credits',
+        message:
+          'OpenRouter refused a request because the account has no credit left. Add credit or raise the key limit.',
+        data: { limitRemainingUsd: 0 },
+      });
+      return;
+    }
+    if (!OUTAGE_CODES.has(errorCode)) return;
+    const cfg = await this.store.config();
+    const since = new Date(Date.now() - 15 * 60_000);
+    const rows = await this.prisma.aiRequest.groupBy({
+      by: ['status'],
+      where: {
+        keySource: 'PLATFORM',
+        createdAt: { gte: since },
+        status: { in: ['SUCCESS', 'FAILED'] },
+      },
+      _count: { _all: true },
+    });
+    const failed = rows.find((r) => r.status === 'FAILED')?._count._all ?? 0;
+    const ok = rows.find((r) => r.status === 'SUCCESS')?._count._all ?? 0;
+    if (failed >= cfg.providerFailureThreshold && failed >= ok) {
+      await this.alerts.raise({
+        kind: 'PROVIDER_FAILURES',
+        severity: 'CRITICAL',
+        dedupeKey: 'provider-failures',
+        message: `${failed} of ${failed + ok} AI requests on the platform key failed in the last 15 minutes (last error ${errorCode}).`,
+        data: { failed, succeeded: ok, lastError: errorCode },
+      });
+      this.openProviderAlerts.add('provider-failures');
     }
   }
 

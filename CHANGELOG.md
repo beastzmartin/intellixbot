@@ -6,6 +6,14 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Added (AI gap closure, 2026-12-03)
+- Separate AI switches for description improvement and for subtasks/checklists in the Task Creator; one switch for voice transcription across Tasks, Ideas and Reports; one for AI Business Insights.
+- Platform AI alerts from live requests (rejected key, exhausted OpenRouter credit, outages), e-mailed to platform administrators with AI access, with an open-alert count in the Super Admin sidebar and settings for the e-mails and the outage threshold.
+- Live refresh of the AI overview, usage, request log and the workspace AI usage & billing page while they are open.
+
+### Changed (AI gap closure, 2026-12-03)
+- Task help requests are recorded as `tasks.ai_assist.improve` or `tasks.ai_assist.breakdown`; rules for `tasks.ai_assist` still apply to both.
+
 ### Added (AI Pricing & Billing, 2026-12-03)
 - AI pricing: markup, fee per successful request and feature-specific rates, platform-wide and per workspace; every charge stored on the request and in the ledger with the rule it used.
 - Billing modes: prepaid credits, usage-based (postpaid, invoiced monthly), included and free; unlimited workspaces; refunds; credit and limit-increase requests with approval; paid and usage invoices in the normal invoice series with PDF download.

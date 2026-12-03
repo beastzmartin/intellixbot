@@ -11,7 +11,7 @@ import { useTheme } from '@/components/theme/ThemeProvider';
 import { ApiError } from '@/lib/api/errors';
 import { visibleNav } from '@/lib/admin/navigation';
 import { cn } from '@/lib/utils';
-import { adminGet } from './kit';
+import { adminGet, useAdmin } from './kit';
 
 interface Me {
   label: string;
@@ -88,6 +88,20 @@ function Frame({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const { resolvedTheme, setTheme } = useTheme();
   useEffect(() => setOpen(false), [pathname]);
+  // Open AI alerts (key, credit, outage, budget) next to the AI overview entry, kept current while visible
+  const aiAlerts = useAdmin<{ open: number; critical: number }>(me.permissions.includes('ai.read') ? '/ai/control/alerts/summary' : null, { live: 30_000 });
+  const badge = (path: string) => {
+    if (path !== 'ai' || !aiAlerts.data?.open) return null;
+    const { open: n, critical } = aiAlerts.data;
+    return (
+      <span
+        className={cn('ml-auto shrink-0 rounded-full px-1.5 text-[11px] font-medium tabular-nums', critical ? 'bg-destructive/10 text-destructive' : 'bg-muted text-muted-foreground')}
+        aria-label={`${n} open AI alert${n === 1 ? '' : 's'}${critical ? `, ${critical} critical` : ''}`}
+      >
+        {n}
+      </span>
+    );
+  };
   const nav = (
     <nav aria-label="Administration" className="space-y-5 px-2 py-3">
       {visibleNav(me.permissions).map((g) => (
@@ -118,6 +132,7 @@ function Frame({ children }: { children: React.ReactNode }) {
                     )}
                     <Icon className="h-4 w-4 shrink-0" strokeWidth={1.5} />
                     <span className="truncate">{x.name}</span>
+                    {badge(x.path)}
                   </Link>
                 </li>
               );

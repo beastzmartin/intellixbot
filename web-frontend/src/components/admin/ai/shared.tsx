@@ -24,10 +24,17 @@ export const ms = (n: number | null | undefined) => (n === null || n === undefin
 export const tokens = (n: number | null | undefined) =>
   n === null || n === undefined ? '—' : n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M` : n >= 10_000 ? `${(n / 1000).toFixed(1)}k` : n.toLocaleString();
 
+/** How often live AI views (overview, usage, logs, alerts) refresh while visible. */
+export const AI_LIVE_MS = 20_000;
+
 /** One idempotency key per intended action, so a retry or double click is applied once. */
 export const newKey = () => `ui-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
-export const FEATURE_RULE_LABEL = (rule: string | null | undefined, catalog?: Array<{ key: string; label: string; features: Array<{ key: string; label: string }> }>) => {
+export type { AiFeatureCatalog } from '@/lib/admin/ai-control';
+export { featureRuleOptions } from '@/lib/admin/ai-control';
+import type { AiFeatureCatalog } from '@/lib/admin/ai-control';
+
+export const FEATURE_RULE_LABEL = (rule: string | null | undefined, catalog?: AiFeatureCatalog) => {
   if (!rule || rule === '*') return 'All AI features';
   for (const g of catalog || []) {
     if (g.key === rule) return g.label;

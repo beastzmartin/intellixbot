@@ -34,7 +34,8 @@ export const AI_FEATURE_GROUPS: Record<
     features: {
       'tasks.ai_draft': 'Draft tasks',
       'tasks.ai_voice': 'Voice notes for tasks',
-      'tasks.ai_assist': 'Task writing help',
+      'tasks.ai_assist.improve': 'Description improvement',
+      'tasks.ai_assist.breakdown': 'Subtasks and checklists',
     },
   },
   ideas: {
@@ -59,8 +60,42 @@ export const AI_FEATURE_GROUPS: Record<
   },
 };
 
+/**
+ * Switches that cut across groups. A rule may name a set (`voice`, `insights`) as well as a group or a feature:
+ * `voice` covers every speech-to-text feature, `insights` the analysis features of AI Reports.
+ */
+export const AI_FEATURE_SETS: Record<
+  string,
+  { label: string; kind: AiModelKind; matches: (feature: string) => boolean }
+> = {
+  voice: {
+    label: 'Voice transcription',
+    kind: 'TRANSCRIPTION',
+    matches: (f) => f.startsWith('audio.') || /(^|[._])voice$/.test(f),
+  },
+  insights: {
+    label: 'AI Business Insights',
+    kind: 'TEXT',
+    matches: (f) => f === 'reports.ai_summary' || f === 'reports.ai_analysis',
+  },
+};
+
 export function featureMatches(rule: string, feature: string): boolean {
-  return feature === rule || feature.startsWith(`${rule}.`);
+  if (feature === rule) return true;
+  const set = Object.prototype.hasOwnProperty.call(AI_FEATURE_SETS, rule)
+    ? AI_FEATURE_SETS[rule]
+    : null;
+  if (set) return set.matches(feature);
+  return feature.startsWith(`${rule}.`);
+}
+
+/** Every feature key that a set covers, from the catalogue. */
+export function featureSetMembers(set: string): string[] {
+  const s = AI_FEATURE_SETS[set];
+  if (!s) return [];
+  return Object.values(AI_FEATURE_GROUPS)
+    .flatMap((g) => Object.keys(g.features))
+    .filter((f) => s.matches(f));
 }
 
 /** Speech-to-text features: `audio.*` and every `*_voice` feature. */

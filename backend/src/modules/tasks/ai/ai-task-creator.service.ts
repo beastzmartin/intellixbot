@@ -37,6 +37,7 @@ import {
   recurrenceDto,
   renderCatalog,
   resolveModelOutput,
+  TASK_AI_FEATURES,
 } from './ai-task-drafting';
 
 export type AssistAction =
@@ -237,12 +238,26 @@ export class AiTaskCreatorService {
   /** Lists for the review screen: names for every id a draft can hold. */
   async context(actor: Actor) {
     const { catalog } = await this.catalog(actor);
-    const [platform, workspace, keys, canUse] = await Promise.all([
+    const [platform, workspace, keys, canUse, availability] = await Promise.all([
       this.aiSettings.platformConfig(),
       this.aiSettings.workspaceConfig(actor.workspaceId),
       this.aiSettings.workspaceKeyStatus(actor.workspaceId),
       this.authz.can(actor.userId, 'ai.use', { workspaceId: actor.workspaceId }),
+      this.ai.availability(
+        { userId: actor.userId, workspaceId: actor.workspaceId },
+        Object.values(TASK_AI_FEATURES),
+      ),
     ]);
+    // Each part of the Task Creator can be switched off on its own (platform, plan, workspace, role or person)
+    const features = Object.fromEntries(
+      Object.entries(TASK_AI_FEATURES).map(([name, key]) => [
+        name,
+        {
+          available: availability[key]?.available ?? false,
+          reason: availability[key]?.reason ?? null,
+        },
+      ]),
+    ) as Record<keyof typeof TASK_AI_FEATURES, { available: boolean; reason: string | null }>;
     const reason = !platform.enabled
       ? 'AI features are switched off on this platform.'
       : !workspace.enabled
@@ -251,10 +266,13 @@ export class AiTaskCreatorService {
           ? 'Your role does not include AI features.'
           : !(keys.workspace.configured || (keys.platform.configured && !workspace.requireOwnKey))
             ? 'AI is not set up for this workspace yet.'
-            : null;
+            : !Object.values(features).some((f) => f.available)
+              ? features.draft.reason || 'AI features are not available to you.'
+              : null;
     return {
       available: reason === null,
       reason,
+      features,
       timezone: catalog.timezone,
       today: catalog.today,
       defaultDueTime: catalog.defaultDueTime,
@@ -299,7 +317,7 @@ export class AiTaskCreatorService {
     ].join(', ');
     return this.ai.transcribe({
       actor,
-      feature: 'tasks.ai_voice',
+      feature: TASK_AI_FEATURES.voice,
       audio,
       language: language || null,
       vocabulary,
@@ -396,7 +414,7 @@ export class AiTaskCreatorService {
   ) {
     return this.ai.structured<ModelOutput>({
       actor,
-      feature: 'tasks.ai_draft',
+      feature: TASK_AI_FEATURES.draft,
       operation: 'EXTRACT',
       template: DRAFT_TEMPLATE.key,
       inputText: instruction,
@@ -637,7 +655,7 @@ export class AiTaskCreatorService {
     await this.authz.assertPermission(actor.userId, PermissionKey.TASK_CREATE, {
       workspaceId: actor.workspaceId,
     });
-    const opts = { feature: 'tasks.ai_assist' };
+    const opts = { feature: TASK_AI_FEATURES.improve };
     switch (input.action) {
       case 'improve':
       case 'expand':
@@ -667,7 +685,7 @@ export class AiTaskCreatorService {
           items: Array<string | { title: string; priority?: string }>;
         }>({
           actor,
-          feature: 'tasks.ai_assist',
+          feature: TASK_AI_FEATURES.breakdown,
           operation: 'GENERATE',
           template: ASSIST_LIST_TEMPLATE.key,
           inputText: `${input.title}\n${input.description || ''}`,

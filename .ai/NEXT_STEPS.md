@@ -1,5 +1,10 @@
 # Prioritized Next Steps Queue
 
+## AI gap closure complete (2026-12-03)
+1. Review and commit the worktree `/Users/muzammil/Documents/tms-ai-gaps` on `feat/ai-phase`, then merge `feat/ai-phase` into `feat/mobile-app` or `main` as planned.
+2. With a real OpenRouter key and e-mail provider (AICC-001, AIG-001): break the key once and confirm the alert e-mail and the sidebar count.
+3. Decide per plan whether voice transcription and AI Business Insights are included (Feature management → Voice transcription / AI Business Insights).
+
 ## AI Pricing & Billing Complete (2026-12-03)
 1. With a real OpenRouter key (AICC-001): run Testing & diagnostics, then compare a month of provider spend on Usage & analytics with OpenRouter's activity page.
 2. Set customer pricing (AI pricing & billing → Pricing): markup, fee per request, feature rates (voice and detailed reports usually higher); set the USD → INR rate.

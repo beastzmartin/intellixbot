@@ -3,6 +3,8 @@ import {
   countsPerMember,
   decide,
   decideFeature,
+  featureCatalog,
+  featureRateBps,
   limitApplies,
   limitInUnits,
   LimitRule,
@@ -18,6 +20,7 @@ import {
 } from '../../src/modules/ai/management/control.core';
 import { smokeTestWav } from '../../src/modules/ai/management/ai-ops.service';
 import { wavDurationSeconds, sniffAudioFormat } from '../../src/modules/ai/core/audio';
+import { featureMatches, featureSetMembers } from '../../src/modules/ai/core/ai.constants';
 
 const subject = (over: Partial<PolicySubject> = {}): PolicySubject => ({
   workspaceId: 'ws-1',
@@ -234,5 +237,61 @@ describe('AI control center: privacy and settings', () => {
     const wav = smokeTestWav(1);
     expect(sniffAudioFormat(wav)).toBe('wav');
     expect(wavDurationSeconds(wav)).toBeCloseTo(1, 2);
+  });
+
+  describe('cross-group switches', () => {
+    it('matches voice and insights sets, groups and features', () => {
+      expect(featureMatches('voice', 'tasks.ai_voice')).toBe(true);
+      expect(featureMatches('voice', 'ideas.ai_voice')).toBe(true);
+      expect(featureMatches('voice', 'audio.transcribe')).toBe(true);
+      expect(featureMatches('voice', 'tasks.ai_draft')).toBe(false);
+      expect(featureMatches('insights', 'reports.ai_summary')).toBe(true);
+      expect(featureMatches('insights', 'reports.ai_builder')).toBe(false);
+      expect(featureMatches('tasks.ai_assist', 'tasks.ai_assist.breakdown')).toBe(true);
+      expect(featureMatches('tasks.ai_assist.improve', 'tasks.ai_assist.breakdown')).toBe(false);
+      // A set name never leaks into prefix matching
+      expect(featureMatches('constructor', 'constructor.x')).toBe(true);
+      expect(featureSetMembers('voice').sort()).toEqual([
+        'ideas.ai_voice',
+        'reports.ai_voice',
+        'tasks.ai_voice',
+      ]);
+    });
+
+    it('lets a feature rule beat a set, and a set tie with a group go to DENY', () => {
+      const rules = [
+        rule({ featureRule: 'voice', scopeType: 'GLOBAL', effect: 'DENY' }),
+        rule({ featureRule: 'ideas.ai_voice', scopeType: 'GLOBAL', effect: 'ALLOW' }),
+        rule({ featureRule: 'tasks', scopeType: 'GLOBAL', effect: 'ALLOW' }),
+      ];
+      expect(decide(rules, subject(), 'ideas.ai_voice').allowed).toBe(true);
+      expect(decide(rules, subject(), 'tasks.ai_voice').allowed).toBe(false);
+      expect(decide(rules, subject(), 'tasks.ai_draft').allowed).toBe(true);
+    });
+
+    it('lists sets after groups in the catalogue and prices them like groups', () => {
+      const cat = featureCatalog();
+      expect(cat.filter((g) => g.crossGroup).map((g) => g.key)).toEqual(['voice', 'insights']);
+      expect(cat.find((g) => g.key === 'tasks')!.features.map((f) => f.key)).toEqual([
+        'tasks.ai_draft',
+        'tasks.ai_voice',
+        'tasks.ai_assist.improve',
+        'tasks.ai_assist.breakdown',
+      ]);
+      expect(featureRateBps({ voice: 20_000 }, 'tasks.ai_voice')).toBe(20_000);
+      expect(featureRateBps({ voice: 20_000, 'tasks.ai_voice': 5_000 }, 'tasks.ai_voice')).toBe(
+        5_000,
+      );
+    });
+
+    it('keeps alert settings within bounds', () => {
+      expect(normalizeControlConfig({}).adminAlertEmails).toBe(true);
+      expect(normalizeControlConfig({ adminAlertEmails: false }).adminAlertEmails).toBe(false);
+      expect(normalizeControlConfig({ adminAlertEmails: 'no' }).adminAlertEmails).toBe(true);
+      expect(normalizeControlConfig({ providerFailureThreshold: 1 }).providerFailureThreshold).toBe(
+        2,
+      );
+      expect(normalizeControlConfig({}).providerFailureThreshold).toBe(5);
+    });
   });
 });

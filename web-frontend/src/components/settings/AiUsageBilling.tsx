@@ -15,6 +15,7 @@ import type { Range } from '@/components/admin/ai/shared';
 import { label, money, when } from '@/lib/admin/format';
 import { limitUnit, periodWord } from '@/lib/admin/ai-control';
 import { aiBillingApi, AiBillingOverview, AiBillingRequest, AiUsageRow, exportPath, saveProtectedFile } from '@/lib/api/ai-billing.api';
+import { useLiveRefresh } from '@/lib/hooks/useLiveRefresh';
 
 type Tab = 'usage' | 'activity' | 'credits' | 'invoices' | 'requests' | 'features';
 
@@ -27,12 +28,19 @@ export function AiUsageBilling({ workspaceId }: { workspaceId: string }) {
   const [tab, setTab] = useState<Tab>('usage');
   const [asking, setAsking] = useState<null | 'CREDITS' | 'LIMIT_INCREASE' | 'ADDON'>(null);
   const [requestsKey, setRequestsKey] = useState(0);
+  const [liveTick, setLiveTick] = useState(0);
 
   const load = useCallback(() => {
     setError(null);
     aiBillingApi.overview(workspaceId).then(setOverview, (e) => setError(errorText(e)));
   }, [workspaceId]);
   useEffect(load, [load]);
+  // Credits, limits and charges move as members use AI: keep them current while the page is open
+  const refresh = useCallback(() => {
+    aiBillingApi.overview(workspaceId).then(setOverview, () => undefined);
+    setLiveTick((t) => t + 1);
+  }, [workspaceId]);
+  useLiveRefresh(refresh, 30_000);
 
   if (error && !overview)
     return (
@@ -137,9 +145,9 @@ export function AiUsageBilling({ workspaceId }: { workspaceId: string }) {
         value={tab}
         onChange={setTab}
       />
-      {tab === 'usage' && <Usage workspaceId={workspaceId} />}
-      {tab === 'activity' && <Activity workspaceId={workspaceId} />}
-      {tab === 'credits' && <Transactions workspaceId={workspaceId} />}
+      {tab === 'usage' && <Usage workspaceId={workspaceId} tick={liveTick} />}
+      {tab === 'activity' && <Activity workspaceId={workspaceId} tick={liveTick} />}
+      {tab === 'credits' && <Transactions workspaceId={workspaceId} tick={liveTick} />}
       {tab === 'invoices' && <Invoices workspaceId={workspaceId} />}
       {tab === 'requests' && <Requests key={requestsKey} workspaceId={workspaceId} canRequest={o.rights.canRequest} onChanged={load} />}
       {tab === 'features' && <Features groups={o.features} />}
@@ -171,7 +179,7 @@ function useFilters() {
   return { range, setRange, userId, setUserId, feature, setFeature, filter: { from: range.from, to: range.to, userId: userId || undefined, feature: feature || undefined } };
 }
 
-function Usage({ workspaceId }: { workspaceId: string }) {
+function Usage({ workspaceId, tick }: { workspaceId: string; tick: number }) {
   const f = useFilters();
   const [data, setData] = useState<{ totals: AiUsageRow; byFeature: AiUsageRow[]; byMember: AiUsageRow[]; byDay: AiUsageRow[] } | null>(null);
   const [members, setMembers] = useState<AiUsageRow[]>([]);
@@ -190,7 +198,7 @@ function Usage({ workspaceId }: { workspaceId: string }) {
       (e) => setError(errorText(e)),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspaceId, f.range.from, f.range.to, f.userId, f.feature]);
+  }, [workspaceId, f.range.from, f.range.to, f.userId, f.feature, tick]);
   const download = async (dataset: 'requests' | 'members' | 'features' | 'credits') => {
     setExporting(dataset);
     try {
@@ -276,14 +284,14 @@ function Usage({ workspaceId }: { workspaceId: string }) {
 
 // ---- activity, transactions, invoices -----------------------------------------------------------------------
 
-function Paged({ load, columns, empty, extra }: { load: (page: number) => Promise<{ items: any[]; meta: { page: number; totalPages: number; total: number } }>; columns: any[]; empty: string; extra?: React.ReactNode }) {
+function Paged({ load, columns, empty, extra, tick = 0 }: { load: (page: number) => Promise<{ items: any[]; meta: { page: number; totalPages: number; total: number } }>; columns: any[]; empty: string; extra?: React.ReactNode; tick?: number }) {
   const [page, setPage] = useState(1);
   const [data, setData] = useState<{ items: any[]; meta: { page: number; totalPages: number; total: number } } | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     setError(null);
     load(page).then(setData, (e) => setError(errorText(e)));
-  }, [load, page]);
+  }, [load, page, tick]);
   return (
     <div className="space-y-4">
       {extra}
@@ -310,11 +318,12 @@ function Paged({ load, columns, empty, extra }: { load: (page: number) => Promis
   );
 }
 
-function Activity({ workspaceId }: { workspaceId: string }) {
+function Activity({ workspaceId, tick }: { workspaceId: string; tick: number }) {
   const [range, setRange] = useState<Range>(lastDays(30));
   const load = useCallback((page: number) => aiBillingApi.activity(workspaceId, { from: range.from, to: range.to, page }), [workspaceId, range]);
   return (
     <Paged
+      tick={tick}
       load={load}
       extra={<RangePicker value={range} onChange={setRange} />}
       empty="No AI activity in this period"
@@ -330,12 +339,13 @@ function Activity({ workspaceId }: { workspaceId: string }) {
   );
 }
 
-function Transactions({ workspaceId }: { workspaceId: string }) {
+function Transactions({ workspaceId, tick }: { workspaceId: string; tick: number }) {
   const [range, setRange] = useState<Range>(lastDays(90));
   const [busy, setBusy] = useState(false);
   const load = useCallback((page: number) => aiBillingApi.credits(workspaceId, { from: range.from, to: range.to, page }), [workspaceId, range]);
   return (
     <Paged
+      tick={tick}
       load={load}
       extra={
         <div className="flex flex-wrap items-center justify-between gap-2">

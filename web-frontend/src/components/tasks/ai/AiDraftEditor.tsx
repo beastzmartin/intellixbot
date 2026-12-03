@@ -348,6 +348,8 @@ export function AiDraftEditor({ draft: d, ctx, others, busy, onChange, onAssist,
     await onSuggest(kind);
     setSuggesting(null);
   };
+  const canImprove = ctx.features?.improve?.available !== false;
+  const canBreakdown = ctx.features?.breakdown?.available !== false;
   const errorsFor = (field: string) => d.warnings.some((w) => w.field === field && w.severity === 'error');
 
   return (
@@ -389,7 +391,7 @@ export function AiDraftEditor({ draft: d, ctx, others, busy, onChange, onAssist,
       <div>
         <div className="mb-1 flex items-center justify-between">
           <label htmlFor={`title-${d.ref}`} className="text-xs font-medium text-muted-foreground">Title</label>
-          <TextActions value={d.title} onApply={(v) => set('title', v.replace(/\s+/g, ' ').slice(0, 255))} onAssist={onAssist} allowExpand={false} disabled={busy} />
+          {canImprove && <TextActions value={d.title} onApply={(v) => set('title', v.replace(/\s+/g, ' ').slice(0, 255))} onAssist={onAssist} allowExpand={false} disabled={busy} />}
         </div>
         <input id={`title-${d.ref}`} value={d.title} maxLength={255} onChange={(e) => set('title', e.target.value)} aria-invalid={errorsFor('title')} className={cn(inputCls, errorsFor('title') && 'border-destructive')} />
       </div>
@@ -397,7 +399,7 @@ export function AiDraftEditor({ draft: d, ctx, others, busy, onChange, onAssist,
       <div>
         <div className="mb-1 flex items-center justify-between">
           <label htmlFor={`desc-${d.ref}`} className="text-xs font-medium text-muted-foreground">Description</label>
-          <TextActions value={d.description} onApply={(v) => set('description', v.slice(0, 8000))} onAssist={onAssist} allowExpand disabled={busy} />
+          {canImprove && <TextActions value={d.description} onApply={(v) => set('description', v.slice(0, 8000))} onAssist={onAssist} allowExpand disabled={busy} />}
         </div>
         <textarea id={`desc-${d.ref}`} value={d.description} maxLength={8000} rows={4} onChange={(e) => set('description', e.target.value)} className={cn(inputCls, 'h-auto py-2 leading-relaxed')} />
       </div>
@@ -524,10 +526,12 @@ export function AiDraftEditor({ draft: d, ctx, others, busy, onChange, onAssist,
       <Section
         title="Checklist"
         action={
+          canBreakdown ? (
           <button type="button" onClick={() => suggest('checklist')} disabled={busy || Boolean(suggesting) || !d.title.trim()} className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-surface-hover hover:text-foreground disabled:opacity-50">
             {suggesting === 'checklist' ? <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.5} /> : <ListChecks className="h-3 w-3" strokeWidth={1.5} />}
             Generate checklist
           </button>
+          ) : undefined
         }
       >
         <ListEditor items={d.checklist} onChange={(v) => set('checklist', v)} placeholder="Checklist item" max={30} />
@@ -536,10 +540,12 @@ export function AiDraftEditor({ draft: d, ctx, others, busy, onChange, onAssist,
       <Section
         title="Subtasks"
         action={
+          canBreakdown ? (
           <button type="button" onClick={() => suggest('subtasks')} disabled={busy || Boolean(suggesting) || !d.title.trim()} className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-surface-hover hover:text-foreground disabled:opacity-50">
             {suggesting === 'subtasks' ? <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.5} /> : <Wand2 className="h-3 w-3" strokeWidth={1.5} />}
             Generate subtasks
           </button>
+          ) : undefined
         }
       >
         <div className="space-y-2">
