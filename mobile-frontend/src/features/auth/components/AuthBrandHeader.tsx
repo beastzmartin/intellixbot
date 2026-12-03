@@ -6,7 +6,7 @@
  * unavailable.
  */
 
-import React from 'react';
+import React, {useEffect, useState} from 'react';
 import {View, Image, StyleSheet} from 'react-native';
 
 import {brandingLoader} from '../../../branding/BrandingLoader';
@@ -15,6 +15,10 @@ import {useTheme} from '../../../design/theme';
 
 export function AuthBrandHeader(): React.JSX.Element {
   const tokens = useTheme();
+  const [, setBrandTick] = useState(0);
+
+  useEffect(() => brandingLoader.subscribe(() => setBrandTick(t => t + 1)), []);
+
   const branding = brandingLoader.resolvedBranding();
 
   return (

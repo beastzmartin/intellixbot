@@ -116,13 +116,22 @@ export function RootNavigator(): React.JSX.Element {
     setOnboarding(r.data.required ? {status: 'required', state: r.data} : {status: 'complete'});
   }, []);
 
+  const prevSessionStatus = useRef<SessionState['status']>(session.status);
+
   // Sign-out / lock: forget account-bound state.
   useEffect(() => {
+    const prevStatus = prevSessionStatus.current;
+    prevSessionStatus.current = session.status;
+
     if (session.status === 'signed-out' || session.status === 'locked') {
       void clearAllOfflineCache();
     }
     if (session.status === 'signed-out') {
-      authCoordinator.reset();
+      // Do not reset on initial bootstrap -> signed-out transition; child MethodPicker
+      // effects fire before parent effects in the same commit and call loadProviders().
+      if (prevStatus !== 'bootstrapping' && prevStatus !== 'signed-out') {
+        authCoordinator.reset();
+      }
       workspaceContext.stop();
       organizationAnswers.clear();
       checkedSession.current = null;
