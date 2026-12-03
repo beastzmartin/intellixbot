@@ -1,5 +1,28 @@
 # Active Task Specification
 
+## Completed (2026-12-03): Mobile Part 9 — Dashboards, Analytics, Workload, Attendance, Leave & Reports (`mobile-frontend/`)
+
+- **Status**: `COMPLETED` in code, `PARTIALLY VERIFIED`, branch `feat/mobile-app`, not committed.
+- **Deliverables**: `src/features/{dashboards,analytics,workload,attendance,leave,reports}/`, `src/components/charts/`, `src/components/{SyncNotice,Panel,DateField,dates}`, `src/infrastructure/downloads/`, `src/infrastructure/offline/{useCachedScopedQuery,useConnectivity}.ts`, Workspace home dashboard + "More" entries, 13 new Workspace-stack routes, 7 deep-link targets, `tests/unit/part9/` (6 suites, 80 tests), `tests/integration/live-part9.test.ts`, `mobile-frontend/docs/PART_09_IMPLEMENTATION_REPORT.md`.
+- **Also fixed**: Part 4 `tasks.ts` `/api/v1` prefix bug (MOB9-003).
+- **Verification (after the final code edit)**: `tsc --noEmit` 0 errors in Part 9 files (38 pre-existing elsewhere, count unchanged); ESLint 0 errors on Part 9 files and tests; `npm test` 28 suites passed, 2 skipped, **369 passed** / 9 skipped (Part 9: 6 suites, 80 tests); API and permission drift OK; iOS 2,841,591 B and Android 2,850,107 B release bundles; live API `tests/integration/live-part9.test.ts` 5/5 on isolated DB `task_management_mobile9_test` (dashboard, workload, reports end to end; attendance/leave confirmed refused where the module is off; HR write flows not exercised, MOB9-005). Native builds/devices not run.
+
+---
+
+## Completed (2026-12-03): Mobile Part 8 — Enterprise Approvals, Automations, Ideas & AI Assistant (`mobile-frontend/`)
+
+- **Status**: `COMPLETED` (code & unit/contract/bundle verified) on branch `feat/mobile-app`. Native iOS/Android builds and live server tests remain blocked (`MOB3-001`, `MOB8-004`).
+- **Deliverables**:
+  - **Module A (`src/features/approvals/`)**: `ApprovalsInboxScreen`, `ApprovalDetailScreen`, `ApprovalStageTimeline`, `ApprovalDecisionSheet`, `ApprovalHandoverSheet`, `TaskApprovalSection`, `approvalOfflineService` (HTTP 409 recovery, policy-gated FIFO offline decisions), wired under `ApprovalsTab` and `TaskDetailScreen`.
+  - **Module B (`src/features/automations/`)**: `AutomationsListScreen`, `AutomationDetailScreen`, `WorkflowNodeGraph` (`WHEN`/`IF`/`THEN`/`AND` + safe unknown node fallback), `AutomationSimulateScreen` (`POST /automations/simulate`), `AutomationExecutionsScreen`.
+  - **Module C (`src/features/ideas/`)**: `IdeasHomeScreen`, `QuickIdeaCaptureSheet`, `IdeaDetailScreen`, `IdeaAiEnhanceSheet`, `IdeaConvertScreen`, `ideaDraftStore` (multi-tenant local drafts), wired under `IdeasTab`.
+  - **Module D (`src/features/ai/`)**: `AiTaskCreatorScreen`, `AiAssistantScreen`, `VoiceCaptureBar`, `AiDraftCard`, `taskDraftManager`, `draftValidator`, `transcriptionService`, `useVoiceRecorder` (no provider secrets on mobile).
+  - **Infrastructure (`src/infrastructure/`)**: `offline/` (`storageAdapter`, `cacheStore`, `outboxQueue`, `syncEngine`), `realtime/` (`RealtimeClient`, `useRealtimeEvents`), `audio/` (`audioRecorder`), `deep-linking/` (`deepLinkParser`).
+  - **Contract Matrix & Tests**: `mobile-frontend/docs/PART8_CONTRACT_MATRIX.md`, updated `mobile-frontend/README.md`, 6 new suites (`99` tests) in `mobile-frontend/tests/unit/part8/`.
+- **Verification**: 0 TS errors and 0 ESLint errors on all Part 8 & touched files; `npm test`: **286/286** passed (22 passed suites, 1 skipped live contract suite); API drift OK; permissions drift OK (`230` keys); iOS (`2,680,683` B) and Android (`2,689,176` B) bundles built cleanly.
+
+---
+
 ## Completed (2026-12-03): Mobile Part 4 — Core Task Engine and Productivity Views (`mobile-frontend/`)
 
 - **Status**: `COMPLETED` (code) & `PARTIALLY VERIFIED`. Branch `feat/mobile-app`, not committed.

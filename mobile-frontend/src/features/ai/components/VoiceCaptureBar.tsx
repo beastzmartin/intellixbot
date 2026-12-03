@@ -1,0 +1,218 @@
+/**
+ * Voice Capture Bar for AI Task Creator and Idea Capture.
+ *
+ * Uses native AudioRecorderAdapter / AudioFilePickerAdapter when linked,
+ * surfaces explicit honest unavailability when native audio binaries are absent,
+ * and sends audio solely through the backend transcription endpoint.
+ */
+
+import React, {useCallback, useState} from 'react';
+import {Pressable, StyleSheet, View} from 'react-native';
+
+import {Button} from '../../../design/components/Button';
+import {Text} from '../../../design/components/Text';
+import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {fontFamilies} from '../../../design/typography';
+import type {RecordedAudioPayload} from '../../../infrastructure/audio';
+import type {ConfirmedScope} from '../../workspaces/types';
+import {useVoiceRecorder} from '../recording/useVoiceRecorder';
+import {transcribeRecordedAudio} from '../transcription/transcriptionService';
+
+const LANGUAGES: ReadonlyArray<{code: string; label: string}> = [
+  {code: 'auto', label: 'Auto'},
+  {code: 'en', label: 'English'},
+  {code: 'hi', label: 'Hindi'},
+  {code: 'hinglish', label: 'Hinglish'},
+];
+
+interface Props {
+  scope: ConfirmedScope;
+  limits: {maxAudioBytes: number; maxAudioSeconds: number};
+  disabled?: boolean;
+  onTranscribed: (text: string) => void;
+  transcribeOverride?: (
+    scope: ConfirmedScope,
+    audio: RecordedAudioPayload,
+    language?: string,
+  ) => Promise<{ok: boolean; text?: string; error?: string}>;
+}
+
+function formatSeconds(total: number): string {
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export function VoiceCaptureBar({
+  scope,
+  limits,
+  disabled = false,
+  onTranscribed,
+  transcribeOverride,
+}: Props): React.JSX.Element {
+  const tokens = useTheme();
+  const recorder = useVoiceRecorder(limits);
+  const [language, setLanguage] = useState('auto');
+  const [transcribing, setTranscribing] = useState(false);
+  const [statusError, setStatusError] = useState<string | null>(null);
+
+  const handleTranscribe = useCallback(async () => {
+    if (recorder.audio == null || transcribing) {
+      return;
+    }
+    setTranscribing(true);
+    setStatusError(null);
+    try {
+      if (transcribeOverride != null) {
+        const res = await transcribeOverride(scope, recorder.audio, language);
+        if (res.ok && res.text != null) {
+          onTranscribed(res.text);
+          await recorder.discard();
+        } else {
+          setStatusError(res.error ?? 'Transcription failed.');
+        }
+        return;
+      }
+
+      const res = await transcribeRecordedAudio(scope, recorder.audio, language);
+      if (res.ok && res.result != null) {
+        onTranscribed(res.result.text);
+        await recorder.discard();
+      } else {
+        setStatusError(res.error ?? 'Transcription failed.');
+      }
+    } finally {
+      setTranscribing(false);
+    }
+  }, [recorder, transcribing, transcribeOverride, scope, language, onTranscribed]);
+
+  return (
+    <View style={[styles.container, {backgroundColor: tokens.surface, borderColor: tokens.borderDefault}]}>
+      <View style={styles.topRow}>
+        <Text variant="labelSm" color="secondary">
+          Voice note
+        </Text>
+        <View style={styles.langRow}>
+          {LANGUAGES.map(l => {
+            const active = l.code === language;
+            return (
+              <Pressable
+                key={l.code}
+                onPress={() => setLanguage(l.code)}
+                style={[
+                  styles.langChip,
+                  {
+                    borderColor: active ? tokens.brandPrimary : tokens.borderDefault,
+                    backgroundColor: active ? tokens.surfaceElevated : tokens.canvas,
+                  },
+                ]}
+              >
+                <Text variant="labelSm" color={active ? 'brand' : 'secondary'}>
+                  {l.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+
+      {recorder.state === 'idle' && (
+        <View style={styles.controlsRow}>
+          <Button
+            label={recorder.recorderAvailable ? 'Record voice' : 'Mic requires native module'}
+            size="sm"
+            variant="secondary"
+            disabled={disabled || !recorder.recorderAvailable}
+            onPress={() => void recorder.start()}
+          />
+          <Button
+            label={recorder.pickerAvailable ? 'Upload audio' : 'Picker unavailable'}
+            size="sm"
+            variant="ghost"
+            disabled={disabled || !recorder.pickerAvailable}
+            onPress={() => void recorder.pickFile()}
+          />
+        </View>
+      )}
+
+      {(recorder.state === 'recording' || recorder.state === 'paused') && (
+        <View style={styles.controlsRow}>
+          <Text variant="labelMd" color="danger" style={styles.timer}>
+            {recorder.state === 'recording' ? '● REC ' : '❚❚ PAUSED '}
+            {formatSeconds(recorder.elapsedSeconds)}
+          </Text>
+          {recorder.state === 'recording' ? (
+            <Button label="Pause" size="sm" variant="secondary" onPress={() => void recorder.pause()} />
+          ) : (
+            <Button label="Resume" size="sm" variant="secondary" onPress={() => void recorder.resume()} />
+          )}
+          <Button label="Stop" size="sm" variant="primary" onPress={() => void recorder.stop()} />
+        </View>
+      )}
+
+      {recorder.state === 'recorded' && recorder.audio != null && (
+        <View style={styles.controlsRow}>
+          <Text variant="bodySm" color="secondary" style={styles.flexOne} numberOfLines={1}>
+            {recorder.audio.fileName} ({formatSeconds(recorder.audio.durationSeconds)})
+          </Text>
+          <Button
+            label="Transcribe"
+            size="sm"
+            variant="primary"
+            loading={transcribing}
+            onPress={() => void handleTranscribe()}
+          />
+          <Button
+            label="Discard"
+            size="sm"
+            variant="ghost"
+            disabled={transcribing}
+            onPress={() => void recorder.discard()}
+          />
+        </View>
+      )}
+
+      {(recorder.error ?? statusError) != null && (
+        <Text variant="bodySm" color="danger">
+          {recorder.error ?? statusError}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    borderWidth: hairlineWidth,
+    borderRadius: radius.md,
+    padding: spacing.md,
+    gap: spacing.sm,
+  },
+  topRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
+  },
+  langRow: {
+    flexDirection: 'row',
+    gap: spacing.xs,
+  },
+  langChip: {
+    borderWidth: hairlineWidth,
+    borderRadius: radius.full,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+  },
+  controlsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+  },
+  timer: {
+    fontFamily: fontFamilies.monoMedium,
+  },
+  flexOne: {flex: 1},
+});

@@ -12,7 +12,7 @@ import {useTheme, spacing, radius} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
 import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
 import {fetchRelationships, removeRelationship} from '../api/tasks';
-import {usePermission} from '../../../access/usePermission';
+import {useCapability} from '../../../access/usePermission';
 import type {Relationship} from '../api/schemas';
 
 const REL_LABEL: Record<string, string> = {
@@ -30,7 +30,7 @@ interface Props {
 
 export function RelationsSection({scope, taskId}: Props): React.JSX.Element {
   const tokens = useTheme();
-  const canManage = usePermission('relations.manage');
+  const canManage = useCapability('relations.manage');
 
   const query = useScopedQuery<Relationship[]>({
     scope,

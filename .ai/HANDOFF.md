@@ -1,3 +1,31 @@
+# AI Agent Handoff Brief — 2026-12-03 (Mobile Part 9 Complete)
+
+## State
+- **Status**: Mobile Part 9 complete in `mobile-frontend/` on branch `feat/mobile-app` (nothing committed; Parts 1–4 committed, Part 8 + Part 9 uncommitted). Leave the owner's `contracts/api/openapi.json` tag edit and `.ai/PR_AI_PHASE.md` alone.
+- **Follow-up fix**: Part 4 task screens now use `useCapability` for capability ids (task actions were always hidden); `tsc` errors 38 → 24 (all remaining pre-existing); `npm test` 369 passed. Then `fetchMyTasks` got `workspaceId` + row filter (Tasks tab showed other workspaces' tasks); `npm test` 370 passed.
+- **Read first**: `mobile-frontend/docs/PART_09_IMPLEMENTATION_REPORT.md`, `.ai/KNOWN_ISSUES.md` §28 (`MOB9-001..006`), DEC-128..131.
+- **Verification (after the final code edit)**: `tsc --noEmit` 0 errors in Part 9 files (38 pre-existing elsewhere, count unchanged); ESLint 0 errors on Part 9 files and tests; `npm test` 28 suites passed, 2 skipped, **369 passed** / 9 skipped (Part 9: 6 suites, 80 tests); API and permission drift OK; iOS 2,841,591 B and Android 2,850,107 B release bundles; live API `tests/integration/live-part9.test.ts` 5/5 on isolated DB `task_management_mobile9_test` (dashboard, workload, reports end to end; attendance/leave confirmed refused where the module is off; HR write flows not exercised, MOB9-005). Native builds/devices not run.
+- **Live QA recipe**: scratchpad scripts loaded `backend/.env` line by line (its `source` fails on an unquoted space), set `DATABASE_URL` to `task_management_mobile9_test`, `INTELLIX_API_URL=http://127.0.0.1:9`, port 4310, ran `prisma migrate deploy` then `node dist/main` from the shell (the preview launcher is denied the folder). Each QA phone can sign in only a few times per hour (429).
+- **Running processes**: none. `.claude/launch.json` restored byte-for-byte. Database `task_management_mobile9_test` left in place (disposable).
+- **Concurrent work**: another agent's browser-preview work (DEC-127: `package.json`, `package-lock.json`, `vite.web.config.ts`, `web-preview/`, `AuthBrandHeader.tsx`, part of `navigation/index.tsx`) is in the working tree but not in the Part 8/9 commit.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-03 (Mobile Part 8 Complete)
+
+## State
+- **Status**: Mobile Part 8 (Enterprise Approvals, Workflow Automations, Ideas & Idea-to-Task Conversion, Advanced AI Assistant & Voice Task Creation + Offline/Realtime/Audio/DeepLink infrastructure) complete on `mobile-frontend/` on branch `feat/mobile-app`. Uncommitted working tree also contains owner's `contracts/api/openapi.json` tag edit and `.ai/PR_AI_PHASE.md`; leave them untouched.
+- **Read first**: `mobile-frontend/docs/PART8_CONTRACT_MATRIX.md`, `mobile-frontend/docs/PART_08_IMPLEMENTATION_REPORT.md`, `mobile-frontend/README.md`, `.ai/KNOWN_ISSUES.md` §27 (`MOB8-001..004`), `DEC-123..127`.
+- **Verification (post-final-code-edit)**:
+  - **TS**: `0` errors across all Part 8, infrastructure, navigation, access, core API, and touched screens (filtered check over Part 8 + touched files; pre-existing Part 4 errors remain outside `TasksHomeScreen.tsx` & `CreateTaskSheet.tsx`).
+  - **ESLint**: `0` errors across all Part 8, touched files, and `tests/unit/part8/**`.
+  - **Tests (`npm test`)**: **22 passed** suites, 1 skipped (`live-contract.test.ts` — 4 skipped tests), **289 passed** tests (102 new Part 8 tests in `tests/unit/part8/{contract-part8,approvals,automations,ideas,ai,infrastructure}.test.ts`).
+  - **Drift**: `check:api-drift` OK; `check:permissions-drift` OK (230 keys).
+  - **Bundles**: iOS (`2,688,232` B) and Android (`2,696,725` B) release JS bundles built cleanly.
+- **Running processes**: none.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-03 (Mobile Part 4 Complete)
 
 ## State

@@ -25,7 +25,7 @@ import {useTheme, spacing, radius} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
 import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
 import {fetchActiveTimer, fetchTaskTimeEntries, startTimer, stopTimer} from '../api/tasks';
-import {usePermission} from '../../../access/usePermission';
+import {useCapability} from '../../../access/usePermission';
 import type {TimeEntry} from '../api/schemas';
 
 function formatDuration(seconds: number): string {
@@ -57,9 +57,9 @@ interface Props {
 
 export function TimeTrackingSection({scope, taskId}: Props): React.JSX.Element {
   const tokens = useTheme();
-  const canRead = usePermission('time.read');
-  const canTrack = usePermission('time.track');
-  const canManageOthers = usePermission('time.manageOthers');
+  const canRead = useCapability('time.read');
+  const canTrack = useCapability('time.track');
+  const canManageOthers = useCapability('time.manageOthers');
 
   const [elapsed, setElapsed] = useState(0);
   const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);

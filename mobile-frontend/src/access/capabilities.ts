@@ -137,6 +137,73 @@ export const CAPABILITIES = {
   'time.track': {scope: 'workspace', all: ['time_tracking.create'], source: 'time-tracking.service.ts startTimer(), stopTimer(), createManualEntry(), updateTimeEntry(own)'},
   /** Edit or delete another person's entry. */
   'time.manageOthers': {scope: 'workspace', all: ['time_tracking.manage'], source: 'time-tracking.service.ts updateTimeEntry(other), deleteTimeEntry(other)'},
+
+  // ---------------------------------------------------------------- Part 8: Approvals
+  'approvals.read': {scope: 'workspace', all: ['approval.read'], source: 'approval-query.service.ts list(), summary(), assertVisible()'},
+  'approvals.submit': {scope: 'workspace', all: ['approval.submit'], source: 'approval-engine.service.ts submit()'},
+  'approvals.decide': {scope: 'workspace', all: ['approval.decide'], source: 'approval-engine.service.ts decide()'},
+  'approvals.delegate': {scope: 'workspace', all: ['approval.delegate'], source: 'approval-engine.service.ts handOver(DELEGATE)'},
+  'approvals.reassign': {scope: 'workspace', all: ['approval.reassign'], source: 'approval-engine.service.ts handOver(REASSIGN)'},
+  'approvals.escalate': {scope: 'workspace', all: ['approval.escalate'], source: 'approval-engine.service.ts escalateNow()'},
+  'approvals.override': {scope: 'workspace', all: ['approval.override'], source: 'approval-engine.service.ts override()'},
+  'approvals.cancel': {scope: 'workspace', all: ['approval.cancel'], source: 'approval-engine.service.ts cancel()'},
+  'approvals.bulk': {scope: 'workspace', all: ['approval.bulk'], source: 'approvals.service.ts bulkAction()'},
+  'approvals.manage': {scope: 'workspace', all: ['approval.manage'], source: 'approval-actions.service.ts retryActions(), settings'},
+
+  // ---------------------------------------------------------------- Part 8: Automations
+  'automations.read': {scope: 'workspace', all: ['automation.read'], source: 'automations.service.ts listRules(), getRule(), simulateRule(), getExecutions()'},
+  'automations.manage': {scope: 'workspace', all: ['automation.manage'], source: 'automations.service.ts createRule(), updateRule(), activateRule(), pauseRule(), archiveRule()'},
+
+  // ---------------------------------------------------------------- Part 8: Ideas
+  'ideas.read': {scope: 'workspace', all: ['idea.read'], source: 'idea-core.service.ts actor()'},
+  'ideas.create': {scope: 'workspace', all: ['idea.create'], source: 'ideas.service.ts create(), idea-ai.service.ts structure()'},
+  'ideas.manage': {scope: 'workspace', all: ['idea.manage'], source: 'idea-core.service.ts ideaCapabilities()'},
+  'ideas.collaborate': {scope: 'workspace', all: ['idea.collaborate'], source: 'idea-collaboration.service.ts vote(), addComment()'},
+  'ideas.review': {scope: 'workspace', all: ['idea.review'], source: 'idea-review.service.ts decide()'},
+  'ideas.promote': {scope: 'workspace', all: ['idea.promote', 'task.create'], source: 'idea-rules.ts ideaCapabilities().promote'},
+
+  // ---------------------------------------------------------------- Part 8: AI
+  'ai.use': {scope: 'workspace', all: ['ai.use'], source: 'ai-engine.service.ts assertAccess()'},
+  'ai.read': {scope: 'workspace', all: ['ai.read'], source: 'ai-admin.service.ts workspaceUsage(), workspaceRequests()'},
+  'ai.tasks': {scope: 'workspace', all: ['ai.use', 'task.create'], source: 'ai-task-creator.service.ts catalog() + engine'},
+  'ai.ideas': {scope: 'workspace', all: ['ai.use', 'idea.read'], source: 'idea-ai.service.ts context() + engine'},
+
+  // ---------------------------------------------------------------- Part 9: Dashboard & analytics
+  /** dashboard-summary and custom dashboards assert workspace.read (productivity-views, dashboards.service listDashboards()). */
+  'dashboard.read': {scope: 'workspace', all: ['workspace.read'], source: 'productivity-views getDashboardSummary(); dashboards.service listDashboards()'},
+  /** Project / department / organization analytics assert analytics.read (analytics.service.ts). Personal analytics needs only a session. */
+  'analytics.read': {scope: 'workspace', all: ['analytics.read'], source: 'analytics.service.ts getProjectAnalytics(), getOperationalInsights()'},
+  /** Department analytics also asserts department.view (permission key departments.view). */
+  'analytics.departments': {scope: 'workspace', all: ['analytics.read', 'departments.view'], source: 'analytics.service.ts getDepartmentAnalytics()'},
+
+  // ---------------------------------------------------------------- Part 9: Workload
+  'workload.read': {scope: 'workspace', all: ['workload.read'], notInPersonal: true, source: 'workload.service.ts getWorkspaceWorkload()'},
+
+  // ---------------------------------------------------------------- Part 9: Attendance & leave
+  'attendance.view': {scope: 'workspace', all: ['attendance.view'], notInPersonal: true, source: 'attendance.service.ts listAttendance()'},
+  'attendance.checkIn': {scope: 'workspace', all: ['attendance.create'], notInPersonal: true, source: 'attendance.service.ts checkIn(), checkOut()'},
+  /** Team view: rows are limited server-side (getVisibleUserIdsForScope); offered to people who may approve, edit or manage attendance. */
+  'attendance.team': {
+    scope: 'workspace',
+    all: ['attendance.view'],
+    any: ['attendance.approve', 'attendance.manage', 'attendance.edit'],
+    notInPersonal: true,
+    source: 'attendance.service.ts listAttendance() scoped by getEffectiveScope()',
+  },
+  'leave.view': {scope: 'workspace', all: ['leave.view'], notInPersonal: true, source: 'leave.service.ts listLeaveRequests()'},
+  'leave.create': {scope: 'workspace', all: ['leave.create'], notInPersonal: true, source: 'leave.service.ts createLeaveRequest()'},
+  'leave.approve': {scope: 'workspace', all: ['leave.view', 'leave.approve'], notInPersonal: true, source: 'leave.service.ts approveLeaveRequest()'},
+  'leave.reject': {scope: 'workspace', all: ['leave.view', 'leave.reject'], notInPersonal: true, source: 'leave.service.ts rejectLeaveRequest()'},
+
+  // ---------------------------------------------------------------- Part 9: Report Center
+  /** report-scope.service.ts actor(): any of these opens the Report Center (else 403 REPORT_ACCESS_DENIED). */
+  'reports.access': {
+    scope: 'workspace',
+    all: [],
+    any: ['reports.view', 'reports.view_own', 'reports.create'],
+    source: 'report-scope.service.ts actor()',
+  },
+  'reports.create': {scope: 'workspace', all: ['reports.create'], source: 'generated-reports.service.ts create()'},
 } as const satisfies Record<string, Capability>;
 
 export type CapabilityId = keyof typeof CAPABILITIES;

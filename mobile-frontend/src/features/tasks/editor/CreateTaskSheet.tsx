@@ -13,7 +13,7 @@
  * Zero Socket.IO connections opened. No invented enums.
  */
 
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -29,12 +29,16 @@ import {
   View,
 } from 'react-native';
 
-import type {ConfirmedScope} from '../../workspaces/types';
+import {useCapability} from '../../../access/usePermission';
+import {useScopedQuery} from '../../../api/scoped';
 import {useTheme, spacing, radius} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
-import {useScopedQuery} from '../../../api/scoped';
-import {createUnifiedTask, fetchCreateContext, saveTaskDraft, deleteTaskDraft} from '../api/tasks';
+import {generateAiTaskDrafts} from '../../ai/api/aiApi';
+import {AiTextActionMenu} from '../../ai/components/AiTextActionMenu';
+import {VoiceCaptureBar} from '../../ai/components/VoiceCaptureBar';
+import type {ConfirmedScope} from '../../workspaces/types';
 import type {CreateContext} from '../api/schemas';
+import {createUnifiedTask, fetchCreateContext, saveTaskDraft, deleteTaskDraft} from '../api/tasks';
 import {DeadlinePicker} from '../deadlines/DeadlinePicker';
 
 function newIdempotencyKey(): string {
@@ -60,7 +64,12 @@ interface Props {
 
 export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProjectId, defaultTaskListId}: Props): React.JSX.Element {
   const tokens = useTheme();
+  const canAiTasks = useCapability('ai.tasks', scope) === 'allowed';
   const idempotencyKey = useRef(newIdempotencyKey());
+  const [entryMode, setEntryMode] = useState<'manual' | 'ai' | 'voice'>('manual');
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiDrafting, setAiDrafting] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [priority, setPriority] = useState<string | null>(null);
@@ -76,7 +85,7 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
     scope,
     key: ['create-context'],
     enabled: visible,
-    load: useCallback((signal: AbortSignal) => fetchCreateContext(scope, signal) as Promise<any>, [scope]),
+    load: useCallback((signal: AbortSignal) => fetchCreateContext(scope, signal), [scope]),
   });
 
   // Reset idempotency key on open
@@ -97,7 +106,7 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
   // Auto-select default status when context loads
   useEffect(() => {
     if (ctxQuery.data != null && statusId == null) {
-      const def = ctxQuery.data.statuses.find(s => s.isDefault) ?? ctxQuery.data!.statuses[0];
+      const def = ctxQuery.data.statuses.find(s => s.isDefault) ?? ctxQuery.data.statuses[0];
       if (def != null) {
         setStatusId(def.id);
       }
@@ -150,17 +159,16 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
     setSubmitting(true);
     setFieldErrors([]);
     try {
+      const trimmedDesc = description.trim();
       const {result, stillCurrent} = await createUnifiedTask(scope, {
         title: title.trim(),
-        description: description.trim() || undefined,
-        priority: priority ?? undefined,
-        statusId: statusId ?? undefined,
-        dueDate: dueDate ?? undefined,
-        isAllDay: dueDate != null ? isAllDay : undefined,
-        dueTimezone: dueTimezone ?? undefined,
-        hasExplicitTime: dueDate != null ? !isAllDay : undefined,
-        projectId: defaultProjectId,
-        taskListId: defaultTaskListId,
+        ...(trimmedDesc !== '' ? {description: trimmedDesc} : {}),
+        ...(priority != null ? {priority} : {}),
+        ...(statusId != null ? {statusId} : {}),
+        ...(dueDate != null ? {dueDate, isAllDay, hasExplicitTime: !isAllDay} : {}),
+        ...(dueTimezone != null ? {dueTimezone} : {}),
+        ...(defaultProjectId != null ? {projectId: defaultProjectId} : {}),
+        ...(defaultTaskListId != null ? {taskListId: defaultTaskListId} : {}),
         idempotencyKey: idempotencyKey.current,
       });
       if (!stillCurrent) {
@@ -175,7 +183,8 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
           onClose();
         }
       } else {
-        const issues: FieldIssue[] = (result.problem as any).fieldIssues ?? [];
+        const problemObj = result.problem as {fieldIssues?: FieldIssue[]};
+        const issues: FieldIssue[] = problemObj.fieldIssues ?? [];
         if (issues.length > 0) {
           setFieldErrors(issues);
         } else {
@@ -186,6 +195,43 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
       setSubmitting(false);
     }
   }, [scope, title, description, priority, statusId, dueDate, isAllDay, dueTimezone, defaultProjectId, defaultTaskListId, onCreated, onClose]);
+
+  const handleDraftWithAi = useCallback(async () => {
+    const trimmed = aiPrompt.trim();
+    if (trimmed === '' || aiDrafting) {
+      return;
+    }
+    setAiDrafting(true);
+    setAiError(null);
+    try {
+      const write = await generateAiTaskDrafts(scope, {
+        instruction: trimmed,
+        projectId: defaultProjectId,
+      });
+      if (!write.stillCurrent) {
+        return;
+      }
+      if (write.result.ok && write.result.data.drafts[0] != null) {
+        const d = write.result.data.drafts[0];
+        setTitle(d.title);
+        setDescription(d.description);
+        if (d.priority !== 'NONE') {
+          setPriority(d.priority);
+        }
+        if (d.dueDate != null) {
+          setDueDate(d.dueDate);
+          setIsAllDay(d.dueTime == null);
+        }
+        setEntryMode('manual');
+      } else if (!write.result.ok) {
+        setAiError(write.result.problem.detail ?? 'Could not generate task draft.');
+      } else {
+        setAiError('No draft returned. Try adding more detail.');
+      }
+    } finally {
+      setAiDrafting(false);
+    }
+  }, [aiPrompt, aiDrafting, scope, defaultProjectId]);
 
   const titleError = fieldErrors.find(e => e.field === 'title');
   const ctx = ctxQuery.data;
@@ -212,6 +258,89 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
         </View>
 
         <ScrollView style={styles.body} keyboardShouldPersistTaps="handled">
+          {canAiTasks && (
+            <View style={[styles.chipRow, styles.fieldGroup]}>
+              {(
+                [
+                  {key: 'manual', label: 'Manual'},
+                  {key: 'ai', label: 'AI text'},
+                  {key: 'voice', label: 'Voice'},
+                ] as const
+              ).map(m => {
+                const active = entryMode === m.key;
+                return (
+                  <Pressable
+                    key={m.key}
+                    onPress={() => setEntryMode(m.key)}
+                    style={[
+                      styles.chip,
+                      {
+                        borderColor: active ? tokens.brandPrimary : tokens.borderDefault,
+                        backgroundColor: active ? tokens.brandPrimary : 'transparent',
+                      },
+                    ]}
+                    accessibilityRole="tab"
+                    accessibilityState={{selected: active}}
+                  >
+                    <Text
+                      style={[
+                        styles.chipText,
+                        {
+                          fontFamily: fontFamilies.sansMedium,
+                          color: active ? tokens.textOnBrand : tokens.textSecondary,
+                        },
+                      ]}
+                    >
+                      {m.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
+
+          {entryMode !== 'manual' && canAiTasks && (
+            <View style={styles.fieldGroup}>
+              {entryMode === 'voice' && (
+                <VoiceCaptureBar
+                  scope={scope}
+                  limits={{
+                    maxAudioBytes: 25 * 1024 * 1024,
+                    maxAudioSeconds: 900,
+                  }}
+                  onTranscribed={text => {
+                    setAiPrompt(prev => (prev.trim() === '' ? text : `${prev}\n${text}`));
+                  }}
+                />
+              )}
+              <TextInput
+                style={[styles.descInput, {fontFamily: fontFamilies.sansRegular, color: tokens.textPrimary, borderColor: tokens.hairline}]}
+                placeholder="Describe the task naturally (assignee, deadline, checklist)..."
+                placeholderTextColor={tokens.textDisabled}
+                value={aiPrompt}
+                onChangeText={setAiPrompt}
+                multiline
+              />
+              {aiError != null && (
+                <Text style={[styles.fieldError, {fontFamily: fontFamilies.sansRegular, color: tokens.semanticDanger}]}>
+                  {aiError}
+                </Text>
+              )}
+              <Pressable
+                onPress={() => void handleDraftWithAi()}
+                disabled={aiDrafting || aiPrompt.trim() === ''}
+                style={[
+                  styles.pickerRow,
+                  {borderColor: tokens.brandPrimary, justifyContent: 'center'},
+                ]}
+              >
+                <Text style={[styles.fieldLabel, {fontFamily: fontFamilies.sansSemiBold, color: tokens.brandPrimary}]}>
+                  {aiDrafting ? 'Generating draft...' : 'Generate task draft (review before save)'}
+                </Text>
+              </Pressable>
+            </View>
+          )}
+
           {/* Title */}
           <View style={styles.fieldGroup}>
             <TextInput
@@ -250,6 +379,11 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
               numberOfLines={4}
               textAlignVertical="top"
               maxLength={4000}
+            />
+            <AiTextActionMenu
+              scope={scope}
+              text={description}
+              onApply={setDescription}
             />
           </View>
 

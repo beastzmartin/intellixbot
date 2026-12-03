@@ -1,5 +1,19 @@
 # Prioritized Next Steps Queue
 
+## Mobile Part 9 Complete (2026-12-03)
+1. Review and commit `feat/mobile-app` (Part 8 + Part 9 are uncommitted).
+3. Decide on `react-native-blob-util` (PROPOSED, MOB9-002) for PDF/XLSX save/preview.
+4. Provide a QA workspace with attendance + leave modules and run `tests/integration/live-part9.test.ts` (MOB9-005); fix `scripts/qa-backend.sh` env loading.
+5. Backend follow-ups if wanted (MOB9-001): leave balances, attendance breaks/corrections, HR report types, realtime events for attendance/leave.
+6. Native builds and device checks (MOB3-001).
+
+## Mobile Part 8 Complete (2026-12-03)
+1. Review & commit `feat/mobile-app` (Parts 1–4 + Part 8; keep owner's uncommitted `contracts/api/openapi.json` tag edit and `.ai/PR_AI_PHASE.md` isolated).
+2. Generate `ios/` and `android/` RN 0.76 native projects, link native audio recording (`NativeModules.AtmpAudioRecorder`) and SQLite/WatermelonDB storage backend (`PersistentStorageAdapter`), and run device checks (`MOB3-001`, `MOB8-003`).
+3. Supply staging origin + QA accounts (with AI Engine & OpenRouter configured) to run live API, `/realtime`, approval conflict, voice transcription, and AI task creation integration verification (`MOB3-006`, `MOB8-004`).
+4. Optional backend parity follow-ups if desired: add `POST /automations/:id/duplicate`, `POST /automations/:id/executions/:execId/retry`, `automation.executed` WebSocket emission, and `expectedVersion` OCC on `PATCH /ideas/:id` (`MOB8-001`, `MOB8-002`).
+5. Complete remaining Part 5 task edit/picker sheets (`EditTaskSheet`, bulk actions) and native onboarding/registration steps (`MOB2-001`, `MOB4-002..004`).
+
 ## Mobile Part 4 Complete (2026-12-03)
 1. Commit `feat/mobile-app` branch (Parts 1–4) once the team is ready for a code review; the branch is clean except for `.ai/` and `CHANGELOG.md` updates.
 2. Generate the RN 0.76 native projects, install Xcode/CocoaPods and JDK/Android SDK, run both native builds and the device checklist (MOB3-001, MOB4-001).

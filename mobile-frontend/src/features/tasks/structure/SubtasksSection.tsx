@@ -12,7 +12,7 @@ import {useTheme, spacing, radius} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
 import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
 import {fetchTaskDetail, createSubtask} from '../api/tasks';
-import {usePermission} from '../../../access/usePermission';
+import {useCapability} from '../../../access/usePermission';
 import type {Subtask} from '../api/schemas';
 
 function newKey(): string {
@@ -26,7 +26,7 @@ interface Props {
 
 export function SubtasksSection({scope, taskId}: Props): React.JSX.Element {
   const tokens = useTheme();
-  const canCreate = usePermission('tasks.create');
+  const canCreate = useCapability('tasks.create');
   const [adding, setAdding] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [creating, setCreating] = useState(false);

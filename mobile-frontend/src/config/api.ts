@@ -109,4 +109,204 @@ export const apiPaths = {
     `/invitations/${enc(invitationId)}/resend`,
   invitationRevoke: (invitationId: string): string =>
     `/invitations/${enc(invitationId)}/revoke`,
+
+  // Part 8 — Approvals
+  workspaceApprovalDashboard: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/approval-dashboard`,
+  workspaceApprovalPermissions: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/approval-permissions`,
+  workspaceApprovals: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/approvals`,
+  workspaceApprovalsBulk: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/approvals/bulk`,
+  workspaceApprovalDelegations: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/approval-delegations`,
+  approvalDelegation: (delegationId: string): string =>
+    `/approval-delegations/${enc(delegationId)}`,
+  approvalDetail: (approvalId: string): string => `/approvals/${enc(approvalId)}`,
+  approvalDecisions: (approvalId: string): string => `/approvals/${enc(approvalId)}/decisions`,
+  approvalResubmit: (approvalId: string): string => `/approvals/${enc(approvalId)}/resubmit`,
+  approvalWithdraw: (approvalId: string): string => `/approvals/${enc(approvalId)}/withdraw`,
+  approvalCancel: (approvalId: string): string => `/approvals/${enc(approvalId)}/cancel`,
+  approvalComments: (approvalId: string): string => `/approvals/${enc(approvalId)}/comments`,
+  approvalDelegate: (approvalId: string): string => `/approvals/${enc(approvalId)}/delegate`,
+  approvalReassign: (approvalId: string): string => `/approvals/${enc(approvalId)}/reassign`,
+  approvalEscalate: (approvalId: string): string => `/approvals/${enc(approvalId)}/escalate`,
+  approvalOverride: (approvalId: string): string => `/approvals/${enc(approvalId)}/override`,
+  approvalResolveApprovers: (approvalId: string): string =>
+    `/approvals/${enc(approvalId)}/resolve-approvers`,
+  approvalRetryActions: (approvalId: string): string =>
+    `/approvals/${enc(approvalId)}/retry-actions`,
+  approvalAttachments: (approvalId: string): string =>
+    `/approvals/${enc(approvalId)}/attachments`,
+  taskApproval: (taskId: string): string => `/tasks/${enc(taskId)}/approval`,
+  taskApprovalSubmit: (taskId: string): string => `/tasks/${enc(taskId)}/approval/submit`,
+
+  // Part 8 — Automations
+  workspaceAutomations: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/automations`,
+  automation: (automationId: string): string => `/automations/${enc(automationId)}`,
+  automationActivate: (automationId: string): string =>
+    `/automations/${enc(automationId)}/activate`,
+  automationPause: (automationId: string): string => `/automations/${enc(automationId)}/pause`,
+  automationArchive: (automationId: string): string => `/automations/${enc(automationId)}/archive`,
+  automationSimulate: (): string => '/automations/simulate',
+  automationExecutions: (automationId: string): string =>
+    `/automations/${enc(automationId)}/executions`,
+
+  // Part 8 — Ideas & Idea AI
+  workspaceIdeas: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/ideas`,
+  workspaceIdeasMeta: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/ideas/meta`,
+  workspaceIdeasStats: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ideas/stats`,
+  workspaceIdeasBoard: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ideas/board`,
+  workspaceIdea: (workspaceId: string, ideaId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ideas/${enc(ideaId)}`,
+  workspaceIdeaArchive: (workspaceId: string, ideaId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ideas/${enc(ideaId)}/archive`,
+  workspaceIdeaRestore: (workspaceId: string, ideaId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ideas/${enc(ideaId)}/restore`,
+  workspaceIdeaMove: (workspaceId: string, ideaId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ideas/${enc(ideaId)}/move`,
+  workspaceIdeaVote: (workspaceId: string, ideaId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ideas/${enc(ideaId)}/vote`,
+  workspaceIdeaFollow: (workspaceId: string, ideaId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ideas/${enc(ideaId)}/follow`,
+  workspaceIdeaComments: (workspaceId: string, ideaId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ideas/${enc(ideaId)}/comments`,
+  workspaceIdeaComment: (workspaceId: string, ideaId: string, commentId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ideas/${enc(ideaId)}/comments/${enc(commentId)}`,
+  workspaceIdeaReactions: (workspaceId: string, ideaId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ideas/${enc(ideaId)}/reactions`,
+  workspaceIdeaActivity: (workspaceId: string, ideaId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ideas/${enc(ideaId)}/activity`,
+  workspaceIdeaAttachments: (workspaceId: string, ideaId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ideas/${enc(ideaId)}/attachments`,
+  workspaceIdeaAttachment: (workspaceId: string, ideaId: string, assetId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ideas/${enc(ideaId)}/attachments/${enc(assetId)}`,
+  workspaceIdeaReviewSubmit: (workspaceId: string, ideaId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ideas/${enc(ideaId)}/review/submit`,
+  workspaceIdeaReviewDecision: (workspaceId: string, ideaId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ideas/${enc(ideaId)}/review/decision`,
+  workspaceIdeaReviewHistory: (workspaceId: string, ideaId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ideas/${enc(ideaId)}/review/history`,
+  workspaceIdeaConversionPrefill: (workspaceId: string, ideaId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ideas/${enc(ideaId)}/conversion/prefill`,
+  workspaceIdeaConvert: (workspaceId: string, ideaId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ideas/${enc(ideaId)}/convert`,
+  workspaceIdeaConversion: (workspaceId: string, ideaId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ideas/${enc(ideaId)}/conversion`,
+  workspaceIdeaConversionRetry: (workspaceId: string, ideaId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ideas/${enc(ideaId)}/conversion/retry`,
+  workspaceIdeaAiContext: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ai/ideas/context`,
+  workspaceIdeaAiTranscribe: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ai/ideas/transcribe`,
+  workspaceIdeaAiTranscribeUpload: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ai/ideas/transcribe/upload`,
+  workspaceIdeaAiStructure: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ai/ideas/structure`,
+  workspaceIdeaAiActions: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ai/ideas/actions`,
+  workspaceIdeaAiSimilar: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ai/ideas/similar`,
+  workspaceIdeaAiDiscussionSummary: (workspaceId: string, ideaId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ai/ideas/${enc(ideaId)}/discussion-summary`,
+  workspaceIdeaAiProposal: (workspaceId: string, ideaId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ai/ideas/${enc(ideaId)}/proposal`,
+  workspaceIdeaAiTaskPlan: (workspaceId: string, ideaId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ai/ideas/${enc(ideaId)}/task-plan`,
+  workspaceIdeaAiLinkTasks: (workspaceId: string, ideaId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ai/ideas/${enc(ideaId)}/link-tasks`,
+
+  // Part 8 — AI Engine & AI Task Creator
+  workspaceAiOverview: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/ai`,
+  workspaceAiGenerate: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ai/generate`,
+  workspaceAiRewrite: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ai/rewrite`,
+  workspaceAiSummarize: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ai/summarize`,
+  workspaceAiTranslate: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ai/translate`,
+  workspaceAiUsage: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/ai/usage`,
+  workspaceAiBilling: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ai/billing`,
+  workspaceTasksAiContext: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/tasks/ai/context`,
+  workspaceTasksAiTranscribe: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/tasks/ai/transcribe`,
+  workspaceTasksAiTranscribeUpload: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/tasks/ai/transcribe/upload`,
+  workspaceTasksAiDrafts: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/tasks/ai/drafts`,
+  workspaceTasksAiRegenerate: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/tasks/ai/drafts/regenerate`,
+  workspaceTasksAiValidate: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/tasks/ai/drafts/validate`,
+  workspaceTasksAiAssist: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/tasks/ai/assist`,
+  workspaceTasksAiCreate: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/tasks/ai/create`,
+  workspaceProjects: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/projects`,
+
+  // Part 9 — Dashboard & analytics
+  meTasks: (): string => '/me/tasks',
+  meAnalytics: (): string => '/me/analytics',
+  projectAnalytics: (projectId: string): string => `/projects/${enc(projectId)}/analytics`,
+  departmentAnalytics: (departmentId: string): string => `/departments/${enc(departmentId)}/analytics`,
+  organizationAnalytics: (organizationId: string): string =>
+    `/organizations/${enc(organizationId)}/analytics`,
+  workspaceDashboardSummary: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/dashboard-summary`,
+  workspaceDashboardFilterOptions: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/dashboards/filters/options`,
+  workspaceDashboards: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/dashboards`,
+  dashboardQuery: (dashboardId: string): string => `/dashboards/${enc(dashboardId)}/query`,
+
+  // Part 9 — Workload
+  workspaceWorkload: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/workload`,
+
+  // Part 9 — Attendance & leave (hr.controller.ts)
+  workspaceAttendance: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/attendance`,
+  workspaceAttendanceCheckIn: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/check-in`,
+  workspaceAttendanceCheckOut: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/check-out`,
+  workspaceLeaveRequests: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/leave-requests`,
+  workspaceLeaveApprove: (workspaceId: string, leaveId: string): string =>
+    `/workspaces/${enc(workspaceId)}/leave-requests/${enc(leaveId)}/approve`,
+  workspaceLeaveReject: (workspaceId: string, leaveId: string): string =>
+    `/workspaces/${enc(workspaceId)}/leave-requests/${enc(leaveId)}/reject`,
+  workspaceLeaveCancel: (workspaceId: string, leaveId: string): string =>
+    `/workspaces/${enc(workspaceId)}/leave-requests/${enc(leaveId)}/cancel`,
+
+  // Part 9 — Report Center (generated-reports.controller.ts, report-ai.controller.ts)
+  reportBuilderTypes: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/report-builder/types`,
+  reportBuilderColumns: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/report-builder/columns`,
+  reportBuilderSettings: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/report-builder/settings`,
+  generatedReports: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/generated-reports`,
+  generatedReport: (workspaceId: string, reportId: string): string =>
+    `/workspaces/${enc(workspaceId)}/generated-reports/${enc(reportId)}`,
+  generatedReportStatus: (workspaceId: string, reportId: string): string =>
+    `/workspaces/${enc(workspaceId)}/generated-reports/${enc(reportId)}/status`,
+  generatedReportData: (workspaceId: string, reportId: string): string =>
+    `/workspaces/${enc(workspaceId)}/generated-reports/${enc(reportId)}/data`,
+  generatedReportRetry: (workspaceId: string, reportId: string): string =>
+    `/workspaces/${enc(workspaceId)}/generated-reports/${enc(reportId)}/retry`,
+  generatedReportDownloadLink: (workspaceId: string, reportId: string): string =>
+    `/workspaces/${enc(workspaceId)}/generated-reports/${enc(reportId)}/download-link`,
+  generatedReportDownload: (workspaceId: string, reportId: string): string =>
+    `/workspaces/${enc(workspaceId)}/generated-reports/${enc(reportId)}/download`,
+  reportAiContext: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ai/reports/context`,
+  reportAiInsights: (workspaceId: string, reportId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ai/reports/generated/${enc(reportId)}/insights`,
 } as const;

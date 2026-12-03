@@ -10,17 +10,20 @@
  * Trash uses GET /workspaces/{id}/tasks/trash.
  */
 
-import React, {useCallback, useState} from 'react';
+import {useNavigation} from '@react-navigation/native';
+import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
+import React, {useState} from 'react';
 import {Pressable, StyleSheet, Text, View} from 'react-native';
 
-import {useScope} from '../../workspaces';
-import {useTheme, spacing, radius} from '../../../design/theme';
+import {useCapability} from '../../../access/usePermission';
+import {useTheme, spacing} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
-import {usePermission} from '../../../access/usePermission';
+import type {TasksStackParamList} from '../../../navigation/types';
+import {useScope} from '../../workspaces';
 
-import {MyTasksView} from './MyTasksView';
-import {InboxView} from './InboxView';
 import {ArchiveView} from './ArchiveView';
+import {InboxView} from './InboxView';
+import {MyTasksView} from './MyTasksView';
 import {TrashView} from './TrashView';
 
 export type ViewKey = 'my-tasks' | 'today' | 'upcoming' | 'overdue' | 'inbox' | 'archive' | 'trash';
@@ -41,11 +44,13 @@ const MORE_VIEWS: Array<{key: ViewKey; label: string; capId?: string}> = [
 export function TasksHomeScreen(): React.JSX.Element {
   const tokens = useTheme();
   const scope = useScope();
+  const navigation = useNavigation<NativeStackNavigationProp<TasksStackParamList, 'TasksHome'>>();
   const [activeView, setActiveView] = useState<ViewKey>('my-tasks');
 
-  const canInbox = usePermission('tasks.inbox');
-  const canArchive = usePermission('tasks.archiveView');
-  const canTrash = usePermission('tasks.trashView');
+  const canAiTasks = useCapability('ai.tasks');
+  const canInbox = useCapability('tasks.inbox');
+  const canArchive = useCapability('tasks.archiveView');
+  const canTrash = useCapability('tasks.trashView');
 
   const capMap: Record<string, boolean> = {
     'tasks.inbox': canInbox === 'allowed',
@@ -83,6 +88,18 @@ export function TasksHomeScreen(): React.JSX.Element {
             </Text>
           </Pressable>
         ))}
+        {canAiTasks === 'allowed' && (
+          <Pressable
+            onPress={() => navigation.navigate('AiTaskCreator')}
+            style={[styles.pickerItem, {marginLeft: 'auto'}]}
+            accessibilityRole="button"
+            accessibilityLabel="Create tasks with AI"
+          >
+            <Text style={[styles.pickerLabel, {fontFamily: fontFamilies.sansSemiBold, color: tokens.brandPrimary}]}>
+              AI Create
+            </Text>
+          </Pressable>
+        )}
       </View>
 
       <View style={styles.content}>

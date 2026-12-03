@@ -13,12 +13,68 @@ import type {NavigatorScreenParams} from '@react-navigation/native';
 export type TasksStackParamList = {
   TasksHome: undefined;
   TaskDetail: {taskId: string; workspaceId: string};
+  AiTaskCreator:
+    | {
+        ideaId?: string;
+        initialInstruction?: string;
+        projectId?: string;
+        confirmShare?: boolean;
+      }
+    | undefined;
+};
+
+export type ApprovalsStackParamList = {
+  ApprovalsInbox: undefined;
+  ApprovalDetail: {approvalId: string; workspaceId: string};
+  TaskDetail: {taskId: string; workspaceId: string};
+};
+
+export type IdeasStackParamList = {
+  IdeasHome: undefined;
+  IdeaDetail: {ideaId: string; workspaceId: string};
+  IdeaConvert: {ideaId: string; workspaceId: string};
+  AiTaskCreator:
+    | {
+        ideaId?: string;
+        initialInstruction?: string;
+        projectId?: string;
+        confirmShare?: boolean;
+      }
+    | undefined;
+  TaskDetail: {taskId: string; workspaceId: string};
 };
 
 export type WorkspaceStackParamList = {
   WorkspaceHome: undefined;
   Invitations: {initialTab?: 'received' | 'sent'} | undefined;
   InviteCreate: undefined;
+  AutomationsHome: undefined;
+  AutomationDetail: {automationId: string; workspaceId: string};
+  AutomationSimulate: {automationId: string; workspaceId: string};
+  AutomationExecutions: {automationId: string; workspaceId: string};
+  AiAssistant: undefined;
+  AiTaskCreator:
+    | {
+        ideaId?: string;
+        initialInstruction?: string;
+        projectId?: string;
+        confirmShare?: boolean;
+      }
+    | undefined;
+  // Part 9 — dashboard destinations (reached from the Workspace home "More" list)
+  TaskDetail: {taskId: string; workspaceId: string};
+  Analytics: undefined;
+  Workload: undefined;
+  WorkloadMember: {workspaceId: string; userId: string; name: string};
+  Attendance: undefined;
+  AttendanceHistory: undefined;
+  TeamAttendance: undefined;
+  Leave: undefined;
+  LeaveApply: undefined;
+  LeaveApprovals: undefined;
+  Reports: undefined;
+  ReportGenerate: {reportType?: string} | undefined;
+  ReportDetail: {reportId: string; workspaceId: string};
 };
 
 export type DirectoryStackParamList = {
@@ -36,8 +92,10 @@ export type AccountStackParamList = {
 
 export type TenantTabParamList = {
   WorkspaceTab: NavigatorScreenParams<WorkspaceStackParamList> | undefined;
-  DirectoryTab: NavigatorScreenParams<DirectoryStackParamList> | undefined;
   TasksTab: NavigatorScreenParams<TasksStackParamList> | undefined;
+  ApprovalsTab: NavigatorScreenParams<ApprovalsStackParamList> | undefined;
+  IdeasTab: NavigatorScreenParams<IdeasStackParamList> | undefined;
+  DirectoryTab: NavigatorScreenParams<DirectoryStackParamList> | undefined;
   AccountTab: NavigatorScreenParams<AccountStackParamList> | undefined;
 };
 

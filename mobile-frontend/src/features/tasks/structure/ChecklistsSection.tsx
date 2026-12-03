@@ -14,7 +14,7 @@ import {useTheme, spacing, radius} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
 import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
 import {fetchChecklists, toggleChecklistItem, addChecklistItem} from '../api/tasks';
-import {usePermission} from '../../../access/usePermission';
+import {useCapability} from '../../../access/usePermission';
 import type {Checklist} from '../api/schemas';
 
 interface Props {
@@ -24,8 +24,8 @@ interface Props {
 
 export function ChecklistsSection({scope, taskId}: Props): React.JSX.Element {
   const tokens = useTheme();
-  const canToggle = usePermission('checklist.toggle');
-  const canEdit = usePermission('checklist.edit');
+  const canToggle = useCapability('checklist.toggle');
+  const canEdit = useCapability('checklist.edit');
   const [addingTo, setAddingTo] = useState<string | null>(null);
   const [newItem, setNewItem] = useState('');
   const [acting, setActing] = useState<string | null>(null);

@@ -1,5 +1,32 @@
 # Project Milestone Progress & Verification Record
 
+## Mobile Part 9 — Dashboards, Analytics, Workload, Attendance, Leave & Reports (`mobile-frontend/`) (2026-12-03)
+
+- **Status**: `COMPLETED` in code; `PARTIALLY VERIFIED` (native builds/devices and live HR write flows not run).
+- **Scope**: Workspace home dashboard (personal + permission-gated manager blocks, custom dashboard widgets `KPI_CARD`/`BAR_CHART`/`DONUT_CHART`/`APPROVAL_QUEUE`), Analytics (personal/project/department/organization, date filters), Team workload, Attendance (check-in/out, history, team day view), Leave (apply, drafts, history, cancel, approvals), Report Center (generate, poll, view, CSV share, AI summary), shared charts, offline snapshots, secure downloads, deep links. Report: `mobile-frontend/docs/PART_09_IMPLEMENTATION_REPORT.md`.
+- **Verification (after the final code edit)**: `tsc --noEmit` 0 errors in Part 9 files (38 pre-existing elsewhere, count unchanged); ESLint 0 errors on Part 9 files and tests; `npm test` 28 suites passed, 2 skipped, **369 passed** / 9 skipped (Part 9: 6 suites, 80 tests); API and permission drift OK; iOS 2,841,591 B and Android 2,850,107 B release bundles; live API `tests/integration/live-part9.test.ts` 5/5 on isolated DB `task_management_mobile9_test` (dashboard, workload, reports end to end; attendance/leave confirmed refused where the module is off; HR write flows not exercised, MOB9-005). Native builds/devices not run.
+
+---
+
+## Mobile Part 8 — Enterprise Approvals, Automations, Ideas & AI Assistant (`mobile-frontend/`) (2026-12-03)
+
+- **Status**: `COMPLETED` & `VERIFIED` (tests, bundles, TS/ESLint on Part 8 + touched files); live server & device mic/native builds pending (`MOB3-001`, `MOB8-004`).
+- **Scope**:
+  - **Infrastructure (`src/infrastructure/`)**: Persistent `offline/` cache + FIFO outbox + NetInfo sync engine; lightweight Engine.IO v4 / Socket.IO `/realtime` WebSocket client (`eventId` LRU 500 dedupe); fail-closed native audio adapter boundary (`audio/`); `atmp://` & `https://app.atmp.io` scope-checked `deep-linking/`.
+  - **Module A (`src/features/approvals/`)**: Approval Inbox, Detail, native `ApprovalStageTimeline` (sequential/parallel/conditional/blocked/external), `ApprovalDecisionSheet` (`APPROVE`, `REJECT`, `REQUEST_CHANGES`), `ApprovalHandoverSheet` (delegate/escalate), `TaskApprovalSection` on `TaskDetailScreen`, HTTP 409 conflict recovery, and policy-gated FIFO offline queue.
+  - **Module B (`src/features/automations/`)**: Automations Center, Detail + `WorkflowNodeGraph` (`WHEN`/`IF`/`THEN`/`AND` + unknown node fallback), online-only status toggles, `AutomationSimulateScreen` (`POST /automations/simulate`), and `AutomationExecutionsScreen`.
+  - **Module C (`src/features/ideas/`)**: Ideas Home (`ALL`/`SKETCHPAD`/`OPEN`/`TEAM`, offline drafts via `ideaDraftStore`), `QuickIdeaCaptureSheet` (text + voice + AI structuring preserving raw text on failure), `IdeaDetailScreen` (`IdeaAiEnhanceSheet` with confirmation + staleness check), and `IdeaConvertScreen` (single task `/convert` + multi-task AI plan -> `AiTaskCreator` -> `/link-tasks`, approval & `PRIVATE` share confirmation).
+  - **Module D (`src/features/ai/`)**: `AiTaskCreatorScreen` (`GET /tasks/ai/context`, base64/multipart voice transcription, NL drafting, inline edits, regeneration, local/server validation, idempotent batch create) & `AiAssistantScreen` (`/ai/generate`, `/summarize`, `/rewrite`, `/translate`, read-only `/ai` & `/ai/billing`).
+  - **Docs**: Contract-to-Feature Matrix in [`mobile-frontend/docs/PART8_CONTRACT_MATRIX.md`](mobile-frontend/docs/PART8_CONTRACT_MATRIX.md) & updated [`mobile-frontend/README.md`](mobile-frontend/README.md).
+- **Verification (post-final-code-edit)**:
+  - **TS (`tsc --noEmit`)**: 0 errors across all Part 8 and edited files (`src/infrastructure/**`, `src/features/{approvals,automations,ideas,ai,workspaces}/**`, `src/navigation/**`, `src/access/**`, `src/config/api.ts`, `src/api/{client,scoped}.ts`, `src/design/components/Glyph.tsx`, `src/features/tasks/views/TasksHomeScreen.tsx`, `src/app/App.tsx`).
+  - **ESLint**: 0 errors across all Part 8, touched files, and `tests/unit/part8/**`.
+  - **Jest (`npm test -- --no-coverage`)**: **22 passed**, 1 skipped (`live-contract.test.ts` — 4 skipped tests), **286/286** passed (includes 99 new Part 8 tests across 6 suites verifying OpenAPI bindings, 22 capabilities, approvals offline/409, automations, ideas, AI drafting/privacy, realtime, deep linking, and audio).
+  - **Contract/Permissions Drift**: `npm run check:api-drift` OK; `npm run check:permissions-drift` OK (230 keys).
+  - **Bundles (`npx react-native bundle`)**: iOS `2,680,683` bytes and Android `2,689,176` bytes compiled cleanly.
+
+---
+
 ## 1. Phase Completion Summary
 
 | Phase | Description | Status | Completion % | Verified? |
@@ -13,7 +40,7 @@
 | **Phase 6** | Complete Advanced Task Management Web Interface (Kanban, Table, Calendar, Gantt, Detail Modal) | `COMPLETED` | **100%** | ✅ Verified |
 | **Phase 7** | Real-Time Sync, Live Collaboration & Multi-Channel Notifications | `COMPLETED` | **100%** | ✅ Verified |
 | **Phase 8** | Automations, Custom Workflows, Approvals, Analytics & Role Dashboards (Parts 1–3) | `COMPLETED` | **100%** | ✅ Approvals, Task Settings, Reports & Dashboards Parts 1–3 Verified |
-| **Phase 9** | Mobile Application Development (Parts 1–4 of 10) | `IN PROGRESS` | **40%** | ⚠️ Unit 187/187, typecheck, lint, API + permission drift, iOS/Android release bundles; native builds, device and live checks not run |
+| **Phase 9** | Mobile Application Development (Parts 1–4 + Part 8 Complete) | `IN PROGRESS` | **65%** | ⚠️ Unit/Contract **286/286** (`22/23` suites pass, 1 skipped live integration), Part 8 TS/ESLint 0 errors, API + permission drift OK, iOS/Android release bundles built (`2.68 MB` / `2.69 MB`); native builds, device and live checks blocked by missing native projects (`MOB3-001`) |
 | **Phase 10** | Security Hardening & Performance QA | `COMPLETED` (Unified Auth + Google Sign-In Added) | **100%** | ✅ Backend Unit `34/34` (`281/281`), Integration `7/7` (`33/33`), Verified E2E `4/4` (`multi-login-http` `46/46`, `people-accounts` `31/31`, `auth` `3/3`, `saas-platform` `56/56`), Web `31/31` (`140/140`) + `next build` + Headless Chrome CDP |
 | **Phase 11** | Production Infrastructure & Deployment | `IN_PROGRESS` | **90%** | ✅ Part 03A–03B Ready on Code/Runbook/Smoke (`docs/operations/PRODUCTION_DEPLOYMENT_RUNBOOK.md`); Docker Host Build, `pg_dump`, External Secrets & Cloud Cutover Pending |
 | **Phase 12** | Future AI & Next-Gen Capabilities | `IN_PROGRESS` (AI Engine, AI Task Creator, AI Ideas, AI Reports, AI Management & Control Center, AI Pricing & Billing done) | **80%** | ✅ Five AI phases verified together on PostgreSQL against an OpenRouter stand-in (E2E `47/47` + `36/36` + `11/11` + `14/14`); live OpenRouter run pending (AICC-001) |

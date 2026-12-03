@@ -7,8 +7,10 @@
  * No Socket.IO connections, no invented enums, no guessed routes.
  */
 
-import type {ConfirmedScope} from '../../workspaces/types';
+import type {ApiResult} from '../../../api/client';
 import {scopedRead, scopedWrite} from '../../../api/scoped';
+import type {ConfirmedScope} from '../../workspaces/types';
+
 import {
   AckSchema,
   ActiveTimerSchema,
@@ -39,9 +41,14 @@ import {
   type TaskQueryResponse,
   type TimeEntry,
 } from './schemas';
-import type {ApiResult} from '../../../api/client';
 
-const BASE = '/api/v1';
+/**
+ * Paths are relative to getApiBase(), which already ends in /api/v1; the
+ * transport (assertRelativeApiPath) rejects a repeated prefix. Part 9 fix:
+ * this was '/api/v1', so every task request failed at runtime (tests mock
+ * scopedRead/scopedWrite and did not catch it).
+ */
+const BASE = '';
 
 // ---------------------------------------------------------------- views
 
@@ -51,7 +58,17 @@ export async function fetchMyTasks(
   filter: 'today' | 'upcoming' | 'overdue' | 'completed' | 'following' | 'all',
   signal: AbortSignal,
 ) {
-  return scopedRead(scope, `${BASE}/me/tasks`, MyTasksResponseSchema, {signal, query: {filter}});
+  // /me/tasks is not workspace-scoped by path: without `workspaceId` the server returns
+  // tasks from every workspace the person belongs to. Send it, and drop any other
+  // workspace's row as a second guard.
+  const res = await scopedRead(scope, `${BASE}/me/tasks`, MyTasksResponseSchema, {
+    signal,
+    query: {filter, workspaceId: scope.workspaceId},
+  });
+  if (res == null || !res.ok) {
+    return res;
+  }
+  return {...res, data: res.data.filter(t => t.workspaceId === scope.workspaceId)};
 }
 
 /** GET /api/v1/workspaces/{id}/tasks/archived */

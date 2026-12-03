@@ -14,13 +14,14 @@
 import type React from 'react';
 
 import type {CapabilityId, CapabilityState} from '../access/capabilities';
+import type {GlyphName} from '../design/components/Glyph';
 
 import type {TenantTabParamList} from './types';
 
 export interface TenantTabDefinition {
   readonly name: keyof TenantTabParamList;
   readonly title: string;
-  readonly glyph: 'workspace' | 'directory' | 'tasks' | 'account';
+  readonly glyph: GlyphName;
   /** null = always available inside a confirmed scope. Otherwise any one allowed capability. */
   readonly anyOf: ReadonlyArray<CapabilityId> | null;
   readonly component: React.ComponentType;

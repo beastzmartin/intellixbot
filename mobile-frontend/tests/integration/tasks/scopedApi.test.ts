@@ -72,14 +72,28 @@ beforeEach(() => {
 
 test('fetchMyTasks calls scopedRead with /me/tasks and filter query', async () => {
   const signal = new AbortController().signal;
+  mockScopedRead.mockResolvedValueOnce({ok: true, status: 200, data: []} as never);
   await fetchMyTasks(scope, 'today', signal);
 
   expect(mockScopedRead).toHaveBeenCalledWith(
     scope,
-    '/api/v1/me/tasks',
+    '/me/tasks',
     expect.anything(),
-    {signal, query: {filter: 'today'}},
+    {signal, query: {filter: 'today', workspaceId: 'ws-1'}},
   );
+});
+
+test('fetchMyTasks keeps only rows from the confirmed workspace', async () => {
+  mockScopedRead.mockResolvedValueOnce({
+    ok: true,
+    status: 200,
+    data: [
+      {id: 't1', workspaceId: 'ws-1', title: 'Here'},
+      {id: 't2', workspaceId: 'ws-2', title: 'Elsewhere'},
+    ],
+  } as never);
+  const res = await fetchMyTasks(scope, 'all', new AbortController().signal);
+  expect(res?.ok && res.data.map(t => t.id)).toEqual(['t1']);
 });
 
 test('fetchArchivedTasks uses correct workspace-scoped path', async () => {
@@ -88,7 +102,7 @@ test('fetchArchivedTasks uses correct workspace-scoped path', async () => {
 
   expect(mockScopedRead).toHaveBeenCalledWith(
     scope,
-    '/api/v1/workspaces/ws-1/tasks/archived',
+    '/workspaces/ws-1/tasks/archived',
     expect.anything(),
     {signal},
   );
@@ -100,7 +114,7 @@ test('fetchTrashedTasks uses correct workspace-scoped path', async () => {
 
   expect(mockScopedRead).toHaveBeenCalledWith(
     scope,
-    '/api/v1/workspaces/ws-1/tasks/trash',
+    '/workspaces/ws-1/tasks/trash',
     expect.anything(),
     {signal},
   );
@@ -112,7 +126,7 @@ test('fetchTaskDetail calls scopedRead with correct task path', async () => {
 
   expect(mockScopedRead).toHaveBeenCalledWith(
     scope,
-    '/api/v1/tasks/task-abc',
+    '/tasks/task-abc',
     expect.anything(),
     {signal},
   );
@@ -126,7 +140,7 @@ test('createUnifiedTask passes idempotencyKey through scopedWrite', async () => 
 
   expect(mockScopedWrite).toHaveBeenCalledWith(
     scope,
-    '/api/v1/workspaces/ws-1/tasks/unified',
+    '/workspaces/ws-1/tasks/unified',
     expect.anything(),
     expect.objectContaining({
       method: 'POST',
@@ -140,7 +154,7 @@ test('completeTask calls POST /tasks/{id}/complete', async () => {
 
   expect(mockScopedWrite).toHaveBeenCalledWith(
     scope,
-    '/api/v1/tasks/task-xyz/complete',
+    '/tasks/task-xyz/complete',
     expect.anything(),
     {method: 'POST'},
   );
@@ -151,7 +165,7 @@ test('reopenTask calls POST /tasks/{id}/reopen', async () => {
 
   expect(mockScopedWrite).toHaveBeenCalledWith(
     scope,
-    '/api/v1/tasks/task-xyz/reopen',
+    '/tasks/task-xyz/reopen',
     expect.anything(),
     {method: 'POST'},
   );
@@ -162,7 +176,7 @@ test('archiveTask calls POST /tasks/{id}/archive', async () => {
 
   expect(mockScopedWrite).toHaveBeenCalledWith(
     scope,
-    '/api/v1/tasks/task-xyz/archive',
+    '/tasks/task-xyz/archive',
     expect.anything(),
     {method: 'POST'},
   );
@@ -173,7 +187,7 @@ test('trashTask calls DELETE /tasks/{id}', async () => {
 
   expect(mockScopedWrite).toHaveBeenCalledWith(
     scope,
-    '/api/v1/tasks/task-xyz',
+    '/tasks/task-xyz',
     expect.anything(),
     {method: 'DELETE'},
   );
@@ -184,7 +198,7 @@ test('restoreFromTrash calls POST /tasks/{id}/trash/restore', async () => {
 
   expect(mockScopedWrite).toHaveBeenCalledWith(
     scope,
-    '/api/v1/tasks/task-xyz/trash/restore',
+    '/tasks/task-xyz/trash/restore',
     expect.anything(),
     {method: 'POST'},
   );
@@ -195,7 +209,7 @@ test('startTimer passes taskId in body', async () => {
 
   expect(mockScopedWrite).toHaveBeenCalledWith(
     scope,
-    '/api/v1/time-tracking/start',
+    '/time-tracking/start',
     expect.anything(),
     {method: 'POST', body: {taskId: 'task-timer'}},
   );
@@ -206,7 +220,7 @@ test('stopTimer calls POST /time-tracking/stop', async () => {
 
   expect(mockScopedWrite).toHaveBeenCalledWith(
     scope,
-    '/api/v1/time-tracking/stop',
+    '/time-tracking/stop',
     expect.anything(),
     {method: 'POST'},
   );
@@ -218,7 +232,7 @@ test('setTaskFieldValues sends batch of field values', async () => {
 
   expect(mockScopedWrite).toHaveBeenCalledWith(
     scope,
-    '/api/v1/tasks/task-1/custom-fields',
+    '/tasks/task-1/custom-fields',
     expect.anything(),
     {method: 'PUT', body: {fieldValues}},
   );
@@ -229,7 +243,7 @@ test('createSubtask passes idempotencyKey', async () => {
 
   expect(mockScopedWrite).toHaveBeenCalledWith(
     scope,
-    '/api/v1/tasks/parent-task/subtasks',
+    '/tasks/parent-task/subtasks',
     expect.anything(),
     expect.objectContaining({method: 'POST', idempotencyKey: 'key-abc'}),
   );
@@ -240,7 +254,7 @@ test('removeRelationship calls DELETE /task-relationships/{id}', async () => {
 
   expect(mockScopedWrite).toHaveBeenCalledWith(
     scope,
-    '/api/v1/task-relationships/rel-abc',
+    '/task-relationships/rel-abc',
     expect.anything(),
     {method: 'DELETE'},
   );
@@ -251,7 +265,7 @@ test('removeDependency calls DELETE /task-dependencies/{id}', async () => {
 
   expect(mockScopedWrite).toHaveBeenCalledWith(
     scope,
-    '/api/v1/task-dependencies/dep-xyz',
+    '/task-dependencies/dep-xyz',
     expect.anything(),
     {method: 'DELETE'},
   );

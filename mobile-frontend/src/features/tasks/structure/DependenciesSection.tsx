@@ -12,7 +12,7 @@ import {useTheme, spacing, radius} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
 import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
 import {fetchDependencies, removeDependency} from '../api/tasks';
-import {usePermission} from '../../../access/usePermission';
+import {useCapability} from '../../../access/usePermission';
 import type {Dependencies} from '../api/schemas';
 
 interface Props {
@@ -22,7 +22,7 @@ interface Props {
 
 export function DependenciesSection({scope, taskId}: Props): React.JSX.Element {
   const tokens = useTheme();
-  const canManage = usePermission('dependencies.manage');
+  const canManage = useCapability('dependencies.manage');
 
   const query = useScopedQuery<Dependencies>({
     scope,

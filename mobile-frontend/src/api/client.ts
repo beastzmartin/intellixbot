@@ -107,23 +107,7 @@ async function attemptRequest(
   init: RequestInit,
   signal: AbortSignal,
 ): Promise<Response> {
-  const controller = new AbortController();
-  const combined = new AbortController();
-
-  const cleanup = (): void => {
-    controller.abort();
-    combined.abort();
-  };
-
-  signal.addEventListener('abort', cleanup);
-
-  try {
-    const response = await fetch(url, {...init, signal: combined.signal});
-    return response;
-  } finally {
-    signal.removeEventListener('abort', cleanup);
-    cleanup();
-  }
+  return fetch(url, {...init, signal});
 }
 
 export async function rawRequest<T>(
@@ -143,8 +127,9 @@ export async function rawRequest<T>(
   assertRelativeApiPath(path);
   const url = `${getApiBase()}${path}`;
 
+  const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
+    ...(isFormData ? {} : {'Content-Type': 'application/json'}),
     Accept: 'application/json',
     ...extraHeaders,
   };
@@ -160,7 +145,7 @@ export async function rawRequest<T>(
   const init: RequestInit = {
     method,
     headers,
-    body: body != null ? JSON.stringify(body) : undefined,
+    body: body != null ? (isFormData ? (body as RequestInit['body']) : JSON.stringify(body)) : undefined,
   };
 
   // The timeout applies even when the caller supplies its own cancellation signal.

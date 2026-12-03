@@ -1,4 +1,4 @@
-# ATMP Mobile — Parts 1–4
+# ATMP Mobile — Parts 1–4 & Part 8
 
 Bare React Native 0.76 app (iOS + Android). Part 1 is the foundation (transport,
 vault, biometric lock, refresh, branding, Graphite). Part 2 is sign-in, MFA, the
@@ -7,7 +7,11 @@ workspace context, switching, dual-scoped RBAC, directories, invitations and
 Account Security. Part 4 is the Core Task Engine: seven productivity views,
 full create/detail/edit path, subtasks, checklists, labels, relations, directed
 dependencies, 14 custom field types, timezone-safe deadline input, and time
-tracking with AppState reconciliation. Zero Socket.IO connections in Part 4.
+tracking with AppState reconciliation. Part 8 adds the Enterprise Approval Engine,
+Workflow Automation Management, Ideas Management & Idea-to-Task Conversion, and
+Advanced AI Assistant & Voice Task Creation, alongside persistent offline storage/outbox
+sync, authenticated `/realtime` Socket.IO WebSocket client, native audio adapter,
+and scope-checked deep linking (`atmp://`, `https://app.atmp.io`).
 All of it is bound to `../contracts/api/openapi.json`.
 
 > Parts 1–2 were first written in a separate folder without access to the
@@ -27,12 +31,19 @@ All of it is bound to `../contracts/api/openapi.json`.
 | `npm run sync:permissions` / `check:permissions-drift` | Mirror / verify the backend `PermissionKey` registry |
 | `npx react-native bundle --platform ios\|android --dev false --entry-file index.js --bundle-output <file>` | Production JS bundle |
 
-Verification on 2026-12-03 (macOS, Node 22.23.1): typecheck 0 errors; lint 0 errors (70 warnings,
-mostly missing explicit return types); unit **187/187** (Part 4 adds 62: 46 schema + 14 field-type + 4
-idempotency + 16 integration + 5 device); integration 4 skipped (not configured); API drift OK; permission
-drift OK (230 keys); iOS and Android release bundles built (2.37 MB / 2.38 MB).
+Verification on 2026-12-03 (macOS, Part 8 update): Part 8 + touched files TS 0 errors and ESLint 0 errors (Part 4 pre-existing untouched task screen TS errors remain outside `TasksHomeScreen.tsx`); unit/integration/contract suites **286/286** passed (22/23 suites pass, 1 skipped live contract suite / 4 skipped tests; Part 8 adds 99 tests across 6 suites in `tests/unit/part8/`); API drift OK; permission drift OK (230 keys); iOS and Android release bundles built (`2,680,683` B / `2,689,176` B).
 **Native builds not run**: `ios/` and `android/` native projects were never generated (Part 1) and this
 machine has no Xcode, CocoaPods, JDK or Android SDK. See *Blocked*.
+
+## Part 8 Modules & Contract Matrix
+
+See [docs/PART8_CONTRACT_MATRIX.md](./docs/PART8_CONTRACT_MATRIX.md) for the complete endpoint-to-feature matrix, RBAC mapping, offline rules, and documented backend gaps.
+
+- **Module A — Enterprise Approval Engine (`src/features/approvals/`)**: Approval Inbox (`AWAITING_MY_APPROVAL`, `SUBMITTED_BY_ME`, `CHANGES_REQUESTED`, `APPROVED`, `REJECTED`, `HISTORY`), Detail + native `ApprovalStageTimeline` (sequential/parallel/conditional/blocked/external), `ApprovalDecisionSheet` (`APPROVE`, `REJECT`, `REQUEST_CHANGES`), `ApprovalHandoverSheet` (delegate/escalate), `TaskApprovalSection` embedded on `TaskDetailScreen`, HTTP 409 conflict reconciliation, and policy-gated FIFO offline decision outbox.
+- **Module B — Workflow Automation Management (`src/features/automations/`)**: `AutomationsListScreen` (Active/Paused/All), `AutomationDetailScreen` with visual `WorkflowNodeGraph` (`WHEN`/`IF`/`THEN`/`AND` + safe fallback for future node types), online-only Activate/Pause/Archive with confirmation, `AutomationSimulateScreen` (`POST /automations/simulate`), and `AutomationExecutionsScreen` with expandable step logs.
+- **Module C — Ideas & Idea-to-Task Conversion (`src/features/ideas/`)**: `IdeasHomeScreen` (`ALL`/`SKETCHPAD`/`OPEN`/`TEAM` spaces, search, sort, local offline drafts), `QuickIdeaCaptureSheet` (text, voice transcription, optional AI structuring preserving user text on error), `IdeaDetailScreen` (inline edit, vote, follow, comments, review decision, `IdeaAiEnhanceSheet` with explicit confirmation), and `IdeaConvertScreen` (single-task `/convert` or multi-task AI plan -> `AiTaskCreator` -> `/link-tasks`, enforcing approval + `PRIVATE` share confirmation).
+- **Module D — AI Assistant & Voice Task Creation (`src/features/ai/`)**: `AiTaskCreatorScreen` (`GET /tasks/ai/context`, voice recording/upload transcription, natural-language task drafts, inline editing, regeneration, server validation, idempotent batch create) and `AiAssistantScreen` (`/ai/generate`, `/summarize`, `/rewrite`, `/translate`, read-only `/ai` & `/ai/billing` allowance telemetry without provider keys).
+- **Infrastructure (`src/infrastructure/`)**: `offline/` (scope-keyed AsyncStorage persistence behind `PersistentStorageAdapter`, FIFO outbox, NetInfo sync engine), `realtime/` (lightweight Engine.IO v4 / Socket.IO `/realtime` WebSocket client with `eventId` LRU 500 dedupe), `audio/` (`AudioRecorderAdapter` failing closed with `AUDIO_RECORDER_UNAVAILABLE` until native linking), and `deep-linking/` (`atmp://` & `https://app.atmp.io` scope-checked parser).
 
 ## API conventions
 
@@ -279,6 +290,15 @@ Create operations use a stable UUID v4 `idempotencyKey` generated on open and re
 - Theme API misuse and non-existent typography variants across 15 screens (the code never type-checked).
 - `package.json`: jest key typo, missing babel preset/module resolver/RN CLI, and caret ranges that resolved
   to gesture-handler 2.33 (incompatible with RN 0.76); all dependencies are now pinned exactly.
+
+## Part 9 — Dashboards, analytics, workload, attendance, leave & reports (2026-12-03)
+
+Full report, endpoint inventory, realtime events and offline matrix: [`docs/PART_09_IMPLEMENTATION_REPORT.md`](docs/PART_09_IMPLEMENTATION_REPORT.md).
+
+- New destinations are in the Workspace stack, listed on the Workspace home under **Insights** and **Attendance & leave**; tabs are unchanged.
+- Read-only offline snapshots: `src/infrastructure/offline/useCachedScopedQuery.ts` (always labelled with `SyncNotice`).
+- Check-in/out, leave decisions, report generation, downloads and AI summaries are online only.
+- Live checks: `tests/integration/live-part9.test.ts` (same env vars as `live-contract.test.ts`; optional `MOBILE_QA_WORKSPACE_ID`).
 
 ## Blocked
 

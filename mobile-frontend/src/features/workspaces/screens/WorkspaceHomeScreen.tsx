@@ -1,37 +1,146 @@
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
-import React from 'react';
-import {ScrollView, StyleSheet} from 'react-native';
+import React, {useMemo} from 'react';
+import {RefreshControl, ScrollView, StyleSheet} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {ListRow, SectionHeader} from '../../../design/components/ListRow';
 import {spacing, useTheme} from '../../../design/theme';
 import type {WorkspaceStackParamList} from '../../../navigation/types';
+import {HomeDashboard, type HomeNavigation} from '../../dashboards/components/HomeDashboard';
+import {useHomeDashboard} from '../../dashboards/useHomeDashboard';
 import {useScope, useShellState} from '../index';
 
 import {scopeKindLabel} from './WorkspaceHeaderTitle';
 
 type Props = NativeStackScreenProps<WorkspaceStackParamList, 'WorkspaceHome'>;
 
+/**
+ * Workspace home: the personal / manager dashboard (Part 9) followed by the
+ * "More" list of every feature this person may open. Tabs are unchanged.
+ */
 export function WorkspaceHomeScreen({navigation}: Props): React.JSX.Element {
   const tokens = useTheme();
   const rootNavigation = useNavigation();
   const scope = useScope();
   const state = useShellState();
+  const home = useHomeDashboard(scope);
   const canSeeSent = useCapability('invitations.sent');
   const canInvite = useCapability('invitations.create');
+  const canApprovals = useCapability('approvals.read');
+  const canAutomations = useCapability('automations.read');
+  const canIdeas = useCapability('ideas.read');
+  const canAiUse = useCapability('ai.use');
+  const canAiRead = useCapability('ai.read');
+  const canWorkload = useCapability('workload.read') === 'allowed';
+  const canAttendance = useCapability('attendance.view') === 'allowed';
+  const canTeamAttendance = useCapability('attendance.team') === 'allowed';
+  const canLeave = useCapability('leave.view') === 'allowed';
+  const canLeaveApprove = useCapability('leave.approve') === 'allowed';
+  const canLeaveReject = useCapability('leave.reject') === 'allowed';
+  const canReports = useCapability('reports.access') === 'allowed';
   const received = state.phase === 'ready' ? state.snapshot.pendingInvitations.length : 0;
+  const displayName = state.phase === 'ready' ? state.snapshot.displayName : null;
+  const ws = state.phase === 'ready' ? state.snapshot.workspaces.find(w => w.id === scope.workspaceId) : undefined;
+  // `enabledModules` from /me/context: when the server lists modules, hide disabled ones (it refuses them anyway).
+  const moduleOn = (key: string): boolean => ws?.enabledModules == null || ws.enabledModules.includes(key);
+
+  const nav: HomeNavigation = useMemo(
+    () => ({
+      openTasks: () => rootNavigation.navigate('Tenant', {screen: 'TasksTab', params: {screen: 'TasksHome'}}),
+      openTask: (taskId: string) => navigation.navigate('TaskDetail', {taskId, workspaceId: scope.workspaceId}),
+      openApprovals: () => rootNavigation.navigate('Tenant', {screen: 'ApprovalsTab', params: {screen: 'ApprovalsInbox'}}),
+      openApproval: (approvalId: string) =>
+        rootNavigation.navigate('Tenant', {
+          screen: 'ApprovalsTab',
+          params: {screen: 'ApprovalDetail', params: {approvalId, workspaceId: scope.workspaceId}},
+        }),
+      openAttendance: () => navigation.navigate('Attendance'),
+      openTeamAttendance: () => navigation.navigate('TeamAttendance'),
+      openWorkload: () => navigation.navigate('Workload'),
+      openAnalytics: () => navigation.navigate('Analytics'),
+    }),
+    [navigation, rootNavigation, scope.workspaceId],
+  );
+
+  const showAttendance = canAttendance && moduleOn('attendance');
+  const showLeave = canLeave && moduleOn('leave');
 
   return (
-    <ScrollView style={{backgroundColor: tokens.canvas}} contentContainerStyle={styles.content} contentInsetAdjustmentBehavior="automatic">
-      <SectionHeader title="Current workspace" />
+    <ScrollView
+      style={{backgroundColor: tokens.canvas}}
+      contentContainerStyle={styles.content}
+      contentInsetAdjustmentBehavior="automatic"
+      refreshControl={<RefreshControl refreshing={home.refreshing} onRefresh={home.refreshAll} tintColor={tokens.textMuted} />}
+    >
+      <HomeDashboard scope={scope} home={home} nav={nav} displayName={displayName} />
+
+      <SectionHeader title="More" />
+      {canApprovals === 'allowed' && (
+        <ListRow
+          title="Approvals"
+          subtitle="Review pending decisions and audit trail"
+          showChevron
+          onPress={() => rootNavigation.navigate('Tenant', {screen: 'ApprovalsTab'})}
+        />
+      )}
+      {canAutomations === 'allowed' && (
+        <ListRow
+          title="Automations"
+          subtitle="Rules, dry-run simulations and executions"
+          showChevron
+          onPress={() => navigation.navigate('AutomationsHome')}
+        />
+      )}
+      {canIdeas === 'allowed' && (
+        <ListRow
+          title="Ideas"
+          subtitle="Capture ideas and convert them into tasks"
+          showChevron
+          onPress={() => rootNavigation.navigate('Tenant', {screen: 'IdeasTab'})}
+        />
+      )}
+      {(canAiUse === 'allowed' || canAiRead === 'allowed') && (
+        <ListRow
+          title="AI assistant"
+          subtitle="Voice-to-task drafting, text assist and usage limits"
+          showChevron
+          onPress={() => navigation.navigate('AiAssistant')}
+        />
+      )}
+
+      <SectionHeader title="Insights" />
+      {/* Personal analytics needs only a session; team views are permission-gated inside. */}
+      <ListRow title="Analytics" subtitle="Personal, project and team figures" showChevron onPress={() => navigation.navigate('Analytics')} />
+      {canWorkload && (
+        <ListRow title="Team workload" subtitle="Open tasks and capacity per person" showChevron onPress={() => navigation.navigate('Workload')} />
+      )}
+      {canReports && moduleOn('reports') && (
+        <ListRow title="Reports" subtitle="Generate, view and share reports" showChevron onPress={() => navigation.navigate('Reports')} />
+      )}
+
+      {(showAttendance || showLeave) && (
+        <>
+          <SectionHeader title="Attendance & leave" />
+          {showAttendance && (
+            <ListRow title="Attendance" subtitle="Check in, check out and history" showChevron onPress={() => navigation.navigate('Attendance')} />
+          )}
+          {showAttendance && canTeamAttendance && (
+            <ListRow title="Team attendance" subtitle="Who is present, late or on leave" showChevron onPress={() => navigation.navigate('TeamAttendance')} />
+          )}
+          {showLeave && (
+            <ListRow title="Leave" subtitle="Apply for leave and track requests" showChevron onPress={() => navigation.navigate('Leave')} />
+          )}
+          {showLeave && (canLeaveApprove || canLeaveReject) && (
+            <ListRow title="Leave approvals" subtitle="Approve or reject pending requests" showChevron onPress={() => navigation.navigate('LeaveApprovals')} />
+          )}
+        </>
+      )}
+
+      <SectionHeader title="Workspace" />
       <ListRow title={scope.workspaceName} subtitle={scopeKindLabel(scope)} />
       <ListRow title="Your role" meta={scope.roleName ?? (scope.isOwner ? 'Owner' : '—')} />
-      <ListRow
-        title="Switch workspace"
-        showChevron
-        onPress={() => rootNavigation.navigate('WorkspaceSwitcher')}
-      />
+      <ListRow title="Switch workspace" showChevron onPress={() => rootNavigation.navigate('WorkspaceSwitcher')} />
 
       <SectionHeader title="Invitations" />
       <ListRow
@@ -44,9 +153,7 @@ export function WorkspaceHomeScreen({navigation}: Props): React.JSX.Element {
       {canSeeSent === 'allowed' && (
         <ListRow title="Sent from this workspace" showChevron onPress={() => navigation.navigate('Invitations', {initialTab: 'sent'})} />
       )}
-      {canInvite === 'allowed' && (
-        <ListRow title="Invite someone" showChevron onPress={() => navigation.navigate('InviteCreate')} />
-      )}
+      {canInvite === 'allowed' && <ListRow title="Invite someone" showChevron onPress={() => navigation.navigate('InviteCreate')} />}
     </ScrollView>
   );
 }

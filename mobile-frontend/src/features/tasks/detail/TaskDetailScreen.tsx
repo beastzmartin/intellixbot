@@ -26,7 +26,7 @@ import {useScope} from '../../workspaces';
 import {useTheme, spacing, radius} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
 import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
-import {usePermission} from '../../../access/usePermission';
+import {useCapability} from '../../../access/usePermission';
 import {
   fetchTaskDetail,
   completeTask,
@@ -42,6 +42,7 @@ import {SubtasksSection} from '../structure/SubtasksSection';
 import {ChecklistsSection} from '../structure/ChecklistsSection';
 import {RelationsSection} from '../structure/RelationsSection';
 import {DependenciesSection} from '../structure/DependenciesSection';
+import {TaskApprovalSection} from '../../approvals/components/TaskApprovalSection';
 import {CustomFieldsSection} from '../fields/CustomFieldsSection';
 import {TimeTrackingSection} from '../time/TimeTrackingSection';
 
@@ -56,12 +57,12 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
   const scope = useScope();
   const [acting, setActing] = useState<string | null>(null);
 
-  const canComplete = usePermission('tasks.complete');
-  const canReopen = usePermission('tasks.reopen');
-  const canArchive = usePermission('tasks.archive');
-  const canRestore = usePermission('tasks.restore');
-  const canTrash = usePermission('tasks.trash');
-  const canUpdate = usePermission('tasks.update');
+  const canComplete = useCapability('tasks.complete');
+  const canReopen = useCapability('tasks.reopen');
+  const canArchive = useCapability('tasks.archive');
+  const canRestore = useCapability('tasks.restore');
+  const canTrash = useCapability('tasks.trash');
+  const canUpdate = useCapability('tasks.update');
 
   const taskQuery = useScopedQuery({
     scope: scope!,
@@ -227,6 +228,24 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
           />
         )}
       </View>
+
+      {/* Approval link when governed by an approval rule */}
+      <TaskApprovalSection
+        scope={scope}
+        taskId={taskId}
+        onOpenApproval={approvalId => {
+          const parentNav = navigation.getParent<{
+            navigate: (
+              tab: string,
+              params: {screen: string; params: {approvalId: string; workspaceId: string}},
+            ) => void;
+          }>();
+          parentNav?.navigate('ApprovalsTab', {
+            screen: 'ApprovalDetail',
+            params: {approvalId, workspaceId: scope.workspaceId},
+          });
+        }}
+      />
 
       {/* Structural sections */}
       <SubtasksSection scope={scope} taskId={taskId} />

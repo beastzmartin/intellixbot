@@ -98,12 +98,13 @@ export async function scopedWrite<T>(
   scope: ConfirmedScope,
   path: string,
   schema: ZodType<T, ZodTypeDef, unknown>,
-  options: Pick<RequestOptions, 'method' | 'body' | 'idempotencyKey'>,
+  options: Pick<RequestOptions, 'method' | 'body' | 'idempotencyKey' | 'timeout'>,
 ): Promise<ScopedWriteResult<T>> {
   const raw = await sessionManager.performProtectedRequest<unknown>(path, {
     method: options.method ?? 'POST',
     body: options.body,
     idempotencyKey: options.idempotencyKey,
+    timeout: options.timeout,
   });
   return {result: parseResult(raw, schema), stillCurrent: workspaceContext.isCurrent(scope.epoch)};
 }

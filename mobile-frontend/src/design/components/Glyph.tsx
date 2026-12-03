@@ -5,7 +5,9 @@ import {StyleSheet, View} from 'react-native';
  * Minimal geometric tab glyphs drawn with hairline views (no icon font,
  * no emoji). Decorative: hidden from screen readers; the tab label speaks.
  */
-export function Glyph({name, color, size = 20}: {name: 'workspace' | 'directory' | 'tasks' | 'account'; color: string; size?: number}): React.JSX.Element {
+export type GlyphName = 'workspace' | 'directory' | 'tasks' | 'approvals' | 'ideas' | 'account';
+
+export function Glyph({name, color, size = 20}: {name: GlyphName; color: string; size?: number}): React.JSX.Element {
   const s = size;
   const stroke = 1.5;
   if (name === 'workspace') {
@@ -31,6 +33,25 @@ export function Glyph({name, color, size = 20}: {name: 'workspace' | 'directory'
             <View style={{flex: 1, height: lineH, borderRadius: 1, backgroundColor: color, opacity: i === 0 ? 1 : 0.5}} />
           </View>
         ))}
+      </View>
+    );
+  }
+  if (name === 'approvals') {
+    // Architectural stamp / check-frame glyph
+    return (
+      <View style={{width: s, height: s, justifyContent: 'center', alignItems: 'center'}} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+        <View style={{width: s * 0.85, height: s * 0.85, borderWidth: stroke, borderColor: color, borderRadius: 4, justifyContent: 'center', alignItems: 'center'}}>
+          <View style={{width: s * 0.42, height: s * 0.24, borderLeftWidth: stroke, borderBottomWidth: stroke, borderColor: color, transform: [{rotate: '-45deg'}], marginTop: -2}} />
+        </View>
+      </View>
+    );
+  }
+  if (name === 'ideas') {
+    // Minimalist lightbulb / spark diamond outline
+    return (
+      <View style={{width: s, height: s, justifyContent: 'center', alignItems: 'center'}} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+        <View style={{width: s * 0.56, height: s * 0.56, borderRadius: s, borderWidth: stroke, borderColor: color}} />
+        <View style={{width: s * 0.34, height: stroke, backgroundColor: color, marginTop: 2, borderRadius: 1}} />
       </View>
     );
   }
