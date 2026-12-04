@@ -133,7 +133,7 @@ describe('AuthCoordinator', () => {
     m.verifyOtp.mockResolvedValueOnce(ok({outcome: 'REGISTRATION_REQUIRED', maskedIdentifier: null}));
     await authCoordinator.submitOtp('123456');
     expect(accept).not.toHaveBeenCalled();
-    expect(authCoordinator.getState().error).toMatch(/Create your account on the web/);
+    expect(authCoordinator.getState().error).toMatch(/Choose “Create account” to sign up/);
   });
 
   it('Google link: OTP proof uses the link token and the issued challenge', async () => {

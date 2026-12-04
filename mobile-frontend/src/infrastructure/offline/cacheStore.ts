@@ -11,7 +11,9 @@ import type {ConfirmedScope} from '../../features/workspaces/types';
 import {getPersistentStorage} from './storageAdapter';
 
 const CACHE_PREFIX = '@atmp/offline_cache/v1/';
-const WIPE_PREFIXES = [CACHE_PREFIX, '@atmp/idea_drafts/v1/', '@atmp/ai_drafts/v1/', '@atmp/leave_drafts/v1/'];
+/** Everything under these prefixes is removed on sign-out / lock (repo unit 14 adds recent searches and My Work). */
+export const ACCOUNT_DATA_PREFIXES = {recentSearch: '@atmp/recent_search/v1/', myWork: '@atmp/my_work/v1/'} as const;
+const WIPE_PREFIXES = [CACHE_PREFIX, '@atmp/idea_drafts/v1/', '@atmp/ai_drafts/v1/', '@atmp/leave_drafts/v1/', ACCOUNT_DATA_PREFIXES.recentSearch, ACCOUNT_DATA_PREFIXES.myWork];
 
 export interface CachedEnvelope<T> {
   readonly savedAt: number;

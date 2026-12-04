@@ -60,6 +60,56 @@ export const API_PATHS = {
   ACCOUNT_IDENTIFIERS: '/account/identifiers',
   ACCOUNT_IDENTIFIERS_VERIFY: '/account/identifiers/verify',
   ACCOUNT_PASSWORD: '/account/password',
+  // Repo unit 15 — registration, recovery, activation, profile, onboarding, security
+  AUTH_REGISTER: '/auth/register',
+  AUTH_REGISTER_VERIFY: '/auth/register/verify',
+  AUTH_REGISTER_COMPLETE: '/auth/register/complete',
+  AUTH_REGISTER_EMAIL_START: '/auth/register/email-start',
+  AUTH_REGISTER_EMAIL_VERIFY: '/auth/register/email-verify',
+  AUTH_REGISTER_PHONE_SEND: '/auth/register/phone-send',
+  AUTH_REGISTER_PHONE_VERIFY: '/auth/register/phone-verify',
+  AUTH_PASSWORD_FORGOT: '/auth/password/forgot',
+  AUTH_PASSWORD_FORGOT_VERIFY: '/auth/password/forgot/verify',
+  AUTH_PASSWORD_RESET: '/auth/password/reset',
+  AUTH_CHALLENGES: '/auth/challenges',
+  AUTH_LOGOUT_ALL: '/auth/logout-all',
+  AUTH_ME: '/auth/me',
+  ACTIVATION_PREVIEW: '/account-activation/preview',
+  ACTIVATION_START: '/account-activation/start',
+  ACTIVATION_VERIFY: '/account-activation/verify',
+  INVITATION_TOKEN: '/invitations/token',
+  USERS_ME: '/users/me',
+  USERS_ME_AVATAR: '/users/me/avatar/upload',
+  USERS_ME_ONBOARDING: '/users/me/onboarding',
+  ME_ONBOARDING_CHECKLIST: '/me/onboarding/checklist',
+  ME_ONBOARDING_CHECKLIST_DISMISS: '/me/onboarding/checklist/dismiss',
+  ACCOUNT_SECURITY_EVENTS: '/account/security-events',
+  ACCOUNT_IDENTIFIERS_RESOLVE: '/account/identifiers/resolve',
+  ACCOUNT_GOOGLE: '/account/google',
+  ACCOUNT_MFA_TOTP: '/account/mfa/totp',
+  ACCOUNT_MFA_TOTP_CONFIRM: '/account/mfa/totp/confirm',
+  ACCOUNT_MFA_TOTP_DISABLE: '/account/mfa/totp/disable',
+  ACCOUNT_MFA_RECOVERY_CODES: '/account/mfa/recovery-codes',
+  // Repo unit 13 — notifications, push, announcements (always the signed-in account)
+  NOTIFICATIONS: '/notifications',
+  NOTIFICATIONS_UNREAD_COUNT: '/notifications/unread-count',
+  NOTIFICATIONS_UNREAD_BY_WORKSPACE: '/notifications/unread-by-workspace',
+  NOTIFICATIONS_READ_ALL: '/notifications/read-all',
+  NOTIFICATIONS_PREFERENCES: '/notifications/preferences',
+  NOTIFICATIONS_QUIET_HOURS: '/notifications/quiet-hours',
+  NOTIFICATIONS_CONSENTS: '/notifications/consents',
+  NOTIFICATIONS_PUSH_STATUS: '/notifications/push-status',
+  NOTIFICATIONS_DEVICES: '/notifications/devices',
+  PUSH_SUBSCRIPTIONS: '/push/subscriptions',
+  ME_ANNOUNCEMENTS: '/me/announcements',
+  ME_ANNOUNCEMENTS_PREFERENCES: '/me/announcements/preferences',
+  // Repo unit 14 — search and cross-workspace context
+  SEARCH: '/search',
+  ME_MY_WORK: '/me/my-work',
+  ME_ORGANIZATIONS: '/me/organizations',
+  ME_WORKSPACES: '/me/workspaces',
+  ME_WORKSPACES_REORDER: '/me/workspaces/reorder',
+  ME_DASHBOARDS_RESOLVE: '/me/dashboards/resolve',
 } as const;
 
 export type StaticApiPath = (typeof API_PATHS)[keyof typeof API_PATHS];
@@ -80,6 +130,15 @@ export const PRE_SESSION_PATHS: ReadonlySet<string> = new Set<string>([
   API_PATHS.AUTH_GOOGLE_LINK_CHALLENGE,
   API_PATHS.AUTH_GOOGLE_LINK_CONFIRM,
   API_PATHS.AUTH_REFRESH,
+  // Repo unit 15: the person has no session yet (tokens travel in bodies, never in URLs).
+  API_PATHS.AUTH_REGISTER,
+  API_PATHS.AUTH_PASSWORD_FORGOT,
+  API_PATHS.AUTH_PASSWORD_RESET,
+  API_PATHS.AUTH_CHALLENGES,
+  API_PATHS.ACTIVATION_PREVIEW,
+  API_PATHS.ACTIVATION_START,
+  API_PATHS.ACTIVATION_VERIFY,
+  API_PATHS.INVITATION_TOKEN,
 ]);
 
 /** Parameterised paths. Scope travels only in the path, as the contract declares. */
@@ -389,4 +448,126 @@ export const apiPaths = {
     `/checklist-items/${enc(itemId)}/${action}`,
   checklistItemSubmissions: (itemId: string): string => `/checklist-items/${enc(itemId)}/submissions`,
   workspaceChecklistReviewQueue: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/checklists/review-queue`,
+
+  // Repo unit 12 — projects, folders, task lists, approval structure.
+  // Controllers: projects.controller.ts, folders.controller.ts, task-lists.controller.ts, approvals/hierarchy/hierarchy.controller.ts.
+  workspaceProjectsSummary: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/projects/summary`,
+  workspaceProjectTemplates: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/project-templates`,
+  projectPermissionMatrix: (): string => '/projects/permission-matrix',
+  project: (projectId: string): string => `/projects/${enc(projectId)}`,
+  projectSub: (
+    projectId: string,
+    sub:
+      | 'access'
+      | 'overview'
+      | 'workload'
+      | 'reports'
+      | 'activity'
+      | 'export'
+      | 'impact'
+      | 'bookmark'
+      | 'progress/manual'
+      | 'progress/history'
+      | 'eligible-assignees'
+      | 'notification-preferences'
+      | 'archive'
+      | 'restore'
+      | 'duplicate'
+      | 'templates'
+      | 'members'
+      | 'members/history'
+      | 'departments'
+      | 'task-groups'
+      | 'task-groups/reorder'
+      | 'milestones'
+      | 'milestones/reorder'
+      | 'files'
+      | 'comments'
+      | 'comments/mark-read'
+      | 'folders'
+      | 'approval-structure',
+  ): string => `/projects/${enc(projectId)}/${sub}`,
+  projectMember: (projectId: string, userId: string): string => `/projects/${enc(projectId)}/members/${enc(userId)}`,
+  projectMemberRole: (projectId: string, userId: string): string => `/projects/${enc(projectId)}/members/${enc(userId)}/role`,
+  projectMemberPermissions: (projectId: string, userId: string): string => `/projects/${enc(projectId)}/members/${enc(userId)}/permissions`,
+  projectDepartment: (projectId: string, departmentId: string): string => `/projects/${enc(projectId)}/departments/${enc(departmentId)}`,
+  projectTaskGroup: (projectId: string, groupId: string): string => `/projects/${enc(projectId)}/task-groups/${enc(groupId)}`,
+  projectMilestone: (projectId: string, milestoneId: string): string => `/projects/${enc(projectId)}/milestones/${enc(milestoneId)}`,
+  projectMilestoneTasks: (projectId: string, milestoneId: string): string => `/projects/${enc(projectId)}/milestones/${enc(milestoneId)}/tasks`,
+  projectMilestoneDependencies: (projectId: string, milestoneId: string): string =>
+    `/projects/${enc(projectId)}/milestones/${enc(milestoneId)}/dependencies`,
+  projectMilestoneDependency: (projectId: string, milestoneId: string, dependsOnMilestoneId: string): string =>
+    `/projects/${enc(projectId)}/milestones/${enc(milestoneId)}/dependencies/${enc(dependsOnMilestoneId)}`,
+  projectFile: (projectId: string, fileId: string): string => `/projects/${enc(projectId)}/files/${enc(fileId)}`,
+  projectFileDownload: (projectId: string, fileId: string): string => `/projects/${enc(projectId)}/files/${enc(fileId)}/download`,
+  projectFileVersions: (projectId: string, fileId: string): string => `/projects/${enc(projectId)}/files/${enc(fileId)}/versions`,
+  projectComment: (projectId: string, commentId: string): string => `/projects/${enc(projectId)}/comments/${enc(commentId)}`,
+  projectCommentReactions: (projectId: string, commentId: string): string => `/projects/${enc(projectId)}/comments/${enc(commentId)}/reactions`,
+  projectCommentPin: (projectId: string, commentId: string): string => `/projects/${enc(projectId)}/comments/${enc(commentId)}/pin`,
+  taskList: (taskListId: string): string => `/task-lists/${enc(taskListId)}`,
+  taskListMove: (taskListId: string): string => `/task-lists/${enc(taskListId)}/move`,
+  taskListReorder: (taskListId: string): string => `/task-lists/${enc(taskListId)}/reorder`,
+  folder: (folderId: string): string => `/folders/${enc(folderId)}`,
+  folderMove: (folderId: string): string => `/folders/${enc(folderId)}/move`,
+  // ---- Repo unit 15
+  authChallenge: (challengeId: string): string => `/auth/challenges/${enc(challengeId)}`,
+  onboardingStep: (step: 'welcome' | 'workspace' | 'join' | 'business' | 'profile' | 'team' | 'first-action' | 'skip'): string => `/me/onboarding/${step}`,
+  accountIdentifier: (type: 'email' | 'phone'): string => `/account/identifiers/${enc(type)}`,
+  accountLoginMethod: (method: string): string => `/account/login-methods/${enc(method)}`,
+  invitationByToken: (token: string): string => `/invitations/token/${enc(token)}`,
+  // ---- Repo unit 16 (memberId = workspace membership id; userId = account id — never interchangeable)
+  workspaceMembers: (w: string): string => `/workspaces/${enc(w)}/members`,
+  workspaceMember: (w: string, memberId: string): string => `/workspaces/${enc(w)}/members/${enc(memberId)}`,
+  workspaceMemberSub: (w: string, memberId: string, sub: 'role' | 'suspend' | 'reactivate' | 'deactivate' | 'convert-guest' | 'impact' | 'module-access'): string =>
+    `/workspaces/${enc(w)}/members/${enc(memberId)}/${sub}`,
+  workspaceMembersBulk: (w: string): string => `/workspaces/${enc(w)}/members/bulk`,
+  workspaceMemberReporting: (w: string, userId: string): string => `/workspaces/${enc(w)}/members/${enc(userId)}/reporting`,
+  workspaceOrgChart: (w: string): string => `/workspaces/${enc(w)}/org-chart`,
+  peoplePresets: (w: string): string => `/workspaces/${enc(w)}/people/presets`,
+  peopleCheckIdentity: (w: string): string => `/workspaces/${enc(w)}/people/check-identity`,
+  peopleAccounts: (w: string): string => `/workspaces/${enc(w)}/people/accounts`,
+  peopleAccountsBulk: (w: string): string => `/workspaces/${enc(w)}/people/accounts/bulk`,
+  peopleAccountAction: (w: string, memberId: string, action: 'activate' | 'resend'): string =>
+    `/workspaces/${enc(w)}/people/accounts/${enc(memberId)}/${action}`,
+  peopleAccountContact: (w: string, memberId: string): string => `/workspaces/${enc(w)}/people/accounts/${enc(memberId)}/contact`,
+  personSub: (w: string, memberId: string, sub: 'departments' | 'projects' | 'access' | 'password-reset-request'): string =>
+    `/workspaces/${enc(w)}/people/${enc(memberId)}/${sub}`,
+  workspaceInvitationsBulk: (w: string): string => `/workspaces/${enc(w)}/invitations/bulk`,
+  workspaceInvitationsCsv: (w: string): string => `/workspaces/${enc(w)}/invitations/import-csv`,
+  invitation: (invitationId: string): string => `/invitations/${enc(invitationId)}`,
+  invitationAction: (invitationId: string, action: 'retry' | 'extend'): string => `/invitations/${enc(invitationId)}/${action}`,
+  organizationInvitations: (o: string): string => `/organizations/${enc(o)}/invitations`,
+  teamAction: (teamId: string, action: 'archive' | 'restore'): string => `/teams/${enc(teamId)}/${action}`,
+  teamMembers: (teamId: string): string => `/teams/${enc(teamId)}/members`,
+  /** Team routes take the TeamMember row id, not a user id. */
+  teamMember: (teamId: string, teamMemberId: string): string => `/teams/${enc(teamId)}/members/${enc(teamMemberId)}`,
+  teamMemberRole: (teamId: string, teamMemberId: string): string => `/teams/${enc(teamId)}/members/${enc(teamMemberId)}/role`,
+  workspaceDepartmentStats: (w: string): string => `/workspaces/${enc(w)}/departments/summary-stats`,
+  departmentAction: (departmentId: string, action: 'archive' | 'restore' | 'manager'): string => `/departments/${enc(departmentId)}/${action}`,
+  departmentMember: (departmentId: string, userId: string): string => `/departments/${enc(departmentId)}/members/${enc(userId)}`,
+  departmentMemberRole: (departmentId: string, userId: string): string => `/departments/${enc(departmentId)}/members/${enc(userId)}/role`,
+  departmentRead: (departmentId: string, what: 'tasks' | 'reports' | 'activity' | 'structure'): string => `/departments/${enc(departmentId)}/${what}`,
+  // ---- Repo unit 13
+  notificationAction: (id: string, action: 'read' | 'unread' | 'archive' | 'restore' | 'snooze'): string => `/notifications/${enc(id)}/${action}`,
+  notificationDevice: (id: string): string => `/notifications/devices/${enc(id)}`,
+  pushSubscription: (id: string): string => `/push/subscriptions/${enc(id)}`,
+  announcementDismiss: (id: string): string => `/me/announcements/${enc(id)}/dismiss`,
+  // ---- Repo unit 14
+  meWorkspacePreference: (w: string): string => `/me/workspaces/${enc(w)}/preference`,
+  workspaceViews: (w: string): string => `/workspaces/${enc(w)}/views`,
+  workspaceViewsReorder: (w: string): string => `/workspaces/${enc(w)}/views/reorder`,
+  workspaceViewPreset: (w: string, presetKey: string): string => `/workspaces/${enc(w)}/views/preset/${enc(presetKey)}`,
+  savedView: (viewId: string): string => `/views/${enc(viewId)}`,
+  savedViewSub: (viewId: string, sub: 'duplicate' | 'tasks'): string => `/views/${enc(viewId)}/${sub}`,
+  taskTablePreferences: (w: string): string => `/workspaces/${enc(w)}/task-table-preferences`,
+  workspaceDashboardPart: (w: string, part: 'overview' | 'catalog' | 'widgets/catalog' | 'layout' | 'layout/reset' | 'action-center' | 'action-center/restore' | 'telemetry' | 'resolve'): string =>
+    `/workspaces/${enc(w)}/dashboards/${part}`,
+  actionCenterItem: (w: string, actionKey: string, action: 'snooze' | 'dismiss'): string => `/workspaces/${enc(w)}/dashboards/action-center/${enc(actionKey)}/${action}`,
+  dashboard: (dashboardId: string): string => `/dashboards/${enc(dashboardId)}`,
+  dashboardWidgets: (dashboardId: string): string => `/dashboards/${enc(dashboardId)}/widgets`,
+  dashboardWidget: (widgetId: string): string => `/dashboard-widgets/${enc(widgetId)}`,
+  workspaceActivity: (w: string): string => `/workspaces/${enc(w)}/activity`,
+  workspaceActivityPart: (w: string, part: 'counts' | 'export'): string => `/workspaces/${enc(w)}/activity/${part}`,
+  workspaceActivityItem: (w: string, activityId: string): string => `/workspaces/${enc(w)}/activity/${enc(activityId)}`,
+  workspaceInsights: (w: string): string => `/workspaces/${enc(w)}/analytics/insights`,
 } as const;

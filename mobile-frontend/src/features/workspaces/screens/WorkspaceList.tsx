@@ -26,11 +26,14 @@ export function WorkspaceList({
   currentId,
   onSelect,
   ListHeaderComponent,
+  unread,
 }: {
   snapshot: ContextSnapshot;
   currentId: string | null;
   onSelect: (workspaceId: string) => void;
   ListHeaderComponent?: React.ReactElement | null;
+  /** Repo unit 13: server unread counts per workspace (notification center). */
+  unread?: Readonly<Record<string, number>> | undefined;
 }): React.JSX.Element {
   const sections = groupWorkspaces(snapshot).map(g => ({key: g.key, title: g.title, data: [...g.workspaces]}));
   return (
@@ -43,11 +46,12 @@ export function WorkspaceList({
       renderItem={({item}) => {
         const reason = unavailableReason(item);
         const current = item.id === currentId;
+        const count = unread?.[item.id] ?? 0;
         return (
           <ListRow
             title={item.name}
             subtitle={reason ?? item.role?.name ?? null}
-            meta={item.memberCount != null && !item.isPersonal ? String(item.memberCount) : null}
+            meta={count > 0 ? `${count > 99 ? '99+' : count} unread` : item.isPinned === true ? 'Pinned' : null}
             trailing={
               current ? (
                 <Text variant="labelSm" color="brand">
@@ -57,7 +61,7 @@ export function WorkspaceList({
             }
             disabled={reason != null}
             accessibilityState={{disabled: reason != null, selected: current}}
-            accessibilityLabel={`${item.name}${current ? ', current workspace' : ''}${reason != null ? `, ${reason}` : ''}`}
+            accessibilityLabel={`${item.name}${current ? ', current workspace' : ''}${count > 0 ? `, ${count} unread` : ''}${reason != null ? `, ${reason}` : ''}`}
             onPress={reason == null ? () => onSelect(item.id) : undefined}
           />
         );

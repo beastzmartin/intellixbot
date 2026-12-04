@@ -1,4 +1,4 @@
-# ATMP Mobile — Parts 1–4, 8, 9, 10 & 11
+# ATMP Mobile — Parts 1–4 and 8–12
 
 Bare React Native 0.76 app (iOS + Android). Part 1 is the foundation (transport,
 vault, biometric lock, refresh, branding, Graphite). Part 2 is sign-in, MFA, the
@@ -321,13 +321,44 @@ Report: [`docs/PART_11_IMPLEMENTATION_REPORT.md`](docs/PART_11_IMPLEMENTATION_RE
 - Templates: `views/TaskTemplatesScreen.tsx`; resolve-before-create in `CreateTaskSheet` (DEC-139).
 - Live checks: `tests/integration/live-part11.test.ts` (adds `MOBILE_QA_PHONE_2` for the worker account).
 
+## Part 12 (repo unit 12) — Project portfolio and delivery (2026-12-04)
+
+Report: [`docs/PART_12_IMPLEMENTATION_REPORT.md`](docs/PART_12_IMPLEMENTATION_REPORT.md).
+
+- `src/features/projects/`: `api.ts` (76 bindings), `schemas.ts`, `logic.ts` (tree / move rules, portfolio views, comment merge, event routing, impact), `projectOfflineService.ts`.
+- Screens: `ProjectsHomeScreen` (Workspace → Projects), `ProjectFormSheet`, `ProjectDetailScreen` with tabs in `tabs/`.
+- Gating: workspace capability AND per-project `currentUserPermissions` (DEC-140); access re-check on open (DEC-142); offline kinds `project.comment`, `milestone.status` (DEC-141).
+- Live checks: `tests/integration/live-part12.test.ts` (`MOBILE_QA_PHONE`, `MOBILE_QA_PHONE_2`).
+
+## Part 5 (repo units 15–16) — Sign-up, onboarding, account security, people administration (2026-12-04)
+
+Reports: `docs/PART_15_IMPLEMENTATION_REPORT.md`, `docs/PART_16_IMPLEMENTATION_REPORT.md`.
+
+- `src/features/auth/accountFlows/`: registration, recovery, activation and invitation preview (`coordinator.ts`, tokens private; sessions via `authCoordinator.continueWith`, DEC-143/144). Links: `atmp://activate?token=…`, `atmp://invite?token=…`, `https://app.atmp.io/activate|invitations/accept?token=…`.
+- `src/features/onboarding/`: server-driven wizard (`wizard.ts`, `screens/OnboardingWizardScreen.tsx`, DEC-145) and `ChecklistCard.tsx` on the workspace home.
+- `src/features/account/`: `security.ts`, `mfaFlow.ts`, Profile, Two-factor, Security history, contact change sheet; `src/infrastructure/security/screenPrivacy.ts` (DEC-146).
+- `src/features/people/`: admin bindings with named ids (memberId / userId / teamMemberId, DEC-147), `logic.ts` (member gates, impact, bulk / CSV, org tree), admin panels under Directory detail screens, Add people, Org chart, Organization invitations, invitation Manage sheet.
+- Shared form kit: `src/components/forms.tsx`.
+- Live checks: `tests/integration/live-part15.test.ts` (`MOBILE_QA_REG_PHONE`), `live-part16.test.ts` (`MOBILE_QA_PHONE` admin, `MOBILE_QA_PHONE_2` new person).
+
+## Part 4 (repo units 13–14) — Notifications, search and the daily workspace (2026-12-04)
+
+Reports: `docs/PART_13_IMPLEMENTATION_REPORT.md`, `docs/PART_14_IMPLEMENTATION_REPORT.md`.
+
+- `src/features/notifications/`: inbox, settings, announcements, `notificationCenter` (server counts + live refresh), `pushRegistration` (DEC-150), offline read / archive (DEC-149).
+- `src/infrastructure/push/pushAdapter.ts`: fail-closed native push adapter (PROPOSED module).
+- `src/navigation/openTarget.ts` + `features/workspaces/openAcrossWorkspaces.ts`: one router for every tap, explicit workspace switch (DEC-151).
+- `src/features/daily/`: search, My Work, saved views, dashboard + action center, activity (DEC-152, DEC-153).
+- Live checks: `tests/integration/live-part13.test.ts` (`MOBILE_QA_PHONE`, `MOBILE_QA_PHONE_2`), `live-part14.test.ts` (`MOBILE_QA_PHONE`).
+
 ## Blocked
 
 | Item | Blocked by |
 | --- | --- |
 | iOS / Android native builds, device checks (themes, safe areas, large text, VoiceOver/TalkBack, reduced motion, long lists, fps) | Native projects not generated (Part 1) and no Xcode / CocoaPods / JDK / Android SDK on this machine. See `tests/device/README.md` |
 | Live integration + staging verification | No staging origin or QA accounts supplied; local QA backend launch denied by macOS folder permissions |
-| Native onboarding steps | Not built (Part 2 gap, MOB2-001); the gate sends people to the web |
-| Registration on mobile | Not built in Part 2 (`REGISTRATION_REQUIRED` is reported) |
+| Activation device session | Backend gives activation no refresh token (MOB15-001); the app accepts the invitation, then asks the person to sign in |
+| Screenshot blocking, QR code, photo / CSV picking | PROPOSED native modules (DEC-146, MOB15-002/003, DEC-132) |
+| Push notifications | PROPOSED native messaging module (DEC-150, MOB13-001) |
 | Organization-scope grants | No contract operation returns them (MOB3-004) |
 | TLS pinning material, Google OAuth client IDs | Unchanged from Part 1 |

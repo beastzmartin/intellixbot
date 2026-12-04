@@ -1,14 +1,18 @@
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
-import React, {useMemo} from 'react';
+import React, {useMemo, useSyncExternalStore} from 'react';
 import {RefreshControl, ScrollView, StyleSheet} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {ListRow, SectionHeader} from '../../../design/components/ListRow';
 import {spacing, useTheme} from '../../../design/theme';
 import type {WorkspaceStackParamList} from '../../../navigation/types';
+import {ActionCenterPanel} from '../../daily/screens/ActionCenterPanel';
 import {HomeDashboard, type HomeNavigation} from '../../dashboards/components/HomeDashboard';
 import {useHomeDashboard} from '../../dashboards/useHomeDashboard';
+import {AnnouncementsCard} from '../../notifications/AnnouncementsCard';
+import {notificationCenter} from '../../notifications/notificationCenter';
+import {ChecklistCard} from '../../onboarding/ChecklistCard';
 import {useScope, useShellState} from '../index';
 
 import {scopeKindLabel} from './WorkspaceHeaderTitle';
@@ -33,9 +37,14 @@ export function WorkspaceHomeScreen({navigation}: Props): React.JSX.Element {
   const canAiUse = useCapability('ai.use');
   const canAiRead = useCapability('ai.read');
   const canWorkload = useCapability('workload.read') === 'allowed';
+  const canProjects = useCapability('projects.read') === 'allowed';
   const canAttendance = useCapability('attendance.view') === 'allowed';
   const canTeamAttendance = useCapability('attendance.team') === 'allowed';
   const canLeave = useCapability('leave.view') === 'allowed';
+  const canDashboard = useCapability('dashboard.read') === 'allowed';
+  const canSearch = useCapability('search.read') === 'allowed';
+  const canActivity = useCapability('activity.feed') === 'allowed';
+  const unread = useSyncExternalStore(l => notificationCenter.subscribe(l), notificationCenter.getState);
   const canLeaveApprove = useCapability('leave.approve') === 'allowed';
   const canLeaveReject = useCapability('leave.reject') === 'allowed';
   const canReports = useCapability('reports.access') === 'allowed';
@@ -75,6 +84,25 @@ export function WorkspaceHomeScreen({navigation}: Props): React.JSX.Element {
     >
       <HomeDashboard scope={scope} home={home} nav={nav} displayName={displayName} />
 
+      <AnnouncementsCard />
+      <ChecklistCard scope={scope} />
+      {canDashboard && <ActionCenterPanel scope={scope} compact />}
+
+      <SectionHeader title="Today" />
+      <ListRow
+        title="Inbox"
+        subtitle={unread.at == null ? 'Notifications' : `${unread.byWorkspace[scope.workspaceId] ?? 0} unread here · ${unread.total} in all workspaces`}
+        meta={(unread.byWorkspace[scope.workspaceId] ?? 0) > 0 ? String(unread.byWorkspace[scope.workspaceId]) : null}
+        accessibilityLabel={`Inbox, ${unread.byWorkspace[scope.workspaceId] ?? 0} unread`}
+        showChevron
+        onPress={() => navigation.navigate('Inbox')}
+      />
+      {canSearch && <ListRow title="Search" subtitle={`Tasks, projects, people and files in ${scope.workspaceName}`} showChevron onPress={() => navigation.navigate('Search')} />}
+      <ListRow title="My Work" subtitle="Your tasks across every workspace" showChevron onPress={() => navigation.navigate('MyWork')} />
+      {canDashboard && <ListRow title="Dashboard" subtitle="Workspace overview and your layout" showChevron onPress={() => navigation.navigate('Dashboard')} />}
+      {canActivity && <ListRow title="Activity" subtitle="What changed, with filters and export" showChevron onPress={() => navigation.navigate('ActivityFeed')} />}
+      <ListRow title="Notification settings" subtitle="What reaches you, quiet hours and push" showChevron onPress={() => navigation.navigate('NotificationSettings')} />
+
       <SectionHeader title="More" />
       {canApprovals === 'allowed' && (
         <ListRow
@@ -107,6 +135,13 @@ export function WorkspaceHomeScreen({navigation}: Props): React.JSX.Element {
           showChevron
           onPress={() => navigation.navigate('AiAssistant')}
         />
+      )}
+
+      {canProjects && (
+        <>
+          <SectionHeader title="Work" />
+          <ListRow title="Projects" subtitle="Portfolio, structure, milestones and people" showChevron onPress={() => navigation.navigate('Projects')} />
+        </>
       )}
 
       <SectionHeader title="Insights" />

@@ -1,5 +1,33 @@
 # Project Milestone Progress & Verification Record
 
+## Mobile Part 4 (repo units 13–14) — Notifications, Push, Search, My Work, Saved Views, Dashboard & Activity (`mobile-frontend/`) (2026-12-04)
+
+- **Status**: `COMPLETED` in code; `PARTIALLY VERIFIED` (native push needs the PROPOSED messaging module; native/devices/browser preview not run). Built after Part 5 at the owner's request.
+- **Scope (unit 13)**: inbox (All / Unread / Mentions / Archived, type and workspace filters, paging, read / unread, archive / restore, snooze, read-all, swipe + buttons), authoritative unread counts (Home, inbox, workspace switcher), live refresh from the person's realtime room with duplicate-event protection, offline read / archive queue, preferences matrix, quiet hours with IANA check, consents, announcements, device list, fail-closed push adapter with priming, rotation and sign-out unregister, push / inbox taps through one router with explicit workspace switch. Report: `mobile-frontend/docs/PART_13_IMPLEMENTATION_REPORT.md`.
+- **Scope (unit 14)**: debounced cancellable search with grouped results and privacy-safe recent queries, My Work across workspaces, workspace pin / reorder, saved views (create, rename, duplicate, delete, reorder, presets, view tasks, table preference), dashboard resolve / layout / edit / reset with safe unknown-widget placeholder, action center, activity feed with counts, detail, filters, CSV export and insights, new deep links. Report: `mobile-frontend/docs/PART_14_IMPLEMENTATION_REPORT.md`.
+- **Verification (after the final code edit)**: `npm run typecheck` 0 errors in `src/` (7 pre-existing in test fixtures); `npm run lint` 0 errors in `src/` and new tests (16 pre-existing in `tests/unit/tasks/schemas.test.ts`); `npm test` 47 suites passed, 9 skipped, **944 passed** / 56 skipped (unit 13: 2 suites, 49 tests; unit 14: 2 suites, 59 tests); API + permission drift OK; iOS 3,556,112 B and Android 3,564,599 B release JS bundles; live `tests/integration/live-part13.test.ts` **5/5** and `live-part14.test.ts` **6/6** on isolated DB `task_management_mobile13_test` (fresh fictitious numbers). Native binaries, devices and browser preview not run.
+
+---
+
+## Mobile Part 5 (repo units 15–16) — Registration, Onboarding, Account Security & People Administration (`mobile-frontend/`) (2026-12-04)
+
+- **Status**: `COMPLETED` in code; `PARTIALLY VERIFIED` (native/devices/browser preview not run; capture blocking, QR rendering and photo/CSV picking need PROPOSED native modules).
+- **Scope (unit 15)**: native sign-up (mobile, or email + password with mandatory mobile), consent, country picker, server-driven resend deadlines and challenge polling, password recovery with MFA / second-code proof, activation of admin-created accounts from `atmp://activate?token=…`, invitation link preview, resumable native onboarding wizard (replaces the web gate), getting-started checklist, Profile, Account Security (contacts with conflict resolution, method switches, Google disconnect, TOTP with one-time recovery codes, security history, sign out everywhere). Report: `mobile-frontend/docs/PART_15_IMPLEMENTATION_REPORT.md`.
+- **Scope (unit 16)**: Add people (identity check → account or invitation → system share; several with server dry run; CSV), per-member administration (role, departments, projects, access, module access, reporting line, password-reset request, suspend / deactivate / remove after an impact preview, reactivate, pending-account actions), invitation edit / extend / retry / revoke, organization invitations, department and team administration, org chart (tree + accessible list). Report: `mobile-frontend/docs/PART_16_IMPLEMENTATION_REPORT.md`.
+- **Closed**: MOB2-001.
+- **Not built**: new Part 4 (repo units 13–14) — sketched only.
+- **Verification (after the final code edit)**: `npm run typecheck` 0 errors in `src/` (7 pre-existing in test fixtures); `npm run lint` 0 errors in `src/` and new tests (16 pre-existing in `tests/unit/tasks/schemas.test.ts`); `npm test` 43 suites passed, 7 skipped, **836 passed** / 45 skipped (unit 15: 3 suites, 81 tests; unit 16: 2 suites, 71 tests); API + permission drift OK; iOS 3,437,137 B and Android 3,445,687 B release JS bundles; live `tests/integration/live-part15.test.ts` **6/6** and `live-part16.test.ts` **6/6** on isolated DB `task_management_mobile15_test` (fresh fictitious numbers; separate admin and member sessions). Native binaries, devices and browser preview not run.
+
+---
+
+## Mobile Part 12 (repo unit 12) — Project Portfolio and Delivery (`mobile-frontend/`) (2026-12-04)
+
+- **Status**: `COMPLETED` in code; `PARTIALLY VERIFIED` (native/devices/browser preview not run; device file upload needs the PROPOSED picker).
+- **Scope**: Workspace → Projects portfolio (summary, search, filters, sort, stars, list/board/timeline, template-aware create), project detail (overview + charts, manual progress, notification prefs, archive/restore/duplicate/template/export/delete-with-impact), folder → list → task structure with valid-destination moves and Up/Down reorder, task groups, milestones (order, status, dependencies, tasks), people (members, roles, permissions, departments, access, eligible assignees, approval structure), versioned files with secure preview, discussion (pins, reactions, mentions, read state), activity/reports/workload, deep links, realtime, offline cache + queued comments / milestone status. Report: `mobile-frontend/docs/PART_12_IMPLEMENTATION_REPORT.md`.
+- **Verification (after the final code edit)**: `npm run typecheck` 0 errors in `src/` (7 pre-existing in test fixtures); `npm run lint` 0 errors in `src/` and new tests (16 pre-existing in `tests/unit/tasks/schemas.test.ts`); `npm test` 38 suites passed, 5 skipped, **684 passed** / 33 skipped (unit 12: 2 suites, 107 tests); API + permission drift OK; iOS 3,245,781 B and Android 3,254,312 B release JS bundles; live `tests/integration/live-part12.test.ts` **7/7** on isolated DB `task_management_mobile12_test` (owner + invited member). Native binaries, devices and browser preview not run.
+
+---
+
 ## Mobile Part 11 (repo unit 11) — Recurring Work, Proof and Checklists (`mobile-frontend/`) (2026-12-03)
 
 - **Status**: `COMPLETED` in code; `PARTIALLY VERIFIED` (native/devices/browser preview not run; no real GPS or device upload — adapters PROPOSED).

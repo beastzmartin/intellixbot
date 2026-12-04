@@ -6,6 +6,33 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Added (Mobile Part 4 / repo units 13–14 — Notifications, search and the daily workspace, 2026-12-04)
+- **Inbox**: All, Unread, Mentions and Archived; filter by type and workspace; mark read or unread, archive or restore, snooze and mark all read, with buttons and swipe. Unread counts come from the server and update live, including on the Home screen and the workspace switcher. Reading and archiving work offline and sync later.
+- **Notification settings**: choose what reaches you in the app, by email, WhatsApp or push, for all workspaces or just this one; quiet hours with a checked time zone; product announcements; registered devices. Push turns on once the native module is approved; until then the app says so.
+- **Opening notifications, search results and My Work items** goes straight to the task, project, approval, idea, leave or report, and asks before switching workspace. Removed access or deleted items end on a clear message.
+- **Search** across tasks, projects, lists, ideas, people, departments, clients and files in the current workspace, with recent searches that never keep personal details.
+- **My Work** across every workspace; pin and reorder workspaces in the switcher.
+- **Saved views** in Tasks (create, rename, duplicate, delete, reorder, ready-made views, sort order), a **workspace dashboard** you can rearrange or reset, an **action center** with snooze and dismiss, and an **activity feed** with filters, counts, details, CSV export and insights.
+- Docs and tests: `mobile-frontend/docs/PART_13_IMPLEMENTATION_REPORT.md`, `PART_14_IMPLEMENTATION_REPORT.md`, `tests/unit/part13/` (49 tests), `tests/unit/part14/` (59 tests), `tests/integration/live-part13.test.ts` (5/5) and `live-part14.test.ts` (6/6) live.
+
+### Added (Mobile Part 5 / repo units 15–16 — Sign-up, onboarding, account security and people administration, 2026-12-04)
+- **Create an account in the app** with a mobile number (WhatsApp code) or email and password (email code, then mobile code), with country selection, consent, the server's password rules and resend timers the server controls. **Forgot password** works by mobile or email, with the extra proof the server asks for.
+- **Activate an account an administrator created** straight from the activation link, then sign in. Invitation links show who invited you and to what.
+- **Set up your workspace in the app**: a step-by-step setup that resumes where you left off after closing the app, plus a getting-started checklist you can hide.
+- **Profile and security**: edit name, time zone, language and time format; change or remove your email or mobile; turn sign-in methods on or off; disconnect Google; set up an authenticator app with recovery codes shown once; see your security history; sign out of all devices.
+- **People administration**: add one person (check, create or invite, send or share the activation link), several people at once (checked before creating) or a CSV; change a member's role, departments, projects, sign-in access, module access and reporting line; suspend, deactivate or remove only after seeing what they own; reactivate; resend or fix pending activations; manage invitations (edit, extend, retry, revoke); department and team administration; an org chart as a tree or an accessible list.
+- Docs and tests: `mobile-frontend/docs/PART_15_IMPLEMENTATION_REPORT.md`, `PART_16_IMPLEMENTATION_REPORT.md`, `tests/unit/part15/` (81 tests), `tests/unit/part16/` (71 tests), `tests/integration/live-part15.test.ts` and `live-part16.test.ts` (6/6 each, live).
+
+### Changed (Mobile Part 5)
+- The onboarding screen that sent people to the web is replaced by the native setup; "No account uses these details" now points to **Create account**.
+
+### Added (Mobile Part 12 / repo unit 12 — Project portfolio and delivery, 2026-12-04)
+- **Projects on mobile** (Workspace → Projects): portfolio with summary, search, filters, sort and stars as a list, board or timeline; create projects (optionally from a template) and edit them.
+- **Project detail**: overview with charts and manual progress, folders → lists → tasks with safe moves and reordering, task groups, milestones with status, dependencies and tasks, people and access (roles, permissions, departments, who can be assigned, approval structure), versioned files with secure preview, discussion with pins, reactions, mentions and read state, activity, reports and workload.
+- **Lifecycle**: archive, restore, duplicate, save as template, export and delete (with an impact preview that is checked again before deleting).
+- Project links (`atmp://projects/…`), live updates, offline viewing, and offline project messages / milestone status that sync safely. A person removed from a project cannot reopen it from a link.
+- Docs and tests: `mobile-frontend/docs/PART_12_IMPLEMENTATION_REPORT.md`, `tests/unit/part12/` (107 tests), `tests/integration/live-part12.test.ts` (7/7 live).
+
 ### Added (Mobile Part 11 / repo unit 11 — Recurring work, proof and checklists, 2026-12-03)
 - **Completing a task shows what it still needs**: proof (note, link or the task's files), an on-site check with an exception request when location is unavailable or denied, and approval requests that open in the approvals inbox. Reviewers accept, ask for changes or reject proof and decide location exceptions on the phone.
 - **Repeat and reminders** on the task screen: set up, pause, stop or create the next occurrence on request; reminders show what the workspace actually scheduled and a delivery log.

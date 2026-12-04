@@ -1,3 +1,38 @@
+# AI Agent Handoff Brief — 2026-12-04 (Mobile Part 4 / repo units 13–14 Complete)
+
+## State
+- **Status**: Repo units 13 (notifications, push, announcements) and 14 (search, My Work, saved views, dashboard, activity) complete in `mobile-frontend/` on `feat/mobile-app`; uncommitted together with Parts 12 and 5. All of Parts 1–5 (new numbering) now exist; next is Part 6 (repo units 17–18).
+- **Read first**: `mobile-frontend/docs/PART_13_IMPLEMENTATION_REPORT.md`, `PART_14_IMPLEMENTATION_REPORT.md`, `.ai/KNOWN_ISSUES.md` §34–35, DEC-149..153.
+- **Verification (after the final code edit)**: `npm run typecheck` 0 errors in `src/` (7 pre-existing in test fixtures); `npm run lint` 0 errors in `src/` and new tests (16 pre-existing in `tests/unit/tasks/schemas.test.ts`); `npm test` 47 suites passed, 9 skipped, **944 passed** / 56 skipped (unit 13: 2 suites, 49 tests; unit 14: 2 suites, 59 tests); API + permission drift OK; iOS 3,556,112 B and Android 3,564,599 B release JS bundles; live `tests/integration/live-part13.test.ts` **5/5** and `live-part14.test.ts` **6/6** on isolated DB `task_management_mobile13_test` (fresh fictitious numbers). Native binaries, devices and browser preview not run.
+- **Live QA recipe**: launcher with `DATABASE_URL` → `task_management_mobile13_test`, API :4310. `live-part13`: `MOBILE_QA_PHONE` (owner) + `MOBILE_QA_PHONE_2` (receiver), both fresh (they register); uses Node 22's built-in WebSocket with the app's `RealtimeClient`. `live-part14`: `MOBILE_QA_PHONE` only. Use +1 202 555 01xx numbers (other 555 blocks fail phone validation) and display names of 2+ characters; registration is limited to 20 per IP per hour.
+- **Gotchas found live**: notification resource types are upper-case; activity date presets are lower-case (`last7days`); CSV export isn't JSON (use the secure text download); `/me/my-work` and `/search` reject unknown query fields.
+- **Running processes**: none (QA API stopped). Test databases `task_management_mobile10/11/12/13/15_test` left in place (disposable).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-04 (Mobile Part 5 / repo units 15–16 Complete)
+
+## State
+- **Status**: Repo units 15 (registration, onboarding, profile, account security) and 16 (people administration) complete in `mobile-frontend/` on `feat/mobile-app`; uncommitted together with Part 12. Stopped after this part. **New Part 4 (units 13–14) was sketched but never built.**
+- **Read first**: `mobile-frontend/docs/PART_15_IMPLEMENTATION_REPORT.md`, `PART_16_IMPLEMENTATION_REPORT.md` (§6 is the handoff to workspace/role administration), `.ai/KNOWN_ISSUES.md` §32–33 (MOB15-001..005, MOB16-001..004), DEC-143..148.
+- **Verification (after the final code edit)**: `npm run typecheck` 0 errors in `src/` (7 pre-existing in test fixtures); `npm run lint` 0 errors in `src/` and new tests (16 pre-existing in `tests/unit/tasks/schemas.test.ts`); `npm test` 43 suites passed, 7 skipped, **836 passed** / 45 skipped (unit 15: 3 suites, 81 tests; unit 16: 2 suites, 71 tests); API + permission drift OK; iOS 3,437,137 B and Android 3,445,687 B release JS bundles; live `tests/integration/live-part15.test.ts` **6/6** and `live-part16.test.ts` **6/6** on isolated DB `task_management_mobile15_test` (fresh fictitious numbers; separate admin and member sessions). Native binaries, devices and browser preview not run.
+- **Live QA recipe**: scratchpad launcher with `DATABASE_URL` → `task_management_mobile15_test` (refuses non-`_test`), API :4310, AI/email pointed at a dead port. Env: `MOBILE_API_URL=http://127.0.0.1:4310`, `MOBILE_QA_REG_PHONE` (never registered, unit 15), `MOBILE_QA_PHONE` (admin) and `MOBILE_QA_PHONE_2` (person the admin creates, unit 16), `MOBILE_QA_OTP` = `DEFAULT_TEST_OTP` from `backend/.env` (never printed). Use a fresh set of +1 202 555 01xx numbers per run.
+- **Gotchas found live**: the server wraps onboarding drafts under `draftStep` itself; pending people are `PENDING_VERIFICATION` / `ACTIVATION_EXPIRED`; `retry`/`resend` rotate the invitation link (old link 404); a revoked link still previews with status `REVOKED`; activation gives no refresh token (MOB15-001).
+- **Running processes**: the QA API on :4310 is stopped at the end of this session. Test databases `task_management_mobile10/11/12/15_test` left in place (disposable).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-04 (Mobile Part 12 / repo unit 12 Complete)
+
+## State
+- **Status**: Repo unit 12 (project portfolio and delivery) complete in `mobile-frontend/` on `feat/mobile-app`; Parts 10–11 committed in 2387cda, Part 12 uncommitted. Stopped after this part.
+- **Read first**: `mobile-frontend/docs/PART_12_IMPLEMENTATION_REPORT.md`, `.ai/KNOWN_ISSUES.md` §31 (MOB12-001..007), DEC-140..142; Parts 10–11 handoffs below still apply.
+- **Verification (after the final code edit)**: `npm run typecheck` 0 errors in `src/` (7 pre-existing in test fixtures); `npm run lint` 0 errors in `src/` and new tests (16 pre-existing in `tests/unit/tasks/schemas.test.ts`); `npm test` 38 suites passed, 5 skipped, **684 passed** / 33 skipped (unit 12: 2 suites, 107 tests); API + permission drift OK; iOS 3,245,781 B and Android 3,254,312 B release JS bundles; live `tests/integration/live-part12.test.ts` **7/7** on isolated DB `task_management_mobile12_test` (owner + invited member). Native binaries, devices and browser preview not run.
+- **Live QA recipe**: same launcher with `DATABASE_URL` → `task_management_mobile12_test`; `MOBILE_QA_PHONE` (owner) and `MOBILE_QA_PHONE_2` (member invited in the test). A scratchpad probe script recorded every project response shape before schemas were written.
+- **Running processes**: none (QA API stopped). Test databases `task_management_mobile10/11/12_test` left in place (disposable).
+
+---
+
 # AI Agent Handoff Brief — 2026-12-03 (Mobile Part 11 / repo unit 11 Complete)
 
 ## State

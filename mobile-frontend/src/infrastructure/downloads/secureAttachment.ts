@@ -32,9 +32,8 @@ export type ImageSourceResult =
   | {ok: true; source: {uri: string; headers: Record<string, string>}}
   | {ok: false; message: string};
 
-/** An <Image> source for an image attachment. Re-request it on each render cycle: tokens are short-lived. */
-export function attachmentImageSource(attachmentId: string): ImageSourceResult {
-  const path = safeAttachmentPath(attachmentId, true);
+/** An <Image> source for a validated relative path. Re-request it on each render cycle: tokens are short-lived. */
+export function secureImageSource(path: string | null): ImageSourceResult {
   if (path == null) {
     return {ok: false, message: 'This file reference is not valid.'};
   }
@@ -45,16 +44,24 @@ export function attachmentImageSource(attachmentId: string): ImageSourceResult {
   return {ok: true, source: {uri: `${getApiBase()}${path}`, headers: {Authorization: `Bearer ${token}`}}};
 }
 
+export function attachmentImageSource(attachmentId: string): ImageSourceResult {
+  return secureImageSource(safeAttachmentPath(attachmentId, true));
+}
+
+/** Repo unit 12: project file download path, built from validated ids only. */
+export function safeProjectFilePath(projectId: string, fileId: string): string | null {
+  if (!ID_RE.test(projectId) || !ID_RE.test(fileId)) {
+    return null;
+  }
+  return apiPaths.projectFileDownload(projectId, fileId);
+}
+
 export type TextPreviewResult =
   | {ok: true; text: string}
   | {ok: false; reason: 'expired' | 'denied' | 'offline' | 'too_large' | 'wrong_type' | 'failed' | 'invalid'; message: string};
 
-export async function fetchAttachmentText(
-  attachmentId: string,
-  expectedMime: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<TextPreviewResult> {
-  const path = safeAttachmentPath(attachmentId, true);
+/** Reads a small text file through a validated path; the response type must equal the expected type. */
+export async function fetchSecureText(path: string | null, expectedMime: string, fetchImpl: typeof fetch = fetch): Promise<TextPreviewResult> {
   if (path == null) {
     return {ok: false, reason: 'invalid', message: 'This file reference is not valid.'};
   }
@@ -89,4 +96,8 @@ export async function fetchAttachmentText(
     return {ok: false, reason: 'too_large', message: 'This file is too large to preview on the phone.'};
   }
   return {ok: true, text};
+}
+
+export async function fetchAttachmentText(attachmentId: string, expectedMime: string, fetchImpl: typeof fetch = fetch): Promise<TextPreviewResult> {
+  return fetchSecureText(safeAttachmentPath(attachmentId, true), expectedMime, fetchImpl);
 }

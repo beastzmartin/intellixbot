@@ -10,8 +10,12 @@
  */
 
 import {createNativeStackNavigator} from '@react-navigation/native-stack';
-import React, {useState, useEffect} from 'react';
+import React, {useState, useEffect, useSyncExternalStore} from 'react';
+import {Linking} from 'react-native';
 
+import {AccountFlowScreen} from '../features/auth/accountFlows/AccountFlowScreen';
+import {accountFlowCoordinator} from '../features/auth/accountFlows/coordinator';
+import {parseAccountLink} from '../features/auth/accountFlows/logic';
 import {authCoordinator} from '../features/auth/coordinator';
 import {AccountLinkScreen} from '../features/auth/screens/AccountLinkScreen';
 import {EmailInputScreen} from '../features/auth/screens/EmailInputScreen';
@@ -82,7 +86,28 @@ export function AuthNavigator(): React.JSX.Element {
     return authCoordinator.subscribe(setCoordState);
   }, []);
 
-  const activeScreen = screenForPhase(coordState.phase);
+  const accountFlow = useSyncExternalStore(l => accountFlowCoordinator.subscribe(l), accountFlowCoordinator.getState);
+
+  // Repo unit 15: activation and invitation links open before any session exists.
+  // The token goes straight into the coordinator's private field; it is never logged or stored.
+  useEffect(() => {
+    const handle = (url: string | null): void => {
+      const link = url != null ? parseAccountLink(url) : null;
+      if (link?.kind === 'activate') {
+        void accountFlowCoordinator.beginActivation(link.token);
+      } else if (link?.kind === 'invite') {
+        void accountFlowCoordinator.beginInvitePreview(link.token);
+      }
+    };
+    void Linking.getInitialURL().then(handle).catch(() => undefined);
+    const sub = Linking.addEventListener('url', e => handle(e.url));
+    return () => {
+      sub.remove();
+      accountFlowCoordinator.exit();
+    };
+  }, []);
+
+  const activeScreen: AuthScreen = accountFlow.flow != null && coordState.phase !== 'completing' && coordState.phase !== 'mfa-verify' ? 'AccountFlow' : screenForPhase(coordState.phase);
 
   return (
     <Stack.Navigator
@@ -116,6 +141,9 @@ export function AuthNavigator(): React.JSX.Element {
       )}
       {activeScreen === 'PreAuthPhoneGate' && (
         <Stack.Screen name="PreAuthPhoneGate" component={PhoneGateScreen} />
+      )}
+      {activeScreen === 'AccountFlow' && (
+        <Stack.Screen name="AccountFlow" component={AccountFlowScreen} />
       )}
       {activeScreen === 'Mfa' && (
         <Stack.Screen name="Mfa" component={MfaScreen} />

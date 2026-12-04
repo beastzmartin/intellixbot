@@ -10,8 +10,8 @@
 import {createBottomTabNavigator} from '@react-navigation/bottom-tabs';
 import {useNavigation} from '@react-navigation/native';
 import {createNativeStackNavigator, type NativeStackNavigationOptions} from '@react-navigation/native-stack';
-import React, {useEffect, useMemo, useSyncExternalStore} from 'react';
-import {Linking} from 'react-native';
+import React, {useEffect, useMemo, useRef, useSyncExternalStore} from 'react';
+import {Alert, Linking} from 'react-native';
 
 import {evaluateCapability, type CapabilityId} from '../access/capabilities';
 import {organizationAnswers} from '../access/organizationAnswers';
@@ -20,6 +20,9 @@ import {useTheme} from '../design/theme';
 import {fontFamilies} from '../design/typography';
 import {AccountSecurityScreen} from '../features/account/screens/AccountSecurityScreen';
 import {ChangePasswordScreen} from '../features/account/screens/ChangePasswordScreen';
+import {ProfileScreen} from '../features/account/screens/ProfileScreen';
+import {SecurityEventsScreen} from '../features/account/screens/SecurityEventsScreen';
+import {TwoFactorScreen} from '../features/account/screens/TwoFactorScreen';
 import {AiAssistantScreen} from '../features/ai/screens/AiAssistantScreen';
 import {AiTaskCreatorScreen} from '../features/ai/screens/AiTaskCreatorScreen';
 import {AnalyticsScreen} from '../features/analytics/screens/AnalyticsScreen';
@@ -29,10 +32,16 @@ import {registerApprovalSyncHandlers} from '../features/approvals/services/appro
 import {AttendanceHistoryScreen} from '../features/attendance/screens/AttendanceHistoryScreen';
 import {AttendanceHomeScreen} from '../features/attendance/screens/AttendanceHomeScreen';
 import {TeamAttendanceScreen} from '../features/attendance/screens/TeamAttendanceScreen';
+import {parseAccountLink} from '../features/auth/accountFlows/logic';
 import {AutomationDetailScreen} from '../features/automations/screens/AutomationDetailScreen';
 import {AutomationExecutionsScreen} from '../features/automations/screens/AutomationExecutionsScreen';
 import {AutomationSimulateScreen} from '../features/automations/screens/AutomationSimulateScreen';
 import {AutomationsListScreen} from '../features/automations/screens/AutomationsListScreen';
+import {ActivityFeedScreen} from '../features/daily/screens/ActivityFeedScreen';
+import {DashboardScreen} from '../features/daily/screens/DashboardScreen';
+import {MyWorkScreen} from '../features/daily/screens/MyWorkScreen';
+import {SavedViewsScreen, ViewTasksScreen} from '../features/daily/screens/SavedViewsScreens';
+import {SearchScreen} from '../features/daily/screens/SearchScreen';
 import {DepartmentDetailScreen, PersonDetailScreen, TeamDetailScreen} from '../features/directory/screens/DetailScreens';
 import {DirectoryHomeScreen} from '../features/directory/screens/DirectoryHomeScreen';
 import {IdeaConvertScreen} from '../features/ideas/screens/IdeaConvertScreen';
@@ -43,6 +52,18 @@ import {InviteCreateScreen} from '../features/invitations/screens/InviteCreateSc
 import {LeaveApplyScreen} from '../features/leave/screens/LeaveApplyScreen';
 import {LeaveApprovalsScreen} from '../features/leave/screens/LeaveApprovalsScreen';
 import {MyLeaveScreen} from '../features/leave/screens/MyLeaveScreen';
+import {notificationTarget} from '../features/notifications/logic';
+import {notificationCenter} from '../features/notifications/notificationCenter';
+import {registerNotificationSyncHandlers} from '../features/notifications/notificationOfflineService';
+import {pushRegistration} from '../features/notifications/pushRegistration';
+import {InboxScreen} from '../features/notifications/screens/InboxScreen';
+import {NotificationSettingsScreen} from '../features/notifications/screens/NotificationSettingsScreen';
+import {AddPeopleScreen} from '../features/people/screens/AddPeopleScreen';
+import {OrganizationInvitationsScreen} from '../features/people/screens/OrganizationInvitationsScreen';
+import {OrgChartScreen} from '../features/people/screens/OrgChartScreen';
+import {registerProjectSyncHandlers} from '../features/projects/projectOfflineService';
+import {ProjectDetailScreen} from '../features/projects/screens/ProjectDetailScreen';
+import {ProjectsHomeScreen} from '../features/projects/screens/ProjectsHomeScreen';
 import {ReportDetailScreen} from '../features/reports/screens/ReportDetailScreen';
 import {ReportGenerateScreen} from '../features/reports/screens/ReportGenerateScreen';
 import {ReportsHomeScreen} from '../features/reports/screens/ReportsHomeScreen';
@@ -54,13 +75,17 @@ import {TasksHomeScreen} from '../features/tasks/views/TasksHomeScreen';
 import {TaskTemplatesScreen} from '../features/tasks/views/TaskTemplatesScreen';
 import {WorkloadMemberScreen} from '../features/workload/screens/WorkloadMemberScreen';
 import {WorkloadScreen} from '../features/workload/screens/WorkloadScreen';
-import {useScope} from '../features/workspaces';
+import {useScope, useShellState} from '../features/workspaces';
+import {openAcrossWorkspaces} from '../features/workspaces/openAcrossWorkspaces';
 import {WorkspaceHeaderTitle} from '../features/workspaces/screens/WorkspaceHeaderTitle';
 import {WorkspaceHomeScreen} from '../features/workspaces/screens/WorkspaceHomeScreen';
 import {isDeepLinkInScope, parseDeepLink} from '../infrastructure/deep-linking';
+import type {DeepLinkTarget} from '../infrastructure/deep-linking';
 import {offlineSyncEngine} from '../infrastructure/offline';
+import {getPushAdapter, type OpenedPush} from '../infrastructure/push/pushAdapter';
 import {useRealtimeLifecycle} from '../infrastructure/realtime';
 
+import {consumePendingTarget, setTargetHandler} from './openTarget';
 import {isTabAvailable, type TenantTabDefinition} from './registry';
 import type {
   AccountStackParamList,
@@ -117,6 +142,8 @@ function WorkspaceTabStack(): React.JSX.Element {
       {/* Part 9 */}
       <WorkspaceStack.Screen name="TaskDetail" component={TaskDetailScreen} options={{title: 'Task'}} />
       <WorkspaceStack.Screen name="Analytics" component={AnalyticsScreen} options={{title: 'Analytics'}} />
+      <WorkspaceStack.Screen name="Projects" component={ProjectsHomeScreen} options={{title: 'Projects'}} />
+      <WorkspaceStack.Screen name="ProjectDetail" component={ProjectDetailScreen} options={{title: 'Project'}} />
       <WorkspaceStack.Screen name="Workload" component={WorkloadScreen} options={{title: 'Team workload'}} />
       <WorkspaceStack.Screen name="WorkloadMember" component={WorkloadMemberScreen} options={({route}) => ({title: route.params.name})} />
       <WorkspaceStack.Screen name="Attendance" component={AttendanceHomeScreen} options={{title: 'Attendance'}} />
@@ -126,6 +153,12 @@ function WorkspaceTabStack(): React.JSX.Element {
       <WorkspaceStack.Screen name="LeaveApply" component={LeaveApplyScreen} options={{title: 'Apply for leave'}} />
       <WorkspaceStack.Screen name="LeaveApprovals" component={LeaveApprovalsScreen} options={{title: 'Leave approvals'}} />
       <WorkspaceStack.Screen name="Reports" component={ReportsHomeScreen} options={{title: 'Reports'}} />
+      <WorkspaceStack.Screen name="Inbox" component={InboxScreen} options={{title: 'Inbox'}} />
+      <WorkspaceStack.Screen name="NotificationSettings" component={NotificationSettingsScreen} options={{title: 'Notification settings'}} />
+      <WorkspaceStack.Screen name="Search" component={SearchScreen} options={{title: 'Search'}} />
+      <WorkspaceStack.Screen name="MyWork" component={MyWorkScreen} options={{title: 'My Work'}} />
+      <WorkspaceStack.Screen name="Dashboard" component={DashboardScreen} options={{title: 'Dashboard'}} />
+      <WorkspaceStack.Screen name="ActivityFeed" component={ActivityFeedScreen} options={{title: 'Activity'}} />
       <WorkspaceStack.Screen name="ReportGenerate" component={ReportGenerateScreen} options={{title: 'Generate report'}} />
       <WorkspaceStack.Screen name="ReportDetail" component={ReportDetailScreen} options={{title: 'Report'}} />
     </WorkspaceStack.Navigator>
@@ -164,6 +197,9 @@ function DirectoryTabStack(): React.JSX.Element {
       <DirectoryStack.Screen name="PersonDetail" component={PersonDetailScreen} options={({route}) => ({title: route.params.name})} />
       <DirectoryStack.Screen name="DepartmentDetail" component={DepartmentDetailScreen} options={({route}) => ({title: route.params.name})} />
       <DirectoryStack.Screen name="TeamDetail" component={TeamDetailScreen} options={({route}) => ({title: route.params.name})} />
+      <DirectoryStack.Screen name="AddPeople" component={AddPeopleScreen} options={{title: 'Add people'}} />
+      <DirectoryStack.Screen name="OrgChart" component={OrgChartScreen} options={{title: 'Org chart'}} />
+      <DirectoryStack.Screen name="OrganizationInvitations" component={OrganizationInvitationsScreen} options={{title: 'Organization invitations'}} />
     </DirectoryStack.Navigator>
   );
 }
@@ -178,6 +214,9 @@ export function AccountStackScreens({withWorkspaceHeader}: {withWorkspaceHeader:
         options={withWorkspaceHeader ? {headerTitle: renderWorkspaceHeader} : {title: 'Account'}}
       />
       <AccountStack.Screen name="ChangePassword" component={ChangePasswordScreen} options={{title: 'Password'}} />
+      <AccountStack.Screen name="Profile" component={ProfileScreen} options={{title: 'Profile'}} />
+      <AccountStack.Screen name="TwoFactor" component={TwoFactorScreen} options={{title: 'Two-factor authentication'}} />
+      <AccountStack.Screen name="SecurityEvents" component={SecurityEventsScreen} options={{title: 'Security history'}} />
       <AccountStack.Screen name="ReceivedInvitations" options={{title: 'Invitations'}}>
         {() => <InvitationsScreen initialTab="received" />}
       </AccountStack.Screen>
@@ -194,6 +233,8 @@ function TasksTabStack(): React.JSX.Element {
       <TasksStack.Screen name="AiTaskCreator" component={AiTaskCreatorScreen} options={{title: 'AI Task Creator'}} />
       <TasksStack.Screen name="ChecklistReview" component={ChecklistReviewScreen} options={{title: 'Checklist reviews'}} />
       <TasksStack.Screen name="TaskTemplates" component={TaskTemplatesScreen} options={{title: 'Task templates'}} />
+      <TasksStack.Screen name="SavedViews" component={SavedViewsScreen} options={{title: 'Saved views'}} />
+      <TasksStack.Screen name="ViewTasks" component={ViewTasksScreen} options={({route}) => ({title: route.params.name})} />
     </TasksStack.Navigator>
   );
 }
@@ -236,21 +277,39 @@ export function TenantNavigator(): React.JSX.Element {
 
   useRealtimeLifecycle(scope);
 
+  // Repo unit 13: authoritative unread counts + live refresh; push registration follows
+  // every confirmed scope (sign-in and each workspace switch).
+  useEffect(() => {
+    notificationCenter.start();
+    void pushRegistration.reconcile();
+  }, [scope]);
+
+  // Push taps use the same resolver as inbox taps (explicit switch for another workspace).
+  const shellForPush = useShellState();
+  const snapshotRef = useRef(shellForPush.phase === 'ready' ? shellForPush.snapshot : null);
+  snapshotRef.current = shellForPush.phase === 'ready' ? shellForPush.snapshot : null;
+  useEffect(() => {
+    const adapter = getPushAdapter();
+    const openPush = (p: OpenedPush): void => openAcrossWorkspaces(notificationTarget(p), scope, snapshotRef.current);
+    const stop = adapter.onNotificationOpened(openPush);
+    void adapter.getInitialNotification().then(p => p != null && openPush(p));
+    return stop;
+  }, [scope]);
+
   useEffect(() => {
     registerApprovalSyncHandlers();
     registerTaskSyncHandlers();
     registerChecklistSyncHandlers();
+    registerProjectSyncHandlers();
+    registerNotificationSyncHandlers();
     void offlineSyncEngine.flushScope(scope);
     return offlineSyncEngine.startNetworkListener(() => scope);
   }, [scope]);
 
   useEffect(() => {
-    const handleUrl = (url: string | null): void => {
-      if (url == null) {
-        return;
-      }
-      const target = parseDeepLink(url);
-      if (target == null || !isDeepLinkInScope(target, scope.workspaceId)) {
+    // One router for deep links, inbox taps, search results and My Work (repo units 13–14).
+    const route = (target: DeepLinkTarget): void => {
+      if (!isDeepLinkInScope(target, scope.workspaceId)) {
         return;
       }
       const resolvedWorkspaceId = target.workspaceId ?? scope.workspaceId;
@@ -307,6 +366,13 @@ export function TenantNavigator(): React.JSX.Element {
           screen: 'TasksTab',
           params: {screen: 'AiTaskCreator'},
         });
+      } else if (target.kind === 'projects_home') {
+        rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'Projects'}});
+      } else if (target.kind === 'project') {
+        rootNavigation.navigate('Tenant', {
+          screen: 'WorkspaceTab',
+          params: {screen: 'ProjectDetail', params: {projectId: target.projectId, workspaceId: resolvedWorkspaceId, ...(target.tab != null ? {tab: target.tab} : {})}},
+        });
       } else if (target.kind === 'analytics_home') {
         rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'Analytics'}});
       } else if (target.kind === 'workload_home') {
@@ -318,6 +384,16 @@ export function TenantNavigator(): React.JSX.Element {
           screen: 'WorkspaceTab',
           params: {screen: target.tab === 'approvals' ? 'LeaveApprovals' : 'Leave'},
         });
+      } else if (target.kind === 'notifications') {
+        rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'Inbox'}});
+      } else if (target.kind === 'search') {
+        rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'Search', params: target.q != null ? {q: target.q} : undefined}});
+      } else if (target.kind === 'my_work') {
+        rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'MyWork'}});
+      } else if (target.kind === 'dashboard') {
+        rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'Dashboard'}});
+      } else if (target.kind === 'activity') {
+        rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'ActivityFeed'}});
       } else if (target.kind === 'reports_home') {
         rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'Reports'}});
       } else if (target.kind === 'report') {
@@ -327,10 +403,39 @@ export function TenantNavigator(): React.JSX.Element {
         });
       }
     };
+    const unregisterTargets = setTargetHandler(route);
+    const pendingTarget = consumePendingTarget(scope.workspaceId);
+    if (pendingTarget != null) {
+      route(pendingTarget);
+    }
+
+    const handleUrl = (url: string | null): void => {
+      if (url == null) {
+        return;
+      }
+      // Repo unit 15: account links while already signed in. Activation belongs to
+      // another (new) account; an invitation shows under Received invitations if it is for this account.
+      const accountLink = parseAccountLink(url);
+      if (accountLink?.kind === 'activate') {
+        Alert.alert('You’re already signed in', 'To activate a different account, sign out first and open the link again.');
+        return;
+      }
+      if (accountLink?.kind === 'invite') {
+        rootNavigation.navigate('Tenant', {screen: 'AccountTab', params: {screen: 'ReceivedInvitations'}});
+        return;
+      }
+      const target = parseDeepLink(url);
+      if (target != null) {
+        route(target);
+      }
+    };
 
     void Linking.getInitialURL().then(handleUrl).catch(() => undefined);
     const sub = Linking.addEventListener('url', event => handleUrl(event.url));
-    return () => sub.remove();
+    return () => {
+      sub.remove();
+      unregisterTargets();
+    };
   }, [rootNavigation, scope.workspaceId]);
 
   const tabs = useMemo(() => {

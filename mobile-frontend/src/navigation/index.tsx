@@ -24,7 +24,7 @@ import type {OnboardingState} from '../api/responses';
 import {useTheme} from '../design/theme';
 import {authCoordinator} from '../features/auth/coordinator';
 import {fetchOnboardingState} from '../features/onboarding/operations';
-import {OnboardingContainerScreen} from '../features/onboarding/screens/OnboardingContainerScreen';
+import {OnboardingWizardScreen} from '../features/onboarding/screens/OnboardingWizardScreen';
 import {ScopeContext, useShellState, workspaceContext} from '../features/workspaces';
 import {
   ChooseWorkspaceScreen,
@@ -205,15 +205,13 @@ export function RootNavigator(): React.JSX.Element {
       return <Stack.Screen name="Restoring" component={RestoringScreen} />;
     }
     if (onboarding.status !== 'complete') {
-      const state = onboarding.status === 'required' ? onboarding.state : onboarding.state;
       return (
         <Stack.Screen name="Onboarding">
           {() => (
-            <OnboardingContainerScreen
-              state={state}
-              checking={onboarding.status === 'checking'}
-              error={onboarding.status === 'failed' ? onboarding.message : null}
-              onRecheck={() => void checkOnboarding()}
+            <OnboardingWizardScreen
+              initial={null}
+              loadError={onboarding.status === 'failed' ? onboarding.message : null}
+              onFinished={() => void checkOnboarding()}
             />
           )}
         </Stack.Screen>

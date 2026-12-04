@@ -76,3 +76,29 @@ export function getFilePicker(): FilePickerAdapter {
 export function setFilePickerAdapter(adapter: FilePickerAdapter | null): void {
   active = adapter ?? nativeAdapter;
 }
+
+/**
+ * Reads a picked file as base64 for JSON uploads (project files take
+ * `contentBase64`, repo unit 12). Uses fetch(uri) + FileReader, which React
+ * Native supports for local uris; refuses anything over `maxBytes` before
+ * reading. Fails with a clear message instead of guessing.
+ */
+export async function readPickedFileBase64(file: PickedFile, maxBytes: number, fetchImpl: typeof fetch = fetch): Promise<{ok: true; base64: string} | {ok: false; message: string}> {
+  if (file.sizeBytes > maxBytes) {
+    return {ok: false, message: 'This file is too large to upload from the phone.'};
+  }
+  try {
+    const blob = await (await fetchImpl(file.uri)).blob();
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('read failed'));
+      reader.onload = () => resolve(String(reader.result ?? ''));
+      reader.readAsDataURL(blob);
+    });
+    const comma = dataUrl.indexOf(',');
+    const base64 = comma >= 0 ? dataUrl.slice(comma + 1) : '';
+    return base64 === '' ? {ok: false, message: 'The file could not be read.'} : {ok: true, base64};
+  } catch {
+    return {ok: false, message: 'The file could not be read on this device.'};
+  }
+}

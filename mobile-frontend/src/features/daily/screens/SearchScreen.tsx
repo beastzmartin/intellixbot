@@ -1,0 +1,133 @@
+/**
+ * Repo unit 14 — workspace search (GET /search?workspaceId&q), reached from
+ * the Workspace home and `atmp://search?q=…`.
+ *
+ * - 300 ms debounce; each keystroke aborts the request in flight; answers for
+ *   an older query, or after a workspace switch, are dropped (SearchRunner +
+ *   scopedRead epoch check).
+ * - Results are grouped (tasks, projects, lists, ideas, people, departments,
+ *   clients, files). Rows with an in-app screen open it; a deleted or revoked
+ *   entity lands on that screen's own not-found / denied state.
+ * - Recent searches stay on this device per account and workspace; emails,
+ *   phone numbers, codes and token-like input are never stored.
+ */
+
+import type {NativeStackScreenProps} from '@react-navigation/native-stack';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {SectionList, StyleSheet, TextInput, View} from 'react-native';
+
+import {Button} from '../../../design/components/Button';
+import {ListRow, SectionHeader} from '../../../design/components/ListRow';
+import {ScreenState} from '../../../design/components/ScreenState';
+import {Text} from '../../../design/components/Text';
+import {radius, spacing, useTheme} from '../../../design/theme';
+import {getPersistentStorage} from '../../../infrastructure/offline/storageAdapter';
+import type {WorkspaceStackParamList} from '../../../navigation/types';
+import {useScope, useShellState} from '../../workspaces';
+import {openAcrossWorkspaces} from '../../workspaces/openAcrossWorkspaces';
+import {searchWorkspace} from '../api';
+import {RecentSearches, SEARCH_GROUP_LABELS, SearchRunner, searchRows, type SearchRow, type SearchStatus} from '../logic';
+import type {SearchResults} from '../schemas';
+
+type Props = NativeStackScreenProps<WorkspaceStackParamList, 'Search'>;
+
+const recent = new RecentSearches(getPersistentStorage());
+
+export function SearchScreen({route}: Props): React.JSX.Element {
+  const tokens = useTheme();
+  const scope = useScope();
+  const shell = useShellState();
+  const [text, setText] = useState(route.params?.q ?? '');
+  const [state, setState] = useState<{query: string; status: SearchStatus; data: SearchResults | null; message: string | null}>({query: '', status: 'idle', data: null, message: null});
+  const [recents, setRecents] = useState<string[]>([]);
+  const runner = useRef<SearchRunner<SearchResults> | null>(null);
+
+  useEffect(() => {
+    const r = new SearchRunner<SearchResults>(
+      async (q, signal) => {
+        const res = await searchWorkspace(scope, q, signal);
+        if (res == null) {
+          return null;
+        }
+        return res.ok ? {ok: true, data: res.data} : {ok: false, message: res.isNetworkError ? 'You are offline. Search needs a connection.' : res.problem.detail ?? 'Search failed.'};
+      },
+      setState,
+    );
+    runner.current = r;
+    return () => r.dispose();
+  }, [scope]);
+
+  useEffect(() => {
+    void recent.list(scope.accountId, scope.workspaceId).then(setRecents);
+  }, [scope.accountId, scope.workspaceId]);
+
+  useEffect(() => {
+    runner.current?.update(text);
+  }, [text]);
+
+  const sections = useMemo(() => {
+    if (state.data == null) {
+      return [];
+    }
+    const rows = searchRows(state.data, scope.workspaceId);
+    const byGroup = new Map<string, SearchRow[]>();
+    for (const row of rows) {
+      byGroup.set(row.group, [...(byGroup.get(row.group) ?? []), row]);
+    }
+    return [...byGroup.entries()].map(([group, data]) => ({title: SEARCH_GROUP_LABELS[group as SearchRow['group']], data}));
+  }, [state.data, scope.workspaceId]);
+
+  const open = (row: SearchRow): void => {
+    void recent.add(scope.accountId, scope.workspaceId, state.query).then(setRecents);
+    openAcrossWorkspaces(row.target, scope, shell.phase === 'ready' ? shell.snapshot : null);
+  };
+
+  return (
+    <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
+      <TextInput
+        value={text}
+        onChangeText={setText}
+        autoFocus
+        placeholder={`Search ${scope.workspaceName}`}
+        placeholderTextColor={tokens.textMuted}
+        accessibilityLabel={`Search ${scope.workspaceName}`}
+        autoCorrect={false}
+        autoCapitalize="none"
+        returnKeyType="search"
+        clearButtonMode="while-editing"
+        style={[styles.input, {color: tokens.textPrimary, borderColor: tokens.borderDefault, backgroundColor: tokens.surface}]}
+      />
+      <Text variant="caption" color="muted" style={styles.pad} accessibilityLiveRegion="polite">
+        {state.status === 'loading' ? 'Searching…' : state.status === 'ready' ? `${sections.reduce((n, s) => n + s.data.length, 0)} results in ${scope.workspaceName}` : `Searches ${scope.workspaceName} only.`}
+      </Text>
+      {state.status === 'idle' && recents.length > 0 && (
+        <View>
+          <SectionHeader title="Recent" />
+          {recents.map(q => (
+            <ListRow key={q} title={q} onPress={() => setText(q)} accessibilityHint="Search again" />
+          ))}
+          <Button label="Clear recent searches" size="sm" variant="ghost" style={styles.pad} onPress={() => void recent.clear(scope.accountId, scope.workspaceId).then(() => setRecents([]))} />
+        </View>
+      )}
+      {state.status === 'error' && <ScreenState kind="error" message={state.message} onRetry={() => runner.current?.update(text)} />}
+      {state.status === 'ready' && sections.length === 0 && <ScreenState kind="empty-search" message={`Nothing matches “${state.query}”.`} />}
+      {state.status === 'ready' && sections.length > 0 && (
+        <SectionList
+          sections={sections}
+          keyExtractor={r => `${r.group}:${r.id}`}
+          keyboardShouldPersistTaps="handled"
+          renderSectionHeader={({section}) => <SectionHeader title={section.title} meta={String(section.data.length)} />}
+          renderItem={({item}) => (
+            <ListRow title={item.title} subtitle={item.detail} showChevron={item.target != null} onPress={item.target != null ? () => open(item) : undefined} />
+          )}
+        />
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  flex: {flex: 1},
+  input: {margin: spacing.base, marginBottom: 0, minHeight: 44, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.sm, fontSize: 16},
+  pad: {paddingHorizontal: spacing.base, paddingVertical: spacing.xs},
+});

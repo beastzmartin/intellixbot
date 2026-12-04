@@ -6,6 +6,7 @@ import type {CapabilityId} from '../../../access/capabilities';
 import {useCapability} from '../../../access/usePermission';
 import type {DepartmentCard, PersonRow, Team} from '../../../api/responses';
 import {useScopedPagedList, useScopedQuery, type QueryStatus} from '../../../api/scoped';
+import {Button} from '../../../design/components/Button';
 import {ListRow} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Segmented} from '../../../design/components/Segmented';
@@ -54,6 +55,9 @@ export function DirectoryHomeScreen({navigation}: Props): React.JSX.Element {
   const people = useCapability('directory.people');
   const departments = useCapability('directory.departments');
   const teams = useCapability('directory.teams');
+  const canAdd = useCapability('people.add') === 'allowed';
+  const canOrgChart = useCapability('hierarchy.read') === 'allowed';
+  const orgInvites = useCapability('invitations.organization');
 
   // Teams are offered while unresolved (settled by the read itself) and hidden once denied.
   const segments = useMemo(() => {
@@ -103,6 +107,13 @@ export function DirectoryHomeScreen({navigation}: Props): React.JSX.Element {
   const searchable = segment !== 'teams';
   const header = (
     <View style={{backgroundColor: tokens.canvas}}>
+      {(canAdd || canOrgChart || (scope.organizationId != null && orgInvites !== 'denied' && canAdd)) && (
+        <View style={styles.adminRow}>
+          {canAdd && <Button label="Add people" size="sm" onPress={() => navigation.navigate('AddPeople')} />}
+          {canOrgChart && <Button label="Org chart" size="sm" variant="secondary" onPress={() => navigation.navigate('OrgChart')} />}
+          {canAdd && scope.organizationId != null && orgInvites !== 'denied' && <Button label="Organization invitations" size="sm" variant="ghost" onPress={() => navigation.navigate('OrganizationInvitations')} />}
+        </View>
+      )}
       {segments.length > 1 && (
         <Segmented
           options={segments}
@@ -225,6 +236,7 @@ function PersonListRow({person, onPress}: {person: PersonRow; onPress: (p: Perso
 }
 
 const styles = StyleSheet.create({
+  adminRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, paddingHorizontal: spacing.base, paddingTop: spacing.sm},
   search: {
     marginHorizontal: spacing.base,
     marginBottom: spacing.sm,

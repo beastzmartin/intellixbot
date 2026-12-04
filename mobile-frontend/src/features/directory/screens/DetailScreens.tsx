@@ -14,6 +14,8 @@ import {ListRow, SectionHeader} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {spacing, useTheme} from '../../../design/theme';
 import type {DirectoryStackParamList} from '../../../navigation/types';
+import {PersonAdminPanel} from '../../people/screens/PersonAdminPanel';
+import {DepartmentAdminPanel, TeamAdminPanel} from '../../people/screens/StructureAdminPanels';
 import {useScope} from '../../workspaces';
 import {loadDepartment, loadPerson, loadTeam} from '../api';
 
@@ -67,6 +69,7 @@ export function PersonDetailScreen({route}: NativeStackScreenProps<DirectoryStac
         </>
       )}
       {p.tasks != null && <ListRow title="Assigned tasks" meta={String(p.tasks.total)} />}
+      {p.kind === 'MEMBER' && <PersonAdminPanel scope={scope} memberId={route.params.memberId} onChanged={q.refresh} />}
     </ScrollView>
   );
 }
@@ -109,13 +112,7 @@ export function DepartmentDetailScreen({
         </>
       )}
       <SectionHeader title="Members" meta={String(members.length)} />
-      {members.length === 0 ? (
-        <ScreenState kind="empty" message="No members in this department." />
-      ) : (
-        members.map(m => (
-          <ListRow key={m.userId} title={m.user.displayName ?? 'Member'} subtitle={[m.designation, m.departmentRole].filter(Boolean).join(' · ') || null} />
-        ))
-      )}
+      <DepartmentAdminPanel scope={scope} departmentId={d.id} name={d.name} status={d.status} onChanged={q.refresh} />
     </ScrollView>
   );
 }
@@ -153,6 +150,7 @@ export function TeamDetailScreen({route}: NativeStackScreenProps<DirectoryStackP
           ))}
         </>
       )}
+      <TeamAdminPanel scope={scope} teamId={t.id} name={t.name} archived={t.status === 'ARCHIVED'} members={t.members ?? []} onChanged={q.refresh} />
     </ScrollView>
   );
 }

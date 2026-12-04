@@ -1,5 +1,24 @@
 # Prioritized Next Steps Queue
 
+## Mobile Part 4 (repo units 13–14) Complete (2026-12-04)
+1. Owner review, then commit Parts 12, 5 and 4 on `feat/mobile-app` (all uncommitted).
+2. Next in order: Part 6 (repo units 17–18: workspace, organization, roles and audit administration; clients and client portal).
+3. Owner decision: approve a native messaging module (DEC-150 / MOB13-001) to switch push on; QR renderer and screen-privacy module (DEC-146) still pending.
+4. Backend follow-ups if wanted: MOB13-002 (validate quiet-hours time zone), MOB13-003 (deep links on notifications), MOB13-004 (drop actor phone from the inbox), MOB14-001 (search paging), MOB14-002 (400 on unknown preset).
+
+## Mobile Part 5 (repo units 15–16) Complete (2026-12-04)
+1. Owner review, then commit Parts 12 and 5 on `feat/mobile-app` (both uncommitted).
+2. ~~New Part 4 not built~~ — built later the same day (see above).
+3. Owner decisions: `AtmpScreenPrivacy` native module and a QR renderer (DEC-146, MOB15-002/003); document picker (DEC-132) for avatars and CSV files.
+4. Backend follow-ups if wanted: MOB15-001 (`clientPlatform` on activation verify), MOB16-001 (500s on department role / structure in personal workspaces), MOB16-002 (friendly bulk error messages).
+5. Run email registration / recovery live once a QA email provider exists (MOB15-005).
+
+## Mobile Part 12 (repo unit 12) Complete (2026-12-04)
+1. Owner review, then commit Part 12 on `feat/mobile-app`.
+2. Next stage: new Part 4 = repo units 13 → 14 (notifications, search, saved views, dashboard personalisation).
+3. Backend follow-ups if wanted: MOB12-002 (idempotent project create), MOB12-006 (milestone task counts / dependencies in the list answer).
+4. Still pending owner decisions: document picker (DEC-132), geolocation (DEC-136), blob module (MOB9-002).
+
 ## Mobile Part 11 (repo unit 11) Complete (2026-12-03)
 1. Owner review, then commit Parts 10–11 on `feat/mobile-app`.
 2. Approve (or reject) the geolocation module (DEC-136) and document picker (DEC-132) so on-site checks and proof uploads work from the phone.

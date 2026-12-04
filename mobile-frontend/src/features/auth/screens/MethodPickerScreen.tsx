@@ -18,6 +18,7 @@ import {getEnvironment} from '../../../config/environment';
 import {Button} from '../../../design/components/Button';
 import {Text} from '../../../design/components/Text';
 import {useTheme} from '../../../design/theme';
+import {accountFlowCoordinator} from '../accountFlows/coordinator';
 import {AuthBrandHeader} from '../components/AuthBrandHeader';
 import {useAuthFlow} from '../hooks/useAuthFlow';
 
@@ -131,6 +132,15 @@ export function MethodPickerScreen(): React.JSX.Element {
                 accessibilityHint="Sign in by receiving a one-time code by email"
                 style={styles.methodButton}
               />
+            )}
+          </View>
+        )}
+
+        {hasProviders && !isDiscovering && (
+          <View style={styles.methods}>
+            <Button variant="secondary" size="lg" label="Create account" onPress={() => void accountFlowCoordinator.beginRegistration()} accessibilityHint="Sign up with your mobile number or email" style={styles.methodButton} />
+            {isEnabled('email_password') && (
+              <Button variant="ghost" size="md" label="Forgot password?" onPress={() => void accountFlowCoordinator.beginRecovery()} style={styles.methodButton} />
             )}
           </View>
         )}

@@ -54,6 +54,7 @@ export function TasksHomeScreen(): React.JSX.Element {
   const canCreate = useCapability('tasks.create');
   const canReviewQueue = useCapability('checklist.reviewQueue');
   const canTemplates = useCapability('templates.read');
+  const canViews = useCapability('views.read');
   const [creating, setCreating] = useState(false);
   const canInbox = useCapability('tasks.inbox');
   const canArchive = useCapability('tasks.archiveView');
@@ -118,6 +119,11 @@ export function TasksHomeScreen(): React.JSX.Element {
         {canTemplates === 'allowed' && (
           <Pressable onPress={() => navigation.navigate('TaskTemplates')} style={styles.pickerItem} accessibilityRole="button" accessibilityLabel="Task templates">
             <Text style={[styles.pickerLabel, {fontFamily: fontFamilies.sansMedium, color: tokens.textSecondary}]}>Templates</Text>
+          </Pressable>
+        )}
+        {canViews === 'allowed' && (
+          <Pressable onPress={() => navigation.navigate('SavedViews')} style={styles.pickerItem} accessibilityRole="button" accessibilityLabel="Saved views">
+            <Text style={[styles.pickerLabel, {fontFamily: fontFamilies.sansMedium, color: tokens.textSecondary}]}>Views</Text>
           </Pressable>
         )}
         {canAiTasks === 'allowed' && (

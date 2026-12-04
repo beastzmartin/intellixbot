@@ -1,0 +1,326 @@
+/**
+ * Project overview (repo unit 12): progress and metrics from GET …/overview
+ * (chart kit), manual progress + history, edit, bookmark, notification
+ * preferences, and the lifecycle actions: archive, restore, duplicate, save
+ * as template, export (online, shared as text) and delete.
+ *
+ * Delete: the impact preview (GET …/impact) is loaded first and shown in the
+ * confirmation; just before deleting it is read again, and if it changed (or
+ * access was refused) the person decides again with the fresh numbers.
+ */
+
+import React, {useCallback, useState} from 'react';
+import {Alert, ScrollView, Share, StyleSheet, Switch, TextInput, View} from 'react-native';
+
+import {useCapability} from '../../../access/usePermission';
+import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
+import {DonutChart, MetricCard, MetricGrid, ProgressBar} from '../../../components/charts';
+import {Button} from '../../../design/components/Button';
+import {Segmented} from '../../../design/components/Segmented';
+import {Text} from '../../../design/components/Text';
+import {radius, spacing, useTheme} from '../../../design/theme';
+import {fontFamilies} from '../../../design/typography';
+import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
+import type {ConfirmedScope} from '../../workspaces/types';
+import {
+  archiveProject,
+  bookmarkProject,
+  deleteProject,
+  duplicateProject,
+  fetchNotificationPrefs,
+  fetchOverview,
+  fetchProgressHistory,
+  fetchProjectExport,
+  fetchProjectImpact,
+  restoreProject,
+  saveNotificationPrefs,
+  saveProjectAsTemplate,
+  setManualProgress,
+} from '../api';
+import {canProject, describeImpact, impactChanged, label, PROGRESS_STATUSES} from '../logic';
+import type {NotificationPrefs, ProjectDetail, ProjectImpact, ProjectOverview} from '../schemas';
+import {ProjectFormSheet} from '../screens/ProjectFormSheet';
+
+type Write = Promise<{result: {ok: boolean; problem?: {detail?: string | undefined}}; stillCurrent: boolean}>;
+
+export function OverviewTab({
+  scope,
+  project,
+  onChanged,
+  onGone,
+  onOpenProject,
+}: {
+  scope: ConfirmedScope;
+  project: ProjectDetail;
+  onChanged: () => void;
+  onGone: () => void;
+  onOpenProject: (id: string) => void;
+}): React.JSX.Element {
+  const tokens = useTheme();
+  const online = useIsOnline();
+  const perms = project.currentUserPermissions;
+  const canUpdate = canProject(useCapability('projects.update', scope), perms, 'edit_project');
+  const canArchive = canProject(useCapability('projects.archive', scope), perms, 'archive_project');
+  const canRestore = canProject(useCapability('projects.restore', scope), perms, 'archive_project');
+  const canDelete = canProject(useCapability('projects.delete', scope), perms, 'delete_project');
+  const canExport = useCapability('projects.export', scope) === 'allowed' && perms?.view_reports === true;
+  const canCreate = useCapability('projects.create', scope) === 'allowed';
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [progress, setProgress] = useState(String(project.progress));
+  const [progressStatus, setProgressStatus] = useState<string>(project.progressStatus ?? 'IN_PROGRESS');
+  const [note, setNote] = useState('');
+  const [showPrefs, setShowPrefs] = useState(false);
+  const archived = project.archivedAt != null || project.status === 'ARCHIVED';
+
+  const ov = useScopedQuery<ProjectOverview>({
+    scope,
+    key: ['project-overview', project.id],
+    enabled: true,
+    load: useCallback((signal: AbortSignal) => fetchOverview(scope, project.id, signal), [scope, project.id]),
+  });
+  const history = useScopedQuery({
+    scope,
+    key: ['project-progress-history', project.id],
+    enabled: true,
+    load: useCallback((signal: AbortSignal) => fetchProgressHistory(scope, project.id, signal), [scope, project.id]),
+  });
+  const prefs = useScopedQuery<NotificationPrefs>({
+    scope,
+    key: ['project-prefs', project.id],
+    enabled: showPrefs,
+    load: useCallback((signal: AbortSignal) => fetchNotificationPrefs(scope, project.id, signal), [scope, project.id]),
+  });
+
+  const run = async (name: string, op: () => Write, done?: () => void): Promise<void> => {
+    if (busy != null) {
+      return;
+    }
+    setBusy(name);
+    try {
+      const {result, stillCurrent} = await op();
+      if (!stillCurrent) {
+        return;
+      }
+      if (result.ok) {
+        done?.();
+      } else {
+        Alert.alert('Not done', result.problem?.detail ?? 'The server refused this.');
+      }
+      invalidateScoped(['projects'], scope);
+      invalidateScoped(['project-overview', project.id], scope);
+      invalidateScoped(['project-progress-history', project.id], scope);
+      onChanged();
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const saveProgress = (): void => {
+    const n = Number(progress);
+    if (!/^\d{1,3}$/.test(progress) || n > 100) {
+      Alert.alert('Progress is 0 to 100.');
+      return;
+    }
+    void run('progress', () => setManualProgress(scope, project.id, {progress: n, progressStatus, ...(note.trim() !== '' ? {note: note.trim()} : {})}), () => setNote(''));
+  };
+
+  const confirmDelete = async (): Promise<void> => {
+    const first = await fetchProjectImpact(scope, project.id, undefined);
+    if (first == null) {
+      return;
+    }
+    if (!first.ok) {
+      Alert.alert('Cannot delete', first.problem.detail ?? 'You cannot delete this project.');
+      return;
+    }
+    ask(first.data);
+  };
+  const ask = (impact: ProjectImpact): void => {
+    Alert.alert(`Delete “${project.name}”?`, `${describeImpact(impact)} This cannot be undone from the phone.`, [
+      {text: 'Cancel', style: 'cancel'},
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () => {
+          void (async () => {
+            const again = await fetchProjectImpact(scope, project.id, undefined);
+            if (again == null) {
+              return;
+            }
+            if (!again.ok) {
+              Alert.alert('Cannot delete', again.problem.detail ?? 'Your access changed.');
+              onChanged();
+              return;
+            }
+            if (impactChanged(impact, again.data)) {
+              Alert.alert('The project changed', 'The numbers below are new. Decide again.', [{text: 'OK', onPress: () => ask(again.data)}]);
+              return;
+            }
+            await run('delete', () => deleteProject(scope, project.id), onGone);
+          })();
+        },
+      },
+    ]);
+  };
+
+  const doExport = async (): Promise<void> => {
+    setBusy('export');
+    try {
+      const r = await fetchProjectExport(scope, project.id, undefined);
+      if (r == null) {
+        return;
+      }
+      if (!r.ok) {
+        Alert.alert('Export failed', r.problem.detail ?? 'Try again online.');
+        return;
+      }
+      const text = JSON.stringify(r.data, null, 2);
+      if (text.length > 512 * 1024) {
+        Alert.alert('Too large to share from the phone', 'Export this project from the web app.');
+        return;
+      }
+      await Share.share({title: `${project.name} export`, message: text});
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const s = ov.data?.summary;
+  const status = (ov.data?.charts?.statusDistribution ?? []).map(d => ({label: d.label ?? d.name ?? d.status ?? '—', value: d.count}));
+  const input = [styles.input, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}];
+
+  return (
+    <ScrollView contentContainerStyle={styles.body}>
+      <View style={styles.row}>
+        <Text variant="bodySm" color="secondary" style={styles.flex}>
+          {[project.identifierPrefix, label(project.status), project.owner?.displayName != null ? `owner ${project.owner.displayName}` : null, project.currentUserRole != null ? `you: ${label(project.currentUserRole)}` : null].filter(Boolean).join(' · ')}
+        </Text>
+        <Button label={project.isBookmarked === true ? 'Starred' : 'Star'} variant="ghost" size="sm" disabled={!online || busy != null} onPress={() => void run('star', () => bookmarkProject(scope, project.id, project.isBookmarked !== true))} />
+      </View>
+      {project.description != null && project.description !== '' && <Text variant="bodySm">{project.description}</Text>}
+      <ProgressBar label="Progress" value={project.progress} max={100} valueLabel={`${project.progress}% · ${label(project.progressStatus)}`} />
+      {s != null && (
+        <MetricGrid>
+          <MetricCard label="Open tasks" value={s.pendingTasks} />
+          <MetricCard label="Overdue" value={s.overdueTasks} tone={s.overdueTasks > 0 ? 'danger' : 'default'} />
+          <MetricCard label="Done" value={s.completedTasks} hint={`of ${s.totalTasks}`} />
+          <MetricCard label="Milestones" value={`${s.completedMilestones}/${s.totalMilestones}`} />
+        </MetricGrid>
+      )}
+      {status.length > 0 && <DonutChart title="Tasks by status" data={status} centerLabel={`${s?.totalTasks ?? 0}`} />}
+      {(ov.data?.upcomingDeadlines ?? []).length > 0 && (
+        <View style={styles.card}>
+          <Text variant="labelSm">Upcoming deadlines</Text>
+          {(ov.data?.upcomingDeadlines ?? []).slice(0, 5).map(d => (
+            <Text key={d.id} variant="bodySm">
+              {d.title} · {d.dueDate?.slice(0, 10) ?? '—'}
+            </Text>
+          ))}
+        </View>
+      )}
+
+      {canUpdate && !archived && (
+        <View style={[styles.card, {borderColor: tokens.hairline}]}>
+          <Text variant="labelSm">Update progress by hand</Text>
+          <View style={styles.row}>
+            <TextInput value={progress} onChangeText={v => setProgress(v.replace(/[^0-9]/g, '').slice(0, 3))} keyboardType="number-pad" accessibilityLabel="Progress percent" style={[...input, styles.short]} />
+            <Text>%</Text>
+          </View>
+          <Segmented options={PROGRESS_STATUSES.slice(1, 5).map(v => ({value: v, label: label(v)}))} value={progressStatus as (typeof PROGRESS_STATUSES)[number]} onChange={setProgressStatus} />
+          <TextInput value={note} onChangeText={setNote} placeholder="Note (optional)" placeholderTextColor={tokens.textDisabled} maxLength={1000} accessibilityLabel="Progress note" style={input} />
+          <Button label="Save progress" size="sm" loading={busy === 'progress'} disabled={!online || busy != null} onPress={saveProgress} />
+        </View>
+      )}
+      {(history.data ?? []).length > 0 && (
+        <View style={styles.card}>
+          <Text variant="labelSm">Progress history</Text>
+          {(history.data ?? []).slice(0, 10).map(h => (
+            <Text key={h.id} variant="bodySm" color="secondary">
+              {new Date(h.createdAt).toLocaleDateString()} · {h.previousProgress ?? '—'}% → {h.progress ?? '—'}% {h.progressStatus != null ? `· ${label(h.progressStatus)}` : ''}
+              {h.note != null ? ` · ${h.note}` : ''}
+            </Text>
+          ))}
+        </View>
+      )}
+
+      <Button label={showPrefs ? 'Hide my notifications' : 'My notifications for this project'} variant="ghost" size="sm" onPress={() => setShowPrefs(v => !v)} />
+      {showPrefs && prefs.data != null && (
+        <View style={[styles.card, {borderColor: tokens.hairline}]}>
+          {(['inAppEnabled', 'emailEnabled', 'whatsappEnabled'] as const).map(k => (
+            <View key={k} style={styles.row}>
+              <Text style={styles.flex}>{k === 'inAppEnabled' ? 'In the app' : k === 'emailEnabled' ? 'Email' : 'WhatsApp'}</Text>
+              <Switch
+                value={prefs.data?.[k] === true}
+                disabled={!online || busy != null}
+                onValueChange={v => void run('prefs', () => saveNotificationPrefs(scope, project.id, {[k]: v}), () => prefs.refresh())}
+                accessibilityLabel={k}
+              />
+            </View>
+          ))}
+          {Object.entries(prefs.data.events).map(([ev, on]) => (
+            <View key={ev} style={styles.row}>
+              <Text style={styles.flex}>{ev.replace(/([A-Z])/g, ' $1').toLowerCase()}</Text>
+              <Switch value={on} disabled={!online || busy != null} onValueChange={v => void run('prefs', () => saveNotificationPrefs(scope, project.id, {events: {...prefs.data?.events, [ev]: v}}), () => prefs.refresh())} accessibilityLabel={ev} />
+            </View>
+          ))}
+        </View>
+      )}
+
+      <View style={styles.actions}>
+        {canUpdate && !archived && <Button label="Edit" variant="secondary" size="sm" disabled={!online} onPress={() => setEditing(true)} />}
+        {canArchive && !archived && (
+          <Button
+            label="Archive"
+            variant="secondary"
+            size="sm"
+            loading={busy === 'archive'}
+            disabled={!online || busy != null}
+            onPress={() => Alert.alert('Archive this project?', 'It leaves the active portfolio; you can restore it later.', [{text: 'Cancel', style: 'cancel'}, {text: 'Archive', onPress: () => void run('archive', () => archiveProject(scope, project.id))}])}
+          />
+        )}
+        {canRestore && archived && <Button label="Restore" size="sm" loading={busy === 'restore'} disabled={!online || busy != null} onPress={() => void run('restore', () => restoreProject(scope, project.id))} />}
+        {canCreate && (
+          <Button
+            label="Duplicate"
+            variant="secondary"
+            size="sm"
+            loading={busy === 'dup'}
+            disabled={!online || busy != null}
+            onPress={() =>
+              void (async () => {
+                setBusy('dup');
+                try {
+                  const w = await duplicateProject(scope, project.id, {name: `${project.name} (copy)`, includeTaskGroups: true, includeMilestones: true, includeTasks: false});
+                  if (w.stillCurrent && w.result.ok) {
+                    invalidateScoped(['projects'], scope);
+                    onOpenProject(w.result.data.id);
+                  } else if (w.stillCurrent && !w.result.ok) {
+                    Alert.alert('Not duplicated', w.result.problem.detail ?? 'Try again.');
+                  }
+                } finally {
+                  setBusy(null);
+                }
+              })()
+            }
+          />
+        )}
+        {canUpdate && <Button label="Save as template" variant="ghost" size="sm" disabled={!online || busy != null} onPress={() => void run('tpl', () => saveProjectAsTemplate(scope, project.id, {name: `${project.name} template`, includeMilestones: true}), () => Alert.alert('Template saved'))} />}
+        {canExport && <Button label="Export" variant="ghost" size="sm" loading={busy === 'export'} disabled={!online || busy != null} onPress={() => void doExport()} />}
+        {canDelete && <Button label="Delete" variant="destructive" size="sm" disabled={!online || busy != null} onPress={() => void confirmDelete()} />}
+      </View>
+      {!online && <Text variant="bodySm" color="muted">Changes need a connection; you are looking at saved data.</Text>}
+      {editing && <ProjectFormSheet scope={scope} project={project} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); onChanged(); }} />}
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  body: {padding: spacing.base, gap: spacing.sm, paddingBottom: spacing.xl * 2},
+  row: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 44},
+  flex: {flex: 1},
+  card: {gap: 4, borderWidth: 0.5, borderRadius: radius.md, padding: spacing.sm, borderColor: 'transparent'},
+  input: {minHeight: 44, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.sm, fontSize: 15},
+  short: {width: 80},
+  actions: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
+});

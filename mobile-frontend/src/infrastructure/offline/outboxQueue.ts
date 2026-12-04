@@ -20,7 +20,15 @@ export type OutboxItemStatus = 'queued' | 'syncing' | 'conflict' | 'failed';
  * item reorders (repo unit 11, DEC-137). Bulk actions, moves,
  * assignee changes and uploads are never queued.
  */
-export type OutboxMutationKind = 'approval.decision' | 'task.comment' | 'task.patch' | 'checklist.toggle' | 'checklist.reorder';
+export type OutboxMutationKind =
+  | 'approval.decision'
+  | 'task.comment'
+  | 'task.patch'
+  | 'checklist.toggle'
+  | 'checklist.reorder'
+  | 'project.comment'
+  | 'milestone.status'
+  | 'notification.action';
 
 export interface ApprovalDecisionPayload {
   readonly approvalId: string;
@@ -48,6 +56,20 @@ export interface TaskPatchPayload {
   readonly taskId: string;
   readonly expectedVersion: number;
   readonly patch: Readonly<Record<string, string | number | boolean | null>>;
+}
+
+/** A project discussion comment written offline (repo unit 12). */
+export interface ProjectCommentPayload {
+  readonly projectId: string;
+  readonly content: string;
+}
+
+/** A milestone status change made offline, with the status it was changed from (repo unit 12). */
+export interface MilestoneStatusPayload {
+  readonly projectId: string;
+  readonly milestoneId: string;
+  readonly status: string;
+  readonly fromStatus: string;
 }
 
 /** A checklist tick / untick made offline (repo unit 11). */
@@ -82,7 +104,18 @@ export type TaskCommentOutboxMutation = OutboxBase & {readonly kind: 'task.comme
 export type TaskPatchOutboxMutation = OutboxBase & {readonly kind: 'task.patch'; readonly payload: TaskPatchPayload};
 export type ChecklistToggleOutboxMutation = OutboxBase & {readonly kind: 'checklist.toggle'; readonly payload: ChecklistTogglePayload};
 export type ChecklistReorderOutboxMutation = OutboxBase & {readonly kind: 'checklist.reorder'; readonly payload: ChecklistReorderPayload};
+export type ProjectCommentOutboxMutation = OutboxBase & {readonly kind: 'project.comment'; readonly payload: ProjectCommentPayload};
+export type MilestoneStatusOutboxMutation = OutboxBase & {readonly kind: 'milestone.status'; readonly payload: MilestoneStatusPayload};
+/** Repo unit 13: idempotent inbox actions only (DEC-149). */
+export interface NotificationActionPayload {
+  readonly notificationId: string;
+  readonly action: 'read' | 'archive';
+}
+export type NotificationActionOutboxMutation = OutboxBase & {readonly kind: 'notification.action'; readonly payload: NotificationActionPayload};
 export type OutboxMutation =
+  | NotificationActionOutboxMutation
+  | ProjectCommentOutboxMutation
+  | MilestoneStatusOutboxMutation
   | ApprovalOutboxMutation
   | TaskCommentOutboxMutation
   | TaskPatchOutboxMutation
@@ -270,6 +303,49 @@ class OfflineOutboxQueueImpl {
       i => !(i.kind === 'checklist.toggle' && i.status === 'queued' && i.accountId === scope.accountId && i.workspaceId === scope.workspaceId && i.payload.itemId === payload.itemId),
     );
     const entry: ChecklistToggleOutboxMutation = {...this.baseFor(scope), kind: 'checklist.toggle', payload};
+    this.items = [...this.items, entry];
+    await this.persist();
+    return entry;
+  }
+
+  /** Queues a project discussion comment (repo unit 12). */
+  async enqueueProjectComment(scope: ConfirmedScope, payload: ProjectCommentPayload): Promise<ProjectCommentOutboxMutation> {
+    await this.ensureLoaded();
+    const entry: ProjectCommentOutboxMutation = {...this.baseFor(scope), kind: 'project.comment', payload};
+    this.items = [...this.items, entry];
+    await this.persist();
+    return entry;
+  }
+
+  /** Repo unit 13: one queued entry per notification + action (repeats are no-ops). */
+  async enqueueNotificationAction(scope: ConfirmedScope, payload: NotificationActionPayload): Promise<NotificationActionOutboxMutation> {
+    await this.ensureLoaded();
+    const existing = this.items.find(
+      (i): i is NotificationActionOutboxMutation =>
+        i.kind === 'notification.action' && i.status === 'queued' && i.accountId === scope.accountId && i.payload.notificationId === payload.notificationId && i.payload.action === payload.action,
+    );
+    if (existing != null) {
+      return existing;
+    }
+    const entry: NotificationActionOutboxMutation = {...this.baseFor(scope), kind: 'notification.action', payload};
+    this.items = [...this.items, entry];
+    await this.persist();
+    return entry;
+  }
+
+  /** Queues a milestone status change; a newer change of the same milestone replaces it but keeps the original from-status. */
+  async enqueueMilestoneStatus(scope: ConfirmedScope, payload: MilestoneStatusPayload): Promise<MilestoneStatusOutboxMutation> {
+    await this.ensureLoaded();
+    const prior = this.items.find(
+      (i): i is MilestoneStatusOutboxMutation =>
+        i.kind === 'milestone.status' && i.status === 'queued' && i.accountId === scope.accountId && i.workspaceId === scope.workspaceId && i.payload.milestoneId === payload.milestoneId,
+    );
+    this.items = this.items.filter(i => i !== prior);
+    const entry: MilestoneStatusOutboxMutation = {
+      ...this.baseFor(scope),
+      kind: 'milestone.status',
+      payload: {...payload, fromStatus: prior?.payload.fromStatus ?? payload.fromStatus},
+    };
     this.items = [...this.items, entry];
     await this.persist();
     return entry;

@@ -18,6 +18,7 @@ import {ScreenState, type ScreenStateKind} from '../../../design/components/Scre
 import {Segmented} from '../../../design/components/Segmented';
 import {Text} from '../../../design/components/Text';
 import {spacing, useTheme} from '../../../design/theme';
+import {InvitationManageSheet} from '../../people/screens/InvitationManageSheet';
 import {useOptionalScope, workspaceContext} from '../../workspaces';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {
@@ -177,6 +178,10 @@ function SentList({scope}: {scope: ConfirmedScope}): React.JSX.Element {
   });
   const busyRef = useRef(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [managing, setManaging] = useState<SentInvitation | null>(null);
+  const canEditInvite = useCapability('invitations.edit') === 'allowed';
+  const canExtendInvite = useCapability('invitations.extend') === 'allowed';
+  const canManage = canEditInvite || canExtendInvite;
 
   const run = async (inv: SentInvitation, action: 'resend' | 'revoke'): Promise<void> => {
     if (busyRef.current) {return;}
@@ -217,6 +222,7 @@ function SentList({scope}: {scope: ConfirmedScope}): React.JSX.Element {
     );
   }
   return (
+    <>
     <FlatList
       data={q.data}
       keyExtractor={i => i.id}
@@ -232,10 +238,13 @@ function SentList({scope}: {scope: ConfirmedScope}): React.JSX.Element {
               subtitle={[item.role?.name ?? item.invitationType, STATUS_LABEL[item.status] ?? item.status].filter(Boolean).join(' · ')}
               meta={formatDate(item.expiresAt)}
             />
-            {open && (canResend || canRevoke) && (
+            {open && (canResend || canRevoke || canManage) && (
               <View style={styles.actions}>
                 {canResend && item.status !== 'EXPIRED' && (
                   <Button label="Resend" size="sm" variant="secondary" loading={busyId === item.id} disabled={busyId != null} onPress={() => void run(item, 'resend')} />
+                )}
+                {canManage && (
+                  <Button label="Manage" size="sm" variant="secondary" disabled={busyId != null} accessibilityLabel={`Manage invitation for ${who}`} onPress={() => setManaging(item)} />
                 )}
                 {canRevoke && (
                   <Button label="Revoke" size="sm" variant="ghost" disabled={busyId != null} onPress={() => confirmRevoke(item)} />
@@ -253,6 +262,10 @@ function SentList({scope}: {scope: ConfirmedScope}): React.JSX.Element {
         ) : null
       }
     />
+    {managing != null && (
+      <InvitationManageSheet scope={scope} invitation={managing} onClose={() => setManaging(null)} onChanged={() => {setManaging(null); q.refresh();}} />
+    )}
+    </>
   );
 }
 

@@ -18,6 +18,9 @@ export type TasksStackParamList = {
   // Repo unit 11
   ChecklistReview: undefined;
   TaskTemplates: undefined;
+  // Repo unit 14
+  SavedViews: undefined;
+  ViewTasks: {viewId?: string; presetKey?: string; name: string};
   TaskDetail: TaskDetailParams;
   AiTaskCreator:
     | {
@@ -70,6 +73,9 @@ export type WorkspaceStackParamList = {
   // Part 9 — dashboard destinations (reached from the Workspace home "More" list)
   TaskDetail: TaskDetailParams;
   Analytics: undefined;
+  // Repo unit 12 — projects
+  Projects: undefined;
+  ProjectDetail: {projectId: string; workspaceId: string; tab?: 'overview' | 'tasks' | 'milestones' | 'people' | 'files' | 'discussion' | 'activity'};
   Workload: undefined;
   WorkloadMember: {workspaceId: string; userId: string; name: string};
   Attendance: undefined;
@@ -81,6 +87,13 @@ export type WorkspaceStackParamList = {
   Reports: undefined;
   ReportGenerate: {reportType?: string} | undefined;
   ReportDetail: {reportId: string; workspaceId: string};
+  // Repo units 13–14
+  Inbox: undefined;
+  NotificationSettings: undefined;
+  Search: {q?: string} | undefined;
+  MyWork: undefined;
+  Dashboard: undefined;
+  ActivityFeed: undefined;
 };
 
 export type DirectoryStackParamList = {
@@ -88,12 +101,20 @@ export type DirectoryStackParamList = {
   PersonDetail: {workspaceId: string; memberId: string; name: string};
   DepartmentDetail: {workspaceId: string; departmentId: string; name: string};
   TeamDetail: {organizationId: string; teamId: string; name: string};
+  // Repo unit 16
+  AddPeople: undefined;
+  OrgChart: undefined;
+  OrganizationInvitations: undefined;
 };
 
 export type AccountStackParamList = {
   AccountSecurity: undefined;
   ChangePassword: undefined;
   ReceivedInvitations: undefined;
+  // Repo unit 15
+  Profile: undefined;
+  TwoFactor: undefined;
+  SecurityEvents: undefined;
 };
 
 export type TenantTabParamList = {
@@ -136,6 +157,8 @@ export type AuthStackParamList = {
   AccountLink: undefined;
   PreAuthPhoneGate: undefined;
   Mfa: undefined;
+  /** Repo unit 15: registration, recovery, activation and invitation preview. */
+  AccountFlow: undefined;
 };
 
 declare global {

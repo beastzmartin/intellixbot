@@ -31,11 +31,25 @@ export type DeepLinkTarget =
   | {readonly kind: 'checklist_reviews'; readonly workspaceId?: string | undefined}
   // Part 9
   | {readonly kind: 'analytics_home'; readonly workspaceId?: string | undefined}
+  | {readonly kind: 'projects_home'; readonly workspaceId?: string | undefined}
+  | {
+      readonly kind: 'project';
+      readonly workspaceId?: string | undefined;
+      readonly projectId: string;
+      /** Repo unit 12: `/projects/{id}/milestones|files|discussion`. */
+      readonly tab?: 'milestones' | 'files' | 'discussion' | undefined;
+    }
   | {readonly kind: 'workload_home'; readonly workspaceId?: string | undefined}
   | {readonly kind: 'attendance_home'; readonly workspaceId?: string | undefined}
   | {readonly kind: 'leave_home'; readonly workspaceId?: string | undefined; readonly tab?: 'approvals' | undefined}
   | {readonly kind: 'reports_home'; readonly workspaceId?: string | undefined}
-  | {readonly kind: 'report'; readonly workspaceId?: string | undefined; readonly reportId: string};
+  | {readonly kind: 'report'; readonly workspaceId?: string | undefined; readonly reportId: string}
+  // Repo units 13–14
+  | {readonly kind: 'notifications'; readonly workspaceId?: string | undefined}
+  | {readonly kind: 'search'; readonly workspaceId?: string | undefined; readonly q?: string | undefined}
+  | {readonly kind: 'my_work'; readonly workspaceId?: string | undefined}
+  | {readonly kind: 'dashboard'; readonly workspaceId?: string | undefined}
+  | {readonly kind: 'activity'; readonly workspaceId?: string | undefined};
 
 const ALLOWED_SCHEMES = new Set(['atmp:', 'https:', 'http:']);
 const ALLOWED_HOSTS = new Set([
@@ -45,6 +59,7 @@ const ALLOWED_HOSTS = new Set([
   'automations',
   'ideas',
   'tasks',
+  'projects',
   'checklists',
   'ai',
   'analytics',
@@ -52,13 +67,38 @@ const ALLOWED_HOSTS = new Set([
   'attendance',
   'leave',
   'reports',
+  'notifications',
+  'search',
+  'my-work',
+  'dashboard',
+  'activity',
 ]);
 
 function parseSectionSegments(
   segments: ReadonlyArray<string>,
   workspaceId: string | undefined,
+  query = '',
 ): DeepLinkTarget | null {
   const section = segments[0];
+  if (segments.length === 1) {
+    if (section === 'notifications') {
+      return {kind: 'notifications', workspaceId};
+    }
+    if (section === 'search') {
+      // The query is plain text for the search box only (max 100 chars, never stored by the link itself).
+      const q = new URLSearchParams(query).get('q')?.slice(0, 100);
+      return {kind: 'search', workspaceId, ...(q != null && q.trim() !== '' ? {q} : {})};
+    }
+    if (section === 'my-work') {
+      return {kind: 'my_work', workspaceId};
+    }
+    if (section === 'dashboard') {
+      return {kind: 'dashboard', workspaceId};
+    }
+    if (section === 'activity') {
+      return {kind: 'activity', workspaceId};
+    }
+  }
   const entityId = segments[1] != null ? decodeURIComponent(segments[1]) : null;
   const sub = segments[2];
 
@@ -93,6 +133,15 @@ function parseSectionSegments(
       return {kind: 'idea', workspaceId, ideaId: entityId};
     }
     return {kind: 'ideas_home', workspaceId};
+  }
+  if (section === 'projects') {
+    if (entityId == null) {
+      return {kind: 'projects_home', workspaceId};
+    }
+    if (sub === 'milestones' || sub === 'files' || sub === 'discussion') {
+      return {kind: 'project', workspaceId, projectId: entityId, tab: sub};
+    }
+    return sub == null ? {kind: 'project', workspaceId, projectId: entityId} : null;
   }
   if (section === 'analytics') {
     return {kind: 'analytics_home', workspaceId};
@@ -131,9 +180,11 @@ export function parseDeepLink(rawUrl: string): DeepLinkTarget | null {
   }
 
   let pathSegments: string[];
+  let query = '';
   const atmpMatch = /^atmp:\/\/(.+)$/i.exec(normalized);
   if (atmpMatch != null && atmpMatch[1] != null) {
-    const rawPath = atmpMatch[1].split('?')[0] ?? '';
+    const [rawPath = '', rawQuery = ''] = atmpMatch[1].split('?');
+    query = rawQuery.split('#')[0] ?? '';
     pathSegments = rawPath.split('/').filter(Boolean);
   } else {
     try {
@@ -142,6 +193,7 @@ export function parseDeepLink(rawUrl: string): DeepLinkTarget | null {
         return null;
       }
       pathSegments = parsed.pathname.split('/').filter(Boolean);
+      query = parsed.search.replace(/^\?/, '');
     } catch {
       return null;
     }
@@ -156,10 +208,10 @@ export function parseDeepLink(rawUrl: string): DeepLinkTarget | null {
       return null;
     }
     const workspaceId = decodeURIComponent(pathSegments[1]);
-    return parseSectionSegments(pathSegments.slice(2), workspaceId);
+    return parseSectionSegments(pathSegments.slice(2), workspaceId, query);
   }
 
-  return parseSectionSegments(pathSegments, undefined);
+  return parseSectionSegments(pathSegments, undefined, query);
 }
 
 export function isDeepLinkInScope(target: DeepLinkTarget, activeWorkspaceId: string): boolean {

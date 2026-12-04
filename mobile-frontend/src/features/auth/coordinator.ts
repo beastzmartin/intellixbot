@@ -441,6 +441,18 @@ class AuthCoordinatorImpl {
     await this._handleAuthOutcome(result.data, gen, prevState);
   }
 
+  /**
+   * Repo unit 15: registration and recovery hand their sign-in outcome here so
+   * one path accepts sessions, MFA and phone gates (no second session writer).
+   */
+  async continueWith(outcome: AuthOutcome): Promise<void> {
+    const gen = ++this._gen;
+    this._clearSecrets();
+    const base: AuthCoordinatorState = {...INITIAL_STATE, providers: this._state.providers, phase: 'method-picker'};
+    this._emit(base);
+    await this._handleAuthOutcome(outcome, gen, base);
+  }
+
   // ------------------------------------------------------------ private
 
   private async _verifyChallenge(code: string): Promise<void> {
@@ -576,7 +588,7 @@ class AuthCoordinatorImpl {
         this._emit({
           ...prevState,
           submitting: false,
-          error: 'No account uses these details yet. Create your account on the web, then sign in here.',
+          error: 'No account uses these details yet. Choose “Create account” to sign up.',
         });
         return;
       }

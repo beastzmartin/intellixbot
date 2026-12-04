@@ -201,6 +201,22 @@ export const CAPABILITIES = {
     any: ['checklist.review', 'checklist.manage', 'checklist.configure', 'task.approve'],
     source: 'checklists.service.ts listReviewQueue()',
   },
+  // ---------------------------------------------------------------- repo unit 12: projects
+  // Workspace grants below are combined with the server's per-project answer
+  // (`currentUserPermissions`, project-access.service.ts assertProjectAction) in projects/logic.ts canProject().
+  'projects.read': {scope: 'workspace', all: ['project.read'], source: 'projects.service.ts listProjects(), getProject()'},
+  'projects.update': {scope: 'workspace', all: ['project.update'], source: 'projects.service.ts updateProject(), updateManualProgress()'},
+  'projects.archive': {scope: 'workspace', all: ['project.archive'], source: 'projects.service.ts archiveProject()'},
+  'projects.restore': {scope: 'workspace', all: ['project.restore'], source: 'projects.service.ts restoreProject()'},
+  'projects.delete': {scope: 'workspace', all: ['project.delete'], source: 'projects.service.ts deleteProject()'},
+  'projects.export': {scope: 'workspace', all: ['project.export'], source: 'projects.service.ts exportProjectData()'},
+  'projects.activity': {scope: 'workspace', all: ['activity.view'], source: 'project-collaboration.service.ts listActivity()'},
+  'folders.read': {scope: 'workspace', all: ['folder.read'], source: 'folders.service.ts listFolders(), getFolder()'},
+  'folders.create': {scope: 'workspace', all: ['folder.create'], source: 'folders.service.ts createFolder()'},
+  'folders.update': {scope: 'workspace', all: ['folder.update'], source: 'folders.service.ts updateFolder(), moveFolder()'},
+  'folders.delete': {scope: 'workspace', all: ['folder.delete'], source: 'folders.service.ts deleteFolder()'},
+  'taskLists.update': {scope: 'workspace', all: ['task_list.update'], source: 'task-lists.service.ts updateTaskList(), moveTaskList(), reorderTaskList()'},
+  'taskLists.delete': {scope: 'workspace', all: ['task_list.delete'], source: 'task-lists.service.ts deleteTaskList()'},
   'time.read': {scope: 'workspace', all: ['time_tracking.read'], source: 'time-tracking.service.ts listTaskTimeEntries()'},
   /** Start/stop own timer, manual entry, edit own entry. */
   'time.track': {scope: 'workspace', all: ['time_tracking.create'], source: 'time-tracking.service.ts startTimer(), stopTimer(), createManualEntry(), updateTimeEntry(own)'},
@@ -273,6 +289,41 @@ export const CAPABILITIES = {
     source: 'report-scope.service.ts actor()',
   },
   'reports.create': {scope: 'workspace', all: ['reports.create'], source: 'generated-reports.service.ts create()'},
+
+  // ---------------------------------------------------------------- Part 5 (repo unit 16): people administration
+  // memberId (workspace membership) and userId (account) are separate ids; each binding names which one it takes.
+  'people.add': {scope: 'workspace', all: ['invitation.create'], notInPersonal: true, source: 'account-provisioning.service.ts presets(), checkIdentity(), createAccount()'},
+  'people.import': {scope: 'workspace', all: ['invitation.import'], notInPersonal: true, source: 'invitations.service.ts importCsvInvitations()'},
+  'people.edit': {scope: 'workspace', all: ['employees.view', 'workspace.members.read', 'workspace.members.edit'], source: 'people-directory.service.ts setProjects(), updateAccess(), requestPasswordReset(); workspaces.service.ts updateMemberProfile()'},
+  'people.departments': {scope: 'workspace', all: ['employees.view', 'workspace.members.read'], any: ['workspace.members.edit', 'departments.manage_members'], source: 'people-directory.service.ts setDepartments()'},
+  'people.role': {scope: 'workspace', all: ['workspace.members.manage_roles'], source: 'workspaces.service.ts updateMemberRole()'},
+  'people.suspend': {scope: 'workspace', all: ['workspace.members.suspend'], source: 'workspaces.service.ts suspendMember(), reactivateMember()'},
+  'people.deactivate': {scope: 'workspace', all: ['workspace.members.deactivate'], source: 'workspaces.service.ts deactivateMember()'},
+  'people.remove': {scope: 'workspace', all: ['workspace.members.remove'], source: 'workspaces.service.ts removeMember()'},
+  'people.impact': {scope: 'workspace', all: ['employees.view'], source: 'workspaces.service.ts getMemberOffboardingImpact()'},
+  'people.moduleAccess': {scope: 'workspace', all: ['permissions.manage'], source: 'workspaces.service.ts updateMemberModuleAccess()'},
+  'people.resendActivation': {scope: 'workspace', all: ['invitation.resend'], notInPersonal: true, source: 'account-provisioning.service.ts resendActivation()'},
+  'people.editPending': {scope: 'workspace', all: ['invitation.edit'], notInPersonal: true, source: 'account-provisioning.service.ts updatePendingContact()'},
+  'invitations.edit': {scope: 'workspace', all: ['invitation.edit'], notInPersonal: true, source: 'invitations.service.ts updateInvitation()'},
+  'invitations.extend': {scope: 'workspace', all: ['invitation.resend'], notInPersonal: true, source: 'invitations.service.ts extendInvitation()'},
+  'invitations.organization': {scope: 'organization', all: ['invitation.read'], source: 'invitations.service.ts listInvitationsForScope({organizationId})'},
+  'hierarchy.read': {scope: 'workspace', all: ['departments.view'], source: 'hierarchy.service.ts chart()'},
+  'hierarchy.person': {scope: 'workspace', all: ['employees.view', 'workspace.read'], source: 'hierarchy.service.ts getPerson()'},
+  'hierarchy.manage': {scope: 'workspace', all: ['org_hierarchy.manage'], source: 'hierarchy.service.ts savePerson(), saveDepartment()'},
+  'departments.archive': {scope: 'workspace', all: ['departments.archive'], source: 'departments.service.ts archiveDepartment(), restoreDepartment()'},
+  'departments.members': {scope: 'workspace', all: ['departments.manage_members'], source: 'departments.service.ts removeMember(), updateMemberRole()'},
+  'departments.managers': {scope: 'workspace', all: ['departments.manage_managers'], source: 'departments.service.ts assignManager()'},
+  'departments.reports': {scope: 'workspace', all: ['departments.view_reports'], source: 'departments.service.ts getDepartmentReports()'},
+  'teams.update': {scope: 'organization', all: ['team.update'], source: 'teams.service.ts updateTeam()'},
+  'teams.archive': {scope: 'organization', all: ['team.archive', 'team.restore'], source: 'teams.service.ts archiveTeam(), restoreTeam()'},
+  'teams.members': {scope: 'organization', all: ['team.members.manage'], source: 'teams.service.ts addTeamMember(), removeTeamMember(), updateTeamMemberRole()'},
+
+  // ---------------------------------------------------------------- Part 4 (repo units 13–14)
+  // Notifications, announcements, My Work and the workspace list are the signed-in account's own data (no grant).
+  'search.read': {scope: 'workspace', all: ['workspace.read'], source: 'productivity-views.service.ts searchWorkspace()'},
+  'views.read': {scope: 'workspace', all: ['workspace.read'], source: 'productivity-views.service.ts listSavedViews(), getViewTasks()'},
+  'views.manage': {scope: 'workspace', all: ['workspace.read', 'view.manage'], source: 'productivity-views.service.ts createSavedView(), updateSavedView(), deleteSavedView(), reorderSavedViews()'},
+  'activity.feed': {scope: 'workspace', all: ['activity.view'], source: 'activity-feed.service.ts getWorkspaceActivity(), getCategoryCounts(), exportActivity()'},
 } as const satisfies Record<string, Capability>;
 
 export type CapabilityId = keyof typeof CAPABILITIES;

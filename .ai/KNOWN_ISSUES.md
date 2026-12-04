@@ -276,6 +276,41 @@
 - **AIB-005** (`OPEN`, verification): Feature-level reasoning effort and temperature are sent to OpenRouter as given; confirm with a real key that the routed models accept `reasoning` (models that do not ignore it).
 - **AIB-006** (`OPEN`, pre-existing): `http-exception.filter.ts` has three Prettier warnings on lines not touched by this work.
 
+## 35. Mobile Part 4 — repo unit 14 (2026-12-04)
+- **MOB14-001** (`OPEN`, backend): `GET /search` returns a fixed number per group (20 tasks, 10 of the rest) with no paging or total; the app shows what it gets and says which workspace was searched.
+- **MOB14-002** (`OPEN`, backend): `GET /workspaces/{w}/views/preset/{key}` answers an unknown key with the PENDING_WORK preset instead of 400; the app only offers the server's known keys.
+- **MOB14-003** (`OPEN`, product): saved-view filters / sorting / grouping are edited on the web; the phone edits name and layout and keeps existing filters.
+- **MOB14-004** (`OPEN`, product): several default dashboard widgets (e.g. `operations_health`, `department_performance`, billing) have no mobile renderer and show the placeholder.
+
+## 34. Mobile Part 4 — repo unit 13 (2026-12-04)
+- **MOB13-001** (`OPEN`, owner decision + native): push delivery needs the PROPOSED messaging module (`@react-native-firebase/messaging` or `NativeModules.AtmpPush`) and native projects (MOB3-001); until then Settings shows "Push not available in this build" (DEC-150). Denied-permission handling is unit-tested only.
+- **MOB13-002** (`OPEN`, backend): `PATCH /notifications/quiet-hours` stores any time zone string (live: `Nowhere/X` accepted); the app validates IANA zones before saving.
+- **MOB13-003** (`OPEN`, backend): notifications carry `deepLink: null` and upper-case `resourceType` (`TASK`); the app maps resource types itself. Milestone / checklist-item notifications without a parent id open the nearest list screen.
+- **MOB13-004** (`OPEN`, backend): the inbox list includes the actor's phone number; the app's schema drops it, but the API still sends it.
+- QA note: `POST /auth/register` is rate-limited to 20 per IP per hour; live runs that register many identities need a backend restart (in-memory limiter when Redis is absent) or fewer registrations.
+
+## 33. Mobile Part 5 — repo unit 16 (2026-12-04)
+- **MOB16-001** (`OPEN`, backend): In a workspace created by `POST /workspaces` without a type (personal), the owner lacks `employees.view`, and `PATCH /departments/{d}/members/{u}/role` and `PUT /departments/{d}/structure` answered **500** instead of a clear 4xx. Business/organization workspaces work (live).
+- **MOB16-002** (`OPEN`, backend): Bulk invitation / CSV results report `error` as the raw exception message (English, sometimes technical); the app shows it per row as given.
+- **MOB16-003** (`OPEN`, carried MOB3-004): Organization grants (teams, organization invitations) are only settled by the server's answer; team admin actions are offered while unresolved and hidden after a 403. QA workspaces have no organization, so team writes are unit-tested only.
+- **MOB16-004** (`OPEN`, backend): The CSV reader splits on commas and has no quoted-field support; the app refuses quoted files up front and rebuilds a clean CSV from valid rows.
+
+## 32. Mobile Part 5 — repo unit 15 (2026-12-04)
+- **MOB15-001** (`OPEN`, backend): `POST /account-activation/verify` returns an access token but no refresh token to native apps (`VerifyActivationDto` has no `clientPlatform`; the whitelist rejects it). Workaround in DEC-144 (accept with that token once, then sign in). Fix: accept `clientPlatform` on the DTO and pass it to `publicTokens()`.
+- **MOB15-002** (`OPEN`, owner decision): No approved QR renderer; TOTP setup offers the `otpauth://` link and the key instead.
+- **MOB15-003** (`OPEN`, owner decision + native): Screenshot / recording blocking needs the PROPOSED `AtmpScreenPrivacy` native module (Android FLAG_SECURE, iOS secure layer) and native projects (MOB3-001). Until then the screens disclose it; on Android the recents preview may show the screen.
+- **MOB15-004** (`OPEN`, carried DEC-132): Avatar upload and CSV file picking need the PROPOSED document picker; both controls say so. CSV can be pasted.
+- **MOB15-005** (`OPEN`, QA): Email registration and email recovery could not be run live (the QA backend has no email provider: 503 `EMAIL_PROVIDER_NOT_CONFIGURED`); covered by unit tests only.
+
+## 31. Mobile Part 12 — repo unit 12 (2026-12-04)
+- **MOB12-001** (`OPEN`, docs): `docs/product/FEATURE_MATRIX.md` has no Projects section; the backend source and ADR-011 were used.
+- **MOB12-002** (`OPEN`, backend): `CreateProjectDto` has no idempotency key; mobile sends an `Idempotency-Key` header and guards double taps, but a retried create after a lost response can create a second project.
+- **MOB12-003** (`PROPOSED` / verification): project files upload as JSON `contentBase64` (25 MB). Device upload needs the PROPOSED picker (DEC-132); `readPickedFileBase64` (fetch + FileReader) is untested on a device. Upload / version / download verified live via the API.
+- **MOB12-004** (`INFO`, contract): the project list query uses `sortDirection` (not `sortOrder`); the global ValidationPipe (`forbidNonWhitelisted`) answers 400 for unknown query names — confirmed live.
+- **MOB12-005** (`OPEN`, limitation): if a device is offline when access is revoked, the last saved project snapshot stays visible (labelled stale) until the next online read, which deletes it; sign-out / lock also clear it.
+- **MOB12-006** (`OPEN`, limitation): project comment replies are counted but not threaded on mobile; mark-read marks the whole discussion. Milestone `taskCount` / `dependencies` fields were not present in the probed answers (empty project) and are optional in the schema — verify with populated data.
+- **MOB12-007** (`BLOCKED`, verification): project realtime events and the `project:{id}` room subscription are unit-tested only (no live socket test); native builds, devices and browser preview not run (MOB3-001, MOB10-008).
+
 ## 30. Mobile Part 11 — repo unit 11 (2026-12-03)
 - **MOB11-001** (`OPEN`, backend gap): `GET /tasks/{id}/recurrence` returns the rule row with one `nextOccurrenceAt`; there is no preview of further occurrences, so mobile shows only that server date (ready for up to five if the API adds them) and never computes dates.
 - **MOB11-002** (`OPEN`, backend): `reviewCompletionProof` and `reviewLocationException` assert `task.approve` but do not stop the submitter from reviewing their own proof / exception (checklist review does block self-approval). Mobile shows review controls by capability only.
@@ -325,6 +360,6 @@
 - **MOB3-005** (`OPEN`, contract): People list query parameters are all marked `required` in the contract though the backend treats them as optional; most operations declare no response schema (mobile uses runtime schemas in `src/api/responses.ts`).
 - **MOB3-006** (`BLOCKED`, verification): Live integration/staging checks not run (no staging origin or QA accounts; the local QA backend launcher was denied folder access by macOS). Tests are ready: `mobile-frontend/tests/integration/live-contract.test.ts`.
 - **MOB3-007** (`OPEN`, backend, low): `GET /me/invitations` and `/me/context.pendingInvitations` return full invitation rows including `tokenHash`; mobile strips it, but the API should select fields.
-- **MOB2-001** (`OPEN`, Part 2 gap): Native onboarding step screens are not built; the gate names the server step and sends the person to the web. Mobile registration (`REGISTRATION_REQUIRED`) is not built either.
+- **MOB2-001** (`CLOSED` 2026-12-04 by repo unit 15): Native registration and the resumable onboarding wizard are built and passed live (`live-part15.test.ts`).
 - **MOB2-002** (`OPEN`, Part 1, low): The iOS vault uses `USER_PRESENCE` access control even without biometric lock, which may prompt on every refresh-token read. Review in Part 1 hardening.
 

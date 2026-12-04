@@ -37,8 +37,30 @@ import type {
   SessionEntryPoints,
 } from './types';
 
+/** Work that must run while the session is still valid, before a deliberate sign-out purges it. */
+export type SignOutTask = () => Promise<void>;
+const SIGN_OUT_TASK_TIMEOUT_MS = 3000;
+
 class SessionManagerImpl {
   private _state: SessionState = {status: 'bootstrapping'};
+  private _signOutTasks = new Set<SignOutTask>();
+
+  /**
+   * Repo unit 13: e.g. unregister this device's push token. Each task gets at
+   * most 3 s and any failure is ignored: local sign-out always completes.
+   */
+  registerSignOutTask(task: SignOutTask): () => void {
+    this._signOutTasks.add(task);
+    return () => void this._signOutTasks.delete(task);
+  }
+
+  private async runSignOutTasks(): Promise<void> {
+    await Promise.all(
+      [...this._signOutTasks].map(task =>
+        Promise.race([task().catch(() => undefined), new Promise<void>(resolve => setTimeout(resolve, SIGN_OUT_TASK_TIMEOUT_MS))]),
+      ),
+    );
+  }
   private _listeners = new Set<SessionChangeListener>();
 
   constructor() {
@@ -193,6 +215,8 @@ class SessionManagerImpl {
 
   async endSession(options: {revokeServer?: boolean} = {}): Promise<void> {
     const {revokeServer = true} = options;
+
+    await this.runSignOutTasks();
 
     if (revokeServer) {
       try {
