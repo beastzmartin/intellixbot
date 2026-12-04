@@ -52,6 +52,14 @@ import {
   UpsertTaskRecurrenceDto,
 } from '../dto/task.dto';
 import { LabelsService } from '../../labels/services/labels.service';
+import {
+  createWouldCloseCycle,
+  dependencyCycleError,
+  invalidDependencyTaskError,
+  normalizeCreateDependencies,
+  type DependencyEdge,
+  type NormalizedCreateDependency,
+} from './task-create-dependencies.helper';
 import { TaskRelationsService } from '../../task-relations/services/task-relations.service';
 import {
   PermissionKey,
@@ -231,6 +239,62 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         evaluation,
       });
     }
+  }
+
+  /**
+   * Checks the `dependencies` of a task-create request before anything is written:
+   * each referenced task must exist in this workspace and be visible to the creator,
+   * and the links must not close a blocking cycle. Throws 400 with a field-level code.
+   */
+  private async validateCreateDependencies(
+    userId: string,
+    workspaceId: string,
+    deps: CreateTaskDto['dependencies'],
+  ): Promise<NormalizedCreateDependency[]> {
+    const normalized = normalizeCreateDependencies(deps);
+    if (normalized.length === 0) return normalized;
+    const ids = normalized.map((d) => d.taskId);
+
+    const store = this.devStore;
+    if (store?.isDevModeActive()) {
+      for (const id of ids) {
+        const t = store.tasks.get(id);
+        if (!t || t.deletedAt || t.workspaceId !== workspaceId) throw invalidDependencyTaskError(id);
+        if (t.projectId && this.projectAccess) {
+          await this.projectAccess.assertProjectAction(userId, t.projectId, 'view');
+        }
+      }
+      const edges: DependencyEdge[] = store.taskDependencies.get(workspaceId) || [];
+      const closes = await createWouldCloseCycle(normalized, async (from) =>
+        edges.filter((e) => from.includes(e.predecessorTaskId)),
+      );
+      if (closes) throw dependencyCycleError();
+      return normalized;
+    }
+
+    const found = await this.prisma.task.findMany({
+      where: { id: { in: ids }, workspaceId, deletedAt: null },
+      select: { id: true, projectId: true },
+    });
+    const foundById = new Map(found.map((t) => [t.id, t]));
+    for (const id of ids) {
+      const t = foundById.get(id);
+      if (!t) throw invalidDependencyTaskError(id);
+      if (t.projectId && this.projectAccess) {
+        await this.projectAccess.assertProjectAction(userId, t.projectId, 'view');
+      }
+    }
+    const dependencyModel = (this.prisma as any).taskDependency;
+    if (typeof dependencyModel?.findMany === 'function') {
+      const closes = await createWouldCloseCycle(normalized, (from) =>
+        dependencyModel.findMany({
+          where: { workspaceId, predecessorTaskId: { in: from } },
+          select: { predecessorTaskId: true, successorTaskId: true, dependencyType: true },
+        }),
+      );
+      if (closes) throw dependencyCycleError();
+    }
+    return normalized;
   }
 
   /**
@@ -676,6 +740,8 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       await this.projectAccess.assertProjectAction(userId, targetProjectId, 'create_edit_tasks');
     }
 
+    const createDependencies = await this.validateCreateDependencies(userId, taskList.workspaceId, dto.dependencies);
+
     const statusId = await this.resolveStatus(
       taskList.workspaceId,
       dto.statusId || taskList.defaultStatusId || undefined,
@@ -1004,14 +1070,10 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       return created;
     });
 
-    if (dto.dependencies && dto.dependencies.length > 0 && typeof (this.prisma as any).taskDependency?.create === 'function') {
-      for (const dep of dto.dependencies) {
-        if (!dep.taskId || dep.taskId === task.id) continue;
-        const related = await this.prisma.task.findUnique({
-          where: { id: dep.taskId },
-          select: { id: true, workspaceId: true, deletedAt: true },
-        });
-        if (!related || related.deletedAt || related.workspaceId !== taskList.workspaceId) continue;
+    if (createDependencies.length > 0 && typeof (this.prisma as any).taskDependency?.create === 'function') {
+      // Every reference was checked (workspace, existence, access, cycles) before the task was written.
+      for (const dep of createDependencies) {
+        if (dep.taskId === task.id) continue;
         const predecessorTaskId = dep.direction === 'BLOCKING' ? task.id : dep.taskId;
         const successorTaskId = dep.direction === 'BLOCKING' ? dep.taskId : task.id;
         await (this.prisma as any).taskDependency
@@ -1025,7 +1087,9 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
               createdBy: userId,
             },
           })
-          .catch(() => null);
+          .catch((err: any) =>
+            this.logger.warn(`Dependency link for task ${task.id} -> ${dep.taskId} was not saved: ${err?.message}`),
+          );
       }
     }
 
@@ -1500,6 +1564,8 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
+    const createDependencies = await this.validateCreateDependencies(userId, workspaceId, dto.dependencies);
+
     const targetProjectId = dto.projectId || taskList.projectId || null;
     const project = targetProjectId ? store.projects.get(targetProjectId) || null : null;
     const statuses = store.ensureStatuses(workspaceId);
@@ -1749,9 +1815,9 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       await this.syncSubtasksForTask(userId, created, dto.subtasks).catch(() => null);
     }
 
-    if (dto.dependencies?.length && this.relationsService) {
-      for (const dep of dto.dependencies) {
-        if (!dep.taskId || dep.taskId === id) continue;
+    if (createDependencies.length && this.relationsService) {
+      for (const dep of createDependencies) {
+        if (dep.taskId === id) continue;
         const predId = dep.direction === 'BLOCKING' ? id : dep.taskId;
         const succId = dep.direction === 'BLOCKING' ? dep.taskId : id;
         await this.relationsService

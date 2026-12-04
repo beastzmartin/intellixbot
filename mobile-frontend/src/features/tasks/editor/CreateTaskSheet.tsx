@@ -32,9 +32,11 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery} from '../../../api/scoped';
+import {Button} from '../../../design/components/Button';
 import {useTheme, spacing, radius} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
 import {generateAiTaskDrafts} from '../../ai/api/aiApi';
@@ -51,6 +53,19 @@ import {OptionPickerSheet} from '../pickers/OptionPickerSheet';
 import {TaskPickerFields, loadStateOf, type PickerValues} from '../pickers/TaskPickerFields';
 import {dueLabel} from '../workspace/logic';
 import {loadDraft, saveDraft, type NewTaskDraft} from '../workspace/prefs';
+
+import {
+  EMPTY_ADVANCED,
+  advancedCount,
+  advancedPayload,
+  dateInZone,
+  duePresetDate,
+  requirementSummary,
+  validateAdvanced,
+  type AdvancedCreateState,
+  type DuePreset,
+} from './advanced/advancedCreate';
+import {AdvancedCreateSections} from './advanced/AdvancedCreateSections';
 
 function newIdempotencyKey(): string {
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
@@ -81,8 +96,11 @@ interface Props {
 
 export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProjectId, defaultTaskListId, parent}: Props): React.JSX.Element {
   const tokens = useTheme();
+  const insets = useSafeAreaInsets();
   const canAssign = useCapability('tasks.assign', scope) === 'allowed';
   const canLabel = useCapability('labels.attach', scope) === 'allowed';
+  const canLinkTasks = useCapability('dependencies.manage', scope) === 'allowed';
+  const [adv, setAdv] = useState<AdvancedCreateState>(EMPTY_ADVANCED);
   const [projectId, setProjectId] = useState<string | null>(defaultProjectId ?? null);
   const [taskListId, setTaskListId] = useState<string | null>(defaultTaskListId ?? null);
   const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
@@ -143,6 +161,7 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
     setLabelIds([]);
     setTemplate(null);
     setTemplateError(null);
+    setAdv(EMPTY_ADVANCED);
   }, [defaultProjectId, defaultTaskListId]);
 
   // New idempotency key on open, then restore what was left unfinished.
@@ -170,6 +189,10 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
         setTaskListId(d.taskListId ?? null);
         setAssigneeIds(canAssign ? d.assigneeIds ?? [] : []);
         setLabelIds(canLabel ? d.labelIds ?? [] : []);
+        if (d.advanced != null) {
+          // The location site is never stored on the device; it has to be set again.
+          setAdv({...EMPTY_ADVANCED, ...d.advanced, location: EMPTY_ADVANCED.location});
+        }
       }
       setDraftReady(true);
     });
@@ -210,8 +233,16 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
     }
   }, [ctxQuery.data, statusId]);
 
-  const hasInput = title.trim() !== '' || description.trim() !== '';
-  const draft: NewTaskDraft = {title, description, priority, statusId, dueDate, isAllDay, dueTimezone, projectId, taskListId, assigneeIds, labelIds};
+  const advCount = advancedCount(adv);
+  const hasInput = title.trim() !== '' || description.trim() !== '' || advCount > 0;
+  const workspaceTz = ctxQuery.data?.workspaceTimezone ?? null;
+  const today = dateInZone(new Date(), workspaceTz);
+  const advIssues = validateAdvanced(adv, dueDate);
+  const requirements = requirementSummary(adv, dueDate);
+  // The location site is left out of the device draft.
+  const advancedForDraft: Partial<AdvancedCreateState> = {...adv};
+  delete advancedForDraft.location;
+  const draft: NewTaskDraft = {title, description, priority, statusId, dueDate, isAllDay, dueTimezone, projectId, taskListId, assigneeIds, labelIds, advanced: advancedForDraft};
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const draftJson = JSON.stringify(draft);
@@ -223,7 +254,7 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
       return;
     }
     const d = draftRef.current;
-    const empty = d.title.trim() === '' && d.description.trim() === '';
+    const empty = d.title.trim() === '' && d.description.trim() === '' && (d.advanced == null || advancedCount({...EMPTY_ADVANCED, ...d.advanced}) === 0);
     void saveDraft(scope, empty ? null : d);
     if (empty) {
       return;
@@ -264,6 +295,11 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
     if (submittingRef.current) {
       return; // a second tap before the button disables
     }
+    if (advIssues.length > 0) {
+      setFieldErrors(advIssues);
+      setMore(true);
+      return;
+    }
     submittingRef.current = true;
     setSubmitting(true);
     setFieldErrors([]);
@@ -278,6 +314,7 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
         ...(dueTimezone != null ? {dueTimezone} : {}),
         ...(assigneeIds.length > 0 ? {assigneeIds} : {}),
         ...(labelIds.length > 0 ? {labelIds} : {}),
+        ...advancedPayload(adv, {dueDate, timezone: dueTimezone ?? workspaceTz}),
         idempotencyKey: idempotencyKey.current,
       };
       let createdId: string | null = null;
@@ -301,12 +338,15 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
           ...(template != null && tf != null
             ? {
                 templateId: template.template.id,
-                ...(tf.checklists != null && tf.checklists.length > 0 ? {checklists: tf.checklists.map(c => ({title: c.title, items: c.items ?? []}))} : {}),
-                ...(tf.subtasks != null && tf.subtasks.length > 0 ? {subtasks: tf.subtasks} : {}),
-                ...(tf.estimatedMinutes != null ? {estimatedMinutes: tf.estimatedMinutes} : {}),
-                ...(tf.requiresCompletionProof === true ? {requiresCompletionProof: true} : {}),
-                ...(tf.completionProofType != null ? {completionProofType: tf.completionProofType} : {}),
-                ...(tf.completionProofPrompt != null ? {completionProofPrompt: tf.completionProofPrompt} : {}),
+                ...(tf.checklists != null && tf.checklists.length > 0
+                  ? {checklists: [...tf.checklists.map(c => ({title: c.title, items: c.items ?? []})), ...(common.checklists ?? [])]}
+                  : {}),
+                ...(tf.subtasks != null && tf.subtasks.length > 0 ? {subtasks: [...tf.subtasks, ...(common.subtasks ?? [])]} : {}),
+                // What the person set here wins over the template's defaults.
+                ...(tf.estimatedMinutes != null && common.estimatedMinutes == null ? {estimatedMinutes: tf.estimatedMinutes} : {}),
+                ...(tf.requiresCompletionProof === true && common.requiresCompletionProof == null ? {requiresCompletionProof: true} : {}),
+                ...(tf.completionProofType != null && common.completionProofType == null ? {completionProofType: tf.completionProofType} : {}),
+                ...(tf.completionProofPrompt != null && common.completionProofPrompt == null ? {completionProofPrompt: tf.completionProofPrompt} : {}),
               }
             : {}),
         });
@@ -342,7 +382,16 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
       submittingRef.current = false;
       setSubmitting(false);
     }
-  }, [keepsDraft, scope, title, description, priority, statusId, dueDate, isAllDay, dueTimezone, assigneeIds, labelIds, projectId, taskListId, parent, template, onCreated, onClose]);
+  }, [keepsDraft, scope, title, description, priority, statusId, dueDate, isAllDay, dueTimezone, assigneeIds, labelIds, projectId, taskListId, parent, template, onCreated, onClose, adv, advIssues, workspaceTz]);
+
+  const applyDuePreset = useCallback(
+    (preset: DuePreset) => {
+      setDueDate(duePresetDate(preset, new Date(), workspaceTz));
+      setIsAllDay(true);
+      setDueTimezone(null);
+    },
+    [workspaceTz],
+  );
 
   /** POST …/task-templates/{id}/resolve, then prefill. Nothing is created until the person taps Create. */
   const applyTemplate = useCallback(
@@ -418,7 +467,7 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
   const titleError = fieldErrors.find(e => e.field === 'title');
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={handleDismiss}>
+    <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={handleDismiss}>
       <KeyboardAvoidingView
         style={[styles.modal, {backgroundColor: tokens.canvas}]}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -498,13 +547,36 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
               </Text>
             </Pressable>
           </View>
+          <View style={[styles.chipRow, styles.presetRow]}>
+            {(
+              [
+                ['today', 'Today'],
+                ['tomorrow', 'Tomorrow'],
+                ['next_week', 'Next week'],
+              ] as Array<[DuePreset, string]>
+            ).map(([p, text]) => {
+              const active = dueDate === duePresetDate(p, new Date(), workspaceTz);
+              return (
+                <Pressable
+                  key={p}
+                  onPress={() => applyDuePreset(p)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Due ${text}`}
+                  accessibilityState={{selected: active}}
+                  style={[styles.chip, {borderColor: active ? tokens.brandPrimary : tokens.borderDefault, backgroundColor: active ? tokens.brandPrimary : 'transparent'}]}
+                >
+                  <Text style={[styles.chipText, {fontFamily: fontFamilies.sansMedium, color: active ? tokens.textOnBrand : tokens.textSecondary}]}>{text}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
           <Pressable
             onPress={() => setMore(v => !v)}
             accessibilityRole="button"
             accessibilityState={{expanded: more}}
             style={styles.moreRow}
           >
-            <Text style={[styles.fieldValue, {fontFamily: fontFamilies.sansMedium, color: tokens.brandPrimary}]}>{more ? 'Fewer options' : 'More options'}</Text>
+            <Text style={[styles.fieldValue, {fontFamily: fontFamilies.sansMedium, color: tokens.brandPrimary}]}>{more ? 'Fewer options' : `More options${advCount > 0 ? ` (${advCount} set)` : ''}`}</Text>
           </Pressable>
 
           {more && (
@@ -670,9 +742,29 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
             </View>
           )}
 
+              <AdvancedCreateSections
+                scope={scope}
+                value={adv}
+                onChange={setAdv}
+                dueDate={dueDate}
+                today={today}
+                members={(ctxQuery.data?.eligibleMembers ?? []).map(m => ({userId: m.userId, displayName: m.user?.displayName ?? null}))}
+                issues={[...advIssues, ...fieldErrors.map(e => ({field: e.field ?? 'other', message: e.message}))]}
+                canManageDependencies={canLinkTasks}
+              />
               <Text style={[styles.fieldError, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>
-                Add attachments, subtasks and a repeat schedule from the task after creating it.
+                Add attachments from the task after creating it, so uploads can show progress and be retried.
               </Text>
+            </View>
+          )}
+          {requirements.length > 0 && (
+            <View style={[styles.summary, {borderColor: tokens.hairline}]} accessibilityLabel={`Before you create: ${requirements.join('. ')}`}>
+              <Text style={[styles.fieldLabel, {fontFamily: fontFamilies.sansSemiBold, color: tokens.textPrimary}]}>This task will</Text>
+              {requirements.map(r => (
+                <Text key={r} style={[styles.fieldValue, {fontFamily: fontFamilies.sansRegular, color: tokens.textSecondary}]}>
+                  • {r}
+                </Text>
+              ))}
             </View>
           )}
           {keepsDraft && hasInput && (
@@ -681,6 +773,16 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
             </Pressable>
           )}
         </ScrollView>
+        {/* Persistent, keyboard-safe submit: stays above the keyboard inside KeyboardAvoidingView */}
+        <View style={[styles.footer, {borderTopColor: tokens.hairline, backgroundColor: tokens.canvas, paddingBottom: Math.max(insets.bottom, spacing.sm)}]}>
+          <Button
+            label={submitting ? 'Creating…' : requirements.length > 0 ? `Create task · ${requirements.length} requirement${requirements.length === 1 ? '' : 's'}` : 'Create task'}
+            onPress={() => void handleCreate()}
+            disabled={submitting || title.trim() === ''}
+            loading={submitting}
+            accessibilityLabel="Create task"
+          />
+        </View>
       </KeyboardAvoidingView>
 
       {pickingTemplate && (
@@ -778,4 +880,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   chipText: {fontSize: 12},
+  presetRow: {marginTop: spacing.xs},
+  footer: {paddingHorizontal: spacing.base, paddingTop: spacing.sm, borderTopWidth: 0.5},
+  summary: {marginTop: spacing.base, padding: spacing.sm, borderWidth: 0.5, borderRadius: radius.md, gap: 2},
 });

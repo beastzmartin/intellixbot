@@ -39388,6 +39388,35 @@
         ]
       }
     },
+    "/api/v1/workspaces/{workspaceId}/ai/voice/capabilities": {
+      "get": {
+        "operationId": "WorkspaceAiController_voiceCapabilities",
+        "summary": "Voice input this workspace may use: on-device dictation first; cloud transcription (a file endpoint, not a live stream) only when allowed",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AI Engine"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{workspaceId}/ai/transcribe": {
       "post": {
         "operationId": "WorkspaceAiController_transcribeJson",
@@ -40697,6 +40726,54 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/DefaultsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/ai/control/voice": {
+      "get": {
+        "operationId": "PlatformAiControlController_voice",
+        "summary": "Voice settings: transcription and dictation switches, routing, limits, languages, retention",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform AI Control Center"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "PlatformAiControlController_setVoice",
+        "summary": "Change voice settings (audited)",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceSettingsDto"
               }
             }
           }
@@ -55223,6 +55300,10 @@
       "PlatformAiSettingsDto": {
         "type": "object",
         "properties": {
+          "transcriptionPaidFallback": {
+            "type": "boolean",
+            "description": "Allow a paid model after a free transcription model fails"
+          },
           "provider": {
             "type": "object",
             "description": "order, ignore, allowFallbacks, dataCollection (\"allow\"|\"deny\"), sort (\"price\"|\"throughput\"|\"latency\"|null)"
@@ -55280,6 +55361,10 @@
         "type": "object",
         "properties": {}
       },
+      "VoiceSettingsDto": {
+        "type": "object",
+        "properties": {}
+      },
       "ModelUpdateDto": {
         "type": "object",
         "properties": {}
@@ -55322,6 +55407,14 @@
           "featureModels": {
             "type": "object",
             "description": "Per-feature model, e.g. {\"text.summarize\": {\"model\": \"google/gemini-2.5-flash-lite\"}}"
+          },
+          "voiceProcessing": {
+            "type": "string",
+            "description": "CLOUD lets recordings go to speech-to-text models; DEVICE_ONLY keeps voice on the device or browser",
+            "enum": [
+              "CLOUD",
+              "DEVICE_ONLY"
+            ]
           },
           "disabledFeatures": {
             "description": "Feature rules switched off, e.g. [\"ideas\", \"reports.ai_analysis\"]",

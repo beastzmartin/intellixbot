@@ -94,6 +94,17 @@ export function featureLimits(v: unknown): Record<string, number> {
   return out;
 }
 
+const VOICE_CODES = new Set(['auto', 'en', 'hi', 'hinglish', 'as']);
+
+/** Known voice language codes only; an empty or invalid list falls back to the default. */
+export function voiceLanguageCodes(v: unknown, fallback: string[]): string[] {
+  if (!Array.isArray(v)) return [...fallback];
+  const out = [
+    ...new Set(v.filter((c): c is string => typeof c === 'string' && VOICE_CODES.has(c))),
+  ];
+  return out.length ? out : [...fallback];
+}
+
 /** Coerces stored or submitted settings into a complete, bounded configuration. */
 export function normalizePlatformConfig(raw: Raw): AiPlatformConfig {
   const d = DEFAULT_PLATFORM_CONFIG;
@@ -107,6 +118,17 @@ export function normalizePlatformConfig(raw: Raw): AiPlatformConfig {
       raw.transcriptionFallbackModels,
       d.transcriptionFallbackModels,
     ),
+    transcriptionPaidFallback: bool(raw.transcriptionPaidFallback, d.transcriptionPaidFallback),
+    transcriptionEnabled: bool(raw.transcriptionEnabled, d.transcriptionEnabled),
+    deviceDictationEnabled: bool(raw.deviceDictationEnabled, d.deviceDictationEnabled),
+    voiceLanguages: voiceLanguageCodes(raw.voiceLanguages, d.voiceLanguages),
+    maxConcurrentTranscriptions: int(
+      raw.maxConcurrentTranscriptions,
+      d.maxConcurrentTranscriptions,
+      1,
+      64,
+    ),
+    transcriptionQueueLimit: int(raw.transcriptionQueueLimit, d.transcriptionQueueLimit, 0, 500),
     allowedTextModels: models(raw.allowedTextModels, []),
     allowedTranscriptionModels: models(raw.allowedTranscriptionModels, []),
     featureModels: featureModels(raw.featureModels),
@@ -164,6 +186,7 @@ export function normalizeWorkspaceConfig(raw: Raw): AiWorkspaceConfig {
     requireOwnKey: bool(raw.requireOwnKey, d.requireOwnKey),
     dataCollection:
       raw.dataCollection === 'deny' || raw.dataCollection === 'allow' ? raw.dataCollection : null,
+    voiceProcessing: raw.voiceProcessing === 'DEVICE_ONLY' ? 'DEVICE_ONLY' : d.voiceProcessing,
     disabledFeatures: featureRules(raw.disabledFeatures),
     featureDailyLimits: featureLimits(raw.featureDailyLimits),
   };

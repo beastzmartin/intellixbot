@@ -101,6 +101,16 @@ export function AiUsagePage() {
               <Stat name="Cost per success" value={usd(t.costPerSuccessUsd)} note={`${t.cached.toLocaleString()} from cache · ${t.rejected.toLocaleString()} refused`} />
               <Stat name="Tokens in / out" value={`${tokens(t.promptTokens)} / ${tokens(t.completionTokens)}`} note={t.reasoningTokens ? `${tokens(t.reasoningTokens)} reasoning` : undefined} />
               <Stat name="Audio" value={`${t.audioMinutes.toLocaleString()} min`} note={`p95 ${ms(t.p95LatencyMs)}`} />
+              <Stat
+                name="Text · transcription"
+                value={`${(t.textRequests ?? 0).toLocaleString()} · ${(t.transcriptionRequests ?? 0).toLocaleString()}`}
+                note={t.transcriptionCostUsd !== undefined ? `${usd(t.transcriptionCostUsd)} on transcription` : undefined}
+              />
+              <Stat
+                name="Free · paid"
+                value={`${(t.freeRequests ?? 0).toLocaleString()} · ${(t.paidRequests ?? 0).toLocaleString()}`}
+                note={t.unconfirmedCostRequests ? `${t.unconfirmedCostRequests.toLocaleString()} with cost not yet confirmed (estimated)` : 'All costs confirmed by the provider'}
+              />
             </section>
             <Panel
               title={grain === 'day' ? 'Daily spend' : `Spend by ${grain}`}

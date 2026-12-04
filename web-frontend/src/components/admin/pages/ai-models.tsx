@@ -9,6 +9,7 @@ import { useAdminAccess } from '@/components/admin/AdminShell';
 import { ActionDialog, Check, Choice, Drawer, Field, LoadState, PageHeader, Panel, PlainTable, Tabs, adminSend, useAdmin } from '@/components/admin/kit';
 import { label, queryString, when } from '@/lib/admin/format';
 import { AI, Dot, FEATURE_RULE_LABEL, adminDelete, ms, pct, usd } from '@/components/admin/ai/shared';
+import { VoiceSettings } from '@/components/admin/ai/VoiceSettings';
 
 const perM = (n: number | null | undefined) => (n === null || n === undefined ? '—' : `$${n.toLocaleString('en-US', { maximumFractionDigits: 3 })}`);
 
@@ -16,7 +17,7 @@ const perM = (n: number | null | undefined) => (n === null || n === undefined ? 
 
 export function AiModelsPage() {
   const { can } = useAdminAccess();
-  const [tab, setTab] = useState<'models' | 'routes' | 'defaults'>('models');
+  const [tab, setTab] = useState<'models' | 'routes' | 'defaults' | 'voice'>('models');
   return (
     <>
       <PageHeader title="AI models" hint="The live OpenRouter catalog with current prices, which models are switched on, and which model each AI feature uses" />
@@ -25,6 +26,7 @@ export function AiModelsPage() {
           ['models', 'Catalog'],
           ['routes', 'Feature routing'],
           ['defaults', 'Defaults'],
+          ['voice', 'Voice'],
         ]}
         value={tab}
         onChange={setTab}
@@ -33,6 +35,7 @@ export function AiModelsPage() {
         {tab === 'models' && <Catalog canManage={can('ai.manage')} />}
         {tab === 'routes' && <Routes canManage={can('ai.manage')} />}
         {tab === 'defaults' && <Defaults canManage={can('ai.manage')} />}
+        {tab === 'voice' && <VoiceSettings canManage={can('ai.manage')} />}
       </div>
     </>
   );

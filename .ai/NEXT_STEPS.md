@@ -1,5 +1,26 @@
 # Prioritized Next Steps Queue
 
+## Part 04 (2026-12-04)
+1. Owner review of `docs/product/PART04_INTEGRATION_REPORT.md` and Parts 01–03, then commit in logical pieces.
+2. Signed-in browser walkthrough (web form, admin Voice tab, dictation) in light and dark.
+3. Decide on background transcription jobs and a Redis-backed limiter (P4-001/002).
+4. Device testing once native projects exist.
+
+
+## Voice Intelligence Engine (Part 03, 2026-12-04)
+1. Owner review of `docs/product/VOICE_ENGINE_REPORT.md`; decide on a native speech library (VOICE-002) and whisper.cpp (VOICE-003).
+2. Collect benchmark recordings (en, hi, Hinglish, as) and approve a test budget (VOICE-005).
+3. WhatsApp voice note → task draft pipeline (VOICE-006).
+4. Browser walkthrough of live dictation in Chrome/Edge/Safari; signed-in mobile check.
+
+
+## Unified Task Creation (Part 02, 2026-12-04)
+1. Owner review of `docs/product/TASK_CREATION_PARITY.md`, then commit.
+2. Signed-in walkthrough of mobile Full Create (375px light/dark) and web upload progress.
+3. PostgreSQL E2E: create with dependencies (cross-workspace id → 400, cycle → 400 `DEPENDENCY_CYCLE_DETECTED`).
+4. Close mobile gaps TC-002/TC-003; decide on teams/reviewer (TC-001).
+
+
 ## Location-Based Task Management (2026-12-04)
 1. Owner review of `docs/product/LOCATION_TASKS_REPORT.md`, then commit.
 2. Browser walkthrough of the web editor/panel/settings and mobile panel (LOC-003).

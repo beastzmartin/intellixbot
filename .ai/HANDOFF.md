@@ -1,3 +1,30 @@
+# AI Agent Handoff Brief — 2026-12-04 (Part 04 integration)
+
+## State
+- Parts 01–04 uncommitted on `feat/mobile-app`, alongside another session's hierarchy/RBAC work in `backend/` (leave it to its owner).
+- Read `docs/product/PART04_INTEGRATION_REPORT.md`, DEC-173/174, `.ai/KNOWN_ISSUES.md` §44.
+- **Next**: owner review and commit; signed-in UI walkthrough.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-04 (Voice Intelligence Engine, Part 03)
+
+## State
+- Uncommitted on `feat/mobile-app` with Part 02 and with another session's in-progress hierarchy work (that work currently breaks backend `tsc` in organizations/projects/workspaces services; leave it to its owner).
+- Read `docs/product/VOICE_ENGINE_REPORT.md`, DEC-171/172, `.ai/KNOWN_ISSUES.md` §43.
+- **Next**: owner decisions on native speech library and whisper.cpp; benchmarks; WhatsApp voice notes.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-04 (Unified Task Creation, Part 02)
+
+## State
+- Uncommitted on `feat/mobile-app`, alongside other uncommitted hierarchy/RBAC read-access work in `backend/` that is NOT part of Part 02 (leave it to its owner).
+- Read `docs/product/TASK_CREATION_PARITY.md`, DEC-164/165 and `.ai/KNOWN_ISSUES.md` §40.
+- **Next**: signed-in walkthrough, Postgres E2E for create-with-dependencies, mobile gaps TC-002/TC-003.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-04 (Location-Based Task Management)
 
 ## State

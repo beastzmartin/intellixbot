@@ -6,6 +6,33 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Added (Part 04 — 2026-12-04)
+- Super Admin Voice settings (transcription and dictation switches, paid fallback, recording length, concurrency, languages, retention overview) and per-workspace voice privacy in the admin.
+- Usage: free, paid and unconfirmed-cost request counts; text vs transcription split.
+- Two-column web task creation; full-screen mobile creation with a persistent Create button; location "Try again".
+
+### Fixed (Part 04 — 2026-12-04)
+- Web realtime listeners could apply another workspace's events after a workspace switch.
+- Unbounded concurrent transcriptions per server.
+
+### Added (Voice Intelligence Engine, Part 03 — 2026-12-04)
+- Live browser dictation with interim text on web (AI tasks, ideas, reports, task comments, approval review comments, voice search), with pause/resume, cancel, edit, copy and clear.
+- Workspace voice privacy setting (cloud or device only), platform setting for free-to-paid transcription fallback, voice capabilities endpoint, per-model circuit breaker, Assamese in voice language lists.
+- Warning when an AI-drafted assignee name matches several members.
+- Report `docs/product/VOICE_ENGINE_REPORT.md`.
+
+### Fixed (Voice — 2026-12-04)
+- A timed-out transcription could be retried on the same model and billed twice.
+- Mobile generated API types were out of date with the contract (location routes from Part 01).
+
+### Added (Unified Task Creation, Part 02 — 2026-12-04)
+- Mobile Full Create: collapsed sections for followers, start date, estimate, reminders, subtasks, checklist, recurrence with a readable preview, dependencies, location requirement, completion evidence and approval; Today / Tomorrow / Next week presets; "This task will…" summary before Create.
+- Task-creation feature-parity matrix `docs/product/TASK_CREATION_PARITY.md`.
+
+### Fixed (Task creation — 2026-12-04)
+- Creating a task with unknown, deleted or other-workspace dependency ids silently dropped them; dependency cycles were not checked on create. Both now return 400.
+- Web Add Task accepted files over the stated 25 MB limit, showed no upload progress, and reported "Failed to create task" when only an upload failed after the task was created.
+
 ### Added (Location-Based Task Management — 2026-12-04)
 - Task location modes (none, informational, required to start, to complete, or both) with a site, up to 20 checkpoints and server-clamped geofence thresholds; version 1 configs read unchanged.
 - Check-in, checkpoint and check-out endpoints; start blocked until check-in on every status path; completion blocked until check-out and required checkpoints.

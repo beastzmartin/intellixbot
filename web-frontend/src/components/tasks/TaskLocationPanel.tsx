@@ -40,7 +40,11 @@ export function TaskLocationPanel({ taskId, onChanged }: Props) {
   const [history, setHistory] = useState<LocationRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
-  const [message, setMessage] = useState<{ tone: 'ok' | 'warn' | 'error'; text: string } | null>(null);
+  const [message, setMessage] = useState<{
+    tone: 'ok' | 'warn' | 'error';
+    text: string;
+    retry?: { phase: LocationPhase; checkpointId?: string };
+  } | null>(null);
   const [reason, setReason] = useState('');
   const [note, setNote] = useState('');
 
@@ -79,10 +83,14 @@ export function TaskLocationPanel({ taskId, onChanged }: Props) {
       }
       const r = await taskLocationApi.submit(taskId, phase, readingBody(capture), checkpointId);
       const ok = r.status === 'VERIFIED';
-      setMessage({ tone: ok ? 'ok' : 'warn', text: r.message || STATUS_LABELS[r.status]?.label || r.status });
+      setMessage({
+        tone: ok ? 'ok' : 'warn',
+        text: r.message || STATUS_LABELS[r.status]?.label || r.status,
+        ...(ok ? {} : { retry: { phase, checkpointId } }),
+      });
       await after();
     } catch (e: any) {
-      setMessage({ tone: 'error', text: errText(e, 'The location could not be checked.') });
+      setMessage({ tone: 'error', text: errText(e, 'The location could not be checked.'), retry: { phase, checkpointId } });
     } finally {
       setBusy(null);
     }
@@ -228,6 +236,15 @@ export function TaskLocationPanel({ taskId, onChanged }: Props) {
       {message && (
         <p role="status" aria-live="polite" className={`text-xs ${message.tone === 'ok' ? 'text-emerald-700 dark:text-emerald-400' : message.tone === 'warn' ? 'text-amber-700 dark:text-amber-400' : 'text-destructive'}`}>
           {message.text}
+          {message.retry && !busy && (
+            <button
+              type="button"
+              className="ml-2 font-medium text-foreground underline"
+              onClick={() => void submit(message.retry!.phase, message.retry!.checkpointId)}
+            >
+              Try again
+            </button>
+          )}
         </p>
       )}
 

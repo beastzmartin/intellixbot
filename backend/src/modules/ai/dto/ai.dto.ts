@@ -123,6 +123,14 @@ export class WorkspaceAiSettingsDto {
   @IsOptional() @IsBoolean() requireOwnKey?: boolean;
   @IsOptional() @IsIn(['allow', 'deny']) dataCollection?: 'allow' | 'deny' | null;
   @ApiPropertyOptional({
+    description:
+      'CLOUD lets recordings go to speech-to-text models; DEVICE_ONLY keeps voice on the device or browser',
+    enum: ['CLOUD', 'DEVICE_ONLY'],
+  })
+  @IsOptional()
+  @IsIn(['CLOUD', 'DEVICE_ONLY'])
+  voiceProcessing?: 'CLOUD' | 'DEVICE_ONLY';
+  @ApiPropertyOptional({
     description: 'Feature rules switched off, e.g. ["ideas", "reports.ai_analysis"]',
   })
   @IsOptional()
@@ -170,6 +178,10 @@ export class PlatformAiSettingsDto {
   @ArrayMaxSize(10)
   @IsString({ each: true })
   transcriptionFallbackModels?: string[];
+  @ApiPropertyOptional({ description: 'Allow a paid model after a free transcription model fails' })
+  @IsOptional()
+  @IsBoolean()
+  transcriptionPaidFallback?: boolean;
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(200)

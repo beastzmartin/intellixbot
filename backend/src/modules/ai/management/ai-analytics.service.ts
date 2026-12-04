@@ -88,6 +88,11 @@ export class AiAnalyticsService {
       COUNT(*) FILTER (WHERE r.status = 'REJECTED')::int AS rejected,
       COUNT(*) FILTER (WHERE r.fallback_used)::int AS fallbacks,
       COUNT(*) FILTER (WHERE r.attempts > 1)::int AS retried,
+      COUNT(*) FILTER (WHERE r.status = 'SUCCESS' AND r.cost_nanos = 0 AND r.cost_source = 'PROVIDER')::int AS free_requests,
+      COUNT(*) FILTER (WHERE r.cost_nanos > 0)::int AS paid_requests,
+      COUNT(*) FILTER (WHERE r.cost_source = 'ESTIMATED')::int AS unconfirmed_cost_requests,
+      COUNT(*) FILTER (WHERE r.operation = 'TRANSCRIBE')::int AS transcription_requests,
+      COALESCE(SUM(r.cost_nanos) FILTER (WHERE r.operation = 'TRANSCRIBE'), 0)::text AS transcription_cost_nanos,
       COUNT(DISTINCT r.workspace_id)::int AS active_workspaces,
       COUNT(DISTINCT r.user_id)::int AS active_members,
       COALESCE(SUM(r.cost_nanos) FILTER (WHERE r.key_source = 'PLATFORM'), 0)::text AS platform_cost_nanos,
@@ -122,6 +127,15 @@ export class AiAnalyticsService {
       rejected: n('rejected'),
       fallbacks: n('fallbacks'),
       retried: n('retried'),
+      /** Succeeded and the provider reported a cost of zero. */
+      freeRequests: n('free_requests'),
+      /** Any request (including failed attempts) that cost money. */
+      paidRequests: n('paid_requests'),
+      /** Requests whose cost is still our estimate: OpenRouter has not confirmed it. */
+      unconfirmedCostRequests: n('unconfirmed_cost_requests'),
+      transcriptionRequests: n('transcription_requests'),
+      textRequests: n('requests') - n('transcription_requests'),
+      transcriptionCostUsd: big('transcription_cost_nanos'),
       activeWorkspaces: n('active_workspaces'),
       activeMembers: n('active_members'),
       /** What the platform paid OpenRouter (platform key only; workspace keys are paid by the workspace). */

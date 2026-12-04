@@ -46,6 +46,7 @@ import {
   ControlSettingsDto,
   DecideOrderDto,
   DefaultsDto,
+  VoiceSettingsDto,
   EntriesQueryDto,
   ExplainQueryDto,
   FxRateDto,
@@ -182,6 +183,24 @@ export class PlatformAiControlController {
   defaults(@Admin() a: AdminContext, @Body() dto: DefaultsDto) {
     const { reason, ...input } = dto;
     return this.admin.setDefaults(a, input, reason);
+  }
+
+  @Get('voice')
+  @Can('ai.read')
+  @ApiOperation({
+    summary:
+      'Voice settings: transcription and dictation switches, routing, limits, languages, retention',
+  })
+  voice() {
+    return this.admin.voiceSettings();
+  }
+
+  @Put('voice')
+  @Can('ai.manage')
+  @ApiOperation({ summary: 'Change voice settings (audited)' })
+  setVoice(@Admin() a: AdminContext, @Body() dto: VoiceSettingsDto) {
+    const { reason, ...input } = dto;
+    return this.admin.setVoiceSettings(a, input, reason);
   }
 
   @Get('models/prices')

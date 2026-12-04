@@ -153,6 +153,20 @@ export class DefaultsDto extends ReasonDto {
   transcriptionFallbackModels?: string[];
 }
 
+export class VoiceSettingsDto extends ReasonDto {
+  @IsOptional() @IsBoolean() transcriptionEnabled?: boolean;
+  @IsOptional() @IsBoolean() deviceDictationEnabled?: boolean;
+  @IsOptional() @IsBoolean() transcriptionPaidFallback?: boolean;
+  @IsOptional() @IsInt() @Min(5) @Max(7_200) maxAudioSeconds?: number;
+  @IsOptional() @IsInt() @Min(1) @Max(64) maxConcurrentTranscriptions?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(500) transcriptionQueueLimit?: number;
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @IsIn(['auto', 'en', 'hi', 'hinglish', 'as'], { each: true })
+  voiceLanguages?: string[];
+}
+
 export class ModelsQueryDto {
   @IsOptional() @IsIn(['TEXT', 'TRANSCRIPTION']) kind?: 'TEXT' | 'TRANSCRIPTION';
   @IsOptional() @IsString() @MaxLength(80) search?: string;

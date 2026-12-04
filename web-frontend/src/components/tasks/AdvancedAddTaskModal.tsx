@@ -350,6 +350,9 @@ export function AdvancedAddTaskModal({
 
   const contextSeqRef = useRef(0);
   const idempotencyKeyRef = useRef(makeIdempotencyKey());
+  // Upload state for files sent after the task is created (percent per file name).
+  const [uploadProgress, setUploadProgress] = useState<Record<string, number>>({});
+  const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null);
   const wasInitializedRef = useRef(false);
 
   // Layout & UI state
@@ -1692,10 +1695,21 @@ export function AdvancedAddTaskModal({
       const result = submitOverride
         ? await submitOverride(payload)
         : await tasksApi.createUnifiedTask(resolvedWorkspaceId, payload);
+      // The task exists from here on. A failed upload must not read as a failed create
+      // (a retry would be a second task), so each file is uploaded and reported on its own.
+      const failedUploads: string[] = [];
       if (pendingBinaryFiles.length > 0 && result.primaryTask?.id) {
         for (const file of pendingBinaryFiles) {
-          await tasksApi.uploadTaskAttachment(result.primaryTask.id, file, { visibility });
+          try {
+            await tasksApi.uploadTaskAttachment(result.primaryTask.id, file, {
+              visibility,
+              onProgress: (pct) => setUploadProgress((prev) => ({ ...prev, [file.name]: pct })),
+            });
+          } catch {
+            failedUploads.push(file.name);
+          }
         }
+        setUploadProgress({});
       }
       const templateFailed = saveTemplateOpen && !(await handleSaveAsTemplate());
       resetFormFields();
@@ -1708,9 +1722,18 @@ export function AdvancedAddTaskModal({
       }
       onCreated?.();
       onTaskCreated?.(result.primaryTask);
-      if (templateFailed) {
+      if (templateFailed || failedUploads.length > 0) {
         // The task exists; say so instead of closing over the problem
-        setError('The task was assigned, but the template could not be saved.');
+        setError(
+          [
+            templateFailed ? 'The task was created, but the template could not be saved.' : '',
+            failedUploads.length > 0
+              ? `The task was created, but ${failedUploads.length} file(s) did not upload: ${failedUploads.join(', ')}. Open the task to add them again.`
+              : '',
+          ]
+            .filter(Boolean)
+            .join(' '),
+        );
         return;
       }
       onClose();
@@ -1773,7 +1796,7 @@ export function AdvancedAddTaskModal({
         onClose={handleAttemptClose}
         variant="side"
         ariaLabel={isEditMode ? 'Edit task' : 'Assign new task'}
-        className="max-w-3xl"
+        className="max-w-3xl lg:max-w-5xl"
       >
         {/* Header Bar */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-b border-border bg-card">
@@ -1964,2231 +1987,2258 @@ export function AdvancedAddTaskModal({
             </div>
           ))}
 
-          {/* Title */}
-          <div>
-            <input
-              ref={titleRef}
-              type="text"
-              aria-label="Task title"
-              aria-invalid={Boolean(titleError)}
-              aria-describedby={titleError ? 'task-title-error' : undefined}
-              placeholder="Task title"
-              value={title}
-              maxLength={255}
-              onChange={(e) => {
-                setTitle(e.target.value);
-                if (titleError) setTitleError(null);
-              }}
-              autoFocus
-              className="w-full border-0 bg-transparent p-0 text-2xl font-semibold tracking-tight text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-0"
-            />
-            {titleError && (
-              <p id="task-title-error" role="alert" className="mt-1.5 text-xs text-destructive">
-                {titleError}
-              </p>
-            )}
-          </div>
-
-          {/* Assignee */}
-          <div className="space-y-1.5">
-            <FieldLabel icon={Users}>Assignee</FieldLabel>
-            <button
-              type="button"
-              aria-expanded={openField === 'assignee'}
-              onClick={() => toggleField('assignee')}
-              className={SELECTOR}
-            >
-              <span className="flex min-w-0 items-center gap-2.5">
-                <Users className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                <span className={assigneeSummary ? 'truncate font-medium' : 'text-muted-foreground'}>
-                  {assigneeSummary || 'Select assignees'}
-                </span>
-              </span>
-              <ChevronDown className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${openField === 'assignee' ? 'rotate-180' : ''}`} />
-            </button>
-            {openField === 'assignee' && (
-          <div className="mt-1.5 rounded-xl border border-border bg-card p-3 space-y-2.5 shadow-lg">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <label className="text-xs font-medium text-foreground">
-                  Assignees <span className="font-mono tabular-nums text-muted-foreground">{assigneeIds.length}</span>
-                </label>
-                {ctx?.assignmentPolicy && (
-                  <span className="text-xs text-muted-foreground">
-                    · {humanizePolicy(ctx.assignmentPolicy)}
-                  </span>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                {user?.id && eligibleMembers.some((m: any) => m.userId === user.id) && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setAssigneeIds((prev) => (prev.includes(user.id) ? prev : [...prev, user.id]))
-                    }
-                    className="px-2 py-0.5 rounded-md border border-border hover:bg-muted font-medium"
-                  >
-                    Assign to Me
-                  </button>
-                )}
-                {eligibleMembers.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setAssigneeIds(eligibleMembers.map((m: any) => m.userId))}
-                    className="px-2 py-0.5 rounded-md border border-border hover:bg-muted font-medium"
-                  >
-                    Select All Eligible
-                  </button>
-                )}
-                {assigneeIds.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setAssigneeIds([])}
-                    className="px-2 py-0.5 rounded-md border border-border hover:bg-muted text-muted-foreground"
-                  >
-                    Clear
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {eligibleMembers.length > 4 && (
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-2" />
+          <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(280px,340px)] lg:gap-7">
+            {/* Main column: what the task is */}
+            <div className="min-w-0 space-y-5">
+              {/* Title */}
+              <div>
                 <input
+                  ref={titleRef}
                   type="text"
-                  value={assigneeSearch}
-                  onChange={(e) => setAssigneeSearch(e.target.value)}
-                  placeholder="Filter teammates by name, employee code, role..."
-                  className="w-full h-7 pl-8 pr-2.5 rounded-lg border border-border bg-input text-[11px]"
-                />
-              </div>
-            )}
-
-            {filteredEligibleMembers.length > 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-40 overflow-y-auto pr-1">
-                {filteredEligibleMembers.map((m: any) => {
-                  const selected = assigneeIds.includes(m.userId);
-                  const badgeInfo = WORKLOAD_BADGE_MAP[m.workloadLevel || 'FREE'] || WORKLOAD_BADGE_MAP.FREE;
-                  return (
-                    <button
-                      key={m.userId}
-                      type="button"
-                      onClick={() => {
-                        const next = selected
-                          ? assigneeIds.filter((id) => id !== m.userId)
-                          : [...assigneeIds, m.userId];
-                        setAssigneeIds(next);
-                        if (!next.includes(primaryAssigneeId)) {
-                          setPrimaryAssigneeId(next[0] || '');
-                        }
-                      }}
-                      className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-left transition-colors ${
-                        selected
-                          ? 'border-primary bg-primary/10'
-                          : 'border-border bg-input/60 hover:bg-muted/50'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-medium text-foreground truncate">
-                          {m.user?.displayName || m.user?.phoneNumber || m.userId}
-                        </div>
-                        <div className="text-[10px] text-muted-foreground truncate">
-                          {m.designation || m.projectRole || m.employeeCode || m.user?.email || 'Member'}
-                          {typeof m.activeTaskCount === 'number' ? ` • ${m.activeTaskCount} active` : ''}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        {m.isOnLeave && (
-                          <Badge variant="warning" className="text-[9px]">
-                            On Leave
-                          </Badge>
-                        )}
-                        <Badge variant={badgeInfo.variant} className="text-[9px]">
-                          {badgeInfo.label}
-                        </Badge>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="p-3 rounded-lg border border-dashed border-border bg-muted/20 text-xs space-y-2">
-                <p className="text-muted-foreground">
-                  {projectId
-                    ? ctx?.emptyAssigneesReason === 'RESTRICTED_BY_PROJECT_POLICY'
-                      ? 'This project restricts assignment to project members or selected departments, and none match yet.'
-                      : 'No eligible members are currently assigned to this project.'
-                    : 'No active internal members matched in this workspace.'}
-                </p>
-                {projectId && capabilities?.canManageProjectMembers && (
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setInlineAddMemberOpen(true)}
-                    >
-                      <UserPlus className="w-3.5 h-3.5" /> Add Members / Department to Project
-                    </Button>
-                  </div>
-                )}
-                {!isPersonalWorkspace && resolvedWorkspaceId && (
-                  <button
-                    type="button"
-                    onClick={() => setInlineInvitePeopleOpen(true)}
-                    className="text-[11px] text-primary hover:underline inline-flex items-center gap-1"
-                  >
-                    <UserPlus className="w-3 h-3" /> Invite new member or collaborator to workspace
-                  </button>
-                )}
-              </div>
-            )}
-
-            {/* Quick inline Add Project Members link even when some members exist */}
-            {filteredEligibleMembers.length > 0 && (
-              <div className="flex flex-wrap justify-end gap-3">
-                {!isPersonalWorkspace && resolvedWorkspaceId && (
-                  <button
-                    type="button"
-                    onClick={() => setInlineInvitePeopleOpen(true)}
-                    className="text-[11px] text-primary hover:underline inline-flex items-center gap-1"
-                  >
-                    <UserPlus className="w-3 h-3" /> Add Person
-                  </button>
-                )}
-                {projectId && capabilities?.canManageProjectMembers && (
-                  <button
-                    type="button"
-                    onClick={() => setInlineAddMemberOpen(true)}
-                    className="text-[11px] text-primary hover:underline inline-flex items-center gap-1"
-                  >
-                    <UserPlus className="w-3 h-3" /> Add workspace teammate or department to project
-                  </button>
-                )}
-              </div>
-            )}
-
-            {/* Multi-assignee mode toggle */}
-            {effectiveAssigneeTotal > 1 && (
-              <div className="pt-2 border-t border-border/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-1.5">
-                  <CopyCheck className="w-3.5 h-3.5 text-primary" />
-                  <span className="font-semibold">Multi-Assignee Mode:</span>
-                  <div className="inline-flex rounded-lg border border-border overflow-hidden">
-                    <button
-                      type="button"
-                      onClick={() => setAssignmentMode('COLLABORATIVE')}
-                      className={`px-2 py-0.5 text-[11px] ${
-                        assignmentMode === 'COLLABORATIVE' ? 'bg-primary text-primary-foreground font-semibold' : 'bg-card'
-                      }`}
-                    >
-                      1 Shared Task
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAssignmentMode('INDIVIDUAL')}
-                      className={`px-2 py-0.5 text-[11px] ${
-                        assignmentMode === 'INDIVIDUAL' ? 'bg-primary text-primary-foreground font-semibold' : 'bg-card'
-                      }`}
-                    >
-                      Individual Tasks ({effectiveAssigneeTotal})
-                    </button>
-                  </div>
-                </div>
-
-                {assignmentMode === 'COLLABORATIVE' && assigneeIds.length > 1 && (
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] text-muted-foreground">Lead Owner:</span>
-                    <select
-                      value={primaryAssigneeId}
-                      onChange={(e) => setPrimaryAssigneeId(e.target.value)}
-                      className="h-7 px-2 rounded-lg border border-border bg-input text-[11px]"
-                    >
-                      <option value="">Auto (First Assignee)</option>
-                      {eligibleMembers
-                        .filter((m: any) => assigneeIds.includes(m.userId))
-                        .map((m: any) => (
-                          <option key={m.userId} value={m.userId}>
-                            {m.user?.displayName || m.userId}
-                          </option>
-                        ))}
-                    </select>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-            )}
-          </div>
-
-          {/* Workload Overload Alert & Smart Alternatives */}
-          {workloadEval?.hasOverloadRisk && (
-            <div className="p-3 rounded-xl border border-amber-500/40 bg-amber-500/10 text-xs space-y-2">
-              <div className="flex items-center gap-2 font-bold text-amber-700 dark:text-amber-300">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span>
-                  Workload Overload ({workloadEval.actionPolicy}):{' '}
-                  {workloadEval.overloadedTargets
-                    ?.map((t: any) => `${t.displayName} (${t.projectedLoad})`)
-                    .join(', ')}
-                </span>
-              </div>
-              {workloadEval.requiresConfirmation && (
-                <label className="flex items-center gap-2 cursor-pointer text-[11px]">
-                  <input
-                    type="checkbox"
-                    checked={confirmOverload}
-                    onChange={(e) => setConfirmOverload(e.target.checked)}
-                  />
-                  <span>Confirm overriding overload policy for selected assignee(s)</span>
-                </label>
-              )}
-              {workloadEval.suggestedAlternatives?.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[10px] text-muted-foreground">Balanced alternatives:</span>
-                  {workloadEval.suggestedAlternatives.slice(0, 3).map((alt: any) => (
-                    <button
-                      key={alt.userId}
-                      type="button"
-                      onClick={() => setAssigneeIds([alt.userId])}
-                      className="px-2 py-0.5 rounded-full bg-card border border-border text-[10px] font-semibold hover:border-primary"
-                    >
-                      {alt.displayName} ({alt.workloadTier})
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Project */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <FieldLabel icon={FolderKanban}>Project</FieldLabel>
-              {capabilities?.canCreateProject !== false && resolvedWorkspaceId && (
-                <button
-                  type="button"
-                  onClick={() => setInlineProjectModalOpen(true)}
-                  className="text-[11px] font-semibold text-primary hover:underline inline-flex items-center gap-1"
-                >
-                  <FolderPlus className="w-3.5 h-3.5" /> New project
-                </button>
-              )}
-            </div>
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  setOpenField(null);
-                  setProjectPickerOpen((v) => !v);
-                }}
-                aria-expanded={projectPickerOpen}
-                className={SELECTOR}
-              >
-                <span className="flex min-w-0 items-center gap-2.5 truncate">
-                  <FolderKanban className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  {selectedProject ? (
-                    <>
-                      {selectedProject.icon && <span>{selectedProject.icon}</span>}
-                      <span className="font-mono text-[11px] text-muted-foreground">
-                        {selectedProject.identifierPrefix}
-                      </span>
-                      <span className="font-medium truncate">{selectedProject.name}</span>
-                    </>
-                  ) : (
-                    <span className="text-muted-foreground">Select project (optional)</span>
-                  )}
-                </span>
-                {loadingContext && !selectedProject ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Loading projects" />
-                ) : projectPickerOpen ? (
-                  <ChevronUp className="w-4 h-4 text-muted-foreground" />
-                ) : (
-                  <ChevronDown className="w-4 h-4 text-muted-foreground" />
-                )}
-              </button>
-
-              {projectPickerOpen && (
-                <div className="mt-1.5 p-2.5 rounded-xl border border-border bg-card shadow-lg space-y-2 z-20">
-                  <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-2.5" />
-                    <input
-                      type="text"
-                      value={projectSearch}
-                      onChange={(e) => setProjectSearch(e.target.value)}
-                      placeholder="Search accessible projects by name or key..."
-                      className="w-full h-8 pl-8 pr-3 rounded-lg border border-border bg-input text-xs"
-                    />
-                  </div>
-
-                  <div className="max-h-48 overflow-y-auto space-y-2 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setProjectId('');
-                        setTaskGroupId('');
-                        setMilestoneId('');
-                        setProjectPickerOpen(false);
-                      }}
-                      className={`w-full text-left px-2.5 py-1.5 rounded-lg border ${
-                        !projectId ? 'border-primary bg-primary/10 font-semibold' : 'border-transparent hover:bg-muted'
-                      }`}
-                    >
-                      No project (personal inbox)
-                    </button>
-
-                    {(
-                      [
-                        { label: 'Recent & Bookmarked', items: ctx?.groupedProjects?.recent || [] },
-                        { label: 'My Projects', items: ctx?.groupedProjects?.myProjects || [] },
-                        { label: 'Active Workspace Projects', items: ctx?.groupedProjects?.active || [] },
-                        { label: 'Other Accessible Projects', items: ctx?.groupedProjects?.otherAccessible || [] },
-                      ] as const
-                    ).map((bucket) => {
-                      const items = filterProjectBucket(bucket.items);
-                      if (items.length === 0) return null;
-                      return (
-                        <div key={bucket.label} className="space-y-1">
-                          <div className="px-2 text-xs font-medium text-muted-foreground">
-                            {bucket.label}
-                          </div>
-                          {items.map((p: any) => (
-                            <button
-                              key={p.id}
-                              type="button"
-                              onClick={() => {
-                                setProjectId(p.id);
-                                setTaskGroupId('');
-                                setMilestoneId('');
-                                setProjectPickerOpen(false);
-                              }}
-                              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg border ${
-                                projectId === p.id
-                                  ? 'border-primary bg-primary/10 font-semibold'
-                                  : 'border-transparent hover:bg-muted'
-                              }`}
-                            >
-                              <span className="flex items-center gap-2 truncate">
-                                {p.icon && <span>{p.icon}</span>}
-                                <span className="font-mono text-[10px] text-muted-foreground">{p.identifierPrefix}</span>
-                                <span className="truncate">{p.name}</span>
-                              </span>
-                              <Badge variant="outline" className="text-[9px] shrink-0">
-                                {p.status}
-                              </Badge>
-                            </button>
-                          ))}
-                        </div>
-                      );
-                    })}
-
-                    {(ctx?.projects?.length || 0) === 0 && (
-                      <div className="p-2.5 text-center text-muted-foreground text-[11px]">
-                        No accessible projects found in this workspace yet.
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Compact fields */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <FieldButton
-              icon={Calendar}
-              label="Due date"
-              value={dueDate ? `${formatDay(dueDate)}${isAllDay ? ', all day' : shownDueTime ? `, ${timeLabel(shownDueTime)}` : ''}` : ''}
-              empty="No due date"
-              open={openField === 'due'}
-              onClick={() => toggleField('due')}
-            />
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <FieldLabel icon={Flag}>Priority</FieldLabel>
-                {selectedProject?.priority && selectedProject.priority !== priority && (
-                  <button
-                    type="button"
-                    onClick={() => setPriority(selectedProject.priority)}
-                    className="text-[10px] text-primary hover:underline flex items-center gap-1"
-                  >
-                    <Sparkles className="w-3 h-3" /> Match project priority ({selectedProject.priority})
-                  </button>
-                )}
-              </div>
-              <div className="relative">
-              <select
-                aria-label="Priority"
-                value={priority}
-                onChange={(e) => setPriority(e.target.value)}
-                className={`${SELECTOR} appearance-none pr-10 font-medium`}
-              >
-                {PRIORITY_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-3.5 top-3.5 h-4 w-4 text-muted-foreground" aria-hidden="true" />
-              </div>
-            </div>
-            {openField === 'due' && (
-              <Panel>
-              <div className="flex flex-wrap gap-1.5">
-                {(() => {
-                  const presets = getSchedulingPresetDates(ctx?.workspaceTimezone || 'UTC');
-                  return (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDueDate('');
-                          setDueTime('');
-                        }}
-                        className={`px-2 py-0.5 rounded-md border text-[11px] ${
-                          !dueDate ? 'bg-primary text-primary-foreground border-primary' : 'bg-card border-border hover:bg-muted'
-                        }`}
-                      >
-                        No Due Date
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDueDate(presets.today)}
-                        className={`px-2 py-0.5 rounded-md border text-[11px] ${
-                          dueDate === presets.today ? 'bg-primary text-primary-foreground border-primary' : 'bg-card border-border hover:bg-muted'
-                        }`}
-                      >
-                        Today
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDueDate(presets.tomorrow)}
-                        className={`px-2 py-0.5 rounded-md border text-[11px] ${
-                          dueDate === presets.tomorrow ? 'bg-primary text-primary-foreground border-primary' : 'bg-card border-border hover:bg-muted'
-                        }`}
-                      >
-                        Tomorrow
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDueDate(presets.thisWeekEnd)}
-                        className={`px-2 py-0.5 rounded-md border text-[11px] ${
-                          dueDate === presets.thisWeekEnd ? 'bg-primary text-primary-foreground border-primary' : 'bg-card border-border hover:bg-muted'
-                        }`}
-                      >
-                        This Week
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDueDate(presets.nextWeekStart)}
-                        className={`px-2 py-0.5 rounded-md border text-[11px] ${
-                          dueDate === presets.nextWeekStart ? 'bg-primary text-primary-foreground border-primary' : 'bg-card border-border hover:bg-muted'
-                        }`}
-                      >
-                        Next Week
-                      </button>
-                    </>
-                  );
-                })()}
-              </div>
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <div>
-                <label className="block text-xs font-semibold text-foreground mb-1">Due Date</label>
-                <input
-                  type="date"
-                  value={dueDate}
+                  aria-label="Task title"
+                  aria-invalid={Boolean(titleError)}
+                  aria-describedby={titleError ? 'task-title-error' : undefined}
+                  placeholder="Task title"
+                  value={title}
+                  maxLength={255}
                   onChange={(e) => {
-                    setDueDate(e.target.value);
-                    if (!e.target.value) setDueTime('');
+                    setTitle(e.target.value);
+                    if (titleError) setTitleError(null);
                   }}
-                  className="w-full h-9 px-2 text-xs bg-input text-foreground border border-border rounded-xl"
+                  autoFocus
+                  className="w-full border-0 bg-transparent p-0 text-2xl font-semibold tracking-tight text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-0"
                 />
+                {titleError && (
+                  <p id="task-title-error" role="alert" className="mt-1.5 text-xs text-destructive">
+                    {titleError}
+                  </p>
+                )}
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-foreground mb-1">
-                  Due Time
-                </label>
-                <input
-                  type="time"
-                  disabled={isAllDay || !dueDate}
-                  value={isAllDay || !dueDate ? '' : shownDueTime}
-                  onChange={(e) => setDueTime(e.target.value)}
-                  className="w-full h-9 px-2 text-xs bg-input text-foreground border border-border rounded-xl disabled:opacity-50"
-                />
-              </div>
-                </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-              <label className="inline-flex items-center gap-1.5 cursor-pointer text-foreground">
-                <input
-                  type="checkbox"
-                  checked={isAllDay}
-                  onChange={(e) => {
-                    setIsAllDay(e.target.checked);
-                    if (e.target.checked) {
-                      setStartTime('');
-                      setDueTime('');
-                    }
-                  }}
-                />
-                <span>All-day task</span>
-              </label>
 
-              {dueDate && !isAllDay && defaultDueTime && (
-                <div className="flex items-center gap-1.5">
-                  <Clock className="w-3 h-3 text-primary" aria-hidden="true" />
-                  {dueTime && (isEditMode || dueTime !== defaultDueTime) ? (
-                    <button
-                      type="button"
-                      onClick={() => setDueTime(isEditMode ? defaultDueTime : '')}
-                      disabled={dueTime === defaultDueTime}
-                      className="font-semibold text-primary hover:underline disabled:text-muted-foreground disabled:no-underline"
-                    >
-                      {dueTime === defaultDueTime ? `Default time (${timeLabel(defaultDueTime)})` : `Use default time (${timeLabel(defaultDueTime)})`}
-                    </button>
-                  ) : (
-                    <span>
-                      Due at <strong>{timeLabel(defaultDueTime)}</strong>, {defaultDueSource} ({ctx?.workspaceTimezone || 'UTC'})
-                    </span>
-                  )}
+              {/* Description */}
+              <div className="space-y-1.5">
+                <FieldLabel icon={AlignLeft}>Description</FieldLabel>
+                <textarea
+                  rows={4}
+                  aria-label="Description"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Add details, acceptance criteria or context"
+                  className="w-full resize-y rounded-xl border border-border bg-input p-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+                />
+              </div>
+
+              {/* Subtasks */}
+              <section aria-labelledby="task-subtasks" className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span id="task-subtasks" className="text-xs font-medium text-muted-foreground">
+                    Subtasks{subtasks.length > 0 ? ` · ${subtasks.length}` : ''}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSubtasks([...subtasks, { title: '', priority: 'MEDIUM' }])}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover"
+                  >
+                    <Plus className="h-3.5 w-3.5" strokeWidth={1.75} /> Add subtask
+                  </button>
                 </div>
-              )}
-            </div>
-              </Panel>
-            )}
-            <FieldButton
-              icon={Tag}
-              label="Tags"
-              value={tagSummary}
-              empty="Add tags"
-              open={openField === 'tags'}
-              onClick={() => toggleField('tags')}
-            />
-            <FieldButton
-              icon={Bell}
-              label="Reminders"
-              value={
-                remindersDisabled
-                  ? 'Off'
-                  : reminderIntervals.length + specificReminderTimes.length > 0
-                    ? `${reminderIntervals.length + specificReminderTimes.length} set`
-                    : ''
-              }
-              empty="No reminders"
-              open={openField === 'reminders'}
-              onClick={() => toggleField('reminders')}
-            />
-            {openField === 'tags' && (
-              <Panel>
-                    {/* Labels & Inline Tags */}
-                    <div className="p-2.5 rounded-xl border border-border bg-card space-y-2">
-                      <span className="font-semibold flex items-center gap-1.5">
-                        <Tag className="w-3.5 h-3.5 text-primary" /> Labels & Tags
-                      </span>
-                      <div className="flex flex-wrap gap-1.5">
-                        {labels.map((lbl) => {
-                          const active = labelIds.includes(lbl.id);
-                          return (
-                            <button
-                              key={lbl.id}
-                              type="button"
-                              onClick={() =>
-                                setLabelIds(active ? labelIds.filter((x) => x !== lbl.id) : [...labelIds, lbl.id])
-                              }
-                              className={`px-2 py-0.5 rounded-full text-[11px] border ${
-                                active ? 'bg-primary text-primary-foreground border-primary' : 'bg-input border-border'
-                              }`}
-                            >
-                              {lbl.name}
-                            </button>
-                          );
-                        })}
-                        {inlineTags.map((tag, idx) => (
-                          <span key={idx} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-primary/40 bg-primary/10 text-[11px]">
-                            #{tag.name}
-                            <button type="button" onClick={() => setInlineTags(inlineTags.filter((_, i) => i !== idx))}>
-                              <X className="w-3 h-3" />
-                            </button>
-                          </span>
-                        ))}
-                      </div>
-                      <div className="flex gap-1.5">
+                {subtasks.length > 0 && (
+                  <ul className="divide-y divide-border-subtle overflow-hidden rounded-xl border border-border">
+                    {subtasks.map((st, idx) => (
+                      <li key={idx} className="flex flex-col gap-2 p-2 sm:flex-row sm:items-center">
                         <input
                           type="text"
-                          value={newTagName}
-                          onChange={(e) => setNewTagName(e.target.value)}
-                          placeholder="Add new tag..."
-                          className="flex-1 h-7 px-2.5 rounded-lg border border-border bg-input text-xs"
-                        />
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => {
-                            const trimmed = newTagName.trim();
-                            if (trimmed && !inlineTags.some((t) => t.name.toLowerCase() === trimmed.toLowerCase())) {
-                              setInlineTags([...inlineTags, { name: trimmed, color: '#4f46e5' }]);
-                              setNewTagName('');
+                          aria-label={`Subtask ${idx + 1} title`}
+                          placeholder="Subtask title"
+                          value={st.title}
+                          autoFocus={idx === subtasks.length - 1 && !st.title}
+                          onChange={(e) => {
+                            const next = [...subtasks];
+                            next[idx] = { ...next[idx], title: e.target.value };
+                            setSubtasks(next);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              if (st.title.trim()) setSubtasks([...subtasks, { title: '', priority: 'MEDIUM' }]);
                             }
                           }}
-                        >
-                          Add Tag
-                        </Button>
-                      </div>
-                    </div>
-              </Panel>
-            )}
-            {openField === 'reminders' && (
-              <Panel>
-                    {eff && (
-                      <div className="p-3 rounded-xl border border-border bg-card space-y-2.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-semibold flex items-center gap-1.5">
-                            <Bell className="w-3.5 h-3.5 text-primary" /> WhatsApp &amp; In-App Reminders
-                          </span>
-                          <Badge variant="outline" className="text-[10px]">
-                            {remindersDisabled
-                              ? 'Disabled'
-                              : `${reminderIntervals.length + specificReminderTimes.length} / ${eff.maxRemindersPerTask}`}
-                          </Badge>
+                          className="h-9 min-w-0 flex-1 rounded-lg border border-input-border bg-input px-3 text-[13px] focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring"
+                        />
+                        <div className="flex items-center gap-2">
+                          <select
+                            aria-label={`Subtask ${idx + 1} assignee`}
+                            value={st.assigneeId || ''}
+                            onChange={(e) => {
+                              const next = [...subtasks];
+                              next[idx] = { ...next[idx], assigneeId: e.target.value };
+                              setSubtasks(next);
+                            }}
+                            className="h-9 min-w-0 flex-1 rounded-lg border border-input-border bg-input px-2.5 text-[13px] sm:w-44 sm:flex-none"
+                          >
+                            <option value="">Same as task</option>
+                            {eligibleMembers.map((m: any) => (
+                              <option key={m.userId} value={m.userId}>
+                                {m.user?.displayName || m.userId}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            aria-label={`Remove subtask ${idx + 1}`}
+                            onClick={() => setSubtasks(subtasks.filter((_, i) => i !== idx))}
+                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-surface-hover hover:text-destructive"
+                          >
+                            <Trash2 className="h-4 w-4" strokeWidth={1.5} />
+                          </button>
                         </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
 
-                        {eff.maxRemindersPerTask === 0 ? (
-                          <p className="text-[11px] text-muted-foreground">
-                            Reminders are disabled by workspace policy (limit: 0).
-                          </p>
-                        ) : (
-                          <>
-                            {/* Channels */}
-                            <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                              <span className="text-muted-foreground font-medium">Channels:</span>
-                              {(['WHATSAPP', 'IN_APP'] as const).map((ch) => {
-                                const active = reminderChannels.includes(ch);
-                                return (
-                                  <button
-                                    key={ch}
-                                    type="button"
-                                    disabled={remindersDisabled || !eff.allowCreatorReminderOverride}
-                                    onClick={() => {
-                                      setUseSmartReminderDefaults(false);
-                                      setReminderChannels((prev) =>
-                                        prev.includes(ch)
-                                          ? prev.length > 1
-                                            ? prev.filter((x) => x !== ch)
-                                            : prev
-                                          : [...prev, ch],
-                                      );
-                                    }}
-                                    className={`px-2 py-0.5 rounded-md border ${
-                                      active
-                                        ? 'bg-primary/10 text-primary border-primary/40 font-medium'
-                                        : 'bg-input border-border text-muted-foreground'
-                                    }`}
-                                  >
-                                    {ch === 'WHATSAPP' ? 'WhatsApp' : 'In-App'}
-                                  </button>
-                                );
-                              })}
-                            </div>
-
-                            {/* Preset Offsets & Disable */}
-                            <div className="flex flex-wrap gap-1.5">
-                              {(settingsBundle?.reminderIntervalsCatalog || [
-                                { key: 'AT_DUE', label: 'At due time', minutes: 0 },
-                                { key: '15M', label: '15m before', minutes: 15 },
-                                { key: '30M', label: '30m before', minutes: 30 },
-                                { key: '1H', label: '1h before', minutes: 60 },
-                                { key: '3H', label: '3h before', minutes: 180 },
-                                { key: '1D', label: '1d before', minutes: 1440 },
-                                { key: '2D', label: '2d before', minutes: 2880 },
-                                { key: '1W', label: '1w before', minutes: 10080 },
-                              ]).map((item) => {
-                                const active = !remindersDisabled && reminderIntervals.includes(item.minutes);
-                                return (
-                                  <button
-                                    key={item.key}
-                                    type="button"
-                                    disabled={!eff.allowCreatorReminderOverride}
-                                    onClick={() => toggleReminderInterval(item.minutes)}
-                                    className={`px-2 py-1 rounded-lg border text-[11px] ${
-                                      active ? 'bg-primary text-primary-foreground border-primary' : 'bg-input border-border'
-                                    }`}
-                                  >
-                                    {item.label}
-                                  </button>
-                                );
-                              })}
-                              {eff.allowCreatorReminderOverride && (
+              {/* Checklist */}
+              <Disclosure
+                icon={ListTodo}
+                label="Checklist"
+                count={checklists.reduce((n, c) => n + c.items.length, 0)}
+                open={openBlocks.checklist}
+                onToggle={() => toggleBlock('checklist')}
+              >
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold">Checklists ({checklists.length})</span>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              setChecklists([
+                                ...checklists,
+                                {
+                                  title: `Checklist ${checklists.length + 1}`,
+                                  items: [
+                                    {
+                                      title: '',
+                                      isRequired: true,
+                                      approvalRequired: Boolean(eff?.checklistRequireApprovalItem),
+                                      proofRequired: Boolean(eff?.checklistRequireProof),
+                                      proofType: eff?.checklistRequireProof ? 'COMMENT' : undefined,
+                                      proofTypes: eff?.checklistRequireProof ? ['COMMENT'] : [],
+                                    },
+                                  ],
+                                },
+                              ])
+                            }
+                          >
+                            <Plus className="w-3.5 h-3.5" /> Add Checklist Group
+                          </Button>
+                        </div>
+                        {checklists.map((cl, ci) => (
+                          <div key={cl.id || ci} className="p-3 rounded-xl border border-border bg-card space-y-2.5">
+                            <div className="flex items-center gap-2">
+                              <GripVertical className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                              <input
+                                type="text"
+                                value={cl.title}
+                                onChange={(e) => {
+                                  const next = [...checklists];
+                                  next[ci] = { ...next[ci], title: e.target.value };
+                                  setChecklists(next);
+                                }}
+                                className="flex-1 h-7 px-2 rounded-lg border border-border bg-input font-semibold text-xs"
+                              />
+                              {ci > 0 && (
                                 <button
                                   type="button"
-                                  onClick={() => setRemindersDisabled((v) => !v)}
-                                  className={`px-2 py-1 rounded-lg border text-[11px] ${
-                                    remindersDisabled ? 'bg-destructive/10 text-destructive border-destructive/30' : 'bg-input border-border'
-                                  }`}
+                                  onClick={() => {
+                                    const next = [...checklists];
+                                    const [moved] = next.splice(ci, 1);
+                                    next.splice(ci - 1, 0, moved);
+                                    setChecklists(next);
+                                  }}
+                                  title="Move checklist up"
+                                  className="p-1 text-muted-foreground hover:text-foreground"
                                 >
-                                  {remindersDisabled ? 'Reminders Off' : 'Disable'}
+                                  <ChevronUp className="w-3.5 h-3.5" />
                                 </button>
                               )}
-                            </div>
-
-                            {/* Custom Offset & Specific Date/Time Reminder */}
-                            {eff.allowCreatorReminderOverride && !remindersDisabled ? (
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                                <div className="flex items-center gap-1.5">
-                                  <input
-                                    type="number"
-                                    min={1}
-                                    max={43200}
-                                    aria-label="Custom reminder offset amount"
-                                    value={customReminderValue}
-                                    onChange={(e) => setCustomReminderValue(e.target.value)}
-                                    className="h-8 w-16 px-2 rounded-lg border border-border bg-input text-xs"
-                                  />
-                                  <select
-                                    aria-label="Custom reminder offset unit"
-                                    value={customReminderUnit}
-                                    onChange={(e) => setCustomReminderUnit(e.target.value as any)}
-                                    className="h-8 px-2 rounded-lg border border-border bg-input text-xs"
-                                  >
-                                    <option value="MINUTES">min before</option>
-                                    <option value="HOURS">hr before</option>
-                                    <option value="DAYS">days before</option>
-                                  </select>
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="secondary"
-                                    onClick={() => {
-                                      const n = Math.max(1, Number(customReminderValue) || 0);
-                                      const mult =
-                                        customReminderUnit === 'DAYS'
-                                          ? 1440
-                                          : customReminderUnit === 'HOURS'
-                                            ? 60
-                                            : 1;
-                                      const mins = Math.min(43200, n * mult);
-                                      if (!reminderIntervals.includes(mins)) {
-                                        toggleReminderInterval(mins);
-                                      }
-                                    }}
-                                  >
-                                    + Custom
-                                  </Button>
-                                </div>
-
-                                <div className="flex items-center gap-1.5">
-                                  <input
-                                    type="datetime-local"
-                                    aria-label="Specific reminder timestamp"
-                                    value={newSpecificReminderTime}
-                                    onChange={(e) => setNewSpecificReminderTime(e.target.value)}
-                                    className="h-8 flex-1 px-2 rounded-lg border border-border bg-input text-xs"
-                                  />
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="secondary"
-                                    disabled={!newSpecificReminderTime}
-                                    onClick={() => {
-                                      const iso = new Date(newSpecificReminderTime).toISOString();
-                                      const maxAllowed = eff?.maxRemindersPerTask ?? 3;
-                                      if (
-                                        !specificReminderTimes.includes(iso) &&
-                                        reminderIntervals.length + specificReminderTimes.length < maxAllowed
-                                      ) {
-                                        setUseSmartReminderDefaults(false);
-                                        setSpecificReminderTimes((prev) => [...prev, iso]);
-                                        setNewSpecificReminderTime('');
-                                      }
-                                    }}
-                                  >
-                                    + Exact Time
-                                  </Button>
-                                </div>
-                              </div>
-                            ) : null}
-
-                            {specificReminderTimes.length > 0 && !remindersDisabled ? (
-                              <div className="flex flex-wrap gap-1.5">
-                                {specificReminderTimes.map((ts, idx) => (
-                                  <span
-                                    key={ts}
-                                    className="inline-flex items-center gap-1 rounded-full border border-border bg-muted px-2 py-0.5 text-[11px]"
-                                  >
-                                    At {new Date(ts).toLocaleString()}
-                                    <button
-                                      type="button"
-                                      aria-label="Remove specific reminder time"
-                                      onClick={() =>
-                                        setSpecificReminderTimes((prev) => prev.filter((_, i) => i !== idx))
-                                      }
-                                    >
-                                      <X className="w-3 h-3" />
-                                    </button>
-                                  </span>
-                                ))}
-                              </div>
-                            ) : null}
-
-                            <p className="text-[10px] text-muted-foreground">
-                              Delivered on schedule via {reminderChannels.join(', ')} to responsible task assignee(s) in {ctx?.workspaceTimezone || 'UTC'}.
-                            </p>
-                          </>
-                        )}
-                      </div>
-                    )}
-                {!eff && <p className="text-xs text-muted-foreground">Reminder settings are loading.</p>}
-              </Panel>
-            )}
-            <FieldButton
-              icon={Repeat}
-              label="Repeat"
-              value={recurrenceEnabled ? REPEAT_LABELS[recurrenceType] : ''}
-              empty="Does not repeat"
-              open={openField === 'repeat'}
-              onClick={() => toggleField('repeat')}
-            />
-            <div className="space-y-1.5">
-              <FieldLabel icon={CheckCircle2}>Until done</FieldLabel>
-              <label className={`${SELECTOR} cursor-pointer`}>
-                <span className={untilDone ? 'font-medium' : 'text-muted-foreground'}>Carry forward daily until done</span>
-                <Toggle checked={untilDone} onChange={setUntilDone} label="Until done" />
-              </label>
-            </div>
-            {openField === 'repeat' && (
-              <Panel>
-                    {/* Recurrence Rule Builder */}
-                    <div className="p-3 rounded-xl border border-border bg-card space-y-2.5">
-                      <label className="flex items-center gap-2 font-semibold cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={recurrenceEnabled}
-                          onChange={(e) => setRecurrenceEnabled(e.target.checked)}
-                        />
-                        <Repeat className="w-3.5 h-3.5 text-primary" /> Enable Recurring Schedule
-                      </label>
-                      {recurrenceEnabled && (
-                        <div className="space-y-2.5 pt-1">
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                            <select
-                              aria-label="Recurrence frequency pattern"
-                              value={recurrenceType}
-                              onChange={(e) => setRecurrenceType(e.target.value as any)}
-                              className="h-8 px-2 rounded-lg border border-border bg-input text-xs"
-                            >
-                              <option value="DAILY">Daily</option>
-                              <option value="WEEKDAYS">Weekdays (Mon–Fri)</option>
-                              <option value="WEEKLY">Weekly</option>
-                              <option value="MONTHLY">Monthly</option>
-                              <option value="YEARLY">Yearly</option>
-                              <option value="CUSTOM">Custom Interval</option>
-                            </select>
-
-                            <div className="flex items-center gap-1">
-                              <input
-                                type="number"
-                                aria-label="Repeat every N intervals"
-                                min={1}
-                                max={365}
-                                value={recurrenceFrequency}
-                                onChange={(e) => setRecurrenceFrequency(Number(e.target.value) || 1)}
-                                className="h-8 w-full px-2 rounded-lg border border-border bg-input text-xs"
-                                placeholder="Every N"
-                              />
-                              {recurrenceType === 'CUSTOM' ? (
-                                <select
-                                  aria-label="Custom recurrence unit"
-                                  value={recurrenceCustomUnit}
-                                  onChange={(e) => setRecurrenceCustomUnit(e.target.value as any)}
-                                  className="h-8 px-1.5 rounded-lg border border-border bg-input text-xs"
+                              {ci < checklists.length - 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const next = [...checklists];
+                                    const [moved] = next.splice(ci, 1);
+                                    next.splice(ci + 1, 0, moved);
+                                    setChecklists(next);
+                                  }}
+                                  title="Move checklist down"
+                                  className="p-1 text-muted-foreground hover:text-foreground"
                                 >
-                                  <option value="DAY">Days</option>
-                                  <option value="WEEK">Weeks</option>
-                                  <option value="MONTH">Months</option>
-                                </select>
-                              ) : null}
-                            </div>
-
-                            <select
-                              aria-label="Recurrence schedule behavior"
-                              value={recurrenceBehavior}
-                              onChange={(e) => setRecurrenceBehavior(e.target.value as any)}
-                              className="h-8 px-2 rounded-lg border border-border bg-input text-xs"
-                            >
-                              <option value="SCHEDULE_BASED">On Schedule</option>
-                              <option value="COMPLETION_BASED">After Completion</option>
-                            </select>
-
-                            <select
-                              aria-label="Recurrence end condition"
-                              value={recurrenceEndMode}
-                              onChange={(e) => setRecurrenceEndMode(e.target.value as any)}
-                              className="h-8 px-2 rounded-lg border border-border bg-input text-xs"
-                            >
-                              <option value="NEVER">No End</option>
-                              <option value="COUNT">After N Runs</option>
-                              <option value="UNTIL_DATE">Until Date</option>
-                            </select>
-                          </div>
-
-                          {/* Weekly Weekday Selector */}
-                          {recurrenceType === 'WEEKLY' ? (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-[11px] text-muted-foreground mr-1">On days:</span>
-                              {WEEKDAY_NAMES_SHORT.map((dayName, idx) => {
-                                const selected = recurrenceDaysOfWeek.includes(idx);
-                                return (
-                                  <button
-                                    key={dayName}
-                                    type="button"
-                                    onClick={() =>
-                                      setRecurrenceDaysOfWeek((prev) =>
-                                        prev.includes(idx)
-                                          ? prev.length > 1
-                                            ? prev.filter((d) => d !== idx)
-                                            : prev
-                                          : [...prev, idx].sort((a, b) => a - b),
-                                      )
-                                    }
-                                    className={`px-2 py-0.5 rounded-md border text-[11px] ${
-                                      selected
-                                        ? 'bg-primary text-primary-foreground border-primary'
-                                        : 'bg-input border-border text-muted-foreground'
-                                    }`}
-                                  >
-                                    {dayName}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          ) : null}
-
-                          {/* Monthly Day & Month-End Policy */}
-                          {recurrenceType === 'MONTHLY' ? (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                              <div>
-                                <label className="block text-[11px] text-muted-foreground mb-1">
-                                  Day of Month (1–31)
-                                </label>
-                                <input
-                                  type="number"
-                                  min={1}
-                                  max={31}
-                                  value={recurrenceDayOfMonth}
-                                  onChange={(e) =>
-                                    setRecurrenceDayOfMonth(Math.min(31, Math.max(1, Number(e.target.value) || 1)))
-                                  }
-                                  className="h-8 w-full px-2 rounded-lg border border-border bg-input text-xs"
-                                />
-                              </div>
-                              <div>
-                                <label className="block text-[11px] text-muted-foreground mb-1">
-                                  Short Month Behavior
-                                </label>
-                                <select
-                                  value={recurrenceMonthDayPolicy}
-                                  onChange={(e) => setRecurrenceMonthDayPolicy(e.target.value as any)}
-                                  className="h-8 w-full px-2 rounded-lg border border-border bg-input text-xs"
-                                >
-                                  <option value="CLAMP">Clamp to last day of month (e.g. 28/30)</option>
-                                  <option value="LAST_DAY">Always run on last day of month</option>
-                                  <option value="SKIP">Skip months without that day</option>
-                                </select>
-                              </div>
-                            </div>
-                          ) : null}
-
-                          {/* Starts At / Ends At / Max Occurrences / Skip Missed */}
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                            <div>
-                              <label className="block text-[11px] text-muted-foreground mb-1">
-                                Series Starts On
-                              </label>
-                              <input
-                                type="date"
-                                value={recurrenceStartsAt}
-                                onChange={(e) => setRecurrenceStartsAt(e.target.value)}
-                                className="h-8 w-full px-2 rounded-lg border border-border bg-input text-xs"
-                              />
-                            </div>
-                            {recurrenceEndMode === 'COUNT' && (
-                              <div>
-                                <label className="block text-[11px] text-muted-foreground mb-1">
-                                  Max Runs
-                                </label>
-                                <input
-                                  type="number"
-                                  min={1}
-                                  max={500}
-                                  value={recurrenceMaxOccurrences}
-                                  onChange={(e) => setRecurrenceMaxOccurrences(Number(e.target.value) || 1)}
-                                  className="h-8 w-full px-2 rounded-lg border border-border bg-input text-xs"
-                                />
-                              </div>
-                            )}
-                            {recurrenceEndMode === 'UNTIL_DATE' && (
-                              <div>
-                                <label className="block text-[11px] text-muted-foreground mb-1">
-                                  Ends On
-                                </label>
-                                <input
-                                  type="date"
-                                  value={recurrenceEndsAt}
-                                  onChange={(e) => setRecurrenceEndsAt(e.target.value)}
-                                  className="h-8 w-full px-2 rounded-lg border border-border bg-input text-xs"
-                                />
-                              </div>
-                            )}
-                            <label className="flex items-center gap-2 text-[11px] cursor-pointer pt-4">
-                              <input
-                                type="checkbox"
-                                checked={recurrenceSkipMissed}
-                                onChange={(e) => setRecurrenceSkipMissed(e.target.checked)}
-                              />
-                              <span>Skip missed offline runs</span>
-                            </label>
-                          </div>
-
-                          {isEditMode && loadedEditTask?.isRecurrenceOccurrence && (
-                            <select
-                              aria-label="Recurring edit scope"
-                              value={editScope}
-                              onChange={(e) => setEditScope(e.target.value as any)}
-                              className="w-full h-8 px-2 rounded-lg border border-border bg-input text-xs"
-                            >
-                              <option value="THIS_ONLY">Apply edits to this occurrence only</option>
-                              <option value="THIS_AND_FOLLOWING">Apply to this &amp; future occurrences</option>
-                              <option value="ENTIRE_SERIES">Apply to entire recurring series</option>
-                            </select>
-                          )}
-
-                          <p className="rounded-lg bg-muted/40 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-                            Summary:{' '}
-                            <strong className="text-foreground">
-                              {formatRecurrenceSummary({
-                                recurrenceType,
-                                frequency: recurrenceFrequency,
-                                customUnit: recurrenceCustomUnit,
-                                daysOfWeek: recurrenceDaysOfWeek,
-                                dayOfMonth: recurrenceDayOfMonth,
-                                monthDayPolicy: recurrenceMonthDayPolicy,
-                                behavior: recurrenceBehavior,
-                                endMode: recurrenceEndMode,
-                                endsAt: recurrenceEndsAt,
-                                maxOccurrences: recurrenceMaxOccurrences,
-                                skipMissedOccurrences: recurrenceSkipMissed,
-                              })}
-                            </strong>
-                          </p>
-                        </div>
-                      )}
-                    </div>
-              </Panel>
-            )}
-          </div>
-
-          {dueDateAfterProjectWarning && (
-            <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-800 dark:text-amber-300 flex items-center gap-2">
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                Task due date ({dueDate}) is later than the parent project deadline ({selectedProject?.dueDate?.slice(0, 10)}).
-              </span>
-            </div>
-          )}
-
-          <TaskFormFields
-            fields={formFields?.fields || []}
-            values={customFieldValues}
-            errors={fieldErrors}
-            members={formFields?.members || []}
-            timezone={formFields?.timezone || ctx?.workspaceTimezone || 'UTC'}
-            loading={fieldsLoading}
-            failed={fieldsFailed}
-            onRetry={() => setFieldsAttempt((n) => n + 1)}
-            disabled={submitting}
-            onChange={(id, value) => {
-              touchedFields.current.add(id);
-              setCustomFieldValues((prev) => ({ ...prev, [id]: value }));
-              setFieldErrors(({ [id]: _gone, ...rest }) => rest);
-            }}
-          />
-
-          {/* Attachments */}
-          <div className="space-y-2">
-            <FieldLabel icon={Paperclip}>Attachments{attachments.length > 0 ? ` (${attachments.length})` : ''}</FieldLabel>
-            <label className="flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-border px-4 py-3 text-sm text-muted-foreground transition-colors hover:border-primary hover:text-foreground focus-within:border-primary">
-              <Upload className="h-4 w-4" aria-hidden="true" />
-              Upload files, up to 25 MB each
-                          <input
-                            type="file"
-                            multiple
-                            className="sr-only"
-                            onChange={(e) => {
-                              const files = Array.from(e.target.files || []);
-                              if (files.length === 0) return;
-                              setAttachments((prev) => [
-                                ...prev,
-                                ...files.map((f) => ({
-                                  originalFileName: f.name,
-                                  mimeType: f.type || 'application/octet-stream',
-                                  sizeBytes: Math.max(1, f.size),
-                                  _file: f,
-                                })),
-                              ]);
-                              e.target.value = '';
-                            }}
-                          />
-            </label>
-                      {attachments.length > 0 && (
-                        <div className="space-y-1">
-                          {attachments.map((att, idx) => (
-                            <div key={att.id || `${att.originalFileName}-${idx}`} className="flex items-center justify-between px-2.5 py-1.5 rounded-lg border border-border bg-card">
-                              <span className="truncate">
-                                {att.originalFileName} ({Math.ceil(att.sizeBytes / 1024)} KB)
-                                {att._file ? ' • Pending upload' : ''}
-                              </span>
+                                  <ChevronDown className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                aria-label={`Remove attachment ${att.originalFileName}`}
-                                onClick={() => setAttachments(attachments.filter((_, i) => i !== idx))}
-                                className="text-muted-foreground hover:text-destructive"
+                                onClick={() => {
+                                  setChecklists([
+                                    ...checklists,
+                                    {
+                                      title: `${cl.title} (Copy)`,
+                                      items: cl.items.map((it) => ({ ...it, id: undefined, isCompleted: false, approvalStatus: undefined })),
+                                    },
+                                  ]);
+                                }}
+                                title="Duplicate checklist"
+                                className="p-1 text-muted-foreground hover:text-primary"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setChecklists(checklists.filter((_, idx) => idx !== ci))}
+                                title="Delete checklist"
+                                className="p-1 text-muted-foreground hover:text-destructive"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             </div>
-                          ))}
-                        </div>
-                      )}
-          </div>
 
-          {/* Description */}
-          <div className="space-y-1.5">
-            <FieldLabel icon={AlignLeft}>Description</FieldLabel>
-            <textarea
-              rows={4}
-              aria-label="Description"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Add details, acceptance criteria or context"
-              className="w-full resize-y rounded-xl border border-border bg-input p-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
-            />
-          </div>
-
-          {/* Subtasks */}
-          <section aria-labelledby="task-subtasks" className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span id="task-subtasks" className="text-xs font-medium text-muted-foreground">
-                Subtasks{subtasks.length > 0 ? ` · ${subtasks.length}` : ''}
-              </span>
-              <button
-                type="button"
-                onClick={() => setSubtasks([...subtasks, { title: '', priority: 'MEDIUM' }])}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover"
-              >
-                <Plus className="h-3.5 w-3.5" strokeWidth={1.75} /> Add subtask
-              </button>
-            </div>
-            {subtasks.length > 0 && (
-              <ul className="divide-y divide-border-subtle overflow-hidden rounded-xl border border-border">
-                {subtasks.map((st, idx) => (
-                  <li key={idx} className="flex flex-col gap-2 p-2 sm:flex-row sm:items-center">
-                    <input
-                      type="text"
-                      aria-label={`Subtask ${idx + 1} title`}
-                      placeholder="Subtask title"
-                      value={st.title}
-                      autoFocus={idx === subtasks.length - 1 && !st.title}
-                      onChange={(e) => {
-                        const next = [...subtasks];
-                        next[idx] = { ...next[idx], title: e.target.value };
-                        setSubtasks(next);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          if (st.title.trim()) setSubtasks([...subtasks, { title: '', priority: 'MEDIUM' }]);
-                        }
-                      }}
-                      className="h-9 min-w-0 flex-1 rounded-lg border border-input-border bg-input px-3 text-[13px] focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring"
-                    />
-                    <div className="flex items-center gap-2">
-                      <select
-                        aria-label={`Subtask ${idx + 1} assignee`}
-                        value={st.assigneeId || ''}
-                        onChange={(e) => {
-                          const next = [...subtasks];
-                          next[idx] = { ...next[idx], assigneeId: e.target.value };
-                          setSubtasks(next);
-                        }}
-                        className="h-9 min-w-0 flex-1 rounded-lg border border-input-border bg-input px-2.5 text-[13px] sm:w-44 sm:flex-none"
-                      >
-                        <option value="">Same as task</option>
-                        {eligibleMembers.map((m: any) => (
-                          <option key={m.userId} value={m.userId}>
-                            {m.user?.displayName || m.userId}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        aria-label={`Remove subtask ${idx + 1}`}
-                        onClick={() => setSubtasks(subtasks.filter((_, i) => i !== idx))}
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-surface-hover hover:text-destructive"
-                      >
-                        <Trash2 className="h-4 w-4" strokeWidth={1.5} />
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          {/* Checklist */}
-          <Disclosure
-            icon={ListTodo}
-            label="Checklist"
-            count={checklists.reduce((n, c) => n + c.items.length, 0)}
-            open={openBlocks.checklist}
-            onToggle={() => toggleBlock('checklist')}
-          >
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold">Checklists ({checklists.length})</span>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          setChecklists([
-                            ...checklists,
-                            {
-                              title: `Checklist ${checklists.length + 1}`,
-                              items: [
-                                {
-                                  title: '',
-                                  isRequired: true,
-                                  approvalRequired: Boolean(eff?.checklistRequireApprovalItem),
-                                  proofRequired: Boolean(eff?.checklistRequireProof),
-                                  proofType: eff?.checklistRequireProof ? 'COMMENT' : undefined,
-                                  proofTypes: eff?.checklistRequireProof ? ['COMMENT'] : [],
-                                },
-                              ],
-                            },
-                          ])
-                        }
-                      >
-                        <Plus className="w-3.5 h-3.5" /> Add Checklist Group
-                      </Button>
-                    </div>
-                    {checklists.map((cl, ci) => (
-                      <div key={cl.id || ci} className="p-3 rounded-xl border border-border bg-card space-y-2.5">
-                        <div className="flex items-center gap-2">
-                          <GripVertical className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-                          <input
-                            type="text"
-                            value={cl.title}
-                            onChange={(e) => {
-                              const next = [...checklists];
-                              next[ci] = { ...next[ci], title: e.target.value };
-                              setChecklists(next);
-                            }}
-                            className="flex-1 h-7 px-2 rounded-lg border border-border bg-input font-semibold text-xs"
-                          />
-                          {ci > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const next = [...checklists];
-                                const [moved] = next.splice(ci, 1);
-                                next.splice(ci - 1, 0, moved);
-                                setChecklists(next);
-                              }}
-                              title="Move checklist up"
-                              className="p-1 text-muted-foreground hover:text-foreground"
-                            >
-                              <ChevronUp className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                          {ci < checklists.length - 1 && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const next = [...checklists];
-                                const [moved] = next.splice(ci, 1);
-                                next.splice(ci + 1, 0, moved);
-                                setChecklists(next);
-                              }}
-                              title="Move checklist down"
-                              className="p-1 text-muted-foreground hover:text-foreground"
-                            >
-                              <ChevronDown className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setChecklists([
-                                ...checklists,
-                                {
-                                  title: `${cl.title} (Copy)`,
-                                  items: cl.items.map((it) => ({ ...it, id: undefined, isCompleted: false, approvalStatus: undefined })),
-                                },
-                              ]);
-                            }}
-                            title="Duplicate checklist"
-                            className="p-1 text-muted-foreground hover:text-primary"
-                          >
-                            <Copy className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setChecklists(checklists.filter((_, idx) => idx !== ci))}
-                            title="Delete checklist"
-                            className="p-1 text-muted-foreground hover:text-destructive"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-
-                        <div className="space-y-2 pl-2 border-l-2 border-border/60">
-                          {cl.items.map((item, ii) => (
-                            <div key={item.id || ii} className="p-2 rounded-lg border border-border/70 bg-background/60 space-y-1.5">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <input
-                                  type="text"
-                                  placeholder={`Item ${ii + 1}...`}
-                                  value={item.title}
-                                  onChange={(e) => {
-                                    const next = [...checklists];
-                                    const items = [...next[ci].items];
-                                    items[ii] = { ...items[ii], title: e.target.value };
-                                    next[ci] = { ...next[ci], items };
-                                    setChecklists(next);
-                                  }}
-                                  className="flex-1 min-w-[160px] h-7 px-2 rounded-lg border border-border bg-input text-xs font-medium"
-                                />
-                                {item.approvalStatus === 'APPROVED' && (
-                                  <Badge variant="warning" className="text-[9px]">Approved (material edit re-verifies)</Badge>
-                                )}
-                                <label className="flex items-center gap-1 text-[10px]">
-                                  <input
-                                    type="checkbox"
-                                    checked={item.isRequired !== false}
-                                    onChange={(e) => {
-                                      const next = [...checklists];
-                                      const items = [...next[ci].items];
-                                      items[ii] = { ...items[ii], isRequired: e.target.checked };
-                                      next[ci] = { ...next[ci], items };
-                                      setChecklists(next);
-                                    }}
-                                  />
-                                  Required
-                                </label>
-                                <label className="flex items-center gap-1 text-[10px]">
-                                  <input
-                                    type="checkbox"
-                                    checked={Boolean(item.approvalRequired || settingsBundle?.mandatoryFloors?.checklistApprovalMandatory)}
-                                    disabled={Boolean(settingsBundle?.mandatoryFloors?.checklistApprovalMandatory)}
-                                    onChange={(e) => {
-                                      const next = [...checklists];
-                                      const items = [...next[ci].items];
-                                      items[ii] = { ...items[ii], approvalRequired: e.target.checked };
-                                      next[ci] = { ...next[ci], items };
-                                      setChecklists(next);
-                                    }}
-                                  />
-                                  Approval
-                                </label>
-                                <label className="flex items-center gap-1 text-[10px]">
-                                  <input
-                                    type="checkbox"
-                                    checked={Boolean(item.proofRequired || settingsBundle?.mandatoryFloors?.checklistProofMandatory)}
-                                    disabled={Boolean(settingsBundle?.mandatoryFloors?.checklistProofMandatory)}
-                                    onChange={(e) => {
-                                      const next = [...checklists];
-                                      const items = [...next[ci].items];
-                                      items[ii] = {
-                                        ...items[ii],
-                                        proofRequired: e.target.checked,
-                                        proofType: e.target.checked ? items[ii].proofType || 'COMMENT' : undefined,
-                                        proofTypes: e.target.checked
-                                          ? items[ii].proofTypes?.length
-                                            ? items[ii].proofTypes
-                                            : ['COMMENT']
-                                          : [],
-                                      };
-                                      next[ci] = { ...next[ci], items };
-                                      setChecklists(next);
-                                    }}
-                                  />
-                                  Proof
-                                </label>
-                                {ii > 0 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const next = [...checklists];
-                                      const items = [...next[ci].items];
-                                      const [m] = items.splice(ii, 1);
-                                      items.splice(ii - 1, 0, m);
-                                      next[ci] = { ...next[ci], items };
-                                      setChecklists(next);
-                                    }}
-                                    className="p-0.5 text-muted-foreground hover:text-foreground"
-                                    title="Move up"
-                                  >
-                                    <ChevronUp className="w-3 h-3" />
-                                  </button>
-                                )}
-                                {ii < cl.items.length - 1 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const next = [...checklists];
-                                      const items = [...next[ci].items];
-                                      const [m] = items.splice(ii, 1);
-                                      items.splice(ii + 1, 0, m);
-                                      next[ci] = { ...next[ci], items };
-                                      setChecklists(next);
-                                    }}
-                                    className="p-0.5 text-muted-foreground hover:text-foreground"
-                                    title="Move down"
-                                  >
-                                    <ChevronDown className="w-3 h-3" />
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const next = [...checklists];
-                                    const items = [...next[ci].items];
-                                    items.splice(ii + 1, 0, {
-                                      ...item,
-                                      id: undefined,
-                                      title: `${item.title} (Copy)`,
-                                      isCompleted: false,
-                                      approvalStatus: undefined,
-                                    });
-                                    next[ci] = { ...next[ci], items };
-                                    setChecklists(next);
-                                  }}
-                                  className="p-0.5 text-muted-foreground hover:text-primary"
-                                  title="Duplicate item"
-                                >
-                                  <Copy className="w-3 h-3" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const next = [...checklists];
-                                    next[ci] = { ...next[ci], items: next[ci].items.filter((_, idx) => idx !== ii) };
-                                    setChecklists(next);
-                                  }}
-                                  className="p-0.5 text-muted-foreground hover:text-destructive"
-                                  title="Delete item"
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                </button>
-                              </div>
-
-                              <div className="grid grid-cols-1 sm:grid-cols-12 gap-1.5">
-                                <input
-                                  type="text"
-                                  placeholder="Instructions / step note (optional)"
-                                  value={item.instructions || ''}
-                                  onChange={(e) => {
-                                    const next = [...checklists];
-                                    const items = [...next[ci].items];
-                                    items[ii] = { ...items[ii], instructions: e.target.value };
-                                    next[ci] = { ...next[ci], items };
-                                    setChecklists(next);
-                                  }}
-                                  className="sm:col-span-5 h-6 px-2 rounded border border-border bg-input text-[11px]"
-                                />
-                                <select
-                                  value={item.assignedUserId || ''}
-                                  onChange={(e) => {
-                                    const next = [...checklists];
-                                    const items = [...next[ci].items];
-                                    items[ii] = { ...items[ii], assignedUserId: e.target.value || undefined };
-                                    next[ci] = { ...next[ci], items };
-                                    setChecklists(next);
-                                  }}
-                                  className="sm:col-span-4 h-6 px-1.5 rounded border border-border bg-input text-[11px]"
-                                >
-                                  <option value="">Any assignee</option>
-                                  {eligibleMembers.map((m: any) => (
-                                    <option key={m.userId} value={m.userId}>
-                                      {m.user?.displayName || m.userId}
-                                    </option>
-                                  ))}
-                                </select>
-                                <input
-                                  type="date"
-                                  value={item.dueDate || ''}
-                                  onChange={(e) => {
-                                    const next = [...checklists];
-                                    const items = [...next[ci].items];
-                                    items[ii] = { ...items[ii], dueDate: e.target.value || undefined };
-                                    next[ci] = { ...next[ci], items };
-                                    setChecklists(next);
-                                  }}
-                                  className="sm:col-span-3 h-6 px-1.5 rounded border border-border bg-input text-[11px]"
-                                />
-                              </div>
-
-                              {(item.proofRequired || settingsBundle?.mandatoryFloors?.checklistProofMandatory) && (
-                                <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                                  <span className="text-[10px] text-muted-foreground mr-1">Proofs:</span>
-                                  {(['COMMENT', 'PHOTO', 'VIDEO', 'DOCUMENT', 'VOICE_NOTE', 'FILE'] as const).map((pt) => {
-                                    const activeTypes = item.proofTypes?.length
-                                      ? item.proofTypes
-                                      : item.proofType
-                                        ? [item.proofType]
-                                        : [];
-                                    const selected = activeTypes.includes(pt);
-                                    return (
-                                      <button
-                                        key={pt}
-                                        type="button"
-                                        onClick={() => {
-                                          const nextTypes = selected
-                                            ? activeTypes.filter((x) => x !== pt)
-                                            : [...activeTypes, pt];
+                            <div className="space-y-2 pl-2 border-l-2 border-border/60">
+                              {cl.items.map((item, ii) => (
+                                <div key={item.id || ii} className="p-2 rounded-lg border border-border/70 bg-background/60 space-y-1.5">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <input
+                                      type="text"
+                                      placeholder={`Item ${ii + 1}...`}
+                                      value={item.title}
+                                      onChange={(e) => {
+                                        const next = [...checklists];
+                                        const items = [...next[ci].items];
+                                        items[ii] = { ...items[ii], title: e.target.value };
+                                        next[ci] = { ...next[ci], items };
+                                        setChecklists(next);
+                                      }}
+                                      className="flex-1 min-w-[160px] h-7 px-2 rounded-lg border border-border bg-input text-xs font-medium"
+                                    />
+                                    {item.approvalStatus === 'APPROVED' && (
+                                      <Badge variant="warning" className="text-[9px]">Approved (material edit re-verifies)</Badge>
+                                    )}
+                                    <label className="flex items-center gap-1 text-[10px]">
+                                      <input
+                                        type="checkbox"
+                                        checked={item.isRequired !== false}
+                                        onChange={(e) => {
+                                          const next = [...checklists];
+                                          const items = [...next[ci].items];
+                                          items[ii] = { ...items[ii], isRequired: e.target.checked };
+                                          next[ci] = { ...next[ci], items };
+                                          setChecklists(next);
+                                        }}
+                                      />
+                                      Required
+                                    </label>
+                                    <label className="flex items-center gap-1 text-[10px]">
+                                      <input
+                                        type="checkbox"
+                                        checked={Boolean(item.approvalRequired || settingsBundle?.mandatoryFloors?.checklistApprovalMandatory)}
+                                        disabled={Boolean(settingsBundle?.mandatoryFloors?.checklistApprovalMandatory)}
+                                        onChange={(e) => {
+                                          const next = [...checklists];
+                                          const items = [...next[ci].items];
+                                          items[ii] = { ...items[ii], approvalRequired: e.target.checked };
+                                          next[ci] = { ...next[ci], items };
+                                          setChecklists(next);
+                                        }}
+                                      />
+                                      Approval
+                                    </label>
+                                    <label className="flex items-center gap-1 text-[10px]">
+                                      <input
+                                        type="checkbox"
+                                        checked={Boolean(item.proofRequired || settingsBundle?.mandatoryFloors?.checklistProofMandatory)}
+                                        disabled={Boolean(settingsBundle?.mandatoryFloors?.checklistProofMandatory)}
+                                        onChange={(e) => {
                                           const next = [...checklists];
                                           const items = [...next[ci].items];
                                           items[ii] = {
                                             ...items[ii],
-                                            proofTypes: nextTypes.length ? nextTypes : ['COMMENT'],
-                                            proofType: nextTypes[0] || 'COMMENT',
+                                            proofRequired: e.target.checked,
+                                            proofType: e.target.checked ? items[ii].proofType || 'COMMENT' : undefined,
+                                            proofTypes: e.target.checked
+                                              ? items[ii].proofTypes?.length
+                                                ? items[ii].proofTypes
+                                                : ['COMMENT']
+                                              : [],
                                           };
                                           next[ci] = { ...next[ci], items };
                                           setChecklists(next);
                                         }}
-                                        className={`px-1.5 py-0.5 rounded text-[9px] border ${
-                                          selected ? 'bg-primary text-primary-foreground border-primary' : 'bg-input border-border text-muted-foreground'
-                                        }`}
+                                      />
+                                      Proof
+                                    </label>
+                                    {ii > 0 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const next = [...checklists];
+                                          const items = [...next[ci].items];
+                                          const [m] = items.splice(ii, 1);
+                                          items.splice(ii - 1, 0, m);
+                                          next[ci] = { ...next[ci], items };
+                                          setChecklists(next);
+                                        }}
+                                        className="p-0.5 text-muted-foreground hover:text-foreground"
+                                        title="Move up"
                                       >
-                                        {pt.replace('_', ' ')}
+                                        <ChevronUp className="w-3 h-3" />
                                       </button>
-                                    );
-                                  })}
-                                  <input
-                                    type="text"
-                                    placeholder="Proof prompt..."
-                                    value={item.proofPrompt || ''}
-                                    onChange={(e) => {
-                                      const next = [...checklists];
-                                      const items = [...next[ci].items];
-                                      items[ii] = { ...items[ii], proofPrompt: e.target.value };
-                                      next[ci] = { ...next[ci], items };
-                                      setChecklists(next);
-                                    }}
-                                    className="flex-1 min-w-[120px] h-6 px-2 rounded border border-border bg-input text-[10px]"
-                                  />
+                                    )}
+                                    {ii < cl.items.length - 1 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const next = [...checklists];
+                                          const items = [...next[ci].items];
+                                          const [m] = items.splice(ii, 1);
+                                          items.splice(ii + 1, 0, m);
+                                          next[ci] = { ...next[ci], items };
+                                          setChecklists(next);
+                                        }}
+                                        className="p-0.5 text-muted-foreground hover:text-foreground"
+                                        title="Move down"
+                                      >
+                                        <ChevronDown className="w-3 h-3" />
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const next = [...checklists];
+                                        const items = [...next[ci].items];
+                                        items.splice(ii + 1, 0, {
+                                          ...item,
+                                          id: undefined,
+                                          title: `${item.title} (Copy)`,
+                                          isCompleted: false,
+                                          approvalStatus: undefined,
+                                        });
+                                        next[ci] = { ...next[ci], items };
+                                        setChecklists(next);
+                                      }}
+                                      className="p-0.5 text-muted-foreground hover:text-primary"
+                                      title="Duplicate item"
+                                    >
+                                      <Copy className="w-3 h-3" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const next = [...checklists];
+                                        next[ci] = { ...next[ci], items: next[ci].items.filter((_, idx) => idx !== ii) };
+                                        setChecklists(next);
+                                      }}
+                                      className="p-0.5 text-muted-foreground hover:text-destructive"
+                                      title="Delete item"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                    </button>
+                                  </div>
+
+                                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-1.5">
+                                    <input
+                                      type="text"
+                                      placeholder="Instructions / step note (optional)"
+                                      value={item.instructions || ''}
+                                      onChange={(e) => {
+                                        const next = [...checklists];
+                                        const items = [...next[ci].items];
+                                        items[ii] = { ...items[ii], instructions: e.target.value };
+                                        next[ci] = { ...next[ci], items };
+                                        setChecklists(next);
+                                      }}
+                                      className="sm:col-span-5 h-6 px-2 rounded border border-border bg-input text-[11px]"
+                                    />
+                                    <select
+                                      value={item.assignedUserId || ''}
+                                      onChange={(e) => {
+                                        const next = [...checklists];
+                                        const items = [...next[ci].items];
+                                        items[ii] = { ...items[ii], assignedUserId: e.target.value || undefined };
+                                        next[ci] = { ...next[ci], items };
+                                        setChecklists(next);
+                                      }}
+                                      className="sm:col-span-4 h-6 px-1.5 rounded border border-border bg-input text-[11px]"
+                                    >
+                                      <option value="">Any assignee</option>
+                                      {eligibleMembers.map((m: any) => (
+                                        <option key={m.userId} value={m.userId}>
+                                          {m.user?.displayName || m.userId}
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <input
+                                      type="date"
+                                      value={item.dueDate || ''}
+                                      onChange={(e) => {
+                                        const next = [...checklists];
+                                        const items = [...next[ci].items];
+                                        items[ii] = { ...items[ii], dueDate: e.target.value || undefined };
+                                        next[ci] = { ...next[ci], items };
+                                        setChecklists(next);
+                                      }}
+                                      className="sm:col-span-3 h-6 px-1.5 rounded border border-border bg-input text-[11px]"
+                                    />
+                                  </div>
+
+                                  {(item.proofRequired || settingsBundle?.mandatoryFloors?.checklistProofMandatory) && (
+                                    <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                                      <span className="text-[10px] text-muted-foreground mr-1">Proofs:</span>
+                                      {(['COMMENT', 'PHOTO', 'VIDEO', 'DOCUMENT', 'VOICE_NOTE', 'FILE'] as const).map((pt) => {
+                                        const activeTypes = item.proofTypes?.length
+                                          ? item.proofTypes
+                                          : item.proofType
+                                            ? [item.proofType]
+                                            : [];
+                                        const selected = activeTypes.includes(pt);
+                                        return (
+                                          <button
+                                            key={pt}
+                                            type="button"
+                                            onClick={() => {
+                                              const nextTypes = selected
+                                                ? activeTypes.filter((x) => x !== pt)
+                                                : [...activeTypes, pt];
+                                              const next = [...checklists];
+                                              const items = [...next[ci].items];
+                                              items[ii] = {
+                                                ...items[ii],
+                                                proofTypes: nextTypes.length ? nextTypes : ['COMMENT'],
+                                                proofType: nextTypes[0] || 'COMMENT',
+                                              };
+                                              next[ci] = { ...next[ci], items };
+                                              setChecklists(next);
+                                            }}
+                                            className={`px-1.5 py-0.5 rounded text-[9px] border ${
+                                              selected ? 'bg-primary text-primary-foreground border-primary' : 'bg-input border-border text-muted-foreground'
+                                            }`}
+                                          >
+                                            {pt.replace('_', ' ')}
+                                          </button>
+                                        );
+                                      })}
+                                      <input
+                                        type="text"
+                                        placeholder="Proof prompt..."
+                                        value={item.proofPrompt || ''}
+                                        onChange={(e) => {
+                                          const next = [...checklists];
+                                          const items = [...next[ci].items];
+                                          items[ii] = { ...items[ii], proofPrompt: e.target.value };
+                                          next[ci] = { ...next[ci], items };
+                                          setChecklists(next);
+                                        }}
+                                        className="flex-1 min-w-[120px] h-6 px-2 rounded border border-border bg-input text-[10px]"
+                                      />
+                                    </div>
+                                  )}
                                 </div>
-                              )}
+                              ))}
                             </div>
-                          ))}
-                        </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = [...checklists];
+                                next[ci] = {
+                                  ...next[ci],
+                                  items: [...next[ci].items, { title: '', isRequired: true }],
+                                };
+                                setChecklists(next);
+                              }}
+                              className="text-[11px] text-primary hover:underline"
+                            >
+                              + Add Checklist Item
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+              </Disclosure>
+
+              {/* Attachments */}
+              <div className="space-y-2">
+                <FieldLabel icon={Paperclip}>Attachments{attachments.length > 0 ? ` (${attachments.length})` : ''}</FieldLabel>
+                <label className="flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-border px-4 py-3 text-sm text-muted-foreground transition-colors hover:border-primary hover:text-foreground focus-within:border-primary">
+                  <Upload className="h-4 w-4" aria-hidden="true" />
+                  Upload files, up to 25 MB each
+                              <input
+                                type="file"
+                                multiple
+                                className="sr-only"
+                                onChange={(e) => {
+                                  const picked = Array.from(e.target.files || []);
+                                  e.target.value = '';
+                                  if (picked.length === 0) return;
+                                  const MAX_BYTES = 25 * 1024 * 1024;
+                                  const tooBig = picked.filter((f) => f.size > MAX_BYTES);
+                                  const files = picked.filter((f) => f.size <= MAX_BYTES);
+                                  setAttachmentNotice(
+                                    tooBig.length > 0
+                                      ? `${tooBig.map((f) => f.name).join(', ')} ${tooBig.length === 1 ? 'is' : 'are'} over 25 MB and ${tooBig.length === 1 ? 'was' : 'were'} not added.`
+                                      : null,
+                                  );
+                                  if (files.length === 0) return;
+                                  setAttachments((prev) => [
+                                    ...prev,
+                                    ...files.map((f) => ({
+                                      originalFileName: f.name,
+                                      mimeType: f.type || 'application/octet-stream',
+                                      sizeBytes: Math.max(1, f.size),
+                                      _file: f,
+                                    })),
+                                  ]);
+                                }}
+                              />
+                </label>
+                          {attachments.length > 0 && (
+                            <div className="space-y-1">
+                              {attachments.map((att, idx) => (
+                                <div key={att.id || `${att.originalFileName}-${idx}`} className="flex items-center justify-between px-2.5 py-1.5 rounded-lg border border-border bg-card">
+                                  <span className="truncate">
+                                    {att.originalFileName} ({Math.ceil(att.sizeBytes / 1024)} KB)
+                                    {att._file
+                                      ? uploadProgress[att.originalFileName] !== undefined
+                                        ? ` • Uploading ${uploadProgress[att.originalFileName]}%`
+                                        : ' • Uploads after the task is created'
+                                      : ''}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    aria-label={`Remove attachment ${att.originalFileName}`}
+                                    onClick={() => setAttachments(attachments.filter((_, i) => i !== idx))}
+                                    className="text-muted-foreground hover:text-destructive"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                {attachmentNotice && (
+                  <p role="alert" className="text-xs text-destructive">
+                    {attachmentNotice}
+                  </p>
+                )}
+              </div>
+
+            </div>
+            {/* Side column: who, when, where and the rest of the properties */}
+            <aside aria-label="Task properties" className="mt-5 min-w-0 space-y-5 lg:mt-0 lg:border-l lg:border-border lg:pl-6">
+              {/* Assignee */}
+              <div className="space-y-1.5">
+                <FieldLabel icon={Users}>Assignee</FieldLabel>
+                <button
+                  type="button"
+                  aria-expanded={openField === 'assignee'}
+                  onClick={() => toggleField('assignee')}
+                  className={SELECTOR}
+                >
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    <Users className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <span className={assigneeSummary ? 'truncate font-medium' : 'text-muted-foreground'}>
+                      {assigneeSummary || 'Select assignees'}
+                    </span>
+                  </span>
+                  <ChevronDown className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${openField === 'assignee' ? 'rotate-180' : ''}`} />
+                </button>
+                {openField === 'assignee' && (
+              <div className="mt-1.5 rounded-xl border border-border bg-card p-3 space-y-2.5 shadow-lg">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <label className="text-xs font-medium text-foreground">
+                      Assignees <span className="font-mono tabular-nums text-muted-foreground">{assigneeIds.length}</span>
+                    </label>
+                    {ctx?.assignmentPolicy && (
+                      <span className="text-xs text-muted-foreground">
+                        · {humanizePolicy(ctx.assignmentPolicy)}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    {user?.id && eligibleMembers.some((m: any) => m.userId === user.id) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAssigneeIds((prev) => (prev.includes(user.id) ? prev : [...prev, user.id]))
+                        }
+                        className="px-2 py-0.5 rounded-md border border-border hover:bg-muted font-medium"
+                      >
+                        Assign to Me
+                      </button>
+                    )}
+                    {eligibleMembers.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setAssigneeIds(eligibleMembers.map((m: any) => m.userId))}
+                        className="px-2 py-0.5 rounded-md border border-border hover:bg-muted font-medium"
+                      >
+                        Select All Eligible
+                      </button>
+                    )}
+                    {assigneeIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setAssigneeIds([])}
+                        className="px-2 py-0.5 rounded-md border border-border hover:bg-muted text-muted-foreground"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {eligibleMembers.length > 4 && (
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-2" />
+                    <input
+                      type="text"
+                      value={assigneeSearch}
+                      onChange={(e) => setAssigneeSearch(e.target.value)}
+                      placeholder="Filter teammates by name, employee code, role..."
+                      className="w-full h-7 pl-8 pr-2.5 rounded-lg border border-border bg-input text-[11px]"
+                    />
+                  </div>
+                )}
+
+                {filteredEligibleMembers.length > 0 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-40 overflow-y-auto pr-1">
+                    {filteredEligibleMembers.map((m: any) => {
+                      const selected = assigneeIds.includes(m.userId);
+                      const badgeInfo = WORKLOAD_BADGE_MAP[m.workloadLevel || 'FREE'] || WORKLOAD_BADGE_MAP.FREE;
+                      return (
+                        <button
+                          key={m.userId}
+                          type="button"
+                          onClick={() => {
+                            const next = selected
+                              ? assigneeIds.filter((id) => id !== m.userId)
+                              : [...assigneeIds, m.userId];
+                            setAssigneeIds(next);
+                            if (!next.includes(primaryAssigneeId)) {
+                              setPrimaryAssigneeId(next[0] || '');
+                            }
+                          }}
+                          className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-left transition-colors ${
+                            selected
+                              ? 'border-primary bg-primary/10'
+                              : 'border-border bg-input/60 hover:bg-muted/50'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-medium text-foreground truncate">
+                              {m.user?.displayName || m.user?.phoneNumber || m.userId}
+                            </div>
+                            <div className="text-[10px] text-muted-foreground truncate">
+                              {m.designation || m.projectRole || m.employeeCode || m.user?.email || 'Member'}
+                              {typeof m.activeTaskCount === 'number' ? ` • ${m.activeTaskCount} active` : ''}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {m.isOnLeave && (
+                              <Badge variant="warning" className="text-[9px]">
+                                On Leave
+                              </Badge>
+                            )}
+                            <Badge variant={badgeInfo.variant} className="text-[9px]">
+                              {badgeInfo.label}
+                            </Badge>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="p-3 rounded-lg border border-dashed border-border bg-muted/20 text-xs space-y-2">
+                    <p className="text-muted-foreground">
+                      {projectId
+                        ? ctx?.emptyAssigneesReason === 'RESTRICTED_BY_PROJECT_POLICY'
+                          ? 'This project restricts assignment to project members or selected departments, and none match yet.'
+                          : 'No eligible members are currently assigned to this project.'
+                        : 'No active internal members matched in this workspace.'}
+                    </p>
+                    {projectId && capabilities?.canManageProjectMembers && (
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setInlineAddMemberOpen(true)}
+                        >
+                          <UserPlus className="w-3.5 h-3.5" /> Add Members / Department to Project
+                        </Button>
+                      </div>
+                    )}
+                    {!isPersonalWorkspace && resolvedWorkspaceId && (
+                      <button
+                        type="button"
+                        onClick={() => setInlineInvitePeopleOpen(true)}
+                        className="text-[11px] text-primary hover:underline inline-flex items-center gap-1"
+                      >
+                        <UserPlus className="w-3 h-3" /> Invite new member or collaborator to workspace
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Quick inline Add Project Members link even when some members exist */}
+                {filteredEligibleMembers.length > 0 && (
+                  <div className="flex flex-wrap justify-end gap-3">
+                    {!isPersonalWorkspace && resolvedWorkspaceId && (
+                      <button
+                        type="button"
+                        onClick={() => setInlineInvitePeopleOpen(true)}
+                        className="text-[11px] text-primary hover:underline inline-flex items-center gap-1"
+                      >
+                        <UserPlus className="w-3 h-3" /> Add Person
+                      </button>
+                    )}
+                    {projectId && capabilities?.canManageProjectMembers && (
+                      <button
+                        type="button"
+                        onClick={() => setInlineAddMemberOpen(true)}
+                        className="text-[11px] text-primary hover:underline inline-flex items-center gap-1"
+                      >
+                        <UserPlus className="w-3 h-3" /> Add workspace teammate or department to project
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Multi-assignee mode toggle */}
+                {effectiveAssigneeTotal > 1 && (
+                  <div className="pt-2 border-t border-border/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-1.5">
+                      <CopyCheck className="w-3.5 h-3.5 text-primary" />
+                      <span className="font-semibold">Multi-Assignee Mode:</span>
+                      <div className="inline-flex rounded-lg border border-border overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => setAssignmentMode('COLLABORATIVE')}
+                          className={`px-2 py-0.5 text-[11px] ${
+                            assignmentMode === 'COLLABORATIVE' ? 'bg-primary text-primary-foreground font-semibold' : 'bg-card'
+                          }`}
+                        >
+                          1 Shared Task
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAssignmentMode('INDIVIDUAL')}
+                          className={`px-2 py-0.5 text-[11px] ${
+                            assignmentMode === 'INDIVIDUAL' ? 'bg-primary text-primary-foreground font-semibold' : 'bg-card'
+                          }`}
+                        >
+                          Individual Tasks ({effectiveAssigneeTotal})
+                        </button>
+                      </div>
+                    </div>
+
+                    {assignmentMode === 'COLLABORATIVE' && assigneeIds.length > 1 && (
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[11px] text-muted-foreground">Lead Owner:</span>
+                        <select
+                          value={primaryAssigneeId}
+                          onChange={(e) => setPrimaryAssigneeId(e.target.value)}
+                          className="h-7 px-2 rounded-lg border border-border bg-input text-[11px]"
+                        >
+                          <option value="">Auto (First Assignee)</option>
+                          {eligibleMembers
+                            .filter((m: any) => assigneeIds.includes(m.userId))
+                            .map((m: any) => (
+                              <option key={m.userId} value={m.userId}>
+                                {m.user?.displayName || m.userId}
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+                )}
+              </div>
+
+              {/* Workload Overload Alert & Smart Alternatives */}
+              {workloadEval?.hasOverloadRisk && (
+                <div className="p-3 rounded-xl border border-amber-500/40 bg-amber-500/10 text-xs space-y-2">
+                  <div className="flex items-center gap-2 font-bold text-amber-700 dark:text-amber-300">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>
+                      Workload Overload ({workloadEval.actionPolicy}):{' '}
+                      {workloadEval.overloadedTargets
+                        ?.map((t: any) => `${t.displayName} (${t.projectedLoad})`)
+                        .join(', ')}
+                    </span>
+                  </div>
+                  {workloadEval.requiresConfirmation && (
+                    <label className="flex items-center gap-2 cursor-pointer text-[11px]">
+                      <input
+                        type="checkbox"
+                        checked={confirmOverload}
+                        onChange={(e) => setConfirmOverload(e.target.checked)}
+                      />
+                      <span>Confirm overriding overload policy for selected assignee(s)</span>
+                    </label>
+                  )}
+                  {workloadEval.suggestedAlternatives?.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] text-muted-foreground">Balanced alternatives:</span>
+                      {workloadEval.suggestedAlternatives.slice(0, 3).map((alt: any) => (
+                        <button
+                          key={alt.userId}
+                          type="button"
+                          onClick={() => setAssigneeIds([alt.userId])}
+                          className="px-2 py-0.5 rounded-full bg-card border border-border text-[10px] font-semibold hover:border-primary"
+                        >
+                          {alt.displayName} ({alt.workloadTier})
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Project */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <FieldLabel icon={FolderKanban}>Project</FieldLabel>
+                  {capabilities?.canCreateProject !== false && resolvedWorkspaceId && (
+                    <button
+                      type="button"
+                      onClick={() => setInlineProjectModalOpen(true)}
+                      className="text-[11px] font-semibold text-primary hover:underline inline-flex items-center gap-1"
+                    >
+                      <FolderPlus className="w-3.5 h-3.5" /> New project
+                    </button>
+                  )}
+                </div>
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenField(null);
+                      setProjectPickerOpen((v) => !v);
+                    }}
+                    aria-expanded={projectPickerOpen}
+                    className={SELECTOR}
+                  >
+                    <span className="flex min-w-0 items-center gap-2.5 truncate">
+                      <FolderKanban className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      {selectedProject ? (
+                        <>
+                          {selectedProject.icon && <span>{selectedProject.icon}</span>}
+                          <span className="font-mono text-[11px] text-muted-foreground">
+                            {selectedProject.identifierPrefix}
+                          </span>
+                          <span className="font-medium truncate">{selectedProject.name}</span>
+                        </>
+                      ) : (
+                        <span className="text-muted-foreground">Select project (optional)</span>
+                      )}
+                    </span>
+                    {loadingContext && !selectedProject ? (
+                      <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Loading projects" />
+                    ) : projectPickerOpen ? (
+                      <ChevronUp className="w-4 h-4 text-muted-foreground" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-muted-foreground" />
+                    )}
+                  </button>
+
+                  {projectPickerOpen && (
+                    <div className="mt-1.5 p-2.5 rounded-xl border border-border bg-card shadow-lg space-y-2 z-20">
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-2.5" />
+                        <input
+                          type="text"
+                          value={projectSearch}
+                          onChange={(e) => setProjectSearch(e.target.value)}
+                          placeholder="Search accessible projects by name or key..."
+                          className="w-full h-8 pl-8 pr-3 rounded-lg border border-border bg-input text-xs"
+                        />
+                      </div>
+
+                      <div className="max-h-48 overflow-y-auto space-y-2 text-xs">
                         <button
                           type="button"
                           onClick={() => {
-                            const next = [...checklists];
-                            next[ci] = {
-                              ...next[ci],
-                              items: [...next[ci].items, { title: '', isRequired: true }],
-                            };
-                            setChecklists(next);
+                            setProjectId('');
+                            setTaskGroupId('');
+                            setMilestoneId('');
+                            setProjectPickerOpen(false);
                           }}
-                          className="text-[11px] text-primary hover:underline"
+                          className={`w-full text-left px-2.5 py-1.5 rounded-lg border ${
+                            !projectId ? 'border-primary bg-primary/10 font-semibold' : 'border-transparent hover:bg-muted'
+                          }`}
                         >
-                          + Add Checklist Item
+                          No project (personal inbox)
                         </button>
-                      </div>
-                    ))}
-                  </div>
-          </Disclosure>
 
-          {/* Rules */}
-          <section className="space-y-2" aria-label="Rules">
-            <FieldLabel icon={ShieldCheck}>Rules</FieldLabel>
-            <div className="divide-y divide-border rounded-xl border border-border text-xs">
-                    {/* Approval Rule Preview & Controls */}
-                    <div className="space-y-2 p-3.5">
-                      <RuleRow
-                        icon={ShieldCheck}
-                        label="Approval before completion"
-                        hint={ctx?.matchedApprovalRule ? `Rule: ${ctx.matchedApprovalRule.name}` : undefined}
-                        checked={requiresApproval || Boolean(eff?.approvalMasterEnabled) || Boolean(ctx?.matchedApprovalRule)}
-                        disabled={Boolean(eff?.approvalMasterEnabled) || Boolean(ctx?.matchedApprovalRule)}
-                        onChange={setRequiresApproval}
-                      />
-                      {(requiresApproval || eff?.approvalMasterEnabled || ctx?.matchedApprovalRule) && (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                          <select
-                            value={approvalWorkflowId}
-                            onChange={(e) => setApprovalWorkflowId(e.target.value)}
-                            className="h-8 px-2 rounded-lg border border-border bg-input text-xs"
+                        {(
+                          [
+                            { label: 'Recent & Bookmarked', items: ctx?.groupedProjects?.recent || [] },
+                            { label: 'My Projects', items: ctx?.groupedProjects?.myProjects || [] },
+                            { label: 'Active Workspace Projects', items: ctx?.groupedProjects?.active || [] },
+                            { label: 'Other Accessible Projects', items: ctx?.groupedProjects?.otherAccessible || [] },
+                          ] as const
+                        ).map((bucket) => {
+                          const items = filterProjectBucket(bucket.items);
+                          if (items.length === 0) return null;
+                          return (
+                            <div key={bucket.label} className="space-y-1">
+                              <div className="px-2 text-xs font-medium text-muted-foreground">
+                                {bucket.label}
+                              </div>
+                              {items.map((p: any) => (
+                                <button
+                                  key={p.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setProjectId(p.id);
+                                    setTaskGroupId('');
+                                    setMilestoneId('');
+                                    setProjectPickerOpen(false);
+                                  }}
+                                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg border ${
+                                    projectId === p.id
+                                      ? 'border-primary bg-primary/10 font-semibold'
+                                      : 'border-transparent hover:bg-muted'
+                                  }`}
+                                >
+                                  <span className="flex items-center gap-2 truncate">
+                                    {p.icon && <span>{p.icon}</span>}
+                                    <span className="font-mono text-[10px] text-muted-foreground">{p.identifierPrefix}</span>
+                                    <span className="truncate">{p.name}</span>
+                                  </span>
+                                  <Badge variant="outline" className="text-[9px] shrink-0">
+                                    {p.status}
+                                  </Badge>
+                                </button>
+                              ))}
+                            </div>
+                          );
+                        })}
+
+                        {(ctx?.projects?.length || 0) === 0 && (
+                          <div className="p-2.5 text-center text-muted-foreground text-[11px]">
+                            No accessible projects found in this workspace yet.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Compact fields */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-1">
+                <FieldButton
+                  icon={Calendar}
+                  label="Due date"
+                  value={dueDate ? `${formatDay(dueDate)}${isAllDay ? ', all day' : shownDueTime ? `, ${timeLabel(shownDueTime)}` : ''}` : ''}
+                  empty="No due date"
+                  open={openField === 'due'}
+                  onClick={() => toggleField('due')}
+                />
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <FieldLabel icon={Flag}>Priority</FieldLabel>
+                    {selectedProject?.priority && selectedProject.priority !== priority && (
+                      <button
+                        type="button"
+                        onClick={() => setPriority(selectedProject.priority)}
+                        className="text-[10px] text-primary hover:underline flex items-center gap-1"
+                      >
+                        <Sparkles className="w-3 h-3" /> Match project priority ({selectedProject.priority})
+                      </button>
+                    )}
+                  </div>
+                  <div className="relative">
+                  <select
+                    aria-label="Priority"
+                    value={priority}
+                    onChange={(e) => setPriority(e.target.value)}
+                    className={`${SELECTOR} appearance-none pr-10 font-medium`}
+                  >
+                    {PRIORITY_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-3.5 top-3.5 h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                  </div>
+                </div>
+                {openField === 'due' && (
+                  <Panel>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(() => {
+                      const presets = getSchedulingPresetDates(ctx?.workspaceTimezone || 'UTC');
+                      return (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDueDate('');
+                              setDueTime('');
+                            }}
+                            className={`px-2 py-0.5 rounded-md border text-[11px] ${
+                              !dueDate ? 'bg-primary text-primary-foreground border-primary' : 'bg-card border-border hover:bg-muted'
+                            }`}
                           >
-                            <option value="">Default Workflow / Rule Match</option>
-                            {workflows.map((wf: any) => (
-                              <option key={wf.id} value={wf.id}>
-                                {wf.name}
-                              </option>
-                            ))}
-                          </select>
-                          <label className="flex items-center gap-2 cursor-pointer text-[11px]">
-                            <input
-                              type="checkbox"
-                              checked={submitForApprovalOnCreate}
-                              onChange={(e) => setSubmitForApprovalOnCreate(e.target.checked)}
-                            />
-                            <span>Submit approval request immediately on create</span>
-                          </label>
-                        </div>
+                            No Due Date
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDueDate(presets.today)}
+                            className={`px-2 py-0.5 rounded-md border text-[11px] ${
+                              dueDate === presets.today ? 'bg-primary text-primary-foreground border-primary' : 'bg-card border-border hover:bg-muted'
+                            }`}
+                          >
+                            Today
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDueDate(presets.tomorrow)}
+                            className={`px-2 py-0.5 rounded-md border text-[11px] ${
+                              dueDate === presets.tomorrow ? 'bg-primary text-primary-foreground border-primary' : 'bg-card border-border hover:bg-muted'
+                            }`}
+                          >
+                            Tomorrow
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDueDate(presets.thisWeekEnd)}
+                            className={`px-2 py-0.5 rounded-md border text-[11px] ${
+                              dueDate === presets.thisWeekEnd ? 'bg-primary text-primary-foreground border-primary' : 'bg-card border-border hover:bg-muted'
+                            }`}
+                          >
+                            This Week
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDueDate(presets.nextWeekStart)}
+                            className={`px-2 py-0.5 rounded-md border text-[11px] ${
+                              dueDate === presets.nextWeekStart ? 'bg-primary text-primary-foreground border-primary' : 'bg-card border-border hover:bg-muted'
+                            }`}
+                          >
+                            Next Week
+                          </button>
+                        </>
+                      );
+                    })()}
+                  </div>
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-foreground mb-1">Due Date</label>
+                    <input
+                      type="date"
+                      value={dueDate}
+                      onChange={(e) => {
+                        setDueDate(e.target.value);
+                        if (!e.target.value) setDueTime('');
+                      }}
+                      className="w-full h-9 px-2 text-xs bg-input text-foreground border border-border rounded-xl"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-foreground mb-1">
+                      Due Time
+                    </label>
+                    <input
+                      type="time"
+                      disabled={isAllDay || !dueDate}
+                      value={isAllDay || !dueDate ? '' : shownDueTime}
+                      onChange={(e) => setDueTime(e.target.value)}
+                      className="w-full h-9 px-2 text-xs bg-input text-foreground border border-border rounded-xl disabled:opacity-50"
+                    />
+                  </div>
+                    </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer text-foreground">
+                    <input
+                      type="checkbox"
+                      checked={isAllDay}
+                      onChange={(e) => {
+                        setIsAllDay(e.target.checked);
+                        if (e.target.checked) {
+                          setStartTime('');
+                          setDueTime('');
+                        }
+                      }}
+                    />
+                    <span>All-day task</span>
+                  </label>
+
+                  {dueDate && !isAllDay && defaultDueTime && (
+                    <div className="flex items-center gap-1.5">
+                      <Clock className="w-3 h-3 text-primary" aria-hidden="true" />
+                      {dueTime && (isEditMode || dueTime !== defaultDueTime) ? (
+                        <button
+                          type="button"
+                          onClick={() => setDueTime(isEditMode ? defaultDueTime : '')}
+                          disabled={dueTime === defaultDueTime}
+                          className="font-semibold text-primary hover:underline disabled:text-muted-foreground disabled:no-underline"
+                        >
+                          {dueTime === defaultDueTime ? `Default time (${timeLabel(defaultDueTime)})` : `Use default time (${timeLabel(defaultDueTime)})`}
+                        </button>
+                      ) : (
+                        <span>
+                          Due at <strong>{timeLabel(defaultDueTime)}</strong>, {defaultDueSource} ({ctx?.workspaceTimezone || 'UTC'})
+                        </span>
                       )}
                     </div>
-
-                    {/* Completion Proof Configuration */}
-                    <div className="space-y-2.5 p-3.5">
-                      <RuleRow
-                        icon={FileCheck2}
-                        label="Proof of completion"
-                        checked={requiresCompletionProof}
-                        onChange={setRequiresCompletionProof}
-                      />
-                      {requiresCompletionProof && (
-                        <div className="space-y-2.5 pt-1">
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            <div>
-                              <label className="block text-[11px] text-muted-foreground mb-1">
-                                Proof Enforcement Rule
-                              </label>
-                              <select
-                                value={completionProofMode}
-                                onChange={(e) => setCompletionProofMode(e.target.value as any)}
-                                className="h-8 w-full px-2 rounded-lg border border-border bg-input text-xs"
-                              >
-                                <option value="ANY_ONE">Any One Selected Type</option>
-                                <option value="ALL_SELECTED">All Selected Types Required</option>
-                              </select>
-                            </div>
-                            <div>
-                              <label className="block text-[11px] text-muted-foreground mb-1">
-                                Minimum File Attachments Required
-                              </label>
-                              <input
-                                type="number"
-                                min={0}
-                                max={20}
-                                value={completionProofMinAttachments}
-                                onChange={(e) =>
-                                  setCompletionProofMinAttachments(Math.max(0, Number(e.target.value) || 0))
+                  )}
+                </div>
+                  </Panel>
+                )}
+                <FieldButton
+                  icon={Tag}
+                  label="Tags"
+                  value={tagSummary}
+                  empty="Add tags"
+                  open={openField === 'tags'}
+                  onClick={() => toggleField('tags')}
+                />
+                <FieldButton
+                  icon={Bell}
+                  label="Reminders"
+                  value={
+                    remindersDisabled
+                      ? 'Off'
+                      : reminderIntervals.length + specificReminderTimes.length > 0
+                        ? `${reminderIntervals.length + specificReminderTimes.length} set`
+                        : ''
+                  }
+                  empty="No reminders"
+                  open={openField === 'reminders'}
+                  onClick={() => toggleField('reminders')}
+                />
+                {openField === 'tags' && (
+                  <Panel>
+                        {/* Labels & Inline Tags */}
+                        <div className="p-2.5 rounded-xl border border-border bg-card space-y-2">
+                          <span className="font-semibold flex items-center gap-1.5">
+                            <Tag className="w-3.5 h-3.5 text-primary" /> Labels & Tags
+                          </span>
+                          <div className="flex flex-wrap gap-1.5">
+                            {labels.map((lbl) => {
+                              const active = labelIds.includes(lbl.id);
+                              return (
+                                <button
+                                  key={lbl.id}
+                                  type="button"
+                                  onClick={() =>
+                                    setLabelIds(active ? labelIds.filter((x) => x !== lbl.id) : [...labelIds, lbl.id])
+                                  }
+                                  className={`px-2 py-0.5 rounded-full text-[11px] border ${
+                                    active ? 'bg-primary text-primary-foreground border-primary' : 'bg-input border-border'
+                                  }`}
+                                >
+                                  {lbl.name}
+                                </button>
+                              );
+                            })}
+                            {inlineTags.map((tag, idx) => (
+                              <span key={idx} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-primary/40 bg-primary/10 text-[11px]">
+                                #{tag.name}
+                                <button type="button" onClick={() => setInlineTags(inlineTags.filter((_, i) => i !== idx))}>
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                          <div className="flex gap-1.5">
+                            <input
+                              type="text"
+                              value={newTagName}
+                              onChange={(e) => setNewTagName(e.target.value)}
+                              placeholder="Add new tag..."
+                              className="flex-1 h-7 px-2.5 rounded-lg border border-border bg-input text-xs"
+                            />
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                const trimmed = newTagName.trim();
+                                if (trimmed && !inlineTags.some((t) => t.name.toLowerCase() === trimmed.toLowerCase())) {
+                                  setInlineTags([...inlineTags, { name: trimmed, color: '#4f46e5' }]);
+                                  setNewTagName('');
                                 }
-                                className="h-8 w-full px-2 rounded-lg border border-border bg-input text-xs"
+                              }}
+                            >
+                              Add Tag
+                            </Button>
+                          </div>
+                        </div>
+                  </Panel>
+                )}
+                {openField === 'reminders' && (
+                  <Panel>
+                        {eff && (
+                          <div className="p-3 rounded-xl border border-border bg-card space-y-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-semibold flex items-center gap-1.5">
+                                <Bell className="w-3.5 h-3.5 text-primary" /> WhatsApp &amp; In-App Reminders
+                              </span>
+                              <Badge variant="outline" className="text-[10px]">
+                                {remindersDisabled
+                                  ? 'Disabled'
+                                  : `${reminderIntervals.length + specificReminderTimes.length} / ${eff.maxRemindersPerTask}`}
+                              </Badge>
+                            </div>
+
+                            {eff.maxRemindersPerTask === 0 ? (
+                              <p className="text-[11px] text-muted-foreground">
+                                Reminders are disabled by workspace policy (limit: 0).
+                              </p>
+                            ) : (
+                              <>
+                                {/* Channels */}
+                                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                                  <span className="text-muted-foreground font-medium">Channels:</span>
+                                  {(['WHATSAPP', 'IN_APP'] as const).map((ch) => {
+                                    const active = reminderChannels.includes(ch);
+                                    return (
+                                      <button
+                                        key={ch}
+                                        type="button"
+                                        disabled={remindersDisabled || !eff.allowCreatorReminderOverride}
+                                        onClick={() => {
+                                          setUseSmartReminderDefaults(false);
+                                          setReminderChannels((prev) =>
+                                            prev.includes(ch)
+                                              ? prev.length > 1
+                                                ? prev.filter((x) => x !== ch)
+                                                : prev
+                                              : [...prev, ch],
+                                          );
+                                        }}
+                                        className={`px-2 py-0.5 rounded-md border ${
+                                          active
+                                            ? 'bg-primary/10 text-primary border-primary/40 font-medium'
+                                            : 'bg-input border-border text-muted-foreground'
+                                        }`}
+                                      >
+                                        {ch === 'WHATSAPP' ? 'WhatsApp' : 'In-App'}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+
+                                {/* Preset Offsets & Disable */}
+                                <div className="flex flex-wrap gap-1.5">
+                                  {(settingsBundle?.reminderIntervalsCatalog || [
+                                    { key: 'AT_DUE', label: 'At due time', minutes: 0 },
+                                    { key: '15M', label: '15m before', minutes: 15 },
+                                    { key: '30M', label: '30m before', minutes: 30 },
+                                    { key: '1H', label: '1h before', minutes: 60 },
+                                    { key: '3H', label: '3h before', minutes: 180 },
+                                    { key: '1D', label: '1d before', minutes: 1440 },
+                                    { key: '2D', label: '2d before', minutes: 2880 },
+                                    { key: '1W', label: '1w before', minutes: 10080 },
+                                  ]).map((item) => {
+                                    const active = !remindersDisabled && reminderIntervals.includes(item.minutes);
+                                    return (
+                                      <button
+                                        key={item.key}
+                                        type="button"
+                                        disabled={!eff.allowCreatorReminderOverride}
+                                        onClick={() => toggleReminderInterval(item.minutes)}
+                                        className={`px-2 py-1 rounded-lg border text-[11px] ${
+                                          active ? 'bg-primary text-primary-foreground border-primary' : 'bg-input border-border'
+                                        }`}
+                                      >
+                                        {item.label}
+                                      </button>
+                                    );
+                                  })}
+                                  {eff.allowCreatorReminderOverride && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setRemindersDisabled((v) => !v)}
+                                      className={`px-2 py-1 rounded-lg border text-[11px] ${
+                                        remindersDisabled ? 'bg-destructive/10 text-destructive border-destructive/30' : 'bg-input border-border'
+                                      }`}
+                                    >
+                                      {remindersDisabled ? 'Reminders Off' : 'Disable'}
+                                    </button>
+                                  )}
+                                </div>
+
+                                {/* Custom Offset & Specific Date/Time Reminder */}
+                                {eff.allowCreatorReminderOverride && !remindersDisabled ? (
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                                    <div className="flex items-center gap-1.5">
+                                      <input
+                                        type="number"
+                                        min={1}
+                                        max={43200}
+                                        aria-label="Custom reminder offset amount"
+                                        value={customReminderValue}
+                                        onChange={(e) => setCustomReminderValue(e.target.value)}
+                                        className="h-8 w-16 px-2 rounded-lg border border-border bg-input text-xs"
+                                      />
+                                      <select
+                                        aria-label="Custom reminder offset unit"
+                                        value={customReminderUnit}
+                                        onChange={(e) => setCustomReminderUnit(e.target.value as any)}
+                                        className="h-8 px-2 rounded-lg border border-border bg-input text-xs"
+                                      >
+                                        <option value="MINUTES">min before</option>
+                                        <option value="HOURS">hr before</option>
+                                        <option value="DAYS">days before</option>
+                                      </select>
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="secondary"
+                                        onClick={() => {
+                                          const n = Math.max(1, Number(customReminderValue) || 0);
+                                          const mult =
+                                            customReminderUnit === 'DAYS'
+                                              ? 1440
+                                              : customReminderUnit === 'HOURS'
+                                                ? 60
+                                                : 1;
+                                          const mins = Math.min(43200, n * mult);
+                                          if (!reminderIntervals.includes(mins)) {
+                                            toggleReminderInterval(mins);
+                                          }
+                                        }}
+                                      >
+                                        + Custom
+                                      </Button>
+                                    </div>
+
+                                    <div className="flex items-center gap-1.5">
+                                      <input
+                                        type="datetime-local"
+                                        aria-label="Specific reminder timestamp"
+                                        value={newSpecificReminderTime}
+                                        onChange={(e) => setNewSpecificReminderTime(e.target.value)}
+                                        className="h-8 flex-1 px-2 rounded-lg border border-border bg-input text-xs"
+                                      />
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="secondary"
+                                        disabled={!newSpecificReminderTime}
+                                        onClick={() => {
+                                          const iso = new Date(newSpecificReminderTime).toISOString();
+                                          const maxAllowed = eff?.maxRemindersPerTask ?? 3;
+                                          if (
+                                            !specificReminderTimes.includes(iso) &&
+                                            reminderIntervals.length + specificReminderTimes.length < maxAllowed
+                                          ) {
+                                            setUseSmartReminderDefaults(false);
+                                            setSpecificReminderTimes((prev) => [...prev, iso]);
+                                            setNewSpecificReminderTime('');
+                                          }
+                                        }}
+                                      >
+                                        + Exact Time
+                                      </Button>
+                                    </div>
+                                  </div>
+                                ) : null}
+
+                                {specificReminderTimes.length > 0 && !remindersDisabled ? (
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {specificReminderTimes.map((ts, idx) => (
+                                      <span
+                                        key={ts}
+                                        className="inline-flex items-center gap-1 rounded-full border border-border bg-muted px-2 py-0.5 text-[11px]"
+                                      >
+                                        At {new Date(ts).toLocaleString()}
+                                        <button
+                                          type="button"
+                                          aria-label="Remove specific reminder time"
+                                          onClick={() =>
+                                            setSpecificReminderTimes((prev) => prev.filter((_, i) => i !== idx))
+                                          }
+                                        >
+                                          <X className="w-3 h-3" />
+                                        </button>
+                                      </span>
+                                    ))}
+                                  </div>
+                                ) : null}
+
+                                <p className="text-[10px] text-muted-foreground">
+                                  Delivered on schedule via {reminderChannels.join(', ')} to responsible task assignee(s) in {ctx?.workspaceTimezone || 'UTC'}.
+                                </p>
+                              </>
+                            )}
+                          </div>
+                        )}
+                    {!eff && <p className="text-xs text-muted-foreground">Reminder settings are loading.</p>}
+                  </Panel>
+                )}
+                <FieldButton
+                  icon={Repeat}
+                  label="Repeat"
+                  value={recurrenceEnabled ? REPEAT_LABELS[recurrenceType] : ''}
+                  empty="Does not repeat"
+                  open={openField === 'repeat'}
+                  onClick={() => toggleField('repeat')}
+                />
+                <div className="space-y-1.5">
+                  <FieldLabel icon={CheckCircle2}>Until done</FieldLabel>
+                  <label className={`${SELECTOR} cursor-pointer`}>
+                    <span className={untilDone ? 'font-medium' : 'text-muted-foreground'}>Carry forward daily until done</span>
+                    <Toggle checked={untilDone} onChange={setUntilDone} label="Until done" />
+                  </label>
+                </div>
+                {openField === 'repeat' && (
+                  <Panel>
+                        {/* Recurrence Rule Builder */}
+                        <div className="p-3 rounded-xl border border-border bg-card space-y-2.5">
+                          <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={recurrenceEnabled}
+                              onChange={(e) => setRecurrenceEnabled(e.target.checked)}
+                            />
+                            <Repeat className="w-3.5 h-3.5 text-primary" /> Enable Recurring Schedule
+                          </label>
+                          {recurrenceEnabled && (
+                            <div className="space-y-2.5 pt-1">
+                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                <select
+                                  aria-label="Recurrence frequency pattern"
+                                  value={recurrenceType}
+                                  onChange={(e) => setRecurrenceType(e.target.value as any)}
+                                  className="h-8 px-2 rounded-lg border border-border bg-input text-xs"
+                                >
+                                  <option value="DAILY">Daily</option>
+                                  <option value="WEEKDAYS">Weekdays (Mon–Fri)</option>
+                                  <option value="WEEKLY">Weekly</option>
+                                  <option value="MONTHLY">Monthly</option>
+                                  <option value="YEARLY">Yearly</option>
+                                  <option value="CUSTOM">Custom Interval</option>
+                                </select>
+
+                                <div className="flex items-center gap-1">
+                                  <input
+                                    type="number"
+                                    aria-label="Repeat every N intervals"
+                                    min={1}
+                                    max={365}
+                                    value={recurrenceFrequency}
+                                    onChange={(e) => setRecurrenceFrequency(Number(e.target.value) || 1)}
+                                    className="h-8 w-full px-2 rounded-lg border border-border bg-input text-xs"
+                                    placeholder="Every N"
+                                  />
+                                  {recurrenceType === 'CUSTOM' ? (
+                                    <select
+                                      aria-label="Custom recurrence unit"
+                                      value={recurrenceCustomUnit}
+                                      onChange={(e) => setRecurrenceCustomUnit(e.target.value as any)}
+                                      className="h-8 px-1.5 rounded-lg border border-border bg-input text-xs"
+                                    >
+                                      <option value="DAY">Days</option>
+                                      <option value="WEEK">Weeks</option>
+                                      <option value="MONTH">Months</option>
+                                    </select>
+                                  ) : null}
+                                </div>
+
+                                <select
+                                  aria-label="Recurrence schedule behavior"
+                                  value={recurrenceBehavior}
+                                  onChange={(e) => setRecurrenceBehavior(e.target.value as any)}
+                                  className="h-8 px-2 rounded-lg border border-border bg-input text-xs"
+                                >
+                                  <option value="SCHEDULE_BASED">On Schedule</option>
+                                  <option value="COMPLETION_BASED">After Completion</option>
+                                </select>
+
+                                <select
+                                  aria-label="Recurrence end condition"
+                                  value={recurrenceEndMode}
+                                  onChange={(e) => setRecurrenceEndMode(e.target.value as any)}
+                                  className="h-8 px-2 rounded-lg border border-border bg-input text-xs"
+                                >
+                                  <option value="NEVER">No End</option>
+                                  <option value="COUNT">After N Runs</option>
+                                  <option value="UNTIL_DATE">Until Date</option>
+                                </select>
+                              </div>
+
+                              {/* Weekly Weekday Selector */}
+                              {recurrenceType === 'WEEKLY' ? (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-[11px] text-muted-foreground mr-1">On days:</span>
+                                  {WEEKDAY_NAMES_SHORT.map((dayName, idx) => {
+                                    const selected = recurrenceDaysOfWeek.includes(idx);
+                                    return (
+                                      <button
+                                        key={dayName}
+                                        type="button"
+                                        onClick={() =>
+                                          setRecurrenceDaysOfWeek((prev) =>
+                                            prev.includes(idx)
+                                              ? prev.length > 1
+                                                ? prev.filter((d) => d !== idx)
+                                                : prev
+                                              : [...prev, idx].sort((a, b) => a - b),
+                                          )
+                                        }
+                                        className={`px-2 py-0.5 rounded-md border text-[11px] ${
+                                          selected
+                                            ? 'bg-primary text-primary-foreground border-primary'
+                                            : 'bg-input border-border text-muted-foreground'
+                                        }`}
+                                      >
+                                        {dayName}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              ) : null}
+
+                              {/* Monthly Day & Month-End Policy */}
+                              {recurrenceType === 'MONTHLY' ? (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                  <div>
+                                    <label className="block text-[11px] text-muted-foreground mb-1">
+                                      Day of Month (1–31)
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      max={31}
+                                      value={recurrenceDayOfMonth}
+                                      onChange={(e) =>
+                                        setRecurrenceDayOfMonth(Math.min(31, Math.max(1, Number(e.target.value) || 1)))
+                                      }
+                                      className="h-8 w-full px-2 rounded-lg border border-border bg-input text-xs"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] text-muted-foreground mb-1">
+                                      Short Month Behavior
+                                    </label>
+                                    <select
+                                      value={recurrenceMonthDayPolicy}
+                                      onChange={(e) => setRecurrenceMonthDayPolicy(e.target.value as any)}
+                                      className="h-8 w-full px-2 rounded-lg border border-border bg-input text-xs"
+                                    >
+                                      <option value="CLAMP">Clamp to last day of month (e.g. 28/30)</option>
+                                      <option value="LAST_DAY">Always run on last day of month</option>
+                                      <option value="SKIP">Skip months without that day</option>
+                                    </select>
+                                  </div>
+                                </div>
+                              ) : null}
+
+                              {/* Starts At / Ends At / Max Occurrences / Skip Missed */}
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                <div>
+                                  <label className="block text-[11px] text-muted-foreground mb-1">
+                                    Series Starts On
+                                  </label>
+                                  <input
+                                    type="date"
+                                    value={recurrenceStartsAt}
+                                    onChange={(e) => setRecurrenceStartsAt(e.target.value)}
+                                    className="h-8 w-full px-2 rounded-lg border border-border bg-input text-xs"
+                                  />
+                                </div>
+                                {recurrenceEndMode === 'COUNT' && (
+                                  <div>
+                                    <label className="block text-[11px] text-muted-foreground mb-1">
+                                      Max Runs
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      max={500}
+                                      value={recurrenceMaxOccurrences}
+                                      onChange={(e) => setRecurrenceMaxOccurrences(Number(e.target.value) || 1)}
+                                      className="h-8 w-full px-2 rounded-lg border border-border bg-input text-xs"
+                                    />
+                                  </div>
+                                )}
+                                {recurrenceEndMode === 'UNTIL_DATE' && (
+                                  <div>
+                                    <label className="block text-[11px] text-muted-foreground mb-1">
+                                      Ends On
+                                    </label>
+                                    <input
+                                      type="date"
+                                      value={recurrenceEndsAt}
+                                      onChange={(e) => setRecurrenceEndsAt(e.target.value)}
+                                      className="h-8 w-full px-2 rounded-lg border border-border bg-input text-xs"
+                                    />
+                                  </div>
+                                )}
+                                <label className="flex items-center gap-2 text-[11px] cursor-pointer pt-4">
+                                  <input
+                                    type="checkbox"
+                                    checked={recurrenceSkipMissed}
+                                    onChange={(e) => setRecurrenceSkipMissed(e.target.checked)}
+                                  />
+                                  <span>Skip missed offline runs</span>
+                                </label>
+                              </div>
+
+                              {isEditMode && loadedEditTask?.isRecurrenceOccurrence && (
+                                <select
+                                  aria-label="Recurring edit scope"
+                                  value={editScope}
+                                  onChange={(e) => setEditScope(e.target.value as any)}
+                                  className="w-full h-8 px-2 rounded-lg border border-border bg-input text-xs"
+                                >
+                                  <option value="THIS_ONLY">Apply edits to this occurrence only</option>
+                                  <option value="THIS_AND_FOLLOWING">Apply to this &amp; future occurrences</option>
+                                  <option value="ENTIRE_SERIES">Apply to entire recurring series</option>
+                                </select>
+                              )}
+
+                              <p className="rounded-lg bg-muted/40 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                                Summary:{' '}
+                                <strong className="text-foreground">
+                                  {formatRecurrenceSummary({
+                                    recurrenceType,
+                                    frequency: recurrenceFrequency,
+                                    customUnit: recurrenceCustomUnit,
+                                    daysOfWeek: recurrenceDaysOfWeek,
+                                    dayOfMonth: recurrenceDayOfMonth,
+                                    monthDayPolicy: recurrenceMonthDayPolicy,
+                                    behavior: recurrenceBehavior,
+                                    endMode: recurrenceEndMode,
+                                    endsAt: recurrenceEndsAt,
+                                    maxOccurrences: recurrenceMaxOccurrences,
+                                    skipMissedOccurrences: recurrenceSkipMissed,
+                                  })}
+                                </strong>
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                  </Panel>
+                )}
+              </div>
+
+              {dueDateAfterProjectWarning && (
+                <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-800 dark:text-amber-300 flex items-center gap-2">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    Task due date ({dueDate}) is later than the parent project deadline ({selectedProject?.dueDate?.slice(0, 10)}).
+                  </span>
+                </div>
+              )}
+
+              <TaskFormFields
+                fields={formFields?.fields || []}
+                values={customFieldValues}
+                errors={fieldErrors}
+                members={formFields?.members || []}
+                timezone={formFields?.timezone || ctx?.workspaceTimezone || 'UTC'}
+                loading={fieldsLoading}
+                failed={fieldsFailed}
+                onRetry={() => setFieldsAttempt((n) => n + 1)}
+                disabled={submitting}
+                onChange={(id, value) => {
+                  touchedFields.current.add(id);
+                  setCustomFieldValues((prev) => ({ ...prev, [id]: value }));
+                  setFieldErrors(({ [id]: _gone, ...rest }) => rest);
+                }}
+              />
+
+              {/* Rules */}
+              <section className="space-y-2" aria-label="Rules">
+                <FieldLabel icon={ShieldCheck}>Rules</FieldLabel>
+                <div className="divide-y divide-border rounded-xl border border-border text-xs">
+                        {/* Approval Rule Preview & Controls */}
+                        <div className="space-y-2 p-3.5">
+                          <RuleRow
+                            icon={ShieldCheck}
+                            label="Approval before completion"
+                            hint={ctx?.matchedApprovalRule ? `Rule: ${ctx.matchedApprovalRule.name}` : undefined}
+                            checked={requiresApproval || Boolean(eff?.approvalMasterEnabled) || Boolean(ctx?.matchedApprovalRule)}
+                            disabled={Boolean(eff?.approvalMasterEnabled) || Boolean(ctx?.matchedApprovalRule)}
+                            onChange={setRequiresApproval}
+                          />
+                          {(requiresApproval || eff?.approvalMasterEnabled || ctx?.matchedApprovalRule) && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                              <select
+                                value={approvalWorkflowId}
+                                onChange={(e) => setApprovalWorkflowId(e.target.value)}
+                                className="h-8 px-2 rounded-lg border border-border bg-input text-xs"
+                              >
+                                <option value="">Default Workflow / Rule Match</option>
+                                {workflows.map((wf: any) => (
+                                  <option key={wf.id} value={wf.id}>
+                                    {wf.name}
+                                  </option>
+                                ))}
+                              </select>
+                              <label className="flex items-center gap-2 cursor-pointer text-[11px]">
+                                <input
+                                  type="checkbox"
+                                  checked={submitForApprovalOnCreate}
+                                  onChange={(e) => setSubmitForApprovalOnCreate(e.target.checked)}
+                                />
+                                <span>Submit approval request immediately on create</span>
+                              </label>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Completion Proof Configuration */}
+                        <div className="space-y-2.5 p-3.5">
+                          <RuleRow
+                            icon={FileCheck2}
+                            label="Proof of completion"
+                            checked={requiresCompletionProof}
+                            onChange={setRequiresCompletionProof}
+                          />
+                          {requiresCompletionProof && (
+                            <div className="space-y-2.5 pt-1">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <div>
+                                  <label className="block text-[11px] text-muted-foreground mb-1">
+                                    Proof Enforcement Rule
+                                  </label>
+                                  <select
+                                    value={completionProofMode}
+                                    onChange={(e) => setCompletionProofMode(e.target.value as any)}
+                                    className="h-8 w-full px-2 rounded-lg border border-border bg-input text-xs"
+                                  >
+                                    <option value="ANY_ONE">Any One Selected Type</option>
+                                    <option value="ALL_SELECTED">All Selected Types Required</option>
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="block text-[11px] text-muted-foreground mb-1">
+                                    Minimum File Attachments Required
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={20}
+                                    value={completionProofMinAttachments}
+                                    onChange={(e) =>
+                                      setCompletionProofMinAttachments(Math.max(0, Number(e.target.value) || 0))
+                                    }
+                                    className="h-8 w-full px-2 rounded-lg border border-border bg-input text-xs"
+                                  />
+                                </div>
+                              </div>
+
+                              <div>
+                                <span className="block text-[11px] text-muted-foreground mb-1">
+                                  Accepted Proof Formats
+                                </span>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {PROOF_TYPE_OPTIONS.map((opt) => {
+                                    const selected = completionProofTypes.includes(opt.key);
+                                    return (
+                                      <button
+                                        key={opt.key}
+                                        type="button"
+                                        onClick={() =>
+                                          setCompletionProofTypes((prev) => {
+                                            const next = prev.includes(opt.key)
+                                              ? prev.length > 1
+                                                ? prev.filter((x) => x !== opt.key)
+                                                : prev
+                                              : [...prev, opt.key];
+                                            setCompletionProofType(next[0] || 'COMMENT');
+                                            return next;
+                                          })
+                                        }
+                                        className={`px-2.5 py-1 rounded-lg border text-[11px] ${
+                                          selected
+                                            ? 'bg-primary text-primary-foreground border-primary'
+                                            : 'bg-input border-border text-muted-foreground'
+                                        }`}
+                                      >
+                                        {opt.label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+
+                              <input
+                                type="text"
+                                aria-label="Proof instructions for assignee"
+                                value={completionProofPrompt}
+                                onChange={(e) => setCompletionProofPrompt(e.target.value)}
+                                placeholder="Proof instructions for assignee (e.g. Upload front/back photo + voice summary)..."
+                                className="w-full h-8 px-2.5 rounded-lg border border-border bg-input text-xs"
                               />
                             </div>
-                          </div>
+                          )}
+                        </div>
 
-                          <div>
-                            <span className="block text-[11px] text-muted-foreground mb-1">
-                              Accepted Proof Formats
-                            </span>
+                        {/* Location Verification Policy Metadata & Pin Map */}
+                        <div className="space-y-2.5 p-3.5">
+                          <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                            <MapPin className="h-3.5 w-3.5" aria-hidden /> Task location
+                          </div>
+                          <TaskLocationEditor
+                            workspaceId={resolvedWorkspaceId}
+                            value={locationPolicy}
+                            onChange={setLocationPolicy}
+                          />
+                        </div>
+                </div>
+              </section>
+
+              {/* Everything else stays available here */}
+              <Disclosure
+                icon={Sparkles}
+                label="More options"
+                open={isExpanded}
+                onToggle={() => setIsExpanded((v) => !v)}
+              >
+                <div className="space-y-3 text-xs">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold text-foreground mb-1">Type</label>
+                  <select
+                    value={taskType}
+                    onChange={(e) => setTaskType(e.target.value)}
+                    className="w-full h-9 px-2.5 text-xs bg-input text-foreground border border-border rounded-xl"
+                  >
+                    {TASK_TYPE_OPTIONS.map((t) => (
+                      <option key={t.value} value={t.value}>
+                        {t.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="task-category" className="block text-xs font-semibold text-foreground mb-1">Category</label>
+                  <input
+                    id="task-category"
+                    value={category}
+                    maxLength={60}
+                    onChange={(e) => setCategory(e.target.value)}
+                    className="w-full h-9 px-2.5 text-xs bg-input text-foreground border border-border rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-foreground mb-1">Initial Status</label>
+                  <select
+                    value={statusId}
+                    onChange={(e) => setStatusId(e.target.value)}
+                    className="w-full h-9 px-2.5 text-xs bg-input text-foreground border border-border rounded-xl"
+                  >
+                    <option value="">Workspace Default</option>
+                    {statuses.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                  </div>
+                {projectId && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-medium text-muted-foreground mb-1">
+                        Task Group / Section
+                      </label>
+                      <select
+                        value={taskGroupId}
+                        onChange={(e) => setTaskGroupId(e.target.value)}
+                        className="w-full h-8 px-2.5 text-xs bg-input text-foreground border border-border rounded-lg"
+                      >
+                        <option value="">Ungrouped</option>
+                        {taskGroups.map((g) => (
+                          <option key={g.id} value={g.id}>
+                            {g.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-medium text-muted-foreground mb-1">Milestone</label>
+                      <select
+                        value={milestoneId}
+                        onChange={(e) => setMilestoneId(e.target.value)}
+                        className="w-full h-8 px-2.5 text-xs bg-input text-foreground border border-border rounded-lg"
+                      >
+                        <option value="">No Milestone</option>
+                        {milestones.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.title}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
+              {/* Departments & Auto-Select Team */}
+              <div className="rounded-xl border border-border bg-card p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5 text-primary" /> Departments ({departmentIds.length})
+                  </label>
+                  {departmentIds.length > 0 && (
+                    <label className="flex items-center gap-1.5 text-[11px] cursor-pointer text-primary font-medium">
+                      <input
+                        type="checkbox"
+                        checked={assignToDepartmentMembers}
+                        onChange={(e) => setAssignToDepartmentMembers(e.target.checked)}
+                        className="rounded border-border"
+                      />
+                      <span>Include all active department members</span>
+                    </label>
+                  )}
+                </div>
+                {departments.length === 0 ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    No departments linked {projectId ? 'to this project/policy' : 'in this workspace'}.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                    {departments.map((d: any) => {
+                      const selected = departmentIds.includes(d.id);
+                      return (
+                        <button
+                          key={d.id}
+                          type="button"
+                          onClick={() =>
+                            setDepartmentIds(
+                              selected ? departmentIds.filter((id) => id !== d.id) : [...departmentIds, d.id],
+                            )
+                          }
+                          className={`px-2.5 py-1 rounded-full text-[11px] border transition-colors ${
+                            selected
+                              ? 'bg-primary text-primary-foreground border-primary font-medium'
+                              : 'bg-input border-border text-foreground hover:border-primary/40'
+                          }`}
+                        >
+                          {d.name} {d.code ? `[${d.code}]` : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-foreground mb-1">Start Date</label>
+                    <input
+                      type="date"
+                      value={startDate}
+                      onChange={(e) => setStartDate(e.target.value)}
+                      className="w-full h-9 px-2 text-xs bg-input text-foreground border border-border rounded-xl"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-foreground mb-1">Start Time</label>
+                    <input
+                      type="time"
+                      disabled={isAllDay || !startDate}
+                      value={isAllDay ? '' : startTime}
+                      onChange={(e) => setStartTime(e.target.value)}
+                      className="w-full h-9 px-2 text-xs bg-input text-foreground border border-border rounded-xl disabled:opacity-50"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-foreground mb-1">Est. Minutes</label>
+                    <input
+                      type="number"
+                      min={0}
+                      placeholder="e.g. 60"
+                      value={estimatedMinutes}
+                      onChange={(e) => setEstimatedMinutes(e.target.value)}
+                      className="w-full h-9 px-2 text-xs bg-input text-foreground border border-border rounded-xl"
+                    />
+                  </div>
+                  </div>
+                        <div>
+                          <label className="block text-xs font-semibold mb-1">Step-by-Step Instructions</label>
+                          <textarea
+                            rows={3}
+                            value={instructions}
+                            onChange={(e) => setInstructions(e.target.value)}
+                            placeholder="Execution instructions or SOP notes for assignees..."
+                            className="w-full p-2.5 text-xs bg-input text-foreground border border-border rounded-xl"
+                          />
+                        </div>
+                        <div>
+                          <div className="flex items-center justify-between mb-1">
+                            <label className="text-xs font-semibold flex items-center gap-1.5">
+                              <Link2 className="w-3.5 h-3.5 text-primary" /> Helpful Links ({links.length})
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => setLinks([...links, { label: '', url: '' }])}
+                              className="text-[11px] font-semibold text-primary hover:underline"
+                            >
+                              + Add Link
+                            </button>
+                          </div>
+                          {links.length > 0 && (
+                            <div className="space-y-1.5">
+                              {links.map((lnk, idx) => (
+                                <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-center">
+                                  <input
+                                    type="text"
+                                    placeholder="Label (e.g. Figma)"
+                                    value={lnk.label}
+                                    onChange={(e) => {
+                                      const next = [...links];
+                                      next[idx] = { ...next[idx], label: e.target.value };
+                                      setLinks(next);
+                                    }}
+                                    className="sm:col-span-4 h-7 px-2 rounded-lg border border-border bg-input text-xs"
+                                  />
+                                  <input
+                                    type="url"
+                                    placeholder="https://..."
+                                    value={lnk.url}
+                                    onChange={(e) => {
+                                      const next = [...links];
+                                      next[idx] = { ...next[idx], url: e.target.value };
+                                      setLinks(next);
+                                    }}
+                                    className="sm:col-span-7 h-7 px-2 rounded-lg border border-border bg-input text-xs"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => setLinks(links.filter((_, i) => i !== idx))}
+                                    className="sm:col-span-1 text-muted-foreground hover:text-destructive justify-self-end"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                        {/* Dependencies */}
+                        <div className="p-3 rounded-xl border border-border bg-card space-y-2.5">
+                          <span className="font-semibold flex items-center gap-1.5">
+                            <GitBranch className="w-3.5 h-3.5 text-primary" /> Task Dependencies &amp; Links ({dependencies.length})
+                          </span>
+                          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                            <select
+                              aria-label="Dependency link type"
+                              value={newDepDirection}
+                              onChange={(e) => setNewDepDirection(e.target.value as any)}
+                              className="h-8 px-2 rounded-lg border border-border bg-input text-xs"
+                            >
+                              <option value="BLOCKED_BY">Blocked By</option>
+                              <option value="BLOCKING">Blocks Task</option>
+                              <option value="RELATED_TO">Related To (Informational)</option>
+                            </select>
+                            <input
+                              type="number"
+                              min={0}
+                              max={720}
+                              aria-label="Lag hours"
+                              value={newDepLagHours}
+                              onChange={(e) => setNewDepLagHours(Math.max(0, Number(e.target.value) || 0))}
+                              placeholder="Lag (hrs)"
+                              className="h-8 px-2 rounded-lg border border-border bg-input text-xs"
+                            />
+                            <input
+                              type="text"
+                              value={depSearch}
+                              onChange={(e) => setDepSearch(e.target.value)}
+                              placeholder="Search workspace tasks..."
+                              className="sm:col-span-2 h-8 px-2.5 rounded-lg border border-border bg-input text-xs"
+                            />
+                          </div>
+                          {depResults.length > 0 && (
+                            <div className="max-h-28 overflow-y-auto space-y-1">
+                              {depResults.map((t) => (
+                                <button
+                                  key={t.id}
+                                  type="button"
+                                  onClick={() => {
+                                    if (!dependencies.some((d) => d.taskId === t.id && d.direction === newDepDirection)) {
+                                      setDependencies([
+                                        ...dependencies,
+                                        {
+                                          taskId: t.id,
+                                          taskKey: t.taskKey,
+                                          title: t.title,
+                                          direction: newDepDirection,
+                                          lagHours: newDepDirection === 'RELATED_TO' ? 0 : newDepLagHours,
+                                          projectName: t.project?.name,
+                                          statusName: t.status?.name,
+                                        },
+                                      ]);
+                                    }
+                                    setDepSearch('');
+                                    setDepResults([]);
+                                  }}
+                                  className="w-full text-left px-2 py-1 rounded hover:bg-muted text-[11px] flex items-center justify-between gap-2"
+                                >
+                                  <span className="truncate">
+                                    <span className="font-mono text-muted-foreground mr-1.5">{t.taskKey}</span>
+                                    {t.title}
+                                    {t.project?.name ? ` • ${t.project.name}` : ''}
+                                    {t.status?.name ? ` (${t.status.name})` : ''}
+                                  </span>
+                                  <span className="text-primary font-semibold shrink-0">+ Add</span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {dependencies.length > 0 && (
                             <div className="flex flex-wrap gap-1.5">
-                              {PROOF_TYPE_OPTIONS.map((opt) => {
-                                const selected = completionProofTypes.includes(opt.key);
+                              {dependencies.map((d, i) => (
+                                <span
+                                  key={`${d.taskId}-${d.direction}-${i}`}
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-border bg-muted text-[11px]"
+                                >
+                                  <span className="font-semibold text-primary">
+                                    {d.direction === 'BLOCKING'
+                                      ? 'Blocks'
+                                      : d.direction === 'RELATED_TO'
+                                        ? 'Related'
+                                        : 'Blocked by'}
+                                  </span>
+                                  <span>
+                                    {d.taskKey ? `${d.taskKey}: ` : ''}
+                                    {d.title || d.taskId}
+                                  </span>
+                                  {d.lagHours ? <span className="text-muted-foreground">(+{d.lagHours}h)</span> : null}
+                                  <button
+                                    type="button"
+                                    aria-label="Remove dependency"
+                                    onClick={() =>
+                                      setDependencies(
+                                        dependencies.filter(
+                                          (x) => !(x.taskId === d.taskId && x.direction === d.direction),
+                                        ),
+                                      )
+                                    }
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Watchers */}
+                        {allWsMembers.length > 0 && (
+                          <div className="p-2.5 rounded-xl border border-border bg-card space-y-1.5">
+                            <span className="font-semibold">Followers / Watchers ({watcherIds.length})</span>
+                            <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
+                              {allWsMembers.map((m: any) => {
+                                const sel = watcherIds.includes(m.userId);
                                 return (
                                   <button
-                                    key={opt.key}
+                                    key={m.userId}
                                     type="button"
                                     onClick={() =>
-                                      setCompletionProofTypes((prev) => {
-                                        const next = prev.includes(opt.key)
-                                          ? prev.length > 1
-                                            ? prev.filter((x) => x !== opt.key)
-                                            : prev
-                                          : [...prev, opt.key];
-                                        setCompletionProofType(next[0] || 'COMMENT');
-                                        return next;
-                                      })
+                                      setWatcherIds(sel ? watcherIds.filter((x) => x !== m.userId) : [...watcherIds, m.userId])
                                     }
-                                    className={`px-2.5 py-1 rounded-lg border text-[11px] ${
-                                      selected
-                                        ? 'bg-primary text-primary-foreground border-primary'
-                                        : 'bg-input border-border text-muted-foreground'
+                                    className={`px-2 py-0.5 rounded-full text-[11px] border ${
+                                      sel ? 'bg-primary text-primary-foreground border-primary' : 'bg-input border-border'
                                     }`}
                                   >
-                                    {opt.label}
+                                    {m.user?.displayName || m.userId}
                                   </button>
                                 );
                               })}
                             </div>
                           </div>
-
-                          <input
-                            type="text"
-                            aria-label="Proof instructions for assignee"
-                            value={completionProofPrompt}
-                            onChange={(e) => setCompletionProofPrompt(e.target.value)}
-                            placeholder="Proof instructions for assignee (e.g. Upload front/back photo + voice summary)..."
-                            className="w-full h-8 px-2.5 rounded-lg border border-border bg-input text-xs"
-                          />
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Location Verification Policy Metadata & Pin Map */}
-                    <div className="space-y-2.5 p-3.5">
-                      <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
-                        <MapPin className="h-3.5 w-3.5" aria-hidden /> Task location
-                      </div>
-                      <TaskLocationEditor
-                        workspaceId={resolvedWorkspaceId}
-                        value={locationPolicy}
-                        onChange={setLocationPolicy}
-                      />
-                    </div>
-            </div>
-          </section>
-
-          {/* Everything else stays available here */}
-          <Disclosure
-            icon={Sparkles}
-            label="More options"
-            open={isExpanded}
-            onToggle={() => setIsExpanded((v) => !v)}
-          >
-            <div className="space-y-3 text-xs">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="block text-xs font-semibold text-foreground mb-1">Type</label>
-              <select
-                value={taskType}
-                onChange={(e) => setTaskType(e.target.value)}
-                className="w-full h-9 px-2.5 text-xs bg-input text-foreground border border-border rounded-xl"
-              >
-                {TASK_TYPE_OPTIONS.map((t) => (
-                  <option key={t.value} value={t.value}>
-                    {t.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="task-category" className="block text-xs font-semibold text-foreground mb-1">Category</label>
-              <input
-                id="task-category"
-                value={category}
-                maxLength={60}
-                onChange={(e) => setCategory(e.target.value)}
-                className="w-full h-9 px-2.5 text-xs bg-input text-foreground border border-border rounded-xl"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-foreground mb-1">Initial Status</label>
-              <select
-                value={statusId}
-                onChange={(e) => setStatusId(e.target.value)}
-                className="w-full h-9 px-2.5 text-xs bg-input text-foreground border border-border rounded-xl"
-              >
-                <option value="">Workspace Default</option>
-                {statuses.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-              </div>
-            {projectId && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-[11px] font-medium text-muted-foreground mb-1">
-                    Task Group / Section
-                  </label>
-                  <select
-                    value={taskGroupId}
-                    onChange={(e) => setTaskGroupId(e.target.value)}
-                    className="w-full h-8 px-2.5 text-xs bg-input text-foreground border border-border rounded-lg"
-                  >
-                    <option value="">Ungrouped</option>
-                    {taskGroups.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-medium text-muted-foreground mb-1">Milestone</label>
-                  <select
-                    value={milestoneId}
-                    onChange={(e) => setMilestoneId(e.target.value)}
-                    className="w-full h-8 px-2.5 text-xs bg-input text-foreground border border-border rounded-lg"
-                  >
-                    <option value="">No Milestone</option>
-                    {milestones.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.title}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            )}
-          {/* Departments & Auto-Select Team */}
-          <div className="rounded-xl border border-border bg-card p-3 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                <Layers className="w-3.5 h-3.5 text-primary" /> Departments ({departmentIds.length})
-              </label>
-              {departmentIds.length > 0 && (
-                <label className="flex items-center gap-1.5 text-[11px] cursor-pointer text-primary font-medium">
-                  <input
-                    type="checkbox"
-                    checked={assignToDepartmentMembers}
-                    onChange={(e) => setAssignToDepartmentMembers(e.target.checked)}
-                    className="rounded border-border"
-                  />
-                  <span>Include all active department members</span>
-                </label>
-              )}
-            </div>
-            {departments.length === 0 ? (
-              <p className="text-[11px] text-muted-foreground">
-                No departments linked {projectId ? 'to this project/policy' : 'in this workspace'}.
-              </p>
-            ) : (
-              <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
-                {departments.map((d: any) => {
-                  const selected = departmentIds.includes(d.id);
-                  return (
-                    <button
-                      key={d.id}
-                      type="button"
-                      onClick={() =>
-                        setDepartmentIds(
-                          selected ? departmentIds.filter((id) => id !== d.id) : [...departmentIds, d.id],
-                        )
-                      }
-                      className={`px-2.5 py-1 rounded-full text-[11px] border transition-colors ${
-                        selected
-                          ? 'bg-primary text-primary-foreground border-primary font-medium'
-                          : 'bg-input border-border text-foreground hover:border-primary/40'
-                      }`}
-                    >
-                      {d.name} {d.code ? `[${d.code}]` : ''}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-              <div>
-                <label className="block text-xs font-semibold text-foreground mb-1">Start Date</label>
-                <input
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  className="w-full h-9 px-2 text-xs bg-input text-foreground border border-border rounded-xl"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-foreground mb-1">Start Time</label>
-                <input
-                  type="time"
-                  disabled={isAllDay || !startDate}
-                  value={isAllDay ? '' : startTime}
-                  onChange={(e) => setStartTime(e.target.value)}
-                  className="w-full h-9 px-2 text-xs bg-input text-foreground border border-border rounded-xl disabled:opacity-50"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-foreground mb-1">Est. Minutes</label>
-                <input
-                  type="number"
-                  min={0}
-                  placeholder="e.g. 60"
-                  value={estimatedMinutes}
-                  onChange={(e) => setEstimatedMinutes(e.target.value)}
-                  className="w-full h-9 px-2 text-xs bg-input text-foreground border border-border rounded-xl"
-                />
-              </div>
-              </div>
-                    <div>
-                      <label className="block text-xs font-semibold mb-1">Step-by-Step Instructions</label>
-                      <textarea
-                        rows={3}
-                        value={instructions}
-                        onChange={(e) => setInstructions(e.target.value)}
-                        placeholder="Execution instructions or SOP notes for assignees..."
-                        className="w-full p-2.5 text-xs bg-input text-foreground border border-border rounded-xl"
-                      />
-                    </div>
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="text-xs font-semibold flex items-center gap-1.5">
-                          <Link2 className="w-3.5 h-3.5 text-primary" /> Helpful Links ({links.length})
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => setLinks([...links, { label: '', url: '' }])}
-                          className="text-[11px] font-semibold text-primary hover:underline"
-                        >
-                          + Add Link
-                        </button>
-                      </div>
-                      {links.length > 0 && (
-                        <div className="space-y-1.5">
-                          {links.map((lnk, idx) => (
-                            <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-center">
-                              <input
-                                type="text"
-                                placeholder="Label (e.g. Figma)"
-                                value={lnk.label}
-                                onChange={(e) => {
-                                  const next = [...links];
-                                  next[idx] = { ...next[idx], label: e.target.value };
-                                  setLinks(next);
-                                }}
-                                className="sm:col-span-4 h-7 px-2 rounded-lg border border-border bg-input text-xs"
-                              />
-                              <input
-                                type="url"
-                                placeholder="https://..."
-                                value={lnk.url}
-                                onChange={(e) => {
-                                  const next = [...links];
-                                  next[idx] = { ...next[idx], url: e.target.value };
-                                  setLinks(next);
-                                }}
-                                className="sm:col-span-7 h-7 px-2 rounded-lg border border-border bg-input text-xs"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => setLinks(links.filter((_, i) => i !== idx))}
-                                className="sm:col-span-1 text-muted-foreground hover:text-destructive justify-self-end"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                    {/* Dependencies */}
-                    <div className="p-3 rounded-xl border border-border bg-card space-y-2.5">
-                      <span className="font-semibold flex items-center gap-1.5">
-                        <GitBranch className="w-3.5 h-3.5 text-primary" /> Task Dependencies &amp; Links ({dependencies.length})
-                      </span>
-                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-                        <select
-                          aria-label="Dependency link type"
-                          value={newDepDirection}
-                          onChange={(e) => setNewDepDirection(e.target.value as any)}
-                          className="h-8 px-2 rounded-lg border border-border bg-input text-xs"
-                        >
-                          <option value="BLOCKED_BY">Blocked By</option>
-                          <option value="BLOCKING">Blocks Task</option>
-                          <option value="RELATED_TO">Related To (Informational)</option>
-                        </select>
-                        <input
-                          type="number"
-                          min={0}
-                          max={720}
-                          aria-label="Lag hours"
-                          value={newDepLagHours}
-                          onChange={(e) => setNewDepLagHours(Math.max(0, Number(e.target.value) || 0))}
-                          placeholder="Lag (hrs)"
-                          className="h-8 px-2 rounded-lg border border-border bg-input text-xs"
-                        />
-                        <input
-                          type="text"
-                          value={depSearch}
-                          onChange={(e) => setDepSearch(e.target.value)}
-                          placeholder="Search workspace tasks..."
-                          className="sm:col-span-2 h-8 px-2.5 rounded-lg border border-border bg-input text-xs"
-                        />
-                      </div>
-                      {depResults.length > 0 && (
-                        <div className="max-h-28 overflow-y-auto space-y-1">
-                          {depResults.map((t) => (
-                            <button
-                              key={t.id}
-                              type="button"
-                              onClick={() => {
-                                if (!dependencies.some((d) => d.taskId === t.id && d.direction === newDepDirection)) {
-                                  setDependencies([
-                                    ...dependencies,
-                                    {
-                                      taskId: t.id,
-                                      taskKey: t.taskKey,
-                                      title: t.title,
-                                      direction: newDepDirection,
-                                      lagHours: newDepDirection === 'RELATED_TO' ? 0 : newDepLagHours,
-                                      projectName: t.project?.name,
-                                      statusName: t.status?.name,
-                                    },
-                                  ]);
-                                }
-                                setDepSearch('');
-                                setDepResults([]);
-                              }}
-                              className="w-full text-left px-2 py-1 rounded hover:bg-muted text-[11px] flex items-center justify-between gap-2"
-                            >
-                              <span className="truncate">
-                                <span className="font-mono text-muted-foreground mr-1.5">{t.taskKey}</span>
-                                {t.title}
-                                {t.project?.name ? ` • ${t.project.name}` : ''}
-                                {t.status?.name ? ` (${t.status.name})` : ''}
-                              </span>
-                              <span className="text-primary font-semibold shrink-0">+ Add</span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                      {dependencies.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {dependencies.map((d, i) => (
-                            <span
-                              key={`${d.taskId}-${d.direction}-${i}`}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-border bg-muted text-[11px]"
-                            >
-                              <span className="font-semibold text-primary">
-                                {d.direction === 'BLOCKING'
-                                  ? 'Blocks'
-                                  : d.direction === 'RELATED_TO'
-                                    ? 'Related'
-                                    : 'Blocked by'}
-                              </span>
-                              <span>
-                                {d.taskKey ? `${d.taskKey}: ` : ''}
-                                {d.title || d.taskId}
-                              </span>
-                              {d.lagHours ? <span className="text-muted-foreground">(+{d.lagHours}h)</span> : null}
-                              <button
-                                type="button"
-                                aria-label="Remove dependency"
-                                onClick={() =>
-                                  setDependencies(
-                                    dependencies.filter(
-                                      (x) => !(x.taskId === d.taskId && x.direction === d.direction),
-                                    ),
-                                  )
-                                }
-                              >
-                                <X className="w-3 h-3" />
-                              </button>
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Watchers */}
-                    {allWsMembers.length > 0 && (
-                      <div className="p-2.5 rounded-xl border border-border bg-card space-y-1.5">
-                        <span className="font-semibold">Followers / Watchers ({watcherIds.length})</span>
-                        <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
-                          {allWsMembers.map((m: any) => {
-                            const sel = watcherIds.includes(m.userId);
-                            return (
-                              <button
-                                key={m.userId}
-                                type="button"
-                                onClick={() =>
-                                  setWatcherIds(sel ? watcherIds.filter((x) => x !== m.userId) : [...watcherIds, m.userId])
-                                }
-                                className={`px-2 py-0.5 rounded-full text-[11px] border ${
-                                  sel ? 'bg-primary text-primary-foreground border-primary' : 'bg-input border-border'
-                                }`}
-                              >
-                                {m.user?.displayName || m.userId}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Client Portal Visibility & Association */}
-                    <div className="p-2.5 rounded-xl border border-border bg-card space-y-2">
-                      <span className="font-semibold flex items-center gap-1.5">
-                        <Lock className="w-3.5 h-3.5 text-primary" /> Client Visibility & Request Link
-                      </span>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <select
-                          value={requestedByClientId}
-                          onChange={(e) => setRequestedByClientId(e.target.value)}
-                          className="h-8 px-2 rounded-lg border border-border bg-input text-xs"
-                        >
-                          <option value="">No Requested-By Client</option>
-                          {clients.map((c: any) => (
-                            <option key={c.id} value={c.id}>
-                              Client: {c.name}
-                            </option>
-                          ))}
-                        </select>
-
-                        {projectId ? (
-                          <select
-                            value={visibility}
-                            onChange={(e) => setVisibility(e.target.value as any)}
-                            className="h-8 px-2 rounded-lg border border-border bg-input text-xs"
-                          >
-                            <option value="INTERNAL_ONLY">Internal Team Only</option>
-                            <option value="CLIENT_VISIBLE">Visible in Client Portal</option>
-                            <option value="SELECTED_CLIENTS">Selected Clients Only</option>
-                          </select>
-                        ) : (
-                          <div className="text-[11px] text-muted-foreground flex items-center">
-                            Select a project to enable Client Portal visibility.
-                          </div>
                         )}
-                      </div>
 
-                      {projectId && visibility === 'SELECTED_CLIENTS' && clients.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {clients.map((c: any) => {
-                            const sel = visibleClientIds.includes(c.id);
-                            return (
-                              <button
-                                key={c.id}
-                                type="button"
-                                onClick={() =>
-                                  setVisibleClientIds(
-                                    sel ? visibleClientIds.filter((x) => x !== c.id) : [...visibleClientIds, c.id],
-                                  )
-                                }
-                                className={`px-2 py-0.5 rounded-full text-[11px] border ${
-                                  sel ? 'bg-primary text-primary-foreground border-primary' : 'bg-input border-border'
-                                }`}
+                        {/* Client Portal Visibility & Association */}
+                        <div className="p-2.5 rounded-xl border border-border bg-card space-y-2">
+                          <span className="font-semibold flex items-center gap-1.5">
+                            <Lock className="w-3.5 h-3.5 text-primary" /> Client Visibility & Request Link
+                          </span>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <select
+                              value={requestedByClientId}
+                              onChange={(e) => setRequestedByClientId(e.target.value)}
+                              className="h-8 px-2 rounded-lg border border-border bg-input text-xs"
+                            >
+                              <option value="">No Requested-By Client</option>
+                              {clients.map((c: any) => (
+                                <option key={c.id} value={c.id}>
+                                  Client: {c.name}
+                                </option>
+                              ))}
+                            </select>
+
+                            {projectId ? (
+                              <select
+                                value={visibility}
+                                onChange={(e) => setVisibility(e.target.value as any)}
+                                className="h-8 px-2 rounded-lg border border-border bg-input text-xs"
                               >
-                                {c.name}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
+                                <option value="INTERNAL_ONLY">Internal Team Only</option>
+                                <option value="CLIENT_VISIBLE">Visible in Client Portal</option>
+                                <option value="SELECTED_CLIENTS">Selected Clients Only</option>
+                              </select>
+                            ) : (
+                              <div className="text-[11px] text-muted-foreground flex items-center">
+                                Select a project to enable Client Portal visibility.
+                              </div>
+                            )}
+                          </div>
 
-                      {projectId && visibility !== 'INTERNAL_ONLY' && (
-                        <label className="flex items-center gap-2 cursor-pointer text-[11px]">
-                          <input
-                            type="checkbox"
-                            checked={requiresClientApproval}
-                            onChange={(e) => setRequiresClientApproval(e.target.checked)}
-                          />
-                          <span>Require client approval sign-off on deliverable</span>
-                        </label>
-                      )}
-                    </div>
-            </div>
-          </Disclosure>
+                          {projectId && visibility === 'SELECTED_CLIENTS' && clients.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {clients.map((c: any) => {
+                                const sel = visibleClientIds.includes(c.id);
+                                return (
+                                  <button
+                                    key={c.id}
+                                    type="button"
+                                    onClick={() =>
+                                      setVisibleClientIds(
+                                        sel ? visibleClientIds.filter((x) => x !== c.id) : [...visibleClientIds, c.id],
+                                      )
+                                    }
+                                    className={`px-2 py-0.5 rounded-full text-[11px] border ${
+                                      sel ? 'bg-primary text-primary-foreground border-primary' : 'bg-input border-border'
+                                    }`}
+                                  >
+                                    {c.name}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {projectId && visibility !== 'INTERNAL_ONLY' && (
+                            <label className="flex items-center gap-2 cursor-pointer text-[11px]">
+                              <input
+                                type="checkbox"
+                                checked={requiresClientApproval}
+                                onChange={(e) => setRequiresClientApproval(e.target.checked)}
+                              />
+                              <span>Require client approval sign-off on deliverable</span>
+                            </label>
+                          )}
+                        </div>
+                </div>
+              </Disclosure>
+
+            </aside>
+          </div>
 
           {/* Sticky footer */}
           <div className="sticky bottom-0 z-20 -mx-5 flex flex-col gap-3 border-t border-border bg-card px-5 py-3.5 sm:-mx-7 sm:flex-row sm:items-center sm:justify-between sm:px-7">

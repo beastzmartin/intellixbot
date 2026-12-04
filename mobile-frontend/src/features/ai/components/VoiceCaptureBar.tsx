@@ -9,6 +9,7 @@
 import React, {useCallback, useState} from 'react';
 import {Pressable, StyleSheet, View} from 'react-native';
 
+import {useScopedQuery} from '../../../api/scoped';
 import {Button} from '../../../design/components/Button';
 import {Text} from '../../../design/components/Text';
 import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
@@ -17,13 +18,7 @@ import type {RecordedAudioPayload} from '../../../infrastructure/audio';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {useVoiceRecorder} from '../recording/useVoiceRecorder';
 import {transcribeRecordedAudio} from '../transcription/transcriptionService';
-
-const LANGUAGES: ReadonlyArray<{code: string; label: string}> = [
-  {code: 'auto', label: 'Auto'},
-  {code: 'en', label: 'English'},
-  {code: 'hi', label: 'Hindi'},
-  {code: 'hinglish', label: 'Hinglish'},
-];
+import {fetchVoiceCapabilities, languageChips, voiceAvailability, type VoiceCapabilities} from '../voice/voiceCapabilities';
 
 interface Props {
   scope: ConfirmedScope;
@@ -51,6 +46,14 @@ export function VoiceCaptureBar({
   transcribeOverride,
 }: Props): React.JSX.Element {
   const tokens = useTheme();
+  const caps = useScopedQuery<VoiceCapabilities>({
+    scope,
+    key: ['ai-voice-capabilities'],
+    enabled: true,
+    load: useCallback((signal: AbortSignal) => fetchVoiceCapabilities(scope, signal), [scope]),
+  });
+  const availability = voiceAvailability(caps.data, caps.status !== 'loading');
+  const LANGUAGES = languageChips(caps.data);
   const recorder = useVoiceRecorder(limits);
   const [language, setLanguage] = useState('auto');
   const [transcribing, setTranscribing] = useState(false);
@@ -116,7 +119,13 @@ export function VoiceCaptureBar({
         </View>
       </View>
 
-      {recorder.state === 'idle' && (
+      {availability.kind === 'device_only' && (
+        <Text variant="bodySm" color="secondary">
+          {availability.message}
+        </Text>
+      )}
+
+      {availability.kind === 'cloud' && recorder.state === 'idle' && (
         <View style={styles.controlsRow}>
           <Button
             label={recorder.recorderAvailable ? 'Record voice' : 'Mic requires native module'}
@@ -147,7 +156,14 @@ export function VoiceCaptureBar({
             <Button label="Resume" size="sm" variant="secondary" onPress={() => void recorder.resume()} />
           )}
           <Button label="Stop" size="sm" variant="primary" onPress={() => void recorder.stop()} />
+          <Button label="Cancel" size="sm" variant="ghost" onPress={() => void recorder.discard()} />
         </View>
+      )}
+
+      {availability.kind === 'cloud' && recorder.state === 'idle' && (
+        <Text variant="bodySm" color="secondary">
+          Text appears after you stop recording.{availability.disclosure != null ? ` ${availability.disclosure}` : ''}
+        </Text>
       )}
 
       {recorder.state === 'recorded' && recorder.audio != null && (

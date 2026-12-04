@@ -110,6 +110,18 @@ export class WorkspaceAiController {
     );
   }
 
+  @Get('voice/capabilities')
+  @ApiOperation({
+    summary:
+      'Voice input this workspace may use: on-device dictation first; cloud transcription (a file endpoint, not a live stream) only when allowed',
+  })
+  voiceCapabilities(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
+  ) {
+    return this.engine.voiceCapabilities({ userId, workspaceId });
+  }
+
   @Post('transcribe')
   @ApiOperation({
     summary: 'Speech to text from base64 audio (wav, mp3, flac, m4a, ogg, webm, aac)',

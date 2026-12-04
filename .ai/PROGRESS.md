@@ -1,5 +1,26 @@
 # Project Milestone Progress & Verification Record
 
+## Part 04 — UI/UX, Super Admin AI Controls & Integration (2026-12-04)
+
+- **Status**: `COMPLETED` for the scoped changes, `PARTIALLY VERIFIED`. Not committed. Report: `docs/product/PART04_INTEGRATION_REPORT.md`.
+- **Verification**: backend `tsc` 0, unit 48/48 suites 456/456, integration 7/7 33/33; web `tsc` 0, ESLint 0 errors, tests 174/174; mobile `tsc` 0 in `src/`, Jest 1017 passed / 72 skipped, API drift pass, permissions drift 230/230; mobile ESLint 20 errors (16 baseline + 4 `import/order` in files not touched here). OpenAPI re-exported.
+- **Not verified**: signed-in browser walkthrough, devices, live providers, Postgres E2E, load.
+
+
+## Voice Intelligence Engine — Part 03 (`backend/` + `web-frontend/` + `mobile-frontend/`) (2026-12-04)
+
+- **Status**: `COMPLETED` for the scoped changes, `PARTIALLY VERIFIED`. Not committed. Report: `docs/product/VOICE_ENGINE_REPORT.md`.
+- **Verification**: backend new `voice-routing.spec.ts` + `ai-engine.spec.ts` 33/33, `ai-task-ambiguity.spec.ts` + `ai-task-drafting.spec.ts` 13/13; backend `tsc` has 6 errors, all in files another session is editing at the same time (`organizations.service.ts`, `project-collaboration.service.ts`, `workspaces.service.ts`, `membership-lifecycle.helper.ts`: `DomainEvent.resourceVersion`), which also stop 15 unit suites from compiling; none in Part 03 files. Web `tsc` 0, `npm test` 172/172 (new `voice-session.test.ts` 5/5), ESLint 0 errors on changed files. Mobile `tsc` 0 in `src/`, `npm test` 1017 passed / 72 skipped (new `voice-capabilities.test.ts` 4/4), ESLint 0 errors, `check:api-drift` passes after `generate:api`.
+- **Not verified**: live OpenRouter calls, browser dictation in a real browser, devices; no benchmarks.
+
+
+## Unified Task Creation Engine — Part 02 (`backend/` + `web-frontend/` + `mobile-frontend/`) (2026-12-04)
+
+- **Status**: `COMPLETED` for the scoped changes, `PARTIALLY VERIFIED`. Not committed. Branch `feat/mobile-app`. Matrix: `docs/product/TASK_CREATION_PARITY.md`.
+- **Verification**: backend `tsc` 0; `jest test/unit` 52/52 suites 468/468 (new `task-create-dependencies.spec.ts` 6/6). Web `tsc` 0, `npm test` 167/167, ESLint 0 errors on `AdvancedAddTaskModal.tsx`. Mobile `tsc` 0 errors in `src/` (test-fixture baseline unchanged), `npm test` 1013 passed / 72 skipped, new `tests/unit/tasks/advanced-create.test.ts` 10/10, ESLint 0 errors on changed files.
+- **Not verified**: PostgreSQL E2E for create-with-dependencies; signed-in browser/native walkthrough of the mobile Full Create sections and web upload progress.
+
+
 ## Location-Based Task Management (`backend/` + `web-frontend/` + `mobile-frontend/`) (2026-12-04)
 
 - **Status**: `COMPLETED` in code, `PARTIALLY VERIFIED`. Not committed. Branch `feat/mobile-app`. Report: `docs/product/LOCATION_TASKS_REPORT.md`.

@@ -1,5 +1,6 @@
 'use client';
 
+import { DictateButton } from '@/components/voice/DictateButton';
 import React, { useState, useEffect, useRef } from 'react';
 import { TaskFieldsCard } from './fields/TaskFieldsCard';
 import { TaskLocationPanel } from './TaskLocationPanel';
@@ -2455,6 +2456,11 @@ export function TaskDetailDrawer({
 
                           {/* Comment Composer */}
                           <form onSubmit={handleAddComment} className="space-y-2.5 pt-2">
+                            <DictateButton
+                              workspaceId={workspaceId}
+                              label="Dictate comment"
+                              onText={(t) => setNewComment((c) => (c.trim() ? `${c.trim()} ${t}` : t))}
+                            />
                             <textarea
                               value={newComment}
                               onChange={(e) => {

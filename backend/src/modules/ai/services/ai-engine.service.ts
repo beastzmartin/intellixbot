@@ -23,6 +23,15 @@ import { AiErrorCode, AiException, ProviderError } from '../core/ai-errors';
 import { AI_CONTROL_HOOKS, AiControlHooks, AiRouteHint } from '../core/ai-hooks';
 import { sniffAudioFormat, wavDurationSeconds, whisperLanguage } from '../core/audio';
 import {
+  MODEL_HEALTH_CODES,
+  ModelCircuitBreaker,
+  TranscriptionBusyError,
+  TranscriptionGate,
+  applyPaidFallbackPolicy,
+  buildVoiceCapabilities,
+  type VoiceCapabilities,
+} from '../core/voice-routing';
+import {
   JsonSchema,
   extractJson,
   stripNullOptionals,
@@ -155,6 +164,8 @@ const MAX_BACKOFF_MS = 8_000;
 @Injectable()
 export class AiEngineService {
   private readonly logger = new Logger(AiEngineService.name);
+  private readonly breaker = new ModelCircuitBreaker();
+  private readonly transcriptions = new TranscriptionGate();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -196,7 +207,7 @@ export class AiEngineService {
     const ctx = await this.context(o.actor, feature, 'TRANSCRIPTION', 'TRANSCRIBE', o.model);
     const format = sniffAudioFormat(o.audio);
     const reject = async (
-      code: 'AI_UNSUPPORTED_AUDIO' | 'AI_INPUT_TOO_LARGE' | 'AI_INVALID_INPUT',
+      code: 'AI_UNSUPPORTED_AUDIO' | 'AI_INPUT_TOO_LARGE' | 'AI_INVALID_INPUT' | 'AI_RATE_LIMITED',
       message: string,
     ) => {
       await this.ledger.recordRejected({
@@ -274,93 +285,156 @@ export class AiEngineService {
     }
     const seconds =
       exact ?? Math.min(ctx.platform.maxAudioSeconds, estimateAudioSeconds(o.audio.length, format));
-    const row = await this.ledger.reserve({
-      workspaceId: o.actor.workspaceId,
-      userId: o.actor.userId,
-      feature,
-      operation: 'TRANSCRIBE',
-      templateKey: template.key,
-      templateVersion: template.version,
-      requestedModel: ctx.chain[0].id,
-      keySource: ctx.key.source,
-      estimatedCostNanos: estimateAudioCostNanos(ctx.chain[0].row, seconds),
-      estimatedAudioSeconds: seconds,
-      inputBytes: o.audio.length,
-      inputHash: audioHash,
-      language: o.language || null,
-      ...this.limits(ctx, feature),
-    });
-    const base64 = o.audio.toString('base64');
-    const outcome = await this.withFallback(
-      row.id,
-      ctx,
-      ctx.route?.timeoutMs ?? ctx.platform.transcriptionTimeoutMs,
-      async (model, timeoutMs) => {
-        const r = await this.client.transcribe(
-          ctx.key.apiKey,
-          {
-            model: model.id,
-            audioBase64: base64,
-            format: format as AudioFormat,
-            language,
-            prompt,
-            provider: this.providerPrefs(ctx, false),
-            user: this.endUser(o.actor),
-          },
-          timeoutMs,
-        );
-        const secs = r.usage.seconds ?? r.durationSeconds ?? seconds;
-        const cost = r.usage.costUsd;
-        return {
-          value: {
-            text: r.text.trim(),
-            language: r.language,
-            durationSeconds: r.durationSeconds ?? r.usage.seconds,
-          },
-          model: model.id,
-          provider: null,
-          generationId: r.generationId,
-          promptTokens: r.usage.inputTokens,
-          completionTokens: r.usage.outputTokens,
-          reasoningTokens: 0,
-          cachedTokens: 0,
-          audioSeconds: secs,
-          costNanos: cost !== null ? usdToNanos(cost) : estimateAudioCostNanos(model.row, secs),
-          costSource: cost !== null ? 'PROVIDER' : 'ESTIMATED',
-        };
-      },
-      started,
-    );
-    if (cacheOn && outcome.value.text)
-      await this.cache.set(
-        o.actor.workspaceId,
-        cacheKey,
+    // Bounded concurrency with a bounded wait queue: a full queue is refused before anything is reserved
+    let release: () => void;
+    try {
+      release = await this.transcriptions.acquire({
+        concurrency: ctx.platform.maxConcurrentTranscriptions,
+        queue: ctx.platform.transcriptionQueueLimit,
+      });
+    } catch (err) {
+      if (err instanceof TranscriptionBusyError) throw await reject('AI_RATE_LIMITED', err.message);
+      throw err;
+    }
+    try {
+      const row = await this.ledger.reserve({
+        workspaceId: o.actor.workspaceId,
+        userId: o.actor.userId,
         feature,
-        outcome.model,
-        outcome.value,
-        ctx.platform.cacheTtlSeconds,
-      );
-    const inputLanguage = detectLanguage(outcome.value.text);
-    await this.hooks?.capture(
-      row.id,
-      o.actor.workspaceId,
-      `[audio ${o.audio.length} bytes]`,
-      outcome.value.text,
-    );
-    return {
-      ...outcome.value,
-      meta: this.meta(
+        operation: 'TRANSCRIBE',
+        templateKey: template.key,
+        templateVersion: template.version,
+        requestedModel: ctx.chain[0].id,
+        keySource: ctx.key.source,
+        estimatedCostNanos: estimateAudioCostNanos(ctx.chain[0].row, seconds),
+        estimatedAudioSeconds: seconds,
+        inputBytes: o.audio.length,
+        inputHash: audioHash,
+        language: o.language || null,
+        ...this.limits(ctx, feature),
+      });
+      const base64 = o.audio.toString('base64');
+      const outcome = await this.withFallback(
         row.id,
-        feature,
-        outcome,
         ctx,
-        template,
+        ctx.route?.timeoutMs ?? ctx.platform.transcriptionTimeoutMs,
+        async (model, timeoutMs) => {
+          const r = await this.client
+            .transcribe(
+              ctx.key.apiKey,
+              {
+                model: model.id,
+                audioBase64: base64,
+                format: format as AudioFormat,
+                language,
+                prompt,
+                provider: this.providerPrefs(ctx, false),
+                user: this.endUser(o.actor),
+              },
+              timeoutMs,
+            )
+            .catch((err: unknown) => {
+              // A timed-out transcription may still be processed and billed by the provider; asking the same model
+              // again would pay twice for one recording, so a timeout only moves on to the next model.
+              if (err instanceof ProviderError && err.code === 'AI_TIMEOUT' && err.opts.retryable)
+                throw new ProviderError(err.code, err.message, { ...err.opts, retryable: false });
+              throw err;
+            });
+          const secs = r.usage.seconds ?? r.durationSeconds ?? seconds;
+          const cost = r.usage.costUsd;
+          return {
+            value: {
+              text: r.text.trim(),
+              language: r.language,
+              durationSeconds: r.durationSeconds ?? r.usage.seconds,
+            },
+            model: model.id,
+            provider: null,
+            generationId: r.generationId,
+            promptTokens: r.usage.inputTokens,
+            completionTokens: r.usage.outputTokens,
+            reasoningTokens: 0,
+            cachedTokens: 0,
+            audioSeconds: secs,
+            costNanos: cost !== null ? usdToNanos(cost) : estimateAudioCostNanos(model.row, secs),
+            costSource: cost !== null ? 'PROVIDER' : 'ESTIMATED',
+          };
+        },
         started,
-        inputLanguage,
-        false,
-        outcome.attempts,
-      ),
-    };
+      );
+      if (cacheOn && outcome.value.text)
+        await this.cache.set(
+          o.actor.workspaceId,
+          cacheKey,
+          feature,
+          outcome.model,
+          outcome.value,
+          ctx.platform.cacheTtlSeconds,
+        );
+      const inputLanguage = detectLanguage(outcome.value.text);
+      await this.hooks?.capture(
+        row.id,
+        o.actor.workspaceId,
+        `[audio ${o.audio.length} bytes]`,
+        outcome.value.text,
+      );
+      return {
+        ...outcome.value,
+        meta: this.meta(
+          row.id,
+          feature,
+          outcome,
+          ctx,
+          template,
+          started,
+          inputLanguage,
+          false,
+          outcome.attempts,
+        ),
+      };
+    } finally {
+      release();
+    }
+  }
+
+  /**
+   * What voice input this workspace may use: on-device dictation always comes first; cloud transcription only
+   * when the workspace allows it. Never calls a provider.
+   */
+  async voiceCapabilities(actor: AiActor): Promise<VoiceCapabilities> {
+    await this.authz.assertPermission(actor.userId, 'ai.use', { workspaceId: actor.workspaceId });
+    const platform = await this.settings.platformConfig();
+    const workspace = await this.settings.workspaceConfig(actor.workspaceId);
+    const usable =
+      platform.enabled &&
+      platform.transcriptionEnabled &&
+      workspace.enabled &&
+      workspace.voiceProcessing === 'CLOUD';
+    let chain: Array<{ id: string; row: AiModel | null }> = [];
+    if (usable) {
+      await this.catalog.ensureLoaded();
+      const route = this.hooks ? await this.hooks.route('audio.transcribe', 'TRANSCRIPTION') : null;
+      chain = await this.chain(
+        platform,
+        workspace,
+        'audio.transcribe',
+        'TRANSCRIPTION',
+        null,
+        route,
+      );
+    }
+    return buildVoiceCapabilities({
+      processing: workspace.voiceProcessing,
+      transcriptionEnabled: platform.transcriptionEnabled,
+      deviceDictationEnabled:
+        platform.enabled && workspace.enabled && platform.deviceDictationEnabled,
+      languageCodes: platform.voiceLanguages,
+      chain,
+      paidFallbackAllowed: platform.transcriptionPaidFallback,
+      maxAudioBytes: platform.maxAudioBytes,
+      maxAudioSeconds: platform.maxAudioSeconds,
+      formats: AUDIO_FORMATS,
+    });
   }
 
   /** Resolved model chain for a feature, for display and diagnostics. */
@@ -694,8 +768,18 @@ export class AiEngineService {
       spent.cost += o.costNanos;
       if (o.costSource === 'ESTIMATED') spent.estimated = true;
     };
-    for (let i = 0; i < ctx.chain.length; i++) {
-      const model = ctx.chain[i];
+    // Models whose circuit is open (repeated provider failures just now) are skipped while others remain
+    const models = this.breaker.filter(ctx.chain);
+    for (let i = 0; i < models.length; i++) {
+      const model = models[i];
+      if (!this.breaker.allow(model.id)) {
+        lastError = new ProviderError(
+          'AI_PROVIDER_UNAVAILABLE',
+          'This model is paused for a minute after repeated provider failures.',
+          { retryable: false, fallbackable: true },
+        );
+        continue;
+      }
       const maxRetries = ctx.route?.maxRetries ?? ctx.platform.maxRetries;
       for (let retry = 0; retry <= maxRetries; retry++) {
         const remaining = deadline - Date.now();
@@ -703,7 +787,8 @@ export class AiEngineService {
         attempts++;
         try {
           const out = await attempt(model, Math.min(timeoutMs, remaining));
-          const fallbackUsed = i > 0;
+          this.breaker.success(model.id);
+          const fallbackUsed = model.id !== ctx.chain[0]?.id;
           const totalCost = out.costNanos + spent.cost;
           await this.ledger.complete(requestId, {
             status: 'SUCCESS',
@@ -733,6 +818,7 @@ export class AiEngineService {
           };
         } catch (err) {
           if (!(err instanceof ProviderError)) {
+            this.breaker.neutral(model.id);
             await this.ledger.complete(requestId, {
               status: 'FAILED',
               errorCode: 'INTERNAL',
@@ -746,6 +832,8 @@ export class AiEngineService {
           }
           if (err instanceof InvalidOutputError) addSpent(err.spent);
           lastError = err;
+          if (MODEL_HEALTH_CODES.has(err.code)) this.breaker.failure(model.id);
+          else this.breaker.neutral(model.id);
           this.logger.warn(`AI ${model.id} attempt ${attempts} failed: ${err.code}`);
           if (!err.opts.fallbackable && !err.opts.retryable) break;
           if (!err.opts.retryable || retry === maxRetries) break;
@@ -905,7 +993,8 @@ export class AiEngineService {
         | 'AI_NOT_IN_PLAN'
         | 'AI_NOT_CONFIGURED'
         | 'AI_MODEL_UNAVAILABLE'
-        | 'AI_INVALID_INPUT',
+        | 'AI_INVALID_INPUT'
+        | 'AI_CLOUD_AUDIO_DISABLED',
       message: string,
       keySource: AiKeySource = 'PLATFORM',
     ) => {
@@ -939,6 +1028,15 @@ export class AiEngineService {
       throw await refuse('AI_DISABLED', 'This AI feature is switched off on this platform.');
     if (workspace.disabledFeatures.some((r) => featureMatches(r, feature)))
       throw await refuse('AI_DISABLED', 'This AI feature is switched off in this workspace.');
+    if (kind === 'TRANSCRIPTION' && !platform.transcriptionEnabled)
+      throw await refuse('AI_DISABLED', 'Audio transcription is switched off on this platform.');
+    if (kind === 'TRANSCRIPTION' && workspace.voiceProcessing === 'DEVICE_ONLY') {
+      // Privacy setting: never move this workspace's audio to a cloud model, not even as a fallback
+      throw await refuse(
+        'AI_CLOUD_AUDIO_DISABLED',
+        'This workspace keeps voice on the device. Use on-device dictation instead of cloud transcription.',
+      );
+    }
     const policy = this.hooks ? await this.hooks.checkFeature(actor, feature) : null;
     if (policy) throw await refuse('AI_DISABLED', policy[1]);
     const key = await this.settings.resolveKey(actor.workspaceId, platform, workspace);
@@ -1028,11 +1126,16 @@ export class AiEngineService {
       return ids.slice(0, MAX_CHAIN).map((id) => ({ id, row: null }));
     }
     const byId = new Map(catalog.map((m) => [m.id, m]));
-    return ids
+    const usable = ids
       .map((id) => ({ id, row: byId.get(id) || null }))
       .filter((c) => this.catalog.isUsable(c.row, kind))
-      .filter((c) => !route || !c.row || kind !== 'TEXT' || withinPriceCeiling(route, c.row))
-      .slice(0, MAX_CHAIN);
+      .filter((c) => !route || !c.row || kind !== 'TEXT' || withinPriceCeiling(route, c.row));
+    // A free first transcription model only falls back to paid models when the platform allows it
+    const policed =
+      kind === 'TRANSCRIPTION'
+        ? applyPaidFallbackPolicy(usable, platform.transcriptionPaidFallback)
+        : usable;
+    return policed.slice(0, MAX_CHAIN);
   }
 
   private providerPrefs(ctx: Context, requireParameters: boolean): ProviderPreferences {

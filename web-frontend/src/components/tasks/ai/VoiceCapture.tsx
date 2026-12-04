@@ -6,7 +6,6 @@ import { Button } from '@/components/ui/Button';
 import { aiTasksApi } from '@/lib/api/ai-tasks.api';
 import {
   AUDIO_ACCEPT,
-  SPEECH_LANGUAGES,
   audioUploadProblem,
   formatClock,
   levelFromSamples,
@@ -14,6 +13,13 @@ import {
   pushLevel,
 } from '@/lib/tasks/ai-task-creator';
 import { cn } from '@/lib/utils';
+import { LiveDictation } from '@/components/voice/LiveDictation';
+import {
+  FALLBACK_LANGUAGES,
+  fetchVoiceCapabilities,
+  recognitionConstructor,
+  type VoiceCapabilities,
+} from '@/lib/voice/voice-session';
 
 const BARS = 48;
 
@@ -48,7 +54,7 @@ function Waveform({ levels, progress, active }: { levels: number[]; progress?: n
           <span
             key={i}
             className={cn(
-              'w-full min-w-[2px] rounded-full transition-[height] duration-75',
+              'w-full min-w-[2px] rounded-full motion-safe:transition-[height] motion-safe:duration-75',
               active ? 'bg-primary' : played ? 'bg-primary' : 'bg-border-strong',
             )}
             style={{ height: `${Math.max(8, Math.round(l * 100))}%` }}
@@ -72,6 +78,31 @@ export function VoiceCapture({ workspaceId, maxSeconds, maxBytes, disabled, onTr
   const [language, setLanguage] = useState<string>('auto');
   const [playing, setPlaying] = useState(false);
   const [playProgress, setPlayProgress] = useState(0);
+  const [caps, setCaps] = useState<VoiceCapabilities | null>(null);
+  const [capsLoaded, setCapsLoaded] = useState(false);
+  const [mode, setMode] = useState<'live' | 'record'>('record');
+  const [liveSupported, setLiveSupported] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    const live = !!recognitionConstructor();
+    setLiveSupported(live);
+    void fetchVoiceCapabilities(workspaceId).then((c) => {
+      if (!alive) return;
+      setCaps(c);
+      setCapsLoaded(true);
+      if (c?.device?.allowed === false) setLiveSupported(false);
+      // Live dictation first where the browser offers it; recording when it does not
+      const liveAllowed = live && c?.device?.allowed !== false;
+      setMode(liveAllowed || c?.cloud.allowed === false ? 'live' : 'record');
+    });
+    return () => {
+      alive = false;
+    };
+  }, [workspaceId]);
+
+  const cloudAllowed = caps?.cloud.allowed !== false;
+  const languages = caps?.languages?.length ? caps.languages : FALLBACK_LANGUAGES;
 
   const recorder = useRef<MediaRecorder | null>(null);
   const stream = useRef<MediaStream | null>(null);
@@ -201,7 +232,9 @@ export function VoiceCapture({ workspaceId, maxSeconds, maxBytes, disabled, onTr
           ? 'Microphone access was blocked. Allow it in the browser’s site settings, or upload a recording.'
           : name === 'NotFoundError'
             ? 'No microphone was found. Connect one or upload a recording.'
-            : 'The microphone could not be started. Try again or upload a recording.',
+            : name === 'NotReadableError'
+              ? 'The microphone is in use by another app or tab. Close it and try again.'
+              : 'The microphone could not be started. Try again or upload a recording.',
       );
       setPhase('idle');
     }
@@ -275,13 +308,78 @@ export function VoiceCapture({ workspaceId, maxSeconds, maxBytes, disabled, onTr
   const recording = phase === 'recording' || phase === 'paused';
   const remaining = Math.max(0, maxSeconds - elapsed);
 
+  if (!capsLoaded) return null;
+
+  const modeSwitch = (cloudAllowed && liveSupported) || mode === 'live' ? (
+    <div className="mb-3 flex flex-wrap items-center gap-2">
+      {cloudAllowed && liveSupported && (
+        <div className="flex rounded-lg border border-border p-0.5 text-xs" role="tablist" aria-label="Voice input mode">
+          {(
+            [
+              ['live', 'Live dictation'],
+              ['record', 'Record a voice note'],
+            ] as const
+          ).map(([m, label]) => (
+            <button
+              key={m}
+              type="button"
+              role="tab"
+              aria-selected={mode === m}
+              disabled={recording || phase === 'transcribing'}
+              onClick={() => setMode(m)}
+              className={cn('rounded-md px-2.5 py-1', mode === m ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground')}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      {mode === 'live' && (
+        <label className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground">
+          Language
+          <select
+            value={language}
+            onChange={(e) => setLanguage(e.target.value)}
+            className="h-8 rounded-lg border border-border bg-input px-2 text-xs text-foreground"
+          >
+            {languages.map((l) => (
+              <option key={l.code} value={l.code}>
+                {l.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+    </div>
+  ) : null;
+
+  if (mode === 'live') {
+    return (
+      <div className="rounded-xl border border-border bg-surface p-3" aria-label="Voice instruction">
+        {modeSwitch}
+        {caps?.device?.allowed === false ? (
+          <p className="text-xs text-muted-foreground">Voice input is switched off for this workspace. Type the instruction instead.</p>
+        ) : (
+          <LiveDictation
+            language={language}
+            languages={languages}
+            deviceOnly={caps?.processing === 'DEVICE_ONLY'}
+            disabled={disabled}
+            onUse={onTranscript}
+          />
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="rounded-xl border border-border bg-surface p-3" aria-label="Voice instruction">
+      {modeSwitch}
       <div className="flex items-center gap-3">
         {recording || phase === 'starting' ? (
           <>
             <div className="flex shrink-0 items-center gap-1.5">
-              <span className={cn('h-2 w-2 rounded-full', phase === 'recording' ? 'animate-pulse bg-destructive' : 'bg-muted-foreground')} aria-hidden />
+              <span className={cn('h-2 w-2 rounded-full', phase === 'recording' ? 'motion-safe:animate-pulse bg-destructive' : 'bg-muted-foreground')} aria-hidden />
               <span className="font-mono text-[13px] tabular-nums text-foreground" aria-label="Recording time">
                 {formatClock(elapsed)}
               </span>
@@ -334,7 +432,7 @@ export function VoiceCapture({ workspaceId, maxSeconds, maxBytes, disabled, onTr
               <Upload className="h-4 w-4" strokeWidth={1.5} />
               Upload audio
             </Button>
-            <span className="ml-auto hidden text-xs text-muted-foreground sm:inline">Up to {Math.floor(maxSeconds / 60)} min · English, Hindi, Hinglish</span>
+            <span className="ml-auto hidden text-xs text-muted-foreground sm:inline">Up to {Math.floor(maxSeconds / 60)} min · text appears after you stop</span>
           </>
         )}
         <input ref={fileInput} type="file" accept={AUDIO_ACCEPT} className="hidden" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ''; }} />
@@ -356,8 +454,8 @@ export function VoiceCapture({ workspaceId, maxSeconds, maxBytes, disabled, onTr
               className="h-8 rounded-lg border border-border bg-input px-2 text-xs text-foreground"
               disabled={phase === 'transcribing'}
             >
-              {SPEECH_LANGUAGES.map((l) => (
-                <option key={l.value} value={l.value}>
+              {languages.map((l) => (
+                <option key={l.code} value={l.code}>
                   {l.label}
                 </option>
               ))}
@@ -378,6 +476,8 @@ export function VoiceCapture({ workspaceId, maxSeconds, maxBytes, disabled, onTr
           </div>
         </div>
       )}
+
+      {clip && !recording && caps?.disclosure && <p className="mt-2 text-[11px] text-muted-foreground">{caps.disclosure}</p>}
 
       {phase === 'transcribing' && (
         <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground" aria-live="polite">

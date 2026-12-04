@@ -1,3 +1,4 @@
+import { VOICE_LANGUAGES, isFreeModel } from '../core/voice-routing';
 import {
   BadRequestException,
   ForbiddenException,
@@ -12,7 +13,7 @@ import { PlatformActor, PlatformAuditService } from '../../saas/core/platform-au
 import { FEATURE_KEY_PATTERN, featureKind, MODEL_ID_PATTERN } from '../core/ai.constants';
 import { AiCatalogService } from '../services/ai-catalog.service';
 import { AiEngineService } from '../services/ai-engine.service';
-import { AiSettingsService } from '../services/ai-settings.service';
+import { AiSettingsService, normalizePlatformConfig } from '../services/ai-settings.service';
 import { AiAlertsService } from './ai-alerts.service';
 import { AiControlHooksService } from './ai-control-hooks.service';
 import { AiControlStore, toLimit, toRoute } from './ai-control-store.service';
@@ -900,6 +901,79 @@ export class AiControlAdminService {
       updated: input,
     });
     return next;
+  }
+
+  // ==== voice ================================================================================================
+
+  /** Voice settings for the Super Admin: switches, routing, limits, languages and what is kept. */
+  async voiceSettings() {
+    const cfg = await this.settings.platformConfig();
+    const control = await this.store.config();
+    const chain = [cfg.defaultTranscriptionModel, ...cfg.transcriptionFallbackModels];
+    const models = await Promise.all(
+      chain.map(async (id) => {
+        const row = await this.catalog.get(id);
+        return {
+          id,
+          available: this.catalog.isUsable(row, 'TRANSCRIPTION'),
+          free: isFreeModel({ id, row: row || null }),
+        };
+      }),
+    );
+    return {
+      aiEnabled: cfg.enabled,
+      transcriptionEnabled: cfg.transcriptionEnabled,
+      deviceDictationEnabled: cfg.deviceDictationEnabled,
+      transcriptionPaidFallback: cfg.transcriptionPaidFallback,
+      models,
+      maxAudioSeconds: cfg.maxAudioSeconds,
+      maxAudioBytes: cfg.maxAudioBytes,
+      maxConcurrentTranscriptions: cfg.maxConcurrentTranscriptions,
+      transcriptionQueueLimit: cfg.transcriptionQueueLimit,
+      voiceLanguages: cfg.voiceLanguages,
+      allLanguages: VOICE_LANGUAGES,
+      localEngine: {
+        status: 'NOT_INSTALLED' as const,
+        note: 'whisper.cpp is proposed, not installed.',
+      },
+      retention: {
+        recordings: 'Never stored: audio is held in memory only while it is transcribed.',
+        transcriptPreviews: control.privacy.storePreviews
+          ? `Stored redacted for ${control.privacy.previewRetentionDays} day(s)`
+          : 'Not stored',
+        transcriptCacheSeconds: cfg.cacheTtlSeconds,
+      },
+    };
+  }
+
+  async setVoiceSettings(
+    actor: PlatformActor,
+    input: {
+      transcriptionEnabled?: boolean;
+      deviceDictationEnabled?: boolean;
+      transcriptionPaidFallback?: boolean;
+      maxAudioSeconds?: number;
+      maxConcurrentTranscriptions?: number;
+      transcriptionQueueLimit?: number;
+      voiceLanguages?: string[];
+    },
+    reason: string,
+  ) {
+    const cfg = await this.settings.platformConfig();
+    const patch = Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined));
+    const next = normalizePlatformConfig({ ...cfg, ...patch });
+    await this.settings.savePlatformConfig(next, actor.userId);
+    await this.platformAudit.log(actor, {
+      action: 'ai.voice.settings',
+      targetType: 'AI_SETTINGS',
+      targetId: 'platform',
+      reason,
+      previous: Object.fromEntries(
+        Object.keys(patch).map((k) => [k, (cfg as unknown as Record<string, unknown>)[k]]),
+      ),
+      updated: patch,
+    });
+    return this.voiceSettings();
   }
 
   // ==== plans, credits and add-ons ===========================================================================

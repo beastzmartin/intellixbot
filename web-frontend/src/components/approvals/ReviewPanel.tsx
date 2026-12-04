@@ -1,5 +1,6 @@
 'use client';
 
+import { DictateButton } from '@/components/voice/DictateButton';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Download, Eye, Paperclip, RefreshCw } from 'lucide-react';
@@ -214,6 +215,7 @@ export function ReviewPanel({ requestId, workspaceId, onClose, onChanged }: { re
           <div className="shrink-0 space-y-3 border-t border-border px-5 py-4">
             {level && level.reviewChecklist.length > 0 && <div>{level.reviewChecklist.map((c) => <Toggle key={c.id} label={c.label} hint={c.required === false ? 'Optional' : undefined} checked={checks.includes(c.id)} onChange={(v) => setChecks(v ? [...checks, c.id] : checks.filter((x) => x !== c.id))} />)}</div>}
             <textarea rows={2} aria-label="Review comment" className={area} placeholder={level?.requireComment ? 'Comment (required to approve)' : 'Comment'} value={comment} onChange={(e) => setComment(e.target.value)} maxLength={4000} />
+            <DictateButton workspaceId={workspaceId} label="Dictate comment" onText={(t) => setComment((c) => (c.trim() ? `${c.trim()} ${t}` : t).slice(0, 4000))} />
             {files.length > 0 && <p className="text-xs text-muted-foreground">Attached: {files.map((f) => f.originalFileName).join(', ')}</p>}
             <div className="flex flex-wrap items-center gap-2">
               {d.actions.approve && <Button loading={busy === 'APPROVE'} disabled={Boolean(busy) || (level?.requireComment && !comment.trim())} onClick={() => decide('APPROVE')}>Approve</Button>}

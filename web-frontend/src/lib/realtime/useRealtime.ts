@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import { useRealtime } from './RealtimeProvider';
+import { eventMatchesChannel } from './scope';
 
 export type EventHandlerMap = Record<string, (payload: any) => void>;
 
@@ -31,6 +32,8 @@ export function useRealtimeChannel(
 
     Object.keys(handlersRef.current).forEach((eventName) => {
       const handler = (data: any) => {
+        // Another workspace's (or project's) event reaching this listener through a different room
+        if (!eventMatchesChannel(channel, data)) return;
         const eventId = data?.eventId;
         if (eventId) {
           if (seenEventIds.has(eventId)) return;

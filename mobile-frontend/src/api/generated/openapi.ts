@@ -4446,6 +4446,178 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tasks/{taskId}/location": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Task location rules, progress and the caller's next step */
+        get: operations["TaskLocationController_getState"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{taskId}/location/check-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check in with one device reading (assignees only). Recorded even when it fails. */
+        post: operations["TaskLocationController_checkIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{taskId}/location/check-out": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check out with one device reading (assignees only). Recorded even when it fails. */
+        post: operations["TaskLocationController_checkOut"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{taskId}/location/checkpoints/{checkpointId}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verify one checkpoint with one device reading */
+        post: operations["TaskLocationController_verifyCheckpoint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{taskId}/location/exceptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Request a location exception for a specific step */
+        post: operations["TaskLocationController_requestException"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/locations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Saved workspace locations */
+        get: operations["TaskLocationController_listSaved"];
+        put?: never;
+        /** Create a saved location (settings.update) */
+        post: operations["TaskLocationController_createSaved"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/locations/{locationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Edit, archive or restore a saved location (settings.update). Existing tasks keep their own copy. */
+        patch: operations["TaskLocationController_updateSaved"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-tasks/nearby": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Open tasks assigned to the caller near a point (point is not stored) */
+        get: operations["TaskLocationController_nearby"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Location privacy settings (settings.read) */
+        get: operations["TaskLocationController_getSettings"];
+        /** Change location data retention (settings.security) */
+        put: operations["TaskLocationController_updateSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-settings/purge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Erase captured coordinates past the retention period now (settings.security) */
+        post: operations["TaskLocationController_purge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspaceId}/tasks/archived": {
         parameters: {
             query?: never;
@@ -14762,6 +14934,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/ai/voice/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Voice input this workspace may use: on-device dictation first; cloud transcription (a file endpoint, not a live stream) only when allowed */
+        get: operations["WorkspaceAiController_voiceCapabilities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspaceId}/ai/transcribe": {
         parameters: {
             query?: never;
@@ -15517,6 +15706,24 @@ export interface paths {
         };
         get?: never;
         put: operations["PlatformAiControlController_defaults"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/ai/control/voice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Voice settings: transcription and dictation switches, routing, limits, languages, retention */
+        get: operations["PlatformAiControlController_voice"];
+        /** Change voice settings (audited) */
+        put: operations["PlatformAiControlController_setVoice"];
         post?: never;
         delete?: never;
         options?: never;
@@ -18046,6 +18253,69 @@ export interface components {
             /** @description Same key on a retry: tasks already created are returned instead of created twice. */
             idempotencyKey?: string;
         };
+        VerifyTaskLocationDto: {
+            /** @description Measured device WGS84 latitude */
+            latitude?: number;
+            /** @description Measured device WGS84 longitude */
+            longitude?: number;
+            /** @description GPS horizontal accuracy in meters */
+            accuracyMeters?: number;
+            /** @description ISO timestamp when coordinates were captured */
+            capturedAt?: string;
+            /** @enum {string} */
+            deviceSource?: "BROWSER" | "WEB" | "MOBILE";
+            permissionDenied?: boolean;
+            failureReason?: string;
+            /**
+             * @description Step this reading is for. Omitted: check-in if one is required and missing, else check-out.
+             * @enum {string}
+             */
+            phase?: "CHECK_IN" | "CHECK_OUT" | "CHECKPOINT";
+            /** @description Checkpoint id when phase is CHECKPOINT */
+            checkpointId?: string;
+            /** @description The OS flagged this reading as mock/simulated (Android isFromMockProvider / iOS isSimulatedBySoftware). A risk signal, not proof either way. */
+            isMocked?: boolean;
+            /** @description Captured while offline and sent later. Recorded as PENDING_REVIEW (never verified) if too old and the task allows it. */
+            queuedOffline?: boolean;
+            /** @description Client-generated id (8–80 chars [A-Za-z0-9_-]). Re-sending the same id returns the original record. */
+            clientEventId?: string;
+            /** @description Free-form device/app description for audit */
+            deviceHint?: string;
+        };
+        RequestLocationExceptionDto: {
+            /** @description Reason why on-site GPS verification could not pass normally */
+            reason: string;
+            /** @enum {string} */
+            phase?: "CHECK_IN" | "CHECK_OUT" | "CHECKPOINT";
+            checkpointId?: string;
+        };
+        SavedLocationDto: {
+            name?: string;
+            /** @enum {string} */
+            kind?: "OFFICE" | "BRANCH" | "WAREHOUSE" | "CLIENT_SITE" | "OTHER";
+            address?: Record<string, never>;
+            latitude?: number;
+            longitude?: number;
+            defaultRadiusMeters?: number;
+            notes?: Record<string, never>;
+        };
+        UpdateSavedLocationDto: {
+            name?: string;
+            /** @enum {string} */
+            kind?: "OFFICE" | "BRANCH" | "WAREHOUSE" | "CLIENT_SITE" | "OTHER";
+            address?: Record<string, never>;
+            latitude?: number;
+            longitude?: number;
+            defaultRadiusMeters?: number;
+            notes?: Record<string, never>;
+            /** @description Archive (true) or restore (false). Archived locations cannot be assigned to new tasks; existing tasks keep their copy. */
+            archived?: boolean;
+            expectedVersion?: number;
+        };
+        LocationSettingsDto: {
+            /** @description Days to keep captured coordinates before they are erased */
+            retentionDays: number;
+        };
         InlineTagInputDto: {
             /**
              * @description Tag name
@@ -18504,29 +18774,13 @@ export interface components {
             comment?: string;
             rejectionReason?: string;
         };
-        VerifyTaskLocationDto: {
-            /** @description Measured device WGS84 latitude */
-            latitude?: number;
-            /** @description Measured device WGS84 longitude */
-            longitude?: number;
-            /** @description GPS horizontal accuracy in meters */
-            accuracyMeters?: number;
-            /** @description ISO timestamp when coordinates were captured */
-            capturedAt?: string;
-            /** @enum {string} */
-            deviceSource?: "BROWSER" | "WEB" | "MOBILE";
-            permissionDenied?: boolean;
-            failureReason?: string;
-        };
-        RequestLocationExceptionDto: {
-            /** @description Reason why on-site GPS verification could not pass normally */
-            reason: string;
-        };
         ReviewLocationExceptionDto: {
             /** @enum {string} */
             decision: "APPROVE" | "REJECT" | "APPROVED" | "REJECTED";
             comment?: string;
             note?: string;
+            /** @description Decide this specific pending record; default is the oldest pending one */
+            verificationId?: string;
         };
         SaveTaskDraftDto: {
             /**
@@ -21443,6 +21697,8 @@ export interface components {
             model?: string;
         };
         PlatformAiSettingsDto: {
+            /** @description Allow a paid model after a free transcription model fails */
+            transcriptionPaidFallback?: boolean;
             /** @description order, ignore, allowFallbacks, dataCollection ("allow"|"deny"), sort ("price"|"throughput"|"latency"|null) */
             provider?: Record<string, never>;
             /** @description Feature rules switched off, e.g. ["ideas", "reports.ai_analysis"] */
@@ -21460,6 +21716,7 @@ export interface components {
         RotateKeyDto: Record<string, never>;
         KeyStateDto: Record<string, never>;
         DefaultsDto: Record<string, never>;
+        VoiceSettingsDto: Record<string, never>;
         ModelUpdateDto: Record<string, never>;
         RouteDto: Record<string, never>;
         PlatformPolicyDto: Record<string, never>;
@@ -21473,6 +21730,11 @@ export interface components {
             monthlyBudgetUsd?: Record<string, never>;
             /** @description Per-feature model, e.g. {"text.summarize": {"model": "google/gemini-2.5-flash-lite"}} */
             featureModels?: Record<string, never>;
+            /**
+             * @description CLOUD lets recordings go to speech-to-text models; DEVICE_ONLY keeps voice on the device or browser
+             * @enum {string}
+             */
+            voiceProcessing?: "CLOUD" | "DEVICE_ONLY";
             /** @description Feature rules switched off, e.g. ["ideas", "reports.ai_analysis"] */
             disabledFeatures?: string[];
             /** @description Requests per member per UTC day for a feature rule, e.g. {"reports.ai_analysis": 5} */
@@ -28169,6 +28431,270 @@ export interface operations {
         };
         responses: {
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskLocationController_getState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskLocationController_checkIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyTaskLocationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskLocationController_checkOut: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyTaskLocationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskLocationController_verifyCheckpoint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                taskId: string;
+                checkpointId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyTaskLocationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskLocationController_requestException: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequestLocationExceptionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskLocationController_listSaved: {
+        parameters: {
+            query?: {
+                includeArchived?: boolean;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskLocationController_createSaved: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SavedLocationDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskLocationController_updateSaved: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                locationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSavedLocationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskLocationController_nearby: {
+        parameters: {
+            query: {
+                latitude: number;
+                longitude: number;
+                radiusMeters?: number;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskLocationController_getSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskLocationController_updateSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocationSettingsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskLocationController_purge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -44286,6 +44812,25 @@ export interface operations {
             };
         };
     };
+    WorkspaceAiController_voiceCapabilities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     WorkspaceAiController_transcribeJson: {
         parameters: {
             query?: never;
@@ -45259,6 +45804,44 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["DefaultsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAiControlController_voice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAiControlController_setVoice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoiceSettingsDto"];
             };
         };
         responses: {

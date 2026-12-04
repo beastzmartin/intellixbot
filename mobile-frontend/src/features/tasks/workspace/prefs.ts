@@ -6,6 +6,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import type {ConfirmedScope} from '../../workspaces/types';
+import type {AdvancedCreateState} from '../editor/advanced/advancedCreate';
 
 import {EMPTY_FILTERS, type GroupKey, type SortKey, type TaskFilters, type TaskLayout, type TaskScopeTab} from './logic';
 
@@ -31,6 +32,8 @@ export interface NewTaskDraft {
   statusId: string | null;
   assigneeIds: string[];
   labelIds: string[];
+  /** Full Create settings. The location site is never stored on the device. */
+  advanced?: Partial<AdvancedCreateState>;
 }
 
 const key = (kind: 'view' | 'draft', scope: ConfirmedScope): string => `atmp.tasks.${kind}.${scope.accountId}.${scope.workspaceId}`;

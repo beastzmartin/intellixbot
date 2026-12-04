@@ -577,6 +577,39 @@ export function completenessWarnings(d: ResolvedDraft, catalog: DraftCatalog): D
   return out;
 }
 
+/**
+ * Warns when a chosen member shares a first name (or full name) with other members, since a transcript such as
+ * "assign it to Rahul" cannot tell them apart. The warning names every candidate so the person picks one
+ * before confirming; nothing is chosen for them silently.
+ */
+export function ambiguousMemberWarnings(
+  assigneeIds: string[],
+  members: ReadonlyArray<Pick<CatalogMember, 'id' | 'name' | 'detail'>>,
+): DraftWarning[] {
+  const first = (name: string) => name.trim().toLowerCase().split(/\s+/)[0] || '';
+  const out: DraftWarning[] = [];
+  for (const id of assigneeIds) {
+    const chosen = members.find((m) => m.id === id);
+    if (!chosen || !first(chosen.name)) continue;
+    const alike = members.filter(
+      (m) =>
+        m.id !== id &&
+        (first(m.name) === first(chosen.name) ||
+          m.name.trim().toLowerCase() === chosen.name.trim().toLowerCase()),
+    );
+    if (!alike.length) continue;
+    const label = (m: Pick<CatalogMember, 'name' | 'detail'>) =>
+      m.detail ? `${m.name} (${m.detail})` : m.name;
+    out.push({
+      field: 'assigneeIds',
+      code: 'AMBIGUOUS_ASSIGNEE',
+      message: `"${chosen.name}" could also mean ${alike.map(label).join(', ')}. Check the assignee before creating.`,
+      severity: 'warning',
+    });
+  }
+  return out;
+}
+
 /** Converts the model's answer into drafts that reference real records, with warnings for anything dropped. */
 export function resolveModelOutput(
   output: ModelOutput,
@@ -617,6 +650,8 @@ export function resolveModelOutput(
     const assigneeIds = [
       ...new Set((t.assignees || []).map(assignable).filter((x): x is string => Boolean(x))),
     ];
+    // Spoken or typed names are often first names only; make the person choose when several members match
+    warnings.push(...ambiguousMemberWarnings(assigneeIds, catalog.members));
     const labelIds = [
       ...new Set(
         (t.tags || []).map((k) => labels.get(k)?.id).filter((x): x is string => Boolean(x)),

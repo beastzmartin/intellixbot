@@ -23,7 +23,8 @@ export type AiErrorCode =
   | 'AI_CATALOG_UNAVAILABLE'
   | 'AI_UNSUPPORTED_AUDIO'
   | 'AI_QUOTA_EXCEEDED'
-  | 'AI_CREDITS_EXHAUSTED';
+  | 'AI_CREDITS_EXHAUSTED'
+  | 'AI_CLOUD_AUDIO_DISABLED';
 
 const STATUS: Record<AiErrorCode, number> = {
   AI_DISABLED: HttpStatus.FORBIDDEN,
@@ -48,6 +49,7 @@ const STATUS: Record<AiErrorCode, number> = {
   AI_UNSUPPORTED_AUDIO: HttpStatus.UNSUPPORTED_MEDIA_TYPE,
   AI_QUOTA_EXCEEDED: HttpStatus.TOO_MANY_REQUESTS,
   AI_CREDITS_EXHAUSTED: HttpStatus.PAYMENT_REQUIRED,
+  AI_CLOUD_AUDIO_DISABLED: HttpStatus.FORBIDDEN,
 };
 
 export class AiException extends HttpException {

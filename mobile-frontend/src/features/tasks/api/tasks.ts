@@ -13,6 +13,7 @@ import type {ApiResult} from '../../../api/client';
 import {scopedRead, scopedWrite} from '../../../api/scoped';
 import {apiPaths} from '../../../config/api';
 import type {ConfirmedScope} from '../../workspaces/types';
+import type {AdvancedPayload} from '../editor/advanced/advancedCreate';
 
 import {
   AckSchema,
@@ -184,7 +185,7 @@ export async function createUnifiedTask(
     requiresCompletionProof?: boolean;
     completionProofType?: string;
     completionProofPrompt?: string;
-  },
+  } & Omit<AdvancedPayload, 'checklists' | 'subtasks' | 'estimatedMinutes' | 'requiresCompletionProof' | 'completionProofType' | 'completionProofPrompt'>,
 ): Promise<{result: ApiResult<CreateUnifiedResponse>; stillCurrent: boolean}> {
   return scopedWrite(scope, `${BASE}/workspaces/${scope.workspaceId}/tasks/unified`, CreateUnifiedResponseSchema, {
     method: 'POST',

@@ -102,6 +102,21 @@ export interface AiPlatformConfig {
   textFallbackModels: string[];
   defaultTranscriptionModel: string;
   transcriptionFallbackModels: string[];
+  /**
+   * When the first transcription model is free, may a failure fall back to a paid model? Off keeps free-model
+   * failures from turning into billable requests.
+   */
+  transcriptionPaidFallback: boolean;
+  /** Cloud speech-to-text for every workspace; off refuses every transcription request. */
+  transcriptionEnabled: boolean;
+  /** Clients may offer browser / device live dictation. */
+  deviceDictationEnabled: boolean;
+  /** Voice language codes offered to people (subset of VOICE_LANGUAGES). */
+  voiceLanguages: string[];
+  /** Transcriptions running at once per server instance. */
+  maxConcurrentTranscriptions: number;
+  /** Transcriptions allowed to wait for a slot; beyond this requests are refused as busy. */
+  transcriptionQueueLimit: number;
   /** Empty list: every available model of the right kind may be chosen by workspaces. */
   allowedTextModels: string[];
   allowedTranscriptionModels: string[];
@@ -146,6 +161,11 @@ export interface AiWorkspaceConfig {
   requireOwnKey: boolean;
   /** Stricter data policy for this workspace; null keeps the platform setting. */
   dataCollection: 'allow' | 'deny' | null;
+  /**
+   * CLOUD: recordings may be sent to the configured speech-to-text models. DEVICE_ONLY: only on-device or
+   * browser recognition; the server refuses cloud transcription instead of switching to it.
+   */
+  voiceProcessing: 'CLOUD' | 'DEVICE_ONLY';
   /** Feature rules switched off in this workspace. */
   disabledFeatures: string[];
   /** Requests per member per UTC day for a feature rule; the lower of this and the platform limit applies. */
@@ -158,6 +178,12 @@ export const DEFAULT_PLATFORM_CONFIG: AiPlatformConfig = {
   textFallbackModels: [...PREFERRED_TEXT_FALLBACKS],
   defaultTranscriptionModel: PREFERRED_STT_MODEL,
   transcriptionFallbackModels: [...PREFERRED_STT_FALLBACKS],
+  transcriptionPaidFallback: true,
+  transcriptionEnabled: true,
+  deviceDictationEnabled: true,
+  voiceLanguages: ['auto', 'en', 'hi', 'hinglish', 'as'],
+  maxConcurrentTranscriptions: 4,
+  transcriptionQueueLimit: 16,
   allowedTextModels: [],
   allowedTranscriptionModels: [],
   featureModels: {},
@@ -192,6 +218,7 @@ export const DEFAULT_WORKSPACE_CONFIG: AiWorkspaceConfig = {
   cacheEnabled: true,
   requireOwnKey: false,
   dataCollection: null,
+  voiceProcessing: 'CLOUD',
   disabledFeatures: [],
   featureDailyLimits: {},
 };

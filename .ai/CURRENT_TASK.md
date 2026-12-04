@@ -1,5 +1,32 @@
 # Active Task Specification
 
+## Completed (2026-12-04): Part 04 — UI/UX, Super Admin AI Controls & Integration
+
+- **Status**: `COMPLETED` for the scoped changes, `PARTIALLY VERIFIED`. Not committed.
+- **Deliverables**: admin Voice tab + `GET/PUT /platform/ai/control/voice`; platform `transcriptionEnabled`, `deviceDictationEnabled`, `voiceLanguages`, `maxConcurrentTranscriptions`, `transcriptionQueueLimit`; workspace voice privacy in admin; usage free/paid/unconfirmed and text/transcription split; transcription concurrency gate; web realtime channel scoping; web two-column create form; mobile full-screen create with persistent submit; location "Try again" (web, mobile); reduced-motion voice UI.
+- **Gaps**: `.ai/KNOWN_ISSUES.md` §44.
+
+---
+
+
+## Completed (2026-12-04): Voice Intelligence Engine (Part 03)
+
+- **Status**: `COMPLETED` for the scoped changes, `PARTIALLY VERIFIED`. Not committed.
+- **Deliverables**: `ai/core/voice-routing.ts` (free/paid policy, circuit breaker, languages, capabilities); engine `DEVICE_ONLY` refusal, no same-model retry after transcription timeout, `GET /workspaces/{id}/ai/voice/capabilities`; `AMBIGUOUS_ASSIGNEE` draft warning; web `lib/voice/*`, `LiveDictation`, `DictateButton` (comments, approval review, command palette), `VoiceCapture` live/record modes; mobile `features/ai/voice/voiceCapabilities.ts` and `VoiceCaptureBar` policy gate; mobile generated API types regenerated.
+- **Gaps**: `.ai/KNOWN_ISSUES.md` §43.
+
+---
+
+
+## Completed (2026-12-04): Unified Advanced Task Creation Engine (Part 02)
+
+- **Status**: `COMPLETED` for the scoped changes, `PARTIALLY VERIFIED`. Not committed. Branch `feat/mobile-app`.
+- **Deliverables**: parity matrix `docs/product/TASK_CREATION_PARITY.md`; backend create-path dependency validation (`tasks/services/task-create-dependencies.helper.ts`, `TasksService.validateCreateDependencies`); web attachment size check, upload progress and honest post-create upload failure; mobile Full Create (`features/tasks/editor/advanced/`) wired into `CreateTaskSheet` with Today/Tomorrow/Next week presets and a requirement summary.
+- **Gaps**: see matrix "Known limitations" and `.ai/KNOWN_ISSUES.md` §40.
+
+---
+
+
 ## Completed (2026-12-04): Location-Based Task Management (Part 01)
 
 - **Status**: `COMPLETED` in code, `PARTIALLY VERIFIED`. Not committed. Branch `feat/mobile-app`.

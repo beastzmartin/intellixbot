@@ -15,6 +15,7 @@ import type {ApiResult} from '../../../api/client';
 import {scopedRead, scopedWrite, type ScopedWriteResult} from '../../../api/scoped';
 import {apiPaths} from '../../../config/api';
 import type {ConfirmedScope} from '../../workspaces/types';
+import type {AdvancedPayload} from '../editor/advanced/advancedCreate';
 
 import {
   AssignmentRowsSchema,
@@ -121,7 +122,7 @@ export function createTaskList(scope: ConfirmedScope, projectId: string, name: s
 
 // ---------------------------------------------------------------- creates inside a parent
 
-export interface ParentCreateBody {
+export interface ParentCreateBody extends AdvancedPayload {
   title: string;
   description?: string;
   statusId?: string;

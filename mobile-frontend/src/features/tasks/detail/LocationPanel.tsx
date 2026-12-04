@@ -80,7 +80,7 @@ export function LocationPanel({scope, taskId, onChanged}: Props): React.JSX.Elem
   const online = useIsOnline();
   const adapter = getLocationAdapter();
   const [busy, setBusy] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{tone: 'ok' | 'warn' | 'error'; text: string; settings?: boolean | undefined} | null>(null);
+  const [notice, setNotice] = useState<{tone: 'ok' | 'warn' | 'error'; text: string; settings?: boolean | undefined; retry?: {phase: LocationPhase; checkpointId?: string | undefined} | undefined} | null>(null);
   const [reason, setReason] = useState('');
   const [note, setNote] = useState('');
 
@@ -135,7 +135,7 @@ export function LocationPanel({scope, taskId, onChanged}: Props): React.JSX.Elem
       const problem = captureProblem(capture);
       if (!online) {
         if (capture.kind !== 'reading') {
-          setNotice({tone: 'error', text: problem?.text ?? 'No location.', settings: problem?.settings});
+          setNotice({tone: 'error', text: problem?.text ?? 'No location.', settings: problem?.settings, retry: {phase, checkpointId}});
           return;
         }
         const body = verifyBodyFor(capture);
@@ -164,9 +164,11 @@ export function LocationPanel({scope, taskId, onChanged}: Props): React.JSX.Elem
           tone: ok ? 'ok' : 'warn',
           text: problem?.text ?? result.data.message ?? locationStatusLabel(result.data.status).label,
           settings: problem?.settings,
+          // Outside the area, poor accuracy or no reading: let the person try again where they stand
+          retry: ok ? undefined : {phase, checkpointId},
         });
       } else {
-        setNotice({tone: 'error', text: result.problem.detail ?? 'The location could not be checked.'});
+        setNotice({tone: 'error', text: result.problem.detail ?? 'The location could not be checked.', retry: {phase, checkpointId}});
       }
       after();
     } finally {
@@ -314,6 +316,17 @@ export function LocationPanel({scope, taskId, onChanged}: Props): React.JSX.Elem
           <Text variant="bodySm" color={notice.tone === 'error' ? 'danger' : notice.tone === 'ok' ? 'success' : 'secondary'} style={styles.flex}>
             {notice.text}
           </Text>
+          {notice.retry != null && canAct && busy == null && (
+            <Button
+              label="Try again"
+              size="sm"
+              variant="secondary"
+              onPress={() => {
+                const r = notice.retry;
+                if (r != null) {void run(r.phase, r.checkpointId);}
+              }}
+            />
+          )}
           {notice.settings === true && (
             <Button
               label="Open settings"

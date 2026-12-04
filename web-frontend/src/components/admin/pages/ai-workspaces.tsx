@@ -222,6 +222,7 @@ function Settings({ d, workspaceId, canManage, onChanged }: { d: any; workspaceI
                   cacheEnabled: c.cacheEnabled,
                   requireOwnKey: c.requireOwnKey,
                   dataCollection: c.dataCollection || '',
+                  voiceProcessing: c.voiceProcessing || 'CLOUD',
                   disabledFeatures: c.disabledFeatures || [],
                 });
                 setEdit(true);
@@ -240,6 +241,7 @@ function Settings({ d, workspaceId, canManage, onChanged }: { d: any; workspaceI
             ['Requests per member per day', c.perUserDailyRequests ?? 'No cap'],
             ['Cache', c.cacheEnabled ? 'On' : 'Off'],
             ['Data policy', c.dataCollection ? label(c.dataCollection) : 'Platform setting'],
+            ['Voice', c.voiceProcessing === 'DEVICE_ONLY' ? 'Device only (no cloud transcription)' : 'Cloud transcription allowed'],
             ['Own OpenRouter key', d.key?.configured ? `${d.key.hint || 'Set'}${c.requireOwnKey ? ' · required' : ''}` : 'None'],
           ]}
         />
@@ -269,6 +271,7 @@ function Settings({ d, workspaceId, canManage, onChanged }: { d: any; workspaceI
               cacheEnabled: v.cacheEnabled,
               requireOwnKey: v.requireOwnKey,
               dataCollection: v.dataCollection || null,
+              voiceProcessing: v.voiceProcessing,
               disabledFeatures: v.disabledFeatures,
               reason,
             });
@@ -291,6 +294,12 @@ function Settings({ d, workspaceId, canManage, onChanged }: { d: any; workspaceI
           </fieldset>
           <Check name="Cache identical answers" checked={v.cacheEnabled} onChange={(x) => setV({ ...v, cacheEnabled: x })} />
           <Check name="Only use the workspace’s own key" checked={v.requireOwnKey} onChange={(x) => setV({ ...v, requireOwnKey: x })} />
+          <Check
+            name="Keep voice on the device"
+            hint="Refuses cloud transcription for this workspace; only on-device dictation remains"
+            checked={v.voiceProcessing === 'DEVICE_ONLY'}
+            onChange={(x) => setV({ ...v, voiceProcessing: x ? 'DEVICE_ONLY' : 'CLOUD' })}
+          />
         </ActionDialog>
       )}
       {key === 'set' && (

@@ -419,3 +419,31 @@ Full evidence, line citations, reproduction steps, and remediation specs are doc
 - **LOC-005** (`OPEN`): Offline location readings are stored unencrypted in AsyncStorage until synced.
 - **LOC-006** (`OPEN`): Address search uses public Nominatim (pre-existing); needs an approved geocoder for production.
 - **QA-004** (`OPEN`, pre-existing): `part08b-http.e2e-spec.ts` fails at its first request (403 instead of 400) on HEAD as well; unrelated to location.
+
+## 40. Unified Task Creation (Part 02, 2026-12-04)
+
+- **TC-001** Teams and a reviewer role have no field on `Task`; needs a schema decision. Approvers come from the approval workflow.
+- **TC-002** Mobile Full Create lacks milestone, task type, assignment mode/primary assignee, departments, approval workflow choice, custom fields, links, instructions, visibility, client fields, saved sites, map pin and checkpoints (all set on web, or on the task afterwards).
+- **TC-003** Mobile does not attach files at create; attachments are added on the task.
+- **TC-004** Web in-flight attachment uploads cannot be cancelled (`apiUploadWithProgress` takes no abort signal).
+- **TC-005** AI creation does not ask the person to choose between ambiguous name or date matches.
+- **TC-006** Not verified: PostgreSQL E2E for create-with-dependencies; signed-in web/mobile walkthrough; native runs.
+
+## 43. Voice Intelligence Engine (Part 03, 2026-12-04)
+
+- **VOICE-001** `fish-audio/transcribe-2-pro:free` is not on OpenRouter (checked 2026-12-04); no free transcription model is listed. Not enabled.
+- **VOICE-002** Native Android/iOS live recognition needs a native speech library: PROPOSED, not adopted.
+- **VOICE-003** Local whisper.cpp provider: PROPOSED (needs binary, models, deployment decision).
+- **VOICE-004** No chunked near-real-time cloud transcription or VAD; cloud is post-recording only.
+- **VOICE-005** No transcription benchmarks (needs representative recordings and an approved paid budget).
+- **VOICE-006** WhatsApp inbound audio is ignored by the webhook (only STOP/START consent); voice-note-to-draft pipeline not built.
+- **VOICE-007** AI drafts do not generate reminders or location requirements.
+- **VOICE-008** Circuit breaker state is per process (not shared across instances).
+
+## 44. Part 04 integration (2026-12-04)
+
+- **P4-001** Transcription runs in the request handler (bounded by a per-instance gate); no job/poll/cancel API.
+- **P4-002** Gate and circuit breaker are per instance, not cluster-wide (Redis limiter proposed).
+- **P4-003** No signed-in browser check of the two-column web form, admin Voice tab or live dictation; QA backend start script refused by the session sandbox.
+- **P4-004** Mobile ESLint: 4 `import/order` errors in `TaskDetailScreen.tsx` and `TenantNavigator.tsx` (not from Part 04).
+- **P4-005** No device, live-provider, load or Postgres E2E testing for Part 04.

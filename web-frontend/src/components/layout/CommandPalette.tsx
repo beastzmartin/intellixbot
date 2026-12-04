@@ -1,5 +1,6 @@
 'use client';
 
+import { DictateButton } from '@/components/voice/DictateButton';
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import {
@@ -228,6 +229,11 @@ export function CommandPalette({ isOpen, onClose, onOpenQuickTask, onOpenAiTask 
             Esc
           </kbd>
         </div>
+        {activeWorkspaceId && (
+          <div className="px-3.5 py-1.5 border-b border-border">
+            <DictateButton workspaceId={activeWorkspaceId} label="Search by voice" onText={(t) => setQuery(t)} />
+          </div>
+        )}
 
         <div className="max-h-80 overflow-y-auto p-2 space-y-4">
           {query.trim().length >= 2 && (

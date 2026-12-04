@@ -281,6 +281,8 @@ export const apiPaths = {
 
   // Part 8 — AI Engine & AI Task Creator
   workspaceAiOverview: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/ai`,
+  workspaceAiVoiceCapabilities: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/ai/voice/capabilities`,
   workspaceAiGenerate: (workspaceId: string): string =>
     `/workspaces/${enc(workspaceId)}/ai/generate`,
   workspaceAiRewrite: (workspaceId: string): string =>
