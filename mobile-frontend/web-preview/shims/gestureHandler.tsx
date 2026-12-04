@@ -8,3 +8,11 @@ export function GestureHandlerRootView({children, style, ...rest}: ViewProps): R
     </View>
   );
 }
+
+/**
+ * Repo unit 13: swipe actions are native-only. In the browser preview the row
+ * renders as-is; every swipe action also has a visible button on the row.
+ */
+export function Swipeable({children}: {children?: React.ReactNode; renderLeftActions?: unknown; renderRightActions?: unknown}): React.JSX.Element {
+  return <>{children}</>;
+}

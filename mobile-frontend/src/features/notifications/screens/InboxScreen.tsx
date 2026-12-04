@@ -15,7 +15,7 @@
 
 import React, {useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, StyleSheet, View} from 'react-native';
-import Swipeable from 'react-native-gesture-handler/Swipeable';
+import {Swipeable} from 'react-native-gesture-handler';
 
 import {Chips} from '../../../components/forms';
 import {SyncNotice} from '../../../components/SyncNotice';

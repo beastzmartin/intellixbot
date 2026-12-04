@@ -30,6 +30,17 @@
         "mobile-frontend/scripts/qa-backend.sh"
       ],
       "port": 4310
+    },
+    {
+      "name": "mobile-web",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "web:preview",
+        "--prefix",
+        "mobile-frontend"
+      ],
+      "port": 5173
     }
   ]
 }
