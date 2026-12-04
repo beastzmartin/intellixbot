@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   Bell,
@@ -19,7 +20,9 @@ import { useAuth } from '@/lib/auth/AuthContext';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { useTheme } from '@/components/theme/ThemeProvider';
 import { notificationsApi } from '@/lib/api/notifications.api';
+import { saasApi } from '@/lib/api/saas.api';
 import { FALLBACK_NAVIGATION_REGISTRY } from '@/lib/navigation/navigation-fallback';
+import { cn } from '@/lib/utils';
 import { NotificationsPopover } from './NotificationsPopover';
 import { AccountCenterModal } from './AccountCenterModal';
 
@@ -31,6 +34,8 @@ interface HeaderProps {
   onOpenQuickCreate: () => void;
 }
 
+const DEFAULT_APP_NAME = 'IntellixBot';
+
 const ROUTE_TITLES: Array<{ prefix: string; label: string }> = [
   { prefix: '/dashboard', label: 'Dashboard' },
   { prefix: '/dashboards', label: 'Dashboards' },
@@ -41,6 +46,10 @@ const ROUTE_TITLES: Array<{ prefix: string; label: string }> = [
   { prefix: '/billing', label: 'Billing' },
   { prefix: '/support', label: 'Support' },
 ];
+
+/** Shared sizing for every icon-only header control: 36px target, visible focus ring. */
+const ICON_BUTTON =
+  'relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors duration-150 hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer';
 
 export function Header({
   sidebarCollapsed,
@@ -61,12 +70,36 @@ export function Header({
   } = useWorkspace();
   const { resolvedTheme, setTheme } = useTheme();
 
+  const [appName, setAppName] = useState(DEFAULT_APP_NAME);
+  const [scrolled, setScrolled] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [accountOpen, setAccountOpen] = useState(false);
   const [accountTab, setAccountTab] = useState<'profile' | 'workspaces' | 'my-work' | 'invitations'>('profile');
 
   const notifRef = useRef<HTMLDivElement>(null);
+
+  // Website branding (Site Admin controlled); keeps the default name if unavailable.
+  useEffect(() => {
+    let alive = true;
+    saasApi
+      .site()
+      .then((site) => {
+        if (alive && site?.appName) setAppName(site.appName);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Adds a soft elevation once the page scrolls beneath the bar.
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 4);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   useEffect(() => {
     if (!activeWorkspaceId) {
@@ -120,15 +153,26 @@ export function Header({
     return matchRoute?.label || 'Workspace';
   }, [navigationItems, pathname]);
 
+  const unreadLabel = unreadCount > 99 ? '99+' : String(unreadCount);
+
   return (
     <>
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-border bg-surface/95 px-4 backdrop-blur-xs md:px-6">
-        <div className="flex items-center gap-2 min-w-0">
+      <header
+        className={cn(
+          'sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-border/80 bg-surface/85 px-3 backdrop-blur-md transition-shadow duration-200 supports-[backdrop-filter]:bg-surface/75 sm:gap-3 sm:px-4 md:h-16 md:px-6',
+          scrolled && 'shadow-sm',
+        )}
+      >
+        {/* Left: navigation triggers, brand and location */}
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
           {onOpenMobileNav && (
             <button
               type="button"
               onClick={onOpenMobileNav}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-foreground transition-colors hover:bg-surface-hover md:hidden"
+              className={cn(
+                ICON_BUTTON,
+                'border border-border bg-background hover:border-border-strong md:hidden',
+              )}
               aria-label="Open navigation"
             >
               <Menu className="h-4 w-4" strokeWidth={1.5} />
@@ -144,37 +188,68 @@ export function Header({
               onClick={onToggleSidebar}
               aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
               aria-expanded={!sidebarCollapsed}
-              className="hidden md:inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors duration-150 hover:bg-surface-hover hover:text-foreground cursor-pointer"
+              className={cn(ICON_BUTTON, 'hidden md:inline-flex')}
             >
               <PanelLeft className="h-4 w-4" strokeWidth={1.5} />
             </button>
           </Tooltip>
 
-          {/* Subtle Breadcrumb Context */}
-          <div className="hidden lg:flex items-center gap-1.5 min-w-0 text-xs text-muted-foreground pl-1">
+          <Link
+            href="/dashboard"
+            aria-label={`${appName} home`}
+            className="group flex shrink-0 items-center gap-2 rounded-lg py-1 pl-0.5 pr-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span
+              aria-hidden="true"
+              className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary text-[13px] font-bold text-primary-foreground shadow-xs transition-transform duration-200 group-hover:scale-[1.04] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]"
+            >
+              {appName.charAt(0).toUpperCase()}
+            </span>
+            <span className="hidden text-[15px] font-semibold tracking-tight text-foreground sm:inline">
+              {appName}
+            </span>
+          </Link>
+
+          <div className="mx-1 hidden h-5 w-px shrink-0 bg-border md:block" aria-hidden="true" />
+
+          {/* Breadcrumb: workspace / current page */}
+          <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm">
             {activeWorkspace && (
               <>
-                <span className="truncate max-w-[140px]">{activeWorkspace.name}</span>
-                <span className="text-border-strong" aria-hidden>/</span>
+                <span className="hidden max-w-[120px] shrink-0 truncate text-xs text-muted-foreground xl:inline">
+                  {activeWorkspace.name}
+                </span>
+                <span className="hidden shrink-0 text-border-strong xl:inline" aria-hidden>
+                  /
+                </span>
               </>
             )}
-            <span className="truncate font-medium text-foreground">{currentPageLabel}</span>
-          </div>
+            <span
+              aria-current="page"
+              className="min-w-0 truncate text-sm font-medium text-foreground md:text-[13px]"
+            >
+              {currentPageLabel}
+            </span>
+          </nav>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
-          {/* Global Command Search */}
+        {/* Right: search, quick actions, notifications and account */}
+        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+          {/* Global command search: icon on small screens, full field from md up */}
           <button
             type="button"
             onClick={onOpenCommandPalette}
             aria-label="Search workspace (Command K)"
-            className="flex h-8 w-28 sm:w-44 md:w-36 lg:w-56 xl:w-64 items-center justify-between rounded-lg border border-border bg-background px-2.5 text-xs text-muted-foreground transition-colors duration-150 hover:border-border-strong hover:text-foreground cursor-pointer"
+            className={cn(
+              'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground transition-colors duration-150 hover:border-border-strong hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer',
+              'md:w-40 md:justify-between md:px-2.5 lg:w-52 xl:w-64',
+            )}
           >
-            <span className="flex items-center gap-2 truncate">
+            <span className="flex min-w-0 items-center gap-2 text-xs">
               <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} aria-hidden />
-              <span className="truncate">Search</span>
+              <span className="hidden truncate md:inline">Search</span>
             </span>
-            <kbd className="hidden sm:inline-flex items-center rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground">
+            <kbd className="hidden items-center rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground lg:inline-flex">
               ⌘K
             </kbd>
           </button>
@@ -187,9 +262,13 @@ export function Header({
                   setAccountTab('my-work');
                   setAccountOpen(true);
                 }}
-                className="hidden sm:inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-xs font-medium text-muted-foreground transition-colors duration-150 hover:bg-surface-hover hover:text-foreground cursor-pointer"
+                aria-label="My work"
+                className={cn(
+                  ICON_BUTTON,
+                  'hidden md:inline-flex xl:w-auto xl:gap-1.5 xl:px-2.5 xl:text-xs xl:font-medium',
+                )}
               >
-                <Layers className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} aria-hidden />
+                <Layers className="h-4 w-4 shrink-0" strokeWidth={1.5} aria-hidden />
                 <span className="hidden whitespace-nowrap xl:inline">My work</span>
               </button>
             </Tooltip>
@@ -200,14 +279,14 @@ export function Header({
               type="button"
               onClick={onOpenQuickCreate}
               aria-label="New task"
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-2.5 sm:px-3 text-xs font-medium text-primary-foreground shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] transition-colors duration-150 hover:bg-primary-hover active:scale-[0.98] cursor-pointer"
+              className="ml-0.5 inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-primary px-2.5 text-xs font-semibold text-primary-foreground shadow-xs transition-all duration-150 hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] sm:px-3 cursor-pointer"
             >
-              <Plus className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
-              <span className="hidden sm:inline whitespace-nowrap">New task</span>
+              <Plus className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden />
+              <span className="hidden whitespace-nowrap sm:inline">New task</span>
             </button>
           )}
 
-          <div className="hidden sm:block h-4 w-px bg-border mx-0.5" aria-hidden="true" />
+          <div className="mx-0.5 hidden h-5 w-px bg-border sm:block" aria-hidden="true" />
 
           <Tooltip
             label={resolvedTheme === 'dark' ? 'Light mode' : 'Dark mode'}
@@ -216,7 +295,7 @@ export function Header({
             <button
               type="button"
               onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors duration-150 hover:bg-surface-hover hover:text-foreground cursor-pointer"
+              className={ICON_BUTTON}
               aria-label={resolvedTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
             >
               {resolvedTheme === 'dark' ? (
@@ -230,7 +309,7 @@ export function Header({
           <div ref={notifRef} className="relative">
             <Tooltip
               label="Notifications"
-              meta={unreadCount > 0 ? (unreadCount > 99 ? '99+' : unreadCount) : undefined}
+              meta={unreadCount > 0 ? unreadLabel : undefined}
               side="bottom"
               disabled={notificationsOpen}
             >
@@ -239,7 +318,7 @@ export function Header({
                 onClick={() => setNotificationsOpen((v) => !v)}
                 aria-expanded={notificationsOpen}
                 aria-haspopup="dialog"
-                className="relative inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors duration-150 hover:bg-surface-hover hover:text-foreground cursor-pointer"
+                className={cn(ICON_BUTTON, notificationsOpen && 'bg-surface-hover text-foreground')}
                 aria-label={
                   unreadCount > 0 ? `Notifications (${unreadCount} unread)` : 'Notifications'
                 }
@@ -248,8 +327,10 @@ export function Header({
                 {unreadCount > 0 && (
                   <span
                     aria-hidden="true"
-                    className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-primary ring-2 ring-surface"
-                  />
+                    className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold leading-none text-primary-foreground ring-2 ring-surface"
+                  >
+                    {unreadLabel}
+                  </span>
                 )}
               </button>
             </Tooltip>
@@ -267,26 +348,26 @@ export function Header({
               setAccountTab(pendingInvitations.length > 0 ? 'invitations' : 'profile');
               setAccountOpen(true);
             }}
-            className="relative flex h-8 items-center gap-2 rounded-lg px-1.5 transition-colors duration-150 hover:bg-surface-hover cursor-pointer"
+            className="relative ml-0.5 flex h-9 items-center gap-2 rounded-lg px-1 transition-colors duration-150 hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer xl:pr-2"
             aria-label="Open account menu"
           >
             <Avatar
               src={user?.avatarUrl}
               name={user?.displayName || user?.phoneNumber || 'U'}
               size="sm"
-              className="h-6 w-6 text-[11px]"
+              className="h-7 w-7 text-[11px] ring-2 ring-surface"
             />
-            <span className="hidden lg:inline max-w-28 truncate text-xs font-medium text-foreground">
+            <span className="hidden max-w-28 truncate text-xs font-medium text-foreground xl:inline">
               {user?.displayName || 'Account'}
             </span>
             {pendingInvitations.length > 0 && (
               <span
-                className="h-1.5 w-1.5 rounded-full bg-warning"
+                className="absolute right-0.5 top-0.5 h-2 w-2 rounded-full bg-warning ring-2 ring-surface lg:static lg:ring-0"
                 title="Pending workspace invitations"
               />
             )}
             <ChevronDown
-              className="hidden lg:inline h-3.5 w-3.5 text-muted-foreground"
+              className="hidden h-3.5 w-3.5 text-muted-foreground xl:inline"
               strokeWidth={1.5}
               aria-hidden
             />
