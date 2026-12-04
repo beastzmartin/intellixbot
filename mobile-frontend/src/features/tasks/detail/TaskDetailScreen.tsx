@@ -21,6 +21,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
@@ -33,8 +34,8 @@ import {realtimeClient, useRealtimeEventSubscription, type RealtimeDomainEvent} 
 import type {TasksStackParamList} from '../../../navigation/types';
 import {TaskApprovalSection} from '../../approvals/components/TaskApprovalSection';
 import {useScope} from '../../workspaces';
-import {detachTaskLabel, duplicateTask, queryWorkspaceTasks, reparentTask} from '../api/collaboration';
-import type {TaskDetail} from '../api/schemas';
+import {detachTaskLabel, duplicateTask, patchTask, queryWorkspaceTasks, reparentTask} from '../api/collaboration';
+import type {TaskDetail, TaskStatus} from '../api/schemas';
 import {
   fetchTaskDetail,
   reopenTask,
@@ -43,15 +44,21 @@ import {
   trashTask,
   restoreFromTrash,
 } from '../api/tasks';
+import {PRIORITY_OPTIONS, statusOptions} from '../collab/pickerState';
 import {presenceNames, routeTaskEvent} from '../collab/taskRealtime';
+import {DeadlinePicker} from '../deadlines/DeadlinePicker';
+import {AssigneeSheet} from '../editor/AssigneeSheet';
 import {EditTaskSheet} from '../editor/EditTaskSheet';
 import {CustomFieldsSection} from '../fields/CustomFieldsSection';
 import {OptionPickerSheet} from '../pickers/OptionPickerSheet';
+import {loadStateOf, usePickerContext} from '../pickers/TaskPickerFields';
 import {ChecklistsSection} from '../structure/ChecklistsSection';
 import {DependenciesSection} from '../structure/DependenciesSection';
 import {RelationsSection} from '../structure/RelationsSection';
 import {SubtasksSection} from '../structure/SubtasksSection';
 import {TimeTrackingSection} from '../time/TimeTrackingSection';
+import {PRIORITY_NAMES, dueLabel, isClosed} from '../workspace/logic';
+import {Avatar, Icon, Sheet, SheetRow, Skeleton} from '../workspace/ui';
 
 import {ActivityTab, WatchersPanel} from './ActivityAndWatchers';
 import {CommentsTab} from './CommentsTab';
@@ -70,9 +77,6 @@ const TABS: ReadonlyArray<{value: TaskDetailTab; label: string}> = [
   {value: 'activity', label: 'Activity'},
 ];
 
-const PRIORITY_LABEL: Record<string, string> = {URGENT: 'Urgent', HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low'};
-const PRIORITY_COLOR: Record<string, string> = {URGENT: '#dc2626', HIGH: '#d97706', MEDIUM: '#2563eb', LOW: '#6b6b7a'};
-
 export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element {
   const {taskId} = route.params;
   const [tab, setTab] = useState<TaskDetailTab>(route.params.tab ?? 'details');
@@ -80,6 +84,9 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
   const [reparenting, setReparenting] = useState(false);
   const [managingLabels, setManagingLabels] = useState(false);
   const [completing, setCompleting] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [picking, setPicking] = useState<'status' | 'priority' | 'due' | 'assignees' | null>(null);
+  const insets = useSafeAreaInsets();
   const [typingNames, setTypingNames] = useState<string[]>([]);
   const [viewerNames, setViewerNames] = useState<string[]>([]);
   const online = useIsOnline();
@@ -93,6 +100,7 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
   const canRestore = useCapability('tasks.restore');
   const canTrash = useCapability('tasks.trash');
   const canUpdate = useCapability('tasks.update');
+  const canAssign = useCapability('tasks.assign');
   const canDuplicate = useCapability('tasks.duplicate');
   const canStructure = useCapability('tasks.structure');
   const canLabel = useCapability('labels.attach');
@@ -112,18 +120,21 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
   useLayoutEffect(() => {
     if (taskQuery.data != null) {
       const trashed = taskQuery.data.deletedAt != null;
-      const editButton = (): React.JSX.Element => (
-        <Pressable onPress={() => setEditing(true)} accessibilityRole="button" accessibilityLabel="Edit task" style={styles.headerBtn}>
-          <Text style={{fontFamily: fontFamilies.sansSemiBold, color: tokens.brandPrimary, fontSize: 15}}>Edit</Text>
-        </Pressable>
+      const headerButtons = (): React.JSX.Element => (
+        <View style={styles.headerActions}>
+          {canUpdate === 'allowed' && !trashed && (
+            <Pressable onPress={() => setEditing(true)} accessibilityRole="button" accessibilityLabel="Edit task" style={styles.headerBtn}>
+              <Text style={{fontFamily: fontFamilies.sansSemiBold, color: tokens.brandPrimary, fontSize: 15}}>Edit</Text>
+            </Pressable>
+          )}
+          <Pressable onPress={() => setMenu(true)} accessibilityRole="button" accessibilityLabel="More task actions" style={styles.headerBtn}>
+            <Icon name="more" color={tokens.textPrimary} />
+          </Pressable>
+        </View>
       );
-      const emptyHeader = (): null => null;
-      navigation.setOptions({
-        title: taskQuery.data.taskKey ?? taskQuery.data.title.slice(0, 32),
-        headerRight: canUpdate === 'allowed' && !trashed ? editButton : emptyHeader,
-      });
+      navigation.setOptions({title: taskQuery.data.taskKey ?? 'Task', headerRight: headerButtons});
     }
-  }, [navigation, taskQuery.data, canUpdate, tokens.brandPrimary]);
+  }, [navigation, taskQuery.data, canUpdate, tokens.brandPrimary, tokens.textPrimary]);
 
   // Repo unit 10: join the task room for presence and task-scoped events; announce viewing.
   useEffect(() => {
@@ -236,18 +247,22 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
 
   if (scope == null || taskQuery.status === 'loading') {
     return (
-      <View style={[styles.center, {backgroundColor: tokens.canvas}]}>
-        <ActivityIndicator color={tokens.textMuted} />
+      <View style={[styles.scroll, {backgroundColor: tokens.canvas}]}>
+        <Skeleton rows={6} />
       </View>
     );
   }
 
-  if (taskQuery.status === 'error' || taskQuery.status === 'offline' || taskQuery.status === 'denied') {
+  // An offline refresh keeps the task already on screen.
+  if (taskQuery.status === 'error' || (taskQuery.status === 'offline' && taskQuery.data == null) || taskQuery.status === 'denied') {
     return (
       <View style={[styles.center, {backgroundColor: tokens.canvas}]}>
         <Text style={[styles.errorText, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>
           {taskQuery.error ?? 'Could not load task.'}
         </Text>
+        <Pressable onPress={taskQuery.refresh} accessibilityRole="button" style={styles.headerBtn}>
+          <Text style={{fontFamily: fontFamilies.sansMedium, color: tokens.brandPrimary, fontSize: 14}}>Try again</Text>
+        </Pressable>
       </View>
     );
   }
@@ -262,82 +277,136 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
   const isTrashed = task.deletedAt != null;
 
   const projectId = task.projectId ?? task.project?.id ?? null;
+  const done = isClosed(task);
+  const editable = canUpdate === 'allowed' && !isTrashed && !isArchived;
+  const due = dueLabel(task);
+  const assignees = task.assignments ?? [];
+
+  /** One field, with the version on screen: a newer change elsewhere is never overwritten. */
+  const patchField = (body: Record<string, unknown>): void => {
+    void performAction('patch', async () => {
+      const write = await patchTask(scope, taskId, body, task.version);
+      if (!write.result.ok && write.result.status === 409) {
+        refreshDetail();
+      } else if (write.result.ok) {
+        invalidateScoped(['task-activity', taskId], scope);
+      }
+      return write;
+    });
+  };
+
+  const duplicate = async (): Promise<void> => {
+    setActing('duplicate');
+    try {
+      const {result, stillCurrent} = await duplicateTask(scope, taskId, {includeChecklists: true, includeAssignees: true, includeSubtasks: false});
+      if (!stillCurrent) {
+        return;
+      }
+      if (result.ok) {
+        invalidateScoped(['me-tasks'], scope);
+        (navigation as unknown as {push: (n: string, p: object) => void}).push('TaskDetail', {taskId: result.data.id, workspaceId: scope.workspaceId});
+      } else {
+        Alert.alert('Could not duplicate', result.problem.detail ?? 'Something went wrong.');
+      }
+    } finally {
+      setActing(null);
+    }
+  };
+
+  const confirmTrash = (): void =>
+    Alert.alert('Move this task to trash?', task.title, [
+      {text: 'Cancel', style: 'cancel'},
+      {text: 'Move to trash', style: 'destructive', onPress: () => void performAction('trash', () => trashTask(scope, taskId))},
+    ]);
+
+  const fromMenu = (run: () => void) => (): void => {
+    setMenu(false);
+    run();
+  };
+
+  // The one persistent action for the state the task is in.
+  const primary =
+    isTrashed
+      ? canRestore === 'allowed' ? {label: 'Restore from trash', key: 'trash-restore', run: () => void performAction('trash-restore', () => restoreFromTrash(scope, taskId))} : null
+      : isArchived
+        ? canRestore === 'allowed' ? {label: 'Unarchive', key: 'restore', run: () => void performAction('restore', () => restoreTask(scope, taskId))} : null
+        : isCompleted
+          ? canReopen === 'allowed' ? {label: 'Reopen task', key: 'reopen', run: () => void performAction('reopen', () => reopenTask(scope, taskId))} : null
+          : canComplete === 'allowed' ? {label: 'Complete task', key: 'complete', run: () => setCompleting(true)} : null;
 
   return (
     <>
     <ScrollView style={[styles.scroll, {backgroundColor: tokens.canvas}]} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       {!online && <SyncNotice stale offline syncedAt={null} />}
-      {/* Title */}
-      <View style={[styles.headerCard, {backgroundColor: tokens.surface, borderColor: tokens.hairline}]}>
-        <Text style={[styles.title, {fontFamily: fontFamilies.sansSemiBold, color: tokens.textPrimary}]}>{task.title}</Text>
+      <View style={[styles.titleBlock, {backgroundColor: tokens.surface}]}>
+        <Text accessibilityRole="header" style={[styles.title, {fontFamily: fontFamilies.sansSemiBold, color: done ? tokens.textMuted : tokens.textPrimary}]}>{task.title}</Text>
         {task.taskKey != null && (
-          <Text style={[styles.taskKey, {fontFamily: fontFamilies.monoRegular, color: tokens.textMuted}]}>{task.taskKey}</Text>
+          <Text style={[styles.taskKey, {fontFamily: fontFamilies.monoRegular, color: tokens.textMuted}]}>
+            {task.taskKey}
+            {isTrashed ? ' · In trash' : isArchived ? ' · Archived' : ''}
+          </Text>
+        )}
+        {viewerNames.length > 0 && (
+          <Text style={[styles.presence, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]} accessibilityLiveRegion="polite">
+            {viewerNames.length === 1 ? `${viewerNames[0]} is also viewing` : `${viewerNames.length} others are viewing`}
+          </Text>
         )}
       </View>
-
-      {viewerNames.length > 0 && (
-        <Text style={[styles.presence, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]} accessibilityLiveRegion="polite">
-          {viewerNames.length === 1 ? `${viewerNames[0]} is also viewing` : `${viewerNames.length} others are viewing`}
-        </Text>
-      )}
 
       <Segmented options={TABS} value={tab} onChange={setTab} />
 
       {tab === 'comments' && <CommentsTab scope={scope} taskId={taskId} projectId={projectId} typingNames={typingNames} />}
       {tab === 'files' && <FilesTab scope={scope} taskId={taskId} />}
-      {tab === 'activity' && <ActivityTab scope={scope} taskId={taskId} />}
+      {tab === 'activity' && (
+        <>
+          <WatchersPanel scope={scope} taskId={taskId} projectId={projectId} />
+          <ActivityTab scope={scope} taskId={taskId} />
+        </>
+      )}
 
       {tab === 'details' && (
       <>
-      {/* Status / Priority row */}
-      <View style={[styles.metaCard, {backgroundColor: tokens.surface, borderColor: tokens.hairline}]}>
-        {task.status != null && (
-          <MetaRow label="Status" value={task.status.name} tokens={tokens} />
-        )}
-        {task.priority != null && (
-          <MetaRow
-            label="Priority"
-            value={PRIORITY_LABEL[task.priority] ?? task.priority}
-            valueColor={PRIORITY_COLOR[task.priority]}
-            tokens={tokens}
-          />
-        )}
-        {task.dueDate != null && (
-          <MetaRow label="Due" value={task.dueDate.slice(0, 10)} tokens={tokens} />
-        )}
-        {task.owner != null && (
-          <MetaRow label="Owner" value={task.owner.displayName ?? task.owner.id} tokens={tokens} />
-        )}
-        {task.project != null && (
-          <MetaRow label="Project" value={task.project.name} tokens={tokens} />
-        )}
-        {task.taskList != null && <MetaRow label="List" value={task.taskList.name} tokens={tokens} />}
-        {(task.assignments ?? []).length > 0 && (
-          <MetaRow
-            label="Assignees"
-            value={(task.assignments ?? []).map(a => a.user?.displayName ?? 'Member').join(', ')}
-            tokens={tokens}
-          />
-        )}
-        {task.estimatedMinutes != null && (
-          <MetaRow label="Estimate" value={`${task.estimatedMinutes} min`} tokens={tokens} />
+      <View style={[styles.block, {backgroundColor: tokens.surface, borderColor: tokens.hairline}]}>
+        <Property label="Status" value={task.status?.name ?? 'None'} onPress={editable && !done ? () => setPicking('status') : undefined} />
+        <Property
+          label="Priority"
+          value={PRIORITY_NAMES[task.priority ?? 'NONE'] ?? task.priority ?? ''}
+          valueColor={task.priority === 'URGENT' ? tokens.semanticDanger : task.priority === 'HIGH' ? tokens.semanticWarning : undefined}
+          onPress={editable ? () => setPicking('priority') : undefined}
+        />
+        <Property
+          label="Assignee"
+          value={assignees.length === 0 ? 'Unassigned' : assignees.map(a => a.user?.displayName ?? 'Member').join(', ')}
+          avatar={assignees[0]?.user ?? undefined}
+          onPress={canAssign === 'allowed' && !isTrashed && !isArchived ? () => setPicking('assignees') : undefined}
+        />
+        <Property label="Due date" value={due?.text ?? 'None'} valueColor={due?.overdue === true ? tokens.semanticDanger : undefined} onPress={editable ? () => setPicking('due') : undefined} />
+        {task.startDate != null && <Property label="Start date" value={task.startDate.slice(0, 10)} />}
+        <Property label="Project" value={task.project?.name ?? 'None'} />
+        {task.taskList != null && <Property label="List" value={task.taskList.name} />}
+        {task.creator?.displayName != null && <Property label="Creator" value={task.creator.displayName} />}
+        {task.owner?.displayName != null && task.owner.id !== task.creator?.id && <Property label="Owner" value={task.owner.displayName} />}
+        {task.estimatedMinutes != null && <Property label="Estimate" value={`${task.estimatedMinutes} min`} />}
+      </View>
+
+      <View style={[styles.block, styles.padded, {backgroundColor: tokens.surface, borderColor: tokens.hairline}]}>
+        <Text style={[styles.blockTitle, {fontFamily: fontFamilies.sansMedium, color: tokens.textMuted}]}>Description</Text>
+        {task.description != null && task.description.length > 0 ? (
+          <Text selectable style={[styles.desc, {fontFamily: fontFamilies.sansRegular, color: tokens.textPrimary}]}>{task.description}</Text>
+        ) : editable ? (
+          <Pressable onPress={() => setEditing(true)} accessibilityRole="button" style={styles.addRow}>
+            <Text style={{fontFamily: fontFamilies.sansRegular, color: tokens.brandPrimary, fontSize: 14}}>Add a description</Text>
+          </Pressable>
+        ) : (
+          <Text style={[styles.desc, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>None</Text>
         )}
       </View>
 
-      {/* Description */}
-      {task.description != null && task.description.length > 0 && (
-        <View style={[styles.descCard, {backgroundColor: tokens.surface, borderColor: tokens.hairline}]}>
-          <Text style={[styles.desc, {fontFamily: fontFamilies.sansRegular, color: tokens.textSecondary}]}>
-            {task.description}
-          </Text>
-        </View>
-      )}
-
       {/* Labels (repo unit 10: detach one label; manage definitions with labels.manage) */}
       {((task.labels ?? []).length > 0 || canManageLabels === 'allowed') && (
-        <View style={[styles.metaCard, {backgroundColor: tokens.surface, borderColor: tokens.hairline}]}>
+        <View style={[styles.block, styles.padded, {backgroundColor: tokens.surface, borderColor: tokens.hairline}]}>
           <View style={styles.labelHead}>
-            <Text style={[metaStyles.label, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>Labels</Text>
+            <Text style={[styles.blockTitle, {fontFamily: fontFamilies.sansMedium, color: tokens.textMuted}]}>Labels</Text>
             {canManageLabels === 'allowed' && (
               <Pressable onPress={() => setManagingLabels(true)} accessibilityRole="button" accessibilityLabel="Manage workspace labels" style={styles.smallBtn}>
                 <Text style={{fontFamily: fontFamilies.sansMedium, color: tokens.brandPrimary, fontSize: 13}}>Manage</Text>
@@ -351,15 +420,17 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
               return id == null ? null : (
                 <View key={id} style={[styles.chip, {borderColor: tokens.borderDefault}]}>
                   <Text style={{fontFamily: fontFamilies.sansRegular, color: tokens.textSecondary, fontSize: 12}}>{name}</Text>
-                  {canLabel === 'allowed' && !isTrashed && (
+                  {canLabel === 'allowed' && !isTrashed ? (
                     <Pressable
                       onPress={() => void performAction(`label-${id}`, () => detachTaskLabel(scope, taskId, id))}
                       accessibilityRole="button"
                       accessibilityLabel={`Remove label ${name}`}
                       style={styles.chipX}
                     >
-                      <Text style={{color: tokens.textMuted, fontSize: 12}}>Remove</Text>
+                      <Icon name="close" color={tokens.textMuted} size={12} />
                     </Pressable>
+                  ) : (
+                    <View style={styles.chipPad} />
                   )}
                 </View>
               );
@@ -368,102 +439,6 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
         </View>
       )}
 
-      <WatchersPanel scope={scope} taskId={taskId} projectId={projectId} />
-
-      {/* Action buttons */}
-      <View style={[styles.actionsCard, {backgroundColor: tokens.surface, borderColor: tokens.hairline}]}>
-        {!isCompleted && !isTrashed && !isArchived && canComplete === 'allowed' && (
-          // Repo unit 11: completion goes through the server's readiness check first.
-          <ActionButton label="Complete" onPress={() => setCompleting(true)} loading={false} tokens={tokens} primary />
-        )}
-        {!isTrashed && (task.requiresCompletionProof === true || task.requiresLocationVerification === true) && (
-          <ActionButton
-            label={isCompleted ? 'Proof and on-site checks' : 'Completion requirements'}
-            onPress={() => setCompleting(true)}
-            loading={false}
-            tokens={tokens}
-          />
-        )}
-        {isCompleted && !isTrashed && !isArchived && canReopen === 'allowed' && (
-          <ActionButton
-            label="Reopen"
-            onPress={() => void performAction('reopen', () => reopenTask(scope, taskId))}
-            loading={acting === 'reopen'}
-            tokens={tokens}
-          />
-        )}
-        {!isArchived && !isTrashed && canArchive === 'allowed' && (
-          <ActionButton
-            label="Archive"
-            onPress={() => void performAction('archive', () => archiveTask(scope, taskId))}
-            loading={acting === 'archive'}
-            tokens={tokens}
-          />
-        )}
-        {isArchived && !isTrashed && canRestore === 'allowed' && (
-          <ActionButton
-            label="Unarchive"
-            onPress={() => void performAction('restore', () => restoreTask(scope, taskId))}
-            loading={acting === 'restore'}
-            tokens={tokens}
-          />
-        )}
-        {!isTrashed && canTrash === 'allowed' && (
-          <ActionButton
-            label="Move to trash"
-            onPress={() => void performAction('trash', () => trashTask(scope, taskId))}
-            loading={acting === 'trash'}
-            tokens={tokens}
-            danger
-          />
-        )}
-        {!isTrashed && canDuplicate === 'allowed' && (
-          <ActionButton
-            label="Duplicate"
-            onPress={() =>
-              void (async () => {
-                setActing('duplicate');
-                try {
-                  const {result, stillCurrent} = await duplicateTask(scope, taskId, {includeChecklists: true, includeAssignees: true, includeSubtasks: false});
-                  if (!stillCurrent) {
-                    return;
-                  }
-                  if (result.ok) {
-                    invalidateScoped(['me-tasks'], scope);
-                    (navigation as unknown as {push: (n: string, p: object) => void}).push('TaskDetail', {taskId: result.data.id, workspaceId: scope.workspaceId});
-                  } else {
-                    Alert.alert('Could not duplicate', result.problem.detail ?? 'Something went wrong.');
-                  }
-                } finally {
-                  setActing(null);
-                }
-              })()
-            }
-            loading={acting === 'duplicate'}
-            tokens={tokens}
-          />
-        )}
-        {!isTrashed && canStructure === 'allowed' && (
-          <ActionButton label="Move under another task" onPress={() => setReparenting(true)} loading={false} tokens={tokens} />
-        )}
-        {!isTrashed && canStructure === 'allowed' && task.parentTaskId != null && (
-          <ActionButton
-            label="Make a top-level task"
-            onPress={() => void performAction('promote', () => reparentTask(scope, taskId, null))}
-            loading={acting === 'promote'}
-            tokens={tokens}
-          />
-        )}
-        {isTrashed && canRestore === 'allowed' && (
-          <ActionButton
-            label="Restore from trash"
-            onPress={() => void performAction('trash-restore', () => restoreFromTrash(scope, taskId))}
-            loading={acting === 'trash-restore'}
-            tokens={tokens}
-          />
-        )}
-      </View>
-
       {/* Approval link when governed by an approval rule */}
       <TaskApprovalSection
         scope={scope}
@@ -471,17 +446,102 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
         onOpenApproval={approvalId => openApproval(approvalId)}
       />
 
-      {/* Structural sections */}
-      <SubtasksSection scope={scope} taskId={taskId} />
-      <ChecklistsSection scope={scope} taskId={taskId} />
-      <RelationsSection scope={scope} taskId={taskId} />
-      <DependenciesSection scope={scope} taskId={taskId} />
-      <CustomFieldsSection scope={scope} taskId={taskId} taskVersion={task.version} canEdit={canUpdate === 'allowed'} />
-      <TimeTrackingSection scope={scope} taskId={taskId} />
-      <ScheduleSection scope={scope} task={task} onChanged={afterEdit} />
+      {/* Execution */}
+      <View style={styles.sections}>
+        <SubtasksSection scope={scope} taskId={taskId} />
+        <ChecklistsSection scope={scope} taskId={taskId} />
+        <RelationsSection scope={scope} taskId={taskId} />
+        <DependenciesSection scope={scope} taskId={taskId} />
+        <CustomFieldsSection scope={scope} taskId={taskId} taskVersion={task.version} canEdit={canUpdate === 'allowed'} />
+        <TimeTrackingSection scope={scope} taskId={taskId} />
+        <ScheduleSection scope={scope} task={task} onChanged={afterEdit} />
+      </View>
       </>
       )}
     </ScrollView>
+
+    {primary != null && tab !== 'comments' && (
+      <View style={[styles.bottomBar, {backgroundColor: tokens.surface, borderTopColor: tokens.hairline, paddingBottom: spacing.sm + (insets.bottom > 0 ? spacing.xs : 0)}]}>
+        <Pressable
+          onPress={primary.run}
+          disabled={acting != null || !online}
+          accessibilityRole="button"
+          accessibilityState={{disabled: acting != null || !online, busy: acting === primary.key}}
+          style={[styles.primary, {backgroundColor: online ? tokens.brandPrimary : tokens.textDisabled}]}
+        >
+          {acting === primary.key ? (
+            <ActivityIndicator size="small" color={tokens.textOnBrand} />
+          ) : (
+            <Text style={{fontFamily: fontFamilies.sansSemiBold, color: tokens.textOnBrand, fontSize: 15}}>{online ? primary.label : `${primary.label} needs a connection`}</Text>
+          )}
+        </Pressable>
+      </View>
+    )}
+
+    {menu && (
+      <Sheet title={task.title} onClose={() => setMenu(false)}>
+        {!isTrashed && (task.requiresCompletionProof === true || task.requiresLocationVerification === true) && (
+          <SheetRow label={isCompleted ? 'Proof and on-site checks' : 'Completion requirements'} onPress={fromMenu(() => setCompleting(true))} />
+        )}
+        {!isTrashed && canDuplicate === 'allowed' && <SheetRow label="Duplicate" onPress={fromMenu(() => void duplicate())} />}
+        {!isTrashed && canStructure === 'allowed' && <SheetRow label="Move under another task" onPress={fromMenu(() => setReparenting(true))} />}
+        {!isTrashed && canStructure === 'allowed' && task.parentTaskId != null && (
+          <SheetRow label="Make a top-level task" onPress={fromMenu(() => void performAction('promote', () => reparentTask(scope, taskId, null)))} />
+        )}
+        {!isArchived && !isTrashed && canArchive === 'allowed' && <SheetRow label="Archive" onPress={fromMenu(() => void performAction('archive', () => archiveTask(scope, taskId)))} />}
+        {!isTrashed && canTrash === 'allowed' && <SheetRow label="Move to trash" danger onPress={fromMenu(confirmTrash)} />}
+        <SheetRow label="Refresh" onPress={fromMenu(refreshDetail)} />
+      </Sheet>
+    )}
+
+    {(picking === 'status' || picking === 'priority') && (
+      <FieldPicker
+        scope={scope}
+        projectId={projectId}
+        kind={picking}
+        current={picking === 'status' ? task.status?.id ?? null : task.priority ?? 'NONE'}
+        onClose={() => setPicking(null)}
+        onPick={(id, status) => {
+          setPicking(null);
+          if (picking === 'priority') {
+            patchField({priority: id});
+          } else if (status?.category === 'DONE') {
+            setCompleting(true);
+          } else {
+            patchField({statusId: id});
+          }
+        }}
+      />
+    )}
+    {picking === 'due' && (
+      <DeadlinePicker
+        scope={scope}
+        initialDate={task.dueDate?.slice(0, 10) ?? null}
+        initialIsAllDay={task.isAllDay ?? true}
+        initialTimezone={task.dueTimezone ?? null}
+        onConfirm={(date, allDay, tz) => {
+          setPicking(null);
+          patchField({dueDate: date, isAllDay: allDay, hasExplicitTime: !allDay, ...(tz != null ? {dueTimezone: tz} : {})});
+        }}
+        onClear={() => {
+          setPicking(null);
+          patchField({dueDate: null});
+        }}
+        onDismiss={() => setPicking(null)}
+      />
+    )}
+    {picking === 'assignees' && (
+      <AssigneeSheet
+        scope={scope}
+        taskId={taskId}
+        title="Assignees"
+        onClose={() => setPicking(null)}
+        onSaved={() => {
+          setPicking(null);
+          afterEdit();
+        }}
+      />
+    )}
 
     {completing && (
       <CompletionSheet
@@ -580,100 +640,110 @@ function ReparentPicker({
   );
 }
 
-type Tokens = ReturnType<typeof useTheme>;
-
-function MetaRow({label, value, valueColor, tokens}: {label: string; value: string; valueColor?: string | undefined; tokens: Tokens}): React.JSX.Element {
+function FieldPicker({
+  scope,
+  projectId,
+  kind,
+  current,
+  onClose,
+  onPick,
+}: {
+  scope: NonNullable<ReturnType<typeof useScope>>;
+  projectId: string | null;
+  kind: 'status' | 'priority';
+  current: string | null;
+  onClose: () => void;
+  onPick: (id: string, status: TaskStatus | undefined) => void;
+}): React.JSX.Element {
+  const context = usePickerContext(scope, projectId, kind === 'status');
   return (
-    <View style={metaStyles.row}>
-      <Text style={[metaStyles.label, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>{label}</Text>
-      <Text style={[metaStyles.value, {fontFamily: fontFamilies.sansRegular, color: valueColor ?? tokens.textPrimary}]}>{value}</Text>
-    </View>
+    <OptionPickerSheet
+      visible
+      title={kind === 'status' ? 'Status' : 'Priority'}
+      options={kind === 'priority' ? PRIORITY_OPTIONS : context.data == null ? [] : statusOptions(context.data)}
+      state={kind === 'priority' ? 'ready' : loadStateOf(context)}
+      errorMessage={context.error}
+      onRetry={context.refresh}
+      mode="single"
+      selected={current != null ? [current] : []}
+      onDismiss={onClose}
+      onConfirm={ids => {
+        const id = ids[0];
+        if (id == null || id === current) {
+          onClose();
+          return;
+        }
+        onPick(id, (context.data?.statuses as TaskStatus[] | undefined)?.find(x => x.id === id));
+      }}
+    />
   );
 }
 
-const metaStyles = StyleSheet.create({
-  row: {flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6},
-  label: {fontSize: 13},
-  value: {fontSize: 13, flex: 1, textAlign: 'right'},
-});
-
-function ActionButton({
+/** A property line. With `onPress` it opens its editor and says so with a chevron. */
+function Property({
   label,
+  value,
+  valueColor,
+  avatar,
   onPress,
-  loading,
-  tokens,
-  primary,
-  danger,
 }: {
   label: string;
-  onPress: () => void;
-  loading: boolean;
-  tokens: Tokens;
-  primary?: boolean;
-  danger?: boolean;
+  value: string;
+  valueColor?: string | undefined;
+  avatar?: {displayName?: string | null | undefined; avatarUrl?: string | null | undefined} | undefined;
+  onPress?: (() => void) | undefined;
 }): React.JSX.Element {
-  const bg = danger ? tokens.semanticDangerSurface : primary ? tokens.brandPrimary : tokens.surface;
-  const textColor = danger ? tokens.semanticDanger : primary ? tokens.textOnBrand : tokens.textPrimary;
+  const tokens = useTheme();
   return (
     <Pressable
       onPress={onPress}
-      disabled={loading}
-      style={[actionStyles.btn, {backgroundColor: bg, borderColor: danger ? tokens.semanticDanger : tokens.borderDefault}]}
+      disabled={onPress == null}
+      accessibilityRole={onPress != null ? 'button' : 'text'}
+      accessibilityLabel={`${label}: ${value}`}
+      accessibilityHint={onPress != null ? 'Change' : undefined}
+      style={({pressed}) => [propertyStyles.row, {backgroundColor: pressed ? tokens.surfaceElevated : 'transparent'}]}
     >
-      {loading ? (
-        <ActivityIndicator size="small" color={textColor} />
-      ) : (
-        <Text style={[actionStyles.label, {fontFamily: fontFamilies.sansMedium, color: textColor}]}>{label}</Text>
-      )}
+      <Text style={[propertyStyles.label, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>{label}</Text>
+      <View style={propertyStyles.value}>
+        {avatar != null && <Avatar name={avatar.displayName} url={avatar.avatarUrl} size={20} />}
+        <Text numberOfLines={2} style={[propertyStyles.text, {fontFamily: fontFamilies.sansRegular, color: valueColor ?? tokens.textPrimary}]}>{value}</Text>
+      </View>
+      <View style={propertyStyles.chevron}>{onPress != null && <Icon name="chevron-right" color={tokens.textMuted} size={14} />}</View>
     </Pressable>
   );
 }
 
-const actionStyles = StyleSheet.create({
-  btn: {
-    paddingVertical: 10,
-    paddingHorizontal: spacing.base,
-    borderRadius: radius.md,
-    borderWidth: 0.5,
-    marginBottom: spacing.xs,
-    alignItems: 'center',
-  },
-  label: {fontSize: 14},
+const propertyStyles = StyleSheet.create({
+  row: {flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingLeft: spacing.base, paddingRight: spacing.sm},
+  label: {fontSize: 13, width: 96},
+  value: {flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
+  text: {fontSize: 14, flexShrink: 1},
+  chevron: {width: 16, alignItems: 'center'},
 });
 
 const styles = StyleSheet.create({
   scroll: {flex: 1},
-  content: {padding: spacing.base, gap: spacing.sm},
-  center: {flex: 1, alignItems: 'center', justifyContent: 'center'},
-  errorText: {fontSize: 14},
+  content: {paddingBottom: spacing.xl, width: '100%', maxWidth: 760, alignSelf: 'center'},
+  center: {flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl},
+  errorText: {fontSize: 14, textAlign: 'center'},
+  headerActions: {flexDirection: 'row', alignItems: 'center'},
   headerBtn: {minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center'},
+  titleBlock: {paddingHorizontal: spacing.base, paddingTop: spacing.base, paddingBottom: spacing.md, gap: spacing.xs},
+  title: {fontSize: 20, lineHeight: 28},
+  taskKey: {fontSize: 12},
   presence: {fontSize: 12},
+  block: {borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth, marginBottom: spacing.sm},
+  padded: {paddingHorizontal: spacing.base, paddingVertical: spacing.md, gap: spacing.xs},
+  blockTitle: {fontSize: 12},
+  desc: {fontSize: 15, lineHeight: 22},
+  addRow: {minHeight: 44, justifyContent: 'center'},
+  sections: {paddingHorizontal: spacing.base, gap: spacing.sm},
   labelHead: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'},
   smallBtn: {minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'flex-end'},
   chips: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
-  chip: {flexDirection: 'row', alignItems: 'center', borderWidth: 0.5, borderRadius: radius.full, paddingLeft: spacing.sm, gap: 2},
-  chipX: {minHeight: 44, minWidth: 44, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center'},
-  headerCard: {
-    padding: spacing.base,
-    borderRadius: radius.md,
-    borderWidth: 0.5,
-  },
-  title: {fontSize: 18, lineHeight: 24},
-  taskKey: {fontSize: 11, marginTop: 4},
-  metaCard: {
-    padding: spacing.base,
-    borderRadius: radius.md,
-    borderWidth: 0.5,
-  },
-  descCard: {
-    padding: spacing.base,
-    borderRadius: radius.md,
-    borderWidth: 0.5,
-  },
-  desc: {fontSize: 14, lineHeight: 20},
-  actionsCard: {
-    padding: spacing.sm,
-    borderRadius: radius.md,
-    borderWidth: 0.5,
-  },
+  chip: {flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: radius.md, paddingLeft: spacing.sm},
+  chipX: {minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center'},
+  chipPad: {width: spacing.sm, height: 32},
+  bottomBar: {borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: spacing.base, paddingTop: spacing.sm},
+  primary: {minHeight: 48, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', width: '100%', maxWidth: 728, alignSelf: 'center'},
 });

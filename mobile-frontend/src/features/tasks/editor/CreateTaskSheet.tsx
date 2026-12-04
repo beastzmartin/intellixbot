@@ -5,8 +5,12 @@
  * on retries. The server deduplicates by this key (409 TASK_ALREADY_EXISTS
  * or the same task returned with `deduplicated: true`).
  *
- * Draft: title/description/dueDate persisted to PUT /workspaces/{id}/task-drafts
- * on every meaningful change and cleared on successful create or explicit dismiss.
+ * Minimal input: a title is enough. Assignee, project, priority and due date sit
+ * under it; everything else is behind "More options".
+ *
+ * Draft: unfinished input is kept on the device (per account and workspace) and
+ * restored on reopening, and also sent to PUT /workspaces/{id}/task-drafts. It is
+ * cleared after a successful create or with "Clear".
  *
  * RFC 7807 field-level errors from `error.problem.fieldIssues[]` are shown inline.
  *
@@ -45,6 +49,8 @@ import type {ResolvedTemplate, TaskTemplate} from '../api/unit11Schemas';
 import {DeadlinePicker} from '../deadlines/DeadlinePicker';
 import {OptionPickerSheet} from '../pickers/OptionPickerSheet';
 import {TaskPickerFields, loadStateOf, type PickerValues} from '../pickers/TaskPickerFields';
+import {dueLabel} from '../workspace/logic';
+import {loadDraft, saveDraft, type NewTaskDraft} from '../workspace/prefs';
 
 function newIdempotencyKey(): string {
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
@@ -109,6 +115,11 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
   const [showDeadline, setShowDeadline] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldIssue[]>([]);
+  const [more, setMore] = useState(false);
+  // Only the general "new task" keeps a draft; creating inside a list or project starts clean.
+  const keepsDraft = parent == null && defaultProjectId == null;
+  const [draftReady, setDraftReady] = useState(false);
+  const submittingRef = useRef(false);
 
   const ctxQuery = useScopedQuery<CreateContext>({
     scope,
@@ -117,26 +128,55 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
     load: useCallback((signal: AbortSignal) => fetchCreateContext(scope, signal), [scope]),
   });
 
-  // Reset idempotency key on open
+  const clearForm = useCallback(() => {
+    setTitle('');
+    setDescription('');
+    setPriority(null);
+    setStatusId(null);
+    setDueDate(null);
+    setIsAllDay(true);
+    setDueTimezone(null);
+    setFieldErrors([]);
+    setProjectId(defaultProjectId ?? null);
+    setTaskListId(defaultTaskListId ?? null);
+    setAssigneeIds([]);
+    setLabelIds([]);
+    setTemplate(null);
+    setTemplateError(null);
+  }, [defaultProjectId, defaultTaskListId]);
+
+  // New idempotency key on open, then restore what was left unfinished.
   useEffect(() => {
-    if (visible) {
-      idempotencyKey.current = newIdempotencyKey();
-      setTitle('');
-      setDescription('');
-      setPriority(null);
-      setStatusId(null);
-      setDueDate(null);
-      setIsAllDay(true);
-      setDueTimezone(null);
-      setFieldErrors([]);
-      setProjectId(defaultProjectId ?? null);
-      setTaskListId(defaultTaskListId ?? null);
-      setAssigneeIds([]);
-      setLabelIds([]);
-      setTemplate(null);
-      setTemplateError(null);
+    if (!visible) {
+      setDraftReady(false);
+      return;
     }
-  }, [visible, defaultProjectId, defaultTaskListId]);
+    idempotencyKey.current = newIdempotencyKey();
+    clearForm();
+    let alive = true;
+    void (keepsDraft ? loadDraft(scope) : Promise.resolve(null)).then(d => {
+      if (!alive) {
+        return;
+      }
+      if (d != null) {
+        setTitle(current => (current === '' ? d.title ?? '' : current));
+        setDescription(d.description ?? '');
+        setPriority(d.priority ?? null);
+        setStatusId(d.statusId ?? null);
+        setDueDate(d.dueDate ?? null);
+        setIsAllDay(d.isAllDay ?? true);
+        setDueTimezone(d.dueTimezone ?? null);
+        setProjectId(d.projectId ?? null);
+        setTaskListId(d.taskListId ?? null);
+        setAssigneeIds(canAssign ? d.assigneeIds ?? [] : []);
+        setLabelIds(canLabel ? d.labelIds ?? [] : []);
+      }
+      setDraftReady(true);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [visible, scope, keepsDraft, clearForm, canAssign, canLabel]);
 
   const pickerValues: PickerValues = {projectId, taskListId, statusId, priority, assigneeIds, labelIds};
   const onPickerChange = useCallback((next: Partial<PickerValues>) => {
@@ -170,49 +210,61 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
     }
   }, [ctxQuery.data, statusId]);
 
-  // Draft persistence (debounced)
+  const hasInput = title.trim() !== '' || description.trim() !== '';
+  const draft: NewTaskDraft = {title, description, priority, statusId, dueDate, isAllDay, dueTimezone, projectId, taskListId, assigneeIds, labelIds};
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const draftJson = JSON.stringify(draft);
+
+  // Device copy at once, server copy debounced.
   const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
-    if (!visible || title.length === 0) {
+    if (!visible || !keepsDraft || !draftReady || submittingRef.current) {
       return;
     }
-    if (draftTimer.current != null) {
-      clearTimeout(draftTimer.current);
+    const d = draftRef.current;
+    const empty = d.title.trim() === '' && d.description.trim() === '';
+    void saveDraft(scope, empty ? null : d);
+    if (empty) {
+      return;
     }
     draftTimer.current = setTimeout(() => {
-      void saveTaskDraft(scope, {title, description, priority, statusId, dueDate, isAllDay, dueTimezone});
+      void saveTaskDraft(scope, {title: d.title, description: d.description, priority: d.priority, statusId: d.statusId, dueDate: d.dueDate, isAllDay: d.isAllDay, dueTimezone: d.dueTimezone});
     }, 1500);
     return () => {
       if (draftTimer.current != null) {
         clearTimeout(draftTimer.current);
       }
     };
-  }, [visible, scope, title, description, priority, statusId, dueDate, isAllDay, dueTimezone]);
+  }, [visible, scope, keepsDraft, draftReady, draftJson]);
 
   const handleDismiss = useCallback(() => {
     Keyboard.dismiss();
-    if (title.length > 0) {
-      Alert.alert('Discard task?', 'Your draft will be deleted.', [
-        {text: 'Keep editing', style: 'cancel'},
-        {
-          text: 'Discard',
-          style: 'destructive',
-          onPress: () => {
-            void deleteTaskDraft(scope);
-            onClose();
-          },
-        },
-      ]);
-    } else {
+    if (keepsDraft || !hasInput) {
       onClose();
+      return;
     }
-  }, [title, scope, onClose]);
+    Alert.alert('Discard task?', 'What you typed will be lost.', [
+      {text: 'Keep editing', style: 'cancel'},
+      {text: 'Discard', style: 'destructive', onPress: onClose},
+    ]);
+  }, [keepsDraft, hasInput, onClose]);
+
+  const discardDraft = useCallback(() => {
+    clearForm();
+    void saveDraft(scope, null);
+    void deleteTaskDraft(scope);
+  }, [clearForm, scope]);
 
   const handleCreate = useCallback(async () => {
     if (title.trim().length === 0) {
       setFieldErrors([{field: 'title', message: 'Title is required.'}]);
       return;
     }
+    if (submittingRef.current) {
+      return; // a second tap before the button disables
+    }
+    submittingRef.current = true;
     setSubmitting(true);
     setFieldErrors([]);
     try {
@@ -268,7 +320,10 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
         }
       }
       if (failure == null) {
-        await deleteTaskDraft(scope);
+        if (keepsDraft) {
+          await saveDraft(scope, null);
+          await deleteTaskDraft(scope);
+        }
         if (createdId != null) {
           onCreated(createdId);
         } else {
@@ -278,14 +333,16 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
         const issues: FieldIssue[] = (failure.problem.fieldIssues ?? []).map(i => ({field: i.field ?? 'other', message: i.message}));
         if (issues.length > 0) {
           setFieldErrors(issues);
+          setMore(true);
         } else {
           Alert.alert('Could not create task', failure.problem.detail ?? 'Something went wrong. Try again; the same request will not create a duplicate.');
         }
       }
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
-  }, [scope, title, description, priority, statusId, dueDate, isAllDay, dueTimezone, assigneeIds, labelIds, projectId, taskListId, parent, template, onCreated, onClose]);
+  }, [keepsDraft, scope, title, description, priority, statusId, dueDate, isAllDay, dueTimezone, assigneeIds, labelIds, projectId, taskListId, parent, template, onCreated, onClose]);
 
   /** POST …/task-templates/{id}/resolve, then prefill. Nothing is created until the person taps Create. */
   const applyTemplate = useCallback(
@@ -368,20 +425,168 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
       >
         {/* Header */}
         <View style={[styles.header, {borderBottomColor: tokens.hairline}]}>
-          <Pressable onPress={handleDismiss} style={styles.headerBtn}>
+          <Pressable onPress={handleDismiss} accessibilityRole="button" style={styles.headerBtn}>
             <Text style={[styles.headerBtnText, {fontFamily: fontFamilies.sansRegular, color: tokens.textSecondary}]}>Cancel</Text>
           </Pressable>
           <Text style={[styles.headerTitle, {fontFamily: fontFamilies.sansSemiBold, color: tokens.textPrimary}]}>New task</Text>
-          <Pressable onPress={() => void handleCreate()} disabled={submitting} style={styles.headerBtn}>
+          <Pressable
+            onPress={() => void handleCreate()}
+            disabled={submitting || title.trim() === ''}
+            accessibilityRole="button"
+            accessibilityLabel="Create task"
+            accessibilityState={{disabled: submitting || title.trim() === '', busy: submitting}}
+            style={styles.headerBtn}
+          >
             {submitting ? (
               <ActivityIndicator size="small" color={tokens.brandPrimary} />
             ) : (
-              <Text style={[styles.headerBtnText, {fontFamily: fontFamilies.sansSemiBold, color: tokens.brandPrimary}]}>Create</Text>
+              <Text style={[styles.headerBtnText, {fontFamily: fontFamilies.sansSemiBold, color: title.trim() === '' ? tokens.textMuted : tokens.brandPrimary}]}>Create</Text>
             )}
           </Pressable>
         </View>
 
         <ScrollView style={styles.body} keyboardShouldPersistTaps="handled">
+          {/* Title */}
+          <View style={styles.fieldGroup}>
+            <TextInput
+              style={[
+                styles.titleInput,
+                {
+                  fontFamily: fontFamilies.sansRegular,
+                  color: tokens.textPrimary,
+                  borderBottomColor: titleError != null ? tokens.semanticDanger : tokens.hairline,
+                },
+              ]}
+              placeholder="Task title"
+              placeholderTextColor={tokens.textDisabled}
+              value={title}
+              onChangeText={setTitle}
+              returnKeyType="done"
+              onSubmitEditing={() => void handleCreate()}
+              blurOnSubmit={false}
+              accessibilityLabel="Task title"
+              autoFocus
+              maxLength={500}
+            />
+            {titleError != null && (
+              <Text style={[styles.fieldError, {fontFamily: fontFamilies.sansRegular, color: tokens.semanticDanger}]}>
+                {titleError.message}
+              </Text>
+            )}
+          </View>
+
+          <TaskPickerFields
+            scope={scope}
+            enabled={visible}
+            values={pickerValues}
+            onChange={onPickerChange}
+            fields={[...(canAssign ? (['assignees'] as const) : []), ...(parent == null ? (['project'] as const) : []), 'priority']}
+            fieldErrors={{
+              assignees: fieldErrors.find(e => e.field === 'assigneeIds')?.message,
+              labels: fieldErrors.find(e => e.field === 'labelIds')?.message,
+              project: fieldErrors.find(e => e.field === 'projectId')?.message,
+              taskList: fieldErrors.find(e => e.field === 'taskListId')?.message,
+            }}
+          />
+
+          {/* Deadline */}
+          <View style={[styles.pickerRow, {borderColor: tokens.hairline}]}>
+            <Text style={[styles.fieldLabel, {fontFamily: fontFamilies.sansRegular, color: tokens.textSecondary}]}>Due date</Text>
+            <Pressable onPress={() => setShowDeadline(true)} accessibilityRole="button" accessibilityLabel="Due date" style={styles.dueButton}>
+              <Text style={[styles.fieldValue, {fontFamily: fontFamilies.sansRegular, color: dueDate != null ? tokens.textPrimary : tokens.textDisabled}]}>
+                {dueDate != null ? dueLabel({dueDate, isAllDay} as Parameters<typeof dueLabel>[0])?.text ?? dueDate.slice(0, 10) : 'None'}
+              </Text>
+            </Pressable>
+          </View>
+          <Pressable
+            onPress={() => setMore(v => !v)}
+            accessibilityRole="button"
+            accessibilityState={{expanded: more}}
+            style={styles.moreRow}
+          >
+            <Text style={[styles.fieldValue, {fontFamily: fontFamilies.sansMedium, color: tokens.brandPrimary}]}>{more ? 'Fewer options' : 'More options'}</Text>
+          </Pressable>
+
+          {more && (
+            <View>
+          {/* Description */}
+          <View style={styles.fieldGroup}>
+            <TextInput
+              style={[styles.descInput, {fontFamily: fontFamilies.sansRegular, color: tokens.textPrimary, borderColor: tokens.hairline}]}
+              placeholder="Description (optional)"
+              placeholderTextColor={tokens.textDisabled}
+              value={description}
+              onChangeText={setDescription}
+              multiline
+              numberOfLines={4}
+              textAlignVertical="top"
+              maxLength={4000}
+            />
+            <AiTextActionMenu
+              scope={scope}
+              text={description}
+              onApply={setDescription}
+            />
+          </View>
+
+          <TaskPickerFields
+            scope={scope}
+            enabled={visible}
+            values={pickerValues}
+            onChange={onPickerChange}
+            fields={[
+              'status',
+              ...(parent == null || parent.kind === 'project' ? (['taskList'] as const) : []),
+              ...(canLabel ? (['labels'] as const) : []),
+            ]}
+            fieldErrors={{
+              assignees: fieldErrors.find(e => e.field === 'assigneeIds')?.message,
+              labels: fieldErrors.find(e => e.field === 'labelIds')?.message,
+              project: fieldErrors.find(e => e.field === 'projectId')?.message,
+              taskList: fieldErrors.find(e => e.field === 'taskListId')?.message,
+            }}
+          />
+          {/* Template (repo unit 11) */}
+          {canTemplates && parent == null && (
+            <View style={styles.fieldGroup}>
+              <Pressable
+                onPress={() => setPickingTemplate(true)}
+                disabled={resolving}
+                accessibilityRole="button"
+                accessibilityLabel={template != null ? `Template ${template.template.name}. Change template` : 'Start from a template'}
+                style={[styles.pickerRow, {borderColor: tokens.hairline}]}
+              >
+                <Text style={[styles.fieldLabel, {fontFamily: fontFamilies.sansRegular, color: tokens.textSecondary}]}>Template</Text>
+                <Text style={[styles.fieldValue, {fontFamily: fontFamilies.sansRegular, color: template != null ? tokens.textPrimary : tokens.brandPrimary}]}>
+                  {resolving ? 'Loading…' : template != null ? template.template.name : 'Start from a template'}
+                </Text>
+              </Pressable>
+              {template != null && (
+                <Text style={[styles.fieldError, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>
+                  {[
+                    (template.resolvedFields.checklists ?? []).length > 0 ? `${(template.resolvedFields.checklists ?? []).length} checklist(s)` : null,
+                    (template.resolvedFields.subtasks ?? []).length > 0 ? `${(template.resolvedFields.subtasks ?? []).length} subtask(s)` : null,
+                    template.resolvedFields.requiresCompletionProof === true ? 'needs completion proof' : null,
+                    template.resolvedFields.requiresApproval === true ? 'needs approval' : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ') || 'Fields filled in below; change anything before creating.'}
+                </Text>
+              )}
+              {(template?.warnings ?? []).map((w, i) => (
+                <Text key={i} style={[styles.fieldError, {fontFamily: fontFamilies.sansRegular, color: tokens.semanticWarning}]}>
+                  {w}
+                </Text>
+              ))}
+              {templateError != null && <Text style={[styles.fieldError, {fontFamily: fontFamilies.sansRegular, color: tokens.semanticDanger}]}>{templateError}</Text>}
+              {template != null && (
+                <Pressable onPress={() => setTemplate(null)} accessibilityRole="button" style={styles.headerBtn}>
+                  <Text style={[styles.fieldError, {fontFamily: fontFamilies.sansRegular, color: tokens.brandPrimary}]}>Don't use the template</Text>
+                </Pressable>
+              )}
+            </View>
+          )}
+
           {canAiTasks && (
             <View style={[styles.chipRow, styles.fieldGroup]}>
               {(
@@ -465,123 +670,16 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
             </View>
           )}
 
-          {/* Template (repo unit 11) */}
-          {canTemplates && parent == null && (
-            <View style={styles.fieldGroup}>
-              <Pressable
-                onPress={() => setPickingTemplate(true)}
-                disabled={resolving}
-                accessibilityRole="button"
-                accessibilityLabel={template != null ? `Template ${template.template.name}. Change template` : 'Start from a template'}
-                style={[styles.pickerRow, {borderColor: tokens.hairline}]}
-              >
-                <Text style={[styles.fieldLabel, {fontFamily: fontFamilies.sansRegular, color: tokens.textSecondary}]}>Template</Text>
-                <Text style={[styles.fieldValue, {fontFamily: fontFamilies.sansRegular, color: template != null ? tokens.textPrimary : tokens.brandPrimary}]}>
-                  {resolving ? 'Loading…' : template != null ? template.template.name : 'Start from a template'}
-                </Text>
-              </Pressable>
-              {template != null && (
-                <Text style={[styles.fieldError, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>
-                  {[
-                    (template.resolvedFields.checklists ?? []).length > 0 ? `${(template.resolvedFields.checklists ?? []).length} checklist(s)` : null,
-                    (template.resolvedFields.subtasks ?? []).length > 0 ? `${(template.resolvedFields.subtasks ?? []).length} subtask(s)` : null,
-                    template.resolvedFields.requiresCompletionProof === true ? 'needs completion proof' : null,
-                    template.resolvedFields.requiresApproval === true ? 'needs approval' : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ') || 'Fields filled in below; change anything before creating.'}
-                </Text>
-              )}
-              {(template?.warnings ?? []).map((w, i) => (
-                <Text key={i} style={[styles.fieldError, {fontFamily: fontFamilies.sansRegular, color: tokens.semanticWarning}]}>
-                  {w}
-                </Text>
-              ))}
-              {templateError != null && <Text style={[styles.fieldError, {fontFamily: fontFamilies.sansRegular, color: tokens.semanticDanger}]}>{templateError}</Text>}
-              {template != null && (
-                <Pressable onPress={() => setTemplate(null)} accessibilityRole="button" style={styles.headerBtn}>
-                  <Text style={[styles.fieldError, {fontFamily: fontFamilies.sansRegular, color: tokens.brandPrimary}]}>Don't use the template</Text>
-                </Pressable>
-              )}
+              <Text style={[styles.fieldError, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>
+                Add attachments, subtasks and a repeat schedule from the task after creating it.
+              </Text>
             </View>
           )}
-
-          {/* Title */}
-          <View style={styles.fieldGroup}>
-            <TextInput
-              style={[
-                styles.titleInput,
-                {
-                  fontFamily: fontFamilies.sansRegular,
-                  color: tokens.textPrimary,
-                  borderBottomColor: titleError != null ? tokens.semanticDanger : tokens.hairline,
-                },
-              ]}
-              placeholder="Task title"
-              placeholderTextColor={tokens.textDisabled}
-              value={title}
-              onChangeText={setTitle}
-              returnKeyType="next"
-              autoFocus
-              maxLength={500}
-            />
-            {titleError != null && (
-              <Text style={[styles.fieldError, {fontFamily: fontFamilies.sansRegular, color: tokens.semanticDanger}]}>
-                {titleError.message}
-              </Text>
-            )}
-          </View>
-
-          {/* Description */}
-          <View style={styles.fieldGroup}>
-            <TextInput
-              style={[styles.descInput, {fontFamily: fontFamilies.sansRegular, color: tokens.textPrimary, borderColor: tokens.hairline}]}
-              placeholder="Description (optional)"
-              placeholderTextColor={tokens.textDisabled}
-              value={description}
-              onChangeText={setDescription}
-              multiline
-              numberOfLines={4}
-              textAlignVertical="top"
-              maxLength={4000}
-            />
-            <AiTextActionMenu
-              scope={scope}
-              text={description}
-              onApply={setDescription}
-            />
-          </View>
-
-          {/* Shared pickers (repo unit 10): status, priority, project, list, assignees, labels */}
-          <TaskPickerFields
-            scope={scope}
-            enabled={visible}
-            values={pickerValues}
-            onChange={onPickerChange}
-            fields={[
-              'status',
-              'priority',
-              ...(parent == null ? (['project', 'taskList'] as const) : parent.kind === 'project' ? (['taskList'] as const) : []),
-              ...(canAssign ? (['assignees'] as const) : []),
-              ...(canLabel ? (['labels'] as const) : []),
-            ]}
-            fieldErrors={{
-              assignees: fieldErrors.find(e => e.field === 'assigneeIds')?.message,
-              labels: fieldErrors.find(e => e.field === 'labelIds')?.message,
-              project: fieldErrors.find(e => e.field === 'projectId')?.message,
-              taskList: fieldErrors.find(e => e.field === 'taskListId')?.message,
-            }}
-          />
-
-          {/* Deadline */}
-          <View style={[styles.pickerRow, {borderColor: tokens.hairline}]}>
-            <Text style={[styles.fieldLabel, {fontFamily: fontFamilies.sansRegular, color: tokens.textSecondary}]}>Due date</Text>
-            <Pressable onPress={() => setShowDeadline(true)}>
-              <Text style={[styles.fieldValue, {fontFamily: fontFamilies.sansRegular, color: dueDate != null ? tokens.textPrimary : tokens.textDisabled}]}>
-                {dueDate != null ? dueDate.slice(0, 10) : 'None'}
-              </Text>
+          {keepsDraft && hasInput && (
+            <Pressable onPress={discardDraft} accessibilityRole="button" style={styles.moreRow}>
+              <Text style={[styles.fieldValue, {fontFamily: fontFamilies.sansRegular, color: tokens.textMuted}]}>Clear this draft</Text>
             </Pressable>
-          </View>
+          )}
         </ScrollView>
       </KeyboardAvoidingView>
 
@@ -641,10 +739,10 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
     borderBottomWidth: 0.5,
   },
-  headerBtn: {minWidth: 60, alignItems: 'center'},
+  headerBtn: {minWidth: 60, minHeight: 44, alignItems: 'center', justifyContent: 'center'},
   headerBtnText: {fontSize: 15},
   headerTitle: {fontSize: 15},
-  body: {flex: 1, paddingHorizontal: spacing.base},
+  body: {flex: 1, paddingHorizontal: spacing.base, width: '100%', maxWidth: 760, alignSelf: 'center'},
   fieldGroup: {marginTop: spacing.base},
   titleInput: {
     fontSize: 20,
@@ -670,6 +768,8 @@ const styles = StyleSheet.create({
   },
   fieldLabel: {fontSize: 14},
   fieldValue: {fontSize: 14},
+  moreRow: {minHeight: 44, justifyContent: 'center'},
+  dueButton: {minHeight: 44, minWidth: 88, justifyContent: 'center', alignItems: 'flex-end'},
   chipRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
   chip: {
     paddingHorizontal: spacing.sm,
