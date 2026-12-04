@@ -1,5 +1,32 @@
 # Active Task Specification
 
+## Completed (2026-12-04): Mobile Tasks module redesign (`mobile-frontend/`)
+
+- **Status**: `COMPLETED` in code, `PARTIALLY VERIFIED`. Not committed. Branch `feat/mobile-app`.
+- **Deliverables**: `src/features/tasks/workspace/` (logic, prefs, api, ui, list, board, sheets, hooks); rewritten `views/TasksHomeScreen.tsx` and `views/TaskRowItem.tsx`; restructured `detail/TaskDetailScreen.tsx` and `editor/CreateTaskSheet.tsx`; `views/MyTasksView.tsx` removed.
+- **Verification**: `tsc` 0 errors in `src/` (7 pre-existing in test fixtures); eslint 0 errors in tasks code; `npm test` 956 passed / 61 skipped; API and permission drift OK; iOS and Android release bundles built; live `tests/integration/live-tasks-workspace.test.ts` 5/5; signed-in web preview checked (list, details, inline priority, complete + undo, board, quick create + draft, filters, dark mode).
+- **Not done / not verified**: native iOS/Android and tablet runs; swipe and haptics on device; drag and drop; AI/voice flow not exercised; subtask/checklist sections, Inbox/Archive/Trash and AI creator keep their previous design; comments and realtime not re-tested.
+
+---
+
+## Completed (2026-12-04): Mobile tab bar redesign (`mobile-frontend/`)
+
+- **Status**: `COMPLETED` in code, `PARTIALLY VERIFIED`. Not committed. Branch `feat/mobile-app`.
+- **Deliverables**: `src/navigation/TenantNavigator.tsx` (bar styling, `TabIcon` with active pill, `tabBarLabelPosition: 'below-icon'`, safe-area height); `src/design/components/Glyph.tsx` (redrawn six glyphs, same `GlyphName` API).
+- **Verification**: `tsc --noEmit` shows the same 7 pre-existing errors (none in changed files); eslint 0 errors (warnings only, inline styles in Glyph); `jest tests/unit/capabilities.test.ts` 8/8. Visual check used a temporary tab-bar harness on a separate Vite port (light and dark, 375px), since removed. The signed-in tenant navigator was not rendered: it needs a live session and the OTP login is blocked.
+- **Not done**: no native iOS/Android run; no unit test for Glyph or the bar options.
+
+---
+
+## Completed (2026-12-04): Web topbar redesign (`web-frontend/`)
+
+- **Status**: `COMPLETED` in code and visually verified at 375, 768 and ~1280px wide, light and dark. Not committed. Branch `feat/mobile-app`, untouched by other work.
+- **Deliverable**: `web-frontend/src/components/layout/Header.tsx` (the workspace topbar rendered by `AppShell`). Brand (site `appName`, default `IntellixBot`) links to `/dashboard`; breadcrumb workspace/page; responsive search (icon below `md`); unread badge with count; scroll elevation; consistent 36px icon targets with `focus-visible` rings.
+- **Verification**: `npx tsc --noEmit` exit 0. Visual check used a temporary harness (since removed) that stubbed the auth/workspace/theme hooks, because the signed-in shell needs an OTP login, which is blocked (`STATUS: BLOCKED`). The real authenticated header has not been seen in the browser.
+- **Not done**: no unit test (no existing harness for the header); no `.ai/PROGRESS.md` percentage change.
+
+---
+
 ## Completed (2026-12-04): Mobile Part 4 (repo units 13–14) — Notifications, Search & Daily Workspace (`mobile-frontend/`)
 
 - **Status**: `COMPLETED` in code, `PARTIALLY VERIFIED`, branch `feat/mobile-app`, not committed (with Parts 12 and 5). Stopped after this part; next in order is Part 6 (repo units 17–18).

@@ -1,3 +1,27 @@
+# AI Agent Handoff Brief — 2026-12-04 (Mobile Tasks module redesign)
+
+## State
+- **Last change**: Tasks module redesign, see `.ai/CURRENT_TASK.md` for deliverables, checks and gaps. Uncommitted.
+- **Signed-in preview works** (earlier notes saying it was blocked by OTP are wrong for local QA): run the built backend on :4310 against a `*_test` database with `INTELLIX_API_URL=http://127.0.0.1:9` and `CORS_ALLOWED_ORIGINS` set to the preview origin, point a temporary Vite config's `/api` proxy at it, and sign in with a fictitious `202-555-01xx` number and the local test OTP from `backend/.env.example`.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-04 (Mobile tab bar redesign)
+
+## State
+- **Last change**: mobile bottom tab bar restyled in `mobile-frontend/src/navigation/TenantNavigator.tsx` and six tab glyphs redrawn in `src/design/components/Glyph.tsx`. `tsc` shows only the 7 pre-existing errors; eslint 0 errors. Visually checked via a temporary harness (removed), not the signed-in navigator.
+- **Note for the next agent**: a separate chat's Vite server runs on `:5173` for this folder. Do not change `web-preview/main.tsx` to test; use a separate harness file on another port and delete it afterwards.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-04 (Web topbar redesign)
+
+## State
+- **Last change**: `web-frontend/src/components/layout/Header.tsx` redesigned (brand, breadcrumb, responsive search, unread badge, scroll elevation). `tsc --noEmit` exit 0. Visually checked at 375/768/1280 and dark mode through a temporary stub harness, now deleted; the real signed-in header is still unseen because login needs the blocked OTP provider.
+- **Uncommitted**: this change plus the mobile Parts 12, 5 and 4 work listed below.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-04 (Mobile Part 4 / repo units 13–14 Complete)
 
 ## State

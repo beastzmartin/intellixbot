@@ -6,6 +6,21 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Changed (Mobile Tasks module redesign — 2026-12-04)
+- Tasks home is now one workspace with All Tasks, My Tasks and Created by Me over `POST /tasks/query`: server counts, debounced search, filter sheet with removable chips, sorting, grouping, paging, grouped list or status board, remembered view per workspace.
+- My Tasks groups Overdue, Today, Upcoming, No due date and a collapsible Completed section, with today's progress.
+- Rows complete or reopen in place (with Undo), offer quick reschedule and status change, and support swipe and long-press selection.
+- Task details: tappable properties, persistent Complete button, secondary actions in an overflow menu.
+- New task: title first, assignee/project/priority/due visible, the rest under More options; unfinished input is restored.
+- Not included: drag and drop on the board, haptics, AI creator redesign. No dependencies or backend changes.
+
+### Changed (Mobile tab bar redesign — 2026-12-04)
+- `mobile-frontend/src/navigation/TenantNavigator.tsx`: the bottom tab bar uses the brand colour for the active tab with a soft pill behind its icon, a hairline top border, safe-area-aware height, and labels always stacked below icons (no more side-by-side labels on tablet or web widths). Inactive tabs use the secondary text colour.
+- `mobile-frontend/src/design/components/Glyph.tsx`: redrawn tab glyphs (grid, checklist, approval check, bulb, contact card, person) with a heavier 2pt stroke sized for 22pt icons. Still plain Views; no icon library added.
+
+### Changed (Web topbar redesign — `IntellixBot` header, 2026-12-04)
+- `web-frontend/src/components/layout/Header.tsx`: refreshed the workspace topbar. Brand mark and name link to the dashboard (name from Site Admin branding, default `IntellixBot`); breadcrumb shows workspace and current page with progressive disclosure by breakpoint; the search field collapses to an icon on small screens; the notification badge shows the unread count; the bar gains a soft elevation on scroll; all icon controls share a 36px target with a visible focus ring. Handlers, permissions and notification logic are unchanged.
+
 ### Added (Mobile Part 4 / repo units 13–14 — Notifications, search and the daily workspace, 2026-12-04)
 - **Inbox**: All, Unread, Mentions and Archived; filter by type and workspace; mark read or unread, archive or restore, snooze and mark all read, with buttons and swipe. Unread counts come from the server and update live, including on the Home screen and the workspace switcher. Reading and archiving work offline and sync later.
 - **Notification settings**: choose what reaches you in the app, by email, WhatsApp or push, for all workspaces or just this one; quiet hours with a checked time zone; product announcements; registered devices. Push turns on once the native module is approved; until then the app says so.
