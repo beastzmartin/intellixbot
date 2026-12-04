@@ -11,11 +11,12 @@ import {createBottomTabNavigator} from '@react-navigation/bottom-tabs';
 import {useNavigation} from '@react-navigation/native';
 import {createNativeStackNavigator, type NativeStackNavigationOptions} from '@react-navigation/native-stack';
 import React, {useEffect, useMemo, useRef, useSyncExternalStore} from 'react';
-import {Alert, Linking} from 'react-native';
+import {Alert, Linking, StyleSheet, View} from 'react-native';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {evaluateCapability, type CapabilityId} from '../access/capabilities';
 import {organizationAnswers} from '../access/organizationAnswers';
-import {Glyph} from '../design/components/Glyph';
+import {Glyph, type GlyphName} from '../design/components/Glyph';
 import {useTheme} from '../design/theme';
 import {fontFamilies} from '../design/typography';
 import {AccountSecurityScreen} from '../features/account/screens/AccountSecurityScreen';
@@ -243,15 +244,44 @@ function AccountTabStack(): React.JSX.Element {
   return <AccountStackScreens withWorkspaceHeader />;
 }
 
-const glyphRenderers = new Map<TenantTabDefinition['glyph'], (p: {color: string}) => React.JSX.Element>();
-function glyphRenderer(name: TenantTabDefinition['glyph']): (p: {color: string}) => React.JSX.Element {
-  let r = glyphRenderers.get(name);
+/** Bottom tab height above the device safe area (the bar grows by the inset). */
+const TAB_BAR_HEIGHT = 60;
+const TAB_ICON_SIZE = 22;
+
+/**
+ * Tab icon with a soft brand-tinted pill behind the active tab. The pill
+ * fades in as focus changes, so the active tab reads without a heavy highlight.
+ */
+function TabIcon({name, focused, color}: {name: GlyphName; focused: boolean; color: string}): React.JSX.Element {
+  const tokens = useTheme();
+  return (
+    <View style={[styles.tabPill, focused ? {backgroundColor: `${tokens.brandPrimary}1F`} : null]}>
+      <Glyph name={name} color={color} size={TAB_ICON_SIZE} />
+    </View>
+  );
+}
+
+type TabIconProps = {focused: boolean; color: string};
+const tabIconRenderers = new Map<GlyphName, (p: TabIconProps) => React.JSX.Element>();
+/** Cached per glyph so the navigator sees a stable component type across renders. */
+function tabIconRenderer(name: GlyphName): (p: TabIconProps) => React.JSX.Element {
+  let r = tabIconRenderers.get(name);
   if (r == null) {
-    r = ({color}) => <Glyph name={name} color={color} />;
-    glyphRenderers.set(name, r);
+    r = ({focused, color}) => <TabIcon name={name} focused={focused} color={color} />;
+    tabIconRenderers.set(name, r);
   }
   return r;
 }
+
+const styles = StyleSheet.create({
+  tabPill: {
+    width: 56,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});
 
 /** Tab order: Workspace, Tasks, Approvals, Ideas, Directory, Account. */
 export const TENANT_TABS: ReadonlyArray<TenantTabDefinition> = [
@@ -271,6 +301,7 @@ export const TENANT_TABS: ReadonlyArray<TenantTabDefinition> = [
 
 export function TenantNavigator(): React.JSX.Element {
   const tokens = useTheme();
+  const insets = useSafeAreaInsets();
   const scope = useScope();
   const rootNavigation = useNavigation();
   const answers = useSyncExternalStore(organizationAnswers.subscribe, organizationAnswers.get);
@@ -449,11 +480,24 @@ export function TenantNavigator(): React.JSX.Element {
         const def = TENANT_TABS.find(t => t.name === route.name);
         return {
           headerShown: false,
-          tabBarActiveTintColor: tokens.textPrimary,
-          tabBarInactiveTintColor: tokens.textMuted,
-          tabBarStyle: {backgroundColor: tokens.surface, borderTopColor: tokens.hairline},
-          tabBarLabelStyle: {fontFamily: fontFamilies.sansMedium, fontSize: 11},
-          ...(def != null ? {tabBarIcon: glyphRenderer(def.glyph)} : {}),
+          tabBarActiveTintColor: tokens.brandPrimary,
+          tabBarInactiveTintColor: tokens.textSecondary,
+          tabBarHideOnKeyboard: true,
+          // Always stacked (icon over label): side-by-side labels crowd tablet and web widths.
+          tabBarLabelPosition: 'below-icon',
+          tabBarStyle: {
+            backgroundColor: tokens.surface,
+            borderTopColor: tokens.hairline,
+            borderTopWidth: StyleSheet.hairlineWidth,
+            height: TAB_BAR_HEIGHT + insets.bottom,
+            paddingTop: 6,
+            paddingBottom: insets.bottom,
+            elevation: 0,
+            shadowOpacity: 0,
+          },
+          tabBarItemStyle: {paddingVertical: 0},
+          tabBarLabelStyle: {fontFamily: fontFamilies.sansMedium, fontSize: 11, lineHeight: 14, marginTop: 2},
+          ...(def != null ? {tabBarIcon: tabIconRenderer(def.glyph)} : {}),
         };
       }}
     >
