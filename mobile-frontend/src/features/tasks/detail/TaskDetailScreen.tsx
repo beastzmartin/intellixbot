@@ -10,6 +10,7 @@
  * RFC 7807 field-level errors surfaced inline from fieldIssues[].
  */
 
+import {LocationPanel} from './LocationPanel';
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useState} from 'react';
 import {
@@ -448,6 +449,9 @@ export function TaskDetailScreen({route, navigation}: Props): React.JSX.Element 
 
       {/* Execution */}
       <View style={styles.sections}>
+        {!isTrashed && task.locationVerificationConfig != null && task.locationVerificationConfig !== '' && (
+          <LocationPanel scope={scope} taskId={taskId} onChanged={afterEdit} />
+        )}
         <SubtasksSection scope={scope} taskId={taskId} />
         <ChecklistsSection scope={scope} taskId={taskId} />
         <RelationsSection scope={scope} taskId={taskId} />

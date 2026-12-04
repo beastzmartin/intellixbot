@@ -100,6 +100,7 @@ export async function fetchReportCsv(safePath: string, fetchImpl: typeof fetch =
   try {
     response = await fetchImpl(`${getApiBase()}${safePath}`, {
       method: 'GET',
+      credentials: 'omit',
       headers: {Authorization: `Bearer ${token}`, Accept: 'text/csv'},
     });
   } catch {

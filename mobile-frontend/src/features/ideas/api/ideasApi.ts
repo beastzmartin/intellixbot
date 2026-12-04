@@ -14,8 +14,11 @@ import {
   IdeaAiStructureResponseSchema,
   IdeaAiTaskPlanSchema,
   IdeaAttachmentSchema,
+  IdeaActivitySchema,
   IdeaCommentsResponseSchema,
   IdeaConvertResponseSchema,
+  IdeaHistorySchema,
+  IdeaVotersSchema,
   IdeaItemSchema,
   IdeaListResponseSchema,
   IdeaMetaSchema,
@@ -44,6 +47,12 @@ export interface IdeaListQuery {
   readonly scope?: IdeaScopeFilter | undefined;
   readonly search?: string | undefined;
   readonly category?: string | undefined;
+  readonly stageId?: string | undefined;
+  readonly priority?: string | undefined;
+  readonly departmentId?: string | undefined;
+  readonly tag?: string | undefined;
+  readonly review?: string | undefined;
+  readonly conversion?: string | undefined;
   readonly sort?: string | undefined;
   readonly page?: number | undefined;
   readonly limit?: number | undefined;
@@ -61,6 +70,12 @@ export function fetchIdeasList(
       scope: query.scope,
       search: query.search,
       category: query.category,
+      stageId: query.stageId,
+      priority: query.priority,
+      departmentId: query.departmentId,
+      tag: query.tag,
+      review: query.review,
+      conversion: query.conversion,
       sort: query.sort,
       page: query.page ?? 1,
       limit: query.limit ?? 24,
@@ -96,6 +111,7 @@ export function createIdea(
     priority?: IdeaPriority | undefined;
     tags?: ReadonlyArray<string> | undefined;
     visibility?: IdeaVisibility | undefined;
+    departmentIds?: ReadonlyArray<string> | undefined;
   },
 ): Promise<ScopedWriteResult<IdeaItem>> {
   return scopedWrite(scope, apiPaths.workspaceIdeas(scope.workspaceId), IdeaItemSchema, {
@@ -114,6 +130,7 @@ export function updateIdea(
     priority?: IdeaPriority | undefined;
     tags?: ReadonlyArray<string> | undefined;
     visibility?: IdeaVisibility | undefined;
+    departmentIds?: ReadonlyArray<string> | undefined;
   },
 ): Promise<ScopedWriteResult<IdeaItem>> {
   return scopedWrite(scope, apiPaths.workspaceIdea(scope.workspaceId, ideaId), IdeaItemSchema, {
@@ -170,12 +187,14 @@ export function fetchIdeaComments(
   scope: ConfirmedScope,
   ideaId: string,
   signal?: AbortSignal,
+  kind: 'COMMENT' | 'SUGGESTION' = 'COMMENT',
+  page = 1,
 ) {
   return scopedRead(
     scope,
     apiPaths.workspaceIdeaComments(scope.workspaceId, ideaId),
     IdeaCommentsResponseSchema,
-    {signal},
+    {signal, query: {kind, page}},
   );
 }
 
@@ -183,10 +202,11 @@ export function addIdeaComment(
   scope: ConfirmedScope,
   ideaId: string,
   body: string,
+  options: {kind?: 'COMMENT' | 'SUGGESTION'; parentId?: string} = {},
 ): Promise<ScopedWriteResult<unknown>> {
   return scopedWrite(scope, apiPaths.workspaceIdeaComments(scope.workspaceId, ideaId), z.unknown(), {
     method: 'POST',
-    body: {body, kind: 'COMMENT'},
+    body: {body, kind: options.kind ?? 'COMMENT', ...(options.parentId != null ? {parentId: options.parentId} : {})},
   });
 }
 
@@ -207,10 +227,11 @@ export function submitIdeaForReview(
   scope: ConfirmedScope,
   ideaId: string,
   note?: string,
+  reviewerId?: string,
 ): Promise<ScopedWriteResult<unknown>> {
   return scopedWrite(scope, apiPaths.workspaceIdeaReviewSubmit(scope.workspaceId, ideaId), z.unknown(), {
     method: 'POST',
-    body: note ? {note} : {},
+    body: {...(note ? {note} : {}), ...(reviewerId != null ? {reviewerId} : {})},
   });
 }
 
@@ -394,3 +415,41 @@ export function linkIdeaAiTasks(
     {method: 'POST', body},
   );
 }
+
+// ------------------------------------------------------------------ record actions
+
+const write = (scope: ConfirmedScope, path: string, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', body?: unknown) =>
+  scopedWrite(scope, path, z.unknown(), {method, body});
+
+export const deleteIdea = (scope: ConfirmedScope, ideaId: string) => write(scope, apiPaths.workspaceIdea(scope.workspaceId, ideaId), 'DELETE');
+
+export const moveIdea = (scope: ConfirmedScope, ideaId: string, stageId: string) =>
+  write(scope, apiPaths.workspaceIdeaMove(scope.workspaceId, ideaId), 'POST', {stageId});
+
+export const assignIdeaReviewer = (scope: ConfirmedScope, ideaId: string, reviewerId: string | null) =>
+  write(scope, `${apiPaths.workspaceIdea(scope.workspaceId, ideaId)}/review/reviewer`, 'PUT', {reviewerId});
+
+export const updateIdeaComment = (scope: ConfirmedScope, ideaId: string, commentId: string, body: {body?: string; suggestionStatus?: string}) =>
+  write(scope, apiPaths.workspaceIdeaComment(scope.workspaceId, ideaId, commentId), 'PATCH', body);
+
+export const deleteIdeaComment = (scope: ConfirmedScope, ideaId: string, commentId: string) =>
+  write(scope, apiPaths.workspaceIdeaComment(scope.workspaceId, ideaId, commentId), 'DELETE');
+
+export const toggleIdeaReaction = (scope: ConfirmedScope, ideaId: string, targetId: string, emoji: string) =>
+  write(scope, apiPaths.workspaceIdeaReactions(scope.workspaceId, ideaId), 'POST', {targetId, emoji});
+
+export const scheduleIdeaConversion = (scope: ConfirmedScope, ideaId: string, body: {mode: 'AFTER_DAYS' | 'AFTER_APPROVAL'; afterDays?: number; confirmShare?: boolean}) =>
+  write(scope, apiPaths.workspaceIdeaConversion(scope.workspaceId, ideaId), 'PUT', body);
+
+export const cancelIdeaConversion = (scope: ConfirmedScope, ideaId: string) => write(scope, apiPaths.workspaceIdeaConversion(scope.workspaceId, ideaId), 'DELETE');
+
+export const retryIdeaConversion = (scope: ConfirmedScope, ideaId: string) => write(scope, apiPaths.workspaceIdeaConversionRetry(scope.workspaceId, ideaId), 'POST', {});
+
+export const fetchIdeaReviewHistory = (scope: ConfirmedScope, ideaId: string, signal?: AbortSignal) =>
+  scopedRead(scope, apiPaths.workspaceIdeaReviewHistory(scope.workspaceId, ideaId), IdeaHistorySchema, {signal});
+
+export const fetchIdeaActivity = (scope: ConfirmedScope, ideaId: string, signal?: AbortSignal) =>
+  scopedRead(scope, apiPaths.workspaceIdeaActivity(scope.workspaceId, ideaId), IdeaActivitySchema, {signal});
+
+export const fetchIdeaVoters = (scope: ConfirmedScope, ideaId: string, signal?: AbortSignal) =>
+  scopedRead(scope, `${apiPaths.workspaceIdea(scope.workspaceId, ideaId)}/voters`, IdeaVotersSchema, {signal});

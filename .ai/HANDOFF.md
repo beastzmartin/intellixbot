@@ -1,4 +1,42 @@
-# AI Agent Handoff Brief — 2026-12-04 (Mobile Tasks module redesign)
+# AI Agent Handoff Brief — 2026-12-04 (Location-Based Task Management)
+
+## State
+- Implemented across backend, web and mobile; uncommitted on `feat/mobile-app`. Read `docs/product/LOCATION_TASKS_REPORT.md`, DEC-159–163 and `.ai/KNOWN_ISSUES.md` §39.
+- Migration `20261217000000_task_location_management` applied to local dev and test databases; Prisma client regenerated.
+- **Next**: browser walkthrough (LOC-003), native `AtmpLocation` module after approval (LOC-002).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-04 (Organizational Hierarchy, RBAC & System Integrity Audit)
+
+## State
+- **Mode**: Complete read-only audit & reporting phase finished; zero production source code modified, zero destructive DB operations executed.
+- **Deliverables**: All 17 audit reports written under `docs/audits/organizational-hierarchy/` (`00_EXECUTIVE_SUMMARY.md` through `15_IMPLEMENTATION_ROADMAP.md`, `MASTER_HIERARCHY_AUDIT_REPORT.md`) + `DEC-158` + `.ai/KNOWN_ISSUES.md` §38.
+- **Verified Checks**: Backend unit `43/43` (`426/426`), backend integration `7/7` (`33/33`), `cross-tenant-security.e2e-spec.ts` `1/1` (`11/11`), web unit `31/31` (`160/160`), backend & web `tsc --noEmit` (`0` errors), mobile Jest `51/63` suites (`992` passed / `72` skipped), mobile `check:permissions-drift` (`230/230` OK), mobile `tsc --noEmit` (`6` errors in 4 test files). PostgreSQL offline (`POSTGRES_DOWN_OR_UNREACHABLE`) — DB E2E suites `NOT VERIFIED`.
+- **Next**: Await owner approval on `15_IMPLEMENTATION_ROADMAP.md` before beginning Phase 0 P0 hotfixes (`HIER-001`..`HIER-004`, `HIER-006`).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-04 (Mobile Approvals & Ideas)
+
+## State
+- Mobile Approvals and Ideas redesigned, uncommitted. Read `mobile-frontend/docs/APPROVALS_IDEAS_REPORT.md` and `.ai/KNOWN_ISSUES.md` §37.
+- **Verification**: live `live-approvals-ideas.test.ts` 5/5; `npm test` 992 passed / 72 skipped; `tsc` 6 fixture errors; eslint only the 16 baseline; signed-in web preview at 375px light and dark. No native run.
+- QA used port 4320 and database `task_management_ideas_approvals_test` (disposable); temporary Vite config and launch entry removed; no processes left running.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-04 (Mobile Account & Security Center)
+
+## State
+- **Last change**: mobile Account & Security Center, uncommitted on `feat/mobile-app`. Details in `.ai/CURRENT_TASK.md`, gaps in `.ai/KNOWN_ISSUES.md` §36.
+- **Verification**: `npm test` 49 suites passed, 11 skipped, 968 tests passed (one small navigator edit followed; `jest tests/unit` re-run: 946 passed); `tsc` only the 7 pre-existing test-fixture errors; eslint errors only the 16 pre-existing in `tests/unit/tasks/schemas.test.ts`; API and permission drift OK; live `live-account-center.test.ts` 6/6 and `live-part15.test.ts` 6/6 on `task_management_account_test`; signed-in web preview: overview, profile (unsaved guard, save), identities, set password, 2FA (wrong code, enable, disable), history, revoke another session, workspace switch, remote revocation, sign-out, light and dark at 375px (dialogs driven through a temporary Alert shim).
+- **Look at first**: ACC-008 (native cookie jar vs. the server's CSRF origin check) before any device release.
+- **QA note**: the web preview must strip `cookie` as well as `origin` in its proxy, or sign-in after sign-out fails with `CSRF_ORIGIN_REJECTED`.
+
+---
+
+# AI Agent Handoff Brief — earlier
 
 ## State
 - **Last change**: Tasks module redesign, see `.ai/CURRENT_TASK.md` for deliverables, checks and gaps. Uncommitted.

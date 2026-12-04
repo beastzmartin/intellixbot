@@ -28,12 +28,16 @@ import {sessionManager} from '../../../session';
 import {isEmail} from '../../auth/accountFlows/logic';
 import {OtpInput} from '../../auth/components/OtpInput';
 import {PhoneInput, type PhoneInputValue} from '../../auth/components/PhoneInput';
+import {useResendTimer} from '../../auth/hooks/useResendTimer';
 import {stepUpBroker} from '../../auth/stepUp';
 import {resolveIdentifierConflict, securityError} from '../security';
 
 type Phase = 'enter' | 'code' | 'conflict';
 
-export function IdentifierSheet({type, visible, onClose, onChanged}: {type: 'EMAIL' | 'PHONE'; visible: boolean; onClose: () => void; onChanged: () => void}): React.JSX.Element {
+/** `verifyValue` verifies a contact already on the account; otherwise the person types a new one. */
+export function IdentifierSheet({type, verifyValue, onClose, onChanged}: {type: 'EMAIL' | 'PHONE'; verifyValue?: string | null; onClose: () => void; onChanged: () => void}): React.JSX.Element {
+  const [resendAt, setResendAt] = useState<number | null>(null);
+  const {secondsRemaining, canResend} = useResendTimer(resendAt);
   const [phase, setPhase] = useState<Phase>('enter');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState<PhoneInputValue>({nationalNumber: '', e164: null, isValid: false, countryCode: 'IN'});
@@ -63,10 +67,14 @@ export function IdentifierSheet({type, visible, onClose, onChanged}: {type: 'EMA
       setError(outcome === 'verified' ? 'Identity confirmed. Press the button again.' : null);
       return;
     }
+    const wait = r.problem.extensions?.retryAfterSeconds;
+    if (typeof wait === 'number') {
+      setResendAt(Date.now() + wait * 1000);
+    }
     setError(r.isNetworkError ? 'You are offline. Nothing was changed.' : securityError(r.problem.code, r.problem.detail ?? undefined));
   };
 
-  const value = type === 'EMAIL' ? (isEmail(email) ? email.trim() : null) : phone.e164;
+  const value = verifyValue ?? (type === 'EMAIL' ? (isEmail(email) ? email.trim() : null) : phone.e164);
 
   const send = async (): Promise<void> => {
     if (value == null || busy) {
@@ -81,6 +89,8 @@ export function IdentifierSheet({type, visible, onClose, onChanged}: {type: 'EMA
       return fail(r, type === 'EMAIL' ? 'Change email' : 'Change mobile number');
     }
     challengeId.current = r.data.challengeId;
+    setCode('');
+    setResendAt(Date.now() + r.data.resendAvailableIn * 1000);
     setMasked(r.data.maskedIdentifier ?? r.data.maskedEmail ?? r.data.maskedPhoneNumber ?? null);
     setPhase('code');
   };
@@ -132,14 +142,19 @@ export function IdentifierSheet({type, visible, onClose, onChanged}: {type: 'EMA
   };
 
   return (
-    <SheetModal visible={visible} title={type === 'EMAIL' ? 'Email address' : 'Mobile number'} onClose={close}>
+    <SheetModal visible title={type === 'EMAIL' ? 'Email address' : 'Mobile number'} onClose={close}>
       {phase === 'enter' && (
         <View style={styles.stack}>
-          {type === 'EMAIL' ? (
+          {verifyValue != null ? (
+            <Text variant="bodyMd">We’ll send a code to {verifyValue} to verify it.</Text>
+          ) : type === 'EMAIL' ? (
             <Field label="New email" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" autoComplete="email" />
           ) : (
             <PhoneInput value={phone} onChangeValue={setPhone} disabled={busy} />
           )}
+          <Text variant="bodySm" color="secondary">
+            Your current {type === 'EMAIL' ? 'email' : 'number'} stays until the code is verified.
+          </Text>
           <Button label="Send code" loading={busy} disabled={value == null} onPress={() => void send()} />
         </View>
       )}
@@ -150,6 +165,7 @@ export function IdentifierSheet({type, visible, onClose, onChanged}: {type: 'EMA
           </Text>
           <OtpInput value={code} onChangeValue={setCode} autoFocus />
           <Button label="Verify" loading={busy} disabled={code.length !== 6} onPress={() => void verify()} />
+          <Button label={canResend ? 'Send a new code' : `Send a new code in ${secondsRemaining}s`} variant="ghost" disabled={!canResend || busy} onPress={() => void send()} />
         </View>
       )}
       {phase === 'conflict' && conflict != null && (

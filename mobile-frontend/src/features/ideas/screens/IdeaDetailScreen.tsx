@@ -1,70 +1,131 @@
 /**
- * Idea Detail & Editing Screen.
- *
- * Displays full idea metadata, inline editing with draft preservation,
- * voting, following, comments, attachments, review submission/decision,
- * AI Studio trigger, and Idea-to-Task conversion trigger.
+ * One idea: content, review, discussion, files and history. Every control is
+ * shown from `idea.capabilities`, which the server computes per person.
  */
 
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useCallback, useEffect, useState} from 'react';
-import {
-  Alert,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  TextInput,
-  View,
-} from 'react-native';
+import {Image, KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, View, Pressable} from 'react-native';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {useCapability} from '../../../access/usePermission';
-import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
+import {useScopedQuery} from '../../../api/scoped';
+import {Field, FormSheet, MAX_COLUMN, Notice, Section, TextAction} from '../../../components/workflow';
+import {apiPaths} from '../../../config/api';
 import {Button} from '../../../design/components/Button';
 import {ScreenState} from '../../../design/components/ScreenState';
-import {StatusTag} from '../../../design/components/StatusTag';
+import {Segmented} from '../../../design/components/Segmented';
 import {Text} from '../../../design/components/Text';
 import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
+import {secureImageSource} from '../../../infrastructure/downloads/secureAttachment';
 import type {IdeasStackParamList} from '../../../navigation/types';
+import {Avatar} from '../../account/Avatar';
+import {TONE_TEXT} from '../../approvals/components/ApprovalRow';
+import {humanize, relativeTime, stamp} from '../../approvals/logic';
+import {Sheet, SheetRow, Skeleton} from '../../tasks/workspace/ui';
 import {useScope} from '../../workspaces';
 import {
   addIdeaComment,
   archiveIdea,
-  decideIdeaReview,
+  cancelIdeaConversion,
+  deleteIdea,
+  deleteIdeaComment,
+  fetchIdeaActivity,
   fetchIdeaAttachments,
+  fetchIdeaComments,
+  fetchIdeaReviewHistory,
+  fetchIdeasMeta,
+  fetchIdeaVoters,
+  moveIdea,
   restoreIdea,
-  submitIdeaForReview,
+  retryIdeaConversion,
   toggleIdeaFollow,
+  toggleIdeaReaction,
   toggleIdeaVote,
-  updateIdea,
+  updateIdeaComment,
 } from '../api/ideasApi';
+import {useIdeasChanged} from '../bus';
 import {IdeaAiEnhanceSheet} from '../components/IdeaAiEnhanceSheet';
+import {IdeaEditSheet, ReviewDecisionSheet, ReviewerSheet, ScheduleSheet, useIdeaWrite} from '../components/IdeaSheets';
 import {useIdeaDetail} from '../hooks/useIdeas';
+import {activityText, CONVERSION_STATE, moveTargets, REVIEW_ACTIONS, reviewMeta, stageName, VISIBILITY_LABEL, type ReviewDecision} from '../logic';
+import type {IdeaComment, IdeaReply} from '../types';
 
 type Props = NativeStackScreenProps<IdeasStackParamList, 'IdeaDetail'>;
+
+type SheetState =
+  | {kind: 'menu' | 'edit' | 'move' | 'schedule' | 'submit' | 'assign' | 'voters' | 'ai'}
+  | {kind: 'decide'; decision: ReviewDecision}
+  | {kind: 'confirm'; title: string; text: string; label: string; run: () => Promise<void>}
+  | {kind: 'comment'; comment: IdeaReply}
+  | {kind: 'editComment'; comment: IdeaReply}
+  | null;
+
+function EditCommentSheet({initial, busy, onClose, onSave}: {initial: string; busy: boolean; onClose: () => void; onSave: (body: string) => void}): React.JSX.Element {
+  const [body, setBody] = useState(initial);
+  return (
+    <FormSheet title="Edit" onClose={onClose} busy={busy} footer={<Button label="Save" size="lg" loading={busy} disabled={body.trim() === ''} onPress={() => onSave(body.trim())} />}>
+      <Field label="Text" value={body} onChangeText={setBody} multiline />
+    </FormSheet>
+  );
+}
 
 export function IdeaDetailScreen({route, navigation}: Props): React.JSX.Element {
   const {ideaId, workspaceId} = route.params;
   const scope = useScope();
   const tokens = useTheme();
+  const insets = useSafeAreaInsets();
   const canUseAi = useCapability('ai.ideas', scope) === 'allowed';
   const {canRead, query, comments, idea, isFromCache} = useIdeaDetail(scope, ideaId);
+  const enabled = canRead && idea != null;
 
-  const attachmentsQuery = useScopedQuery({
+  const [tab, setTab] = useState<'COMMENT' | 'SUGGESTION'>('COMMENT');
+  const [sheet, setSheet] = useState<SheetState>(null);
+  const [banner, setBanner] = useState<{text: string; tone: 'success' | 'warning' | 'danger'} | null>(null);
+  const [draft, setDraft] = useState('');
+  const [replyTo, setReplyTo] = useState<IdeaComment | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [pages, setPages] = useState(1);
+  const onOutcome = useCallback((text: string, tone: 'success' | 'warning' | 'danger') => setBanner({text, tone}), []);
+  const write = useIdeaWrite(scope, onOutcome);
+
+  const meta = useScopedQuery({scope, key: ['ideas', 'meta'], enabled: canRead, load: useCallback(s => fetchIdeasMeta(scope, s), [scope])});
+  const attachments = useScopedQuery({scope, key: ['ideas', 'attachments', ideaId], enabled, load: useCallback(s => fetchIdeaAttachments(scope, ideaId, s), [scope, ideaId])});
+  const suggestions = useScopedQuery({scope, key: ['ideas', 'suggestions', ideaId], enabled, load: useCallback(s => fetchIdeaComments(scope, ideaId, s, 'SUGGESTION'), [scope, ideaId])});
+  // Older comment pages, appended below the first.
+  const older = useScopedQuery({
     scope,
-    key: ['ideas', 'attachments', ideaId],
-    enabled: canRead && idea != null,
-    load: useCallback(signal => fetchIdeaAttachments(scope, ideaId, signal), [scope, ideaId]),
+    key: ['ideas', 'older', ideaId, tab, pages],
+    enabled: enabled && pages > 1,
+    load: useCallback(
+      async signal => {
+        const all: IdeaComment[] = [];
+        let last: Awaited<ReturnType<typeof fetchIdeaComments>> = null;
+        for (let p = 2; p <= pages; p++) {
+          last = await fetchIdeaComments(scope, ideaId, signal, tab, p);
+          if (last == null || !last.ok) {
+            return last;
+          }
+          all.push(...last.data.items);
+        }
+        return last != null && last.ok ? {...last, data: {...last.data, items: all}} : last;
+      },
+      [scope, ideaId, tab, pages],
+    ),
   });
+  const history = useScopedQuery({scope, key: ['ideas', 'review-history', ideaId], enabled, load: useCallback(s => fetchIdeaReviewHistory(scope, ideaId, s), [scope, ideaId])});
+  const activity = useScopedQuery({scope, key: ['ideas', 'activity', ideaId], enabled: enabled && showHistory, load: useCallback(s => fetchIdeaActivity(scope, ideaId, s), [scope, ideaId])});
+  const voters = useScopedQuery({scope, key: ['ideas', 'voters', ideaId], enabled: enabled && sheet?.kind === 'voters', load: useCallback(s => fetchIdeaVoters(scope, ideaId, s), [scope, ideaId])});
 
-  const [editing, setEditing] = useState(false);
-  const [editTitle, setEditTitle] = useState('');
-  const [editDescription, setEditDescription] = useState('');
-  const [savingEdit, setSavingEdit] = useState(false);
-  const [commentText, setCommentText] = useState('');
-  const [postingComment, setPostingComment] = useState(false);
-  const [aiModalOpen, setAiModalOpen] = useState(false);
+  const refreshAll = useCallback(() => {
+    query.refresh();
+    comments.refresh();
+    suggestions.refresh();
+    history.refresh();
+    attachments.refresh();
+  }, [query, comments, suggestions, history, attachments]);
+  useIdeasChanged(refreshAll);
 
   useEffect(() => {
     if (workspaceId !== scope.workspaceId) {
@@ -72,421 +133,409 @@ export function IdeaDetailScreen({route, navigation}: Props): React.JSX.Element 
     }
   }, [workspaceId, scope.workspaceId, navigation]);
 
-  useEffect(() => {
-    if (idea != null && !editing) {
-      setEditTitle(idea.title);
-      setEditDescription(idea.description ?? '');
+  const frame = (child: React.ReactNode) => <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>{child}</View>;
+  if (!canRead) {
+    return frame(<ScreenState kind="denied" message="You do not have access to ideas here." />);
+  }
+  if (idea == null) {
+    if (query.status === 'loading') {
+      return frame(<Skeleton rows={6} />);
     }
-  }, [idea, editing]);
+    return frame(
+      <ScreenState
+        kind={query.status === 'offline' ? 'offline' : query.status === 'denied' ? 'denied' : 'error'}
+        message={query.status === 'denied' ? 'This idea was deleted, or you can no longer see it.' : query.error}
+        onRetry={query.refresh}
+      />,
+    );
+  }
 
-  const handleSaveEdit = useCallback(async () => {
-    if (idea == null || editTitle.trim() === '' || savingEdit) {
+  const stale = isFromCache || query.status === 'offline' || query.error != null;
+  const can = stale ? undefined : idea.capabilities;
+  const review = reviewMeta(idea.reviewStatus);
+  const author = idea.author?.displayName ?? 'Member';
+  const thread = tab === 'COMMENT' ? comments : suggestions;
+  const threadItems = [...(thread.data?.items ?? []), ...(older.data?.items ?? [])];
+  const moreComments = (thread.data?.meta.totalPages ?? 1) > pages;
+  const canWrite = tab === 'COMMENT' || replyTo != null ? can?.comment === true : can?.suggest === true;
+  const linked = idea.linkedTask;
+  const targets = moveTargets(idea, meta.data);
+
+  const post = async () => {
+    const body = draft.trim();
+    if (body === '') {
       return;
     }
-    setSavingEdit(true);
-    try {
-      const write = await updateIdea(scope, idea.id, {
-        title: editTitle.trim(),
-        description: editDescription.trim() || null,
-      });
-      if (write.stillCurrent && write.result.ok) {
-        setEditing(false);
-        invalidateScoped(['ideas'], scope);
-        query.refresh();
-      } else if (write.stillCurrent && !write.result.ok) {
-        Alert.alert('Save failed', write.result.problem.detail ?? 'Could not save changes.');
-      }
-    } finally {
-      setSavingEdit(false);
+    if (await write.run(() => addIdeaComment(scope, idea.id, body, {kind: tab, ...(replyTo != null ? {parentId: replyTo.id} : {})}), '')) {
+      setDraft('');
+      setReplyTo(null);
     }
-  }, [idea, editTitle, editDescription, savingEdit, scope, query]);
+  };
 
-  const handleVote = useCallback(async () => {
-    if (idea == null) {
-      return;
-    }
-    const write = await toggleIdeaVote(scope, idea.id, !idea.voted);
-    if (write.stillCurrent && write.result.ok) {
-      query.refresh();
-    }
-  }, [scope, idea, query]);
+  const confirm = (title: string, text: string, label: string, run: () => Promise<void>) => setSheet({kind: 'confirm', title, text, label, run});
+  const closeSheet = () => setSheet(null);
 
-  const handleFollow = useCallback(async () => {
-    if (idea == null) {
-      return;
-    }
-    const write = await toggleIdeaFollow(scope, idea.id, !idea.following);
-    if (write.stillCurrent && write.result.ok) {
-      query.refresh();
-    }
-  }, [scope, idea, query]);
-
-  const handlePostComment = useCallback(async () => {
-    if (idea == null || commentText.trim() === '' || postingComment) {
-      return;
-    }
-    setPostingComment(true);
-    try {
-      const write = await addIdeaComment(scope, idea.id, commentText.trim());
-      if (write.stillCurrent && write.result.ok) {
-        setCommentText('');
-        comments.refresh();
-        query.refresh();
-      } else if (write.stillCurrent && !write.result.ok) {
-        Alert.alert('Comment failed', write.result.problem.detail ?? 'Could not post comment.');
-      }
-    } finally {
-      setPostingComment(false);
-    }
-  }, [idea, commentText, postingComment, scope, comments, query]);
-
-  const handleReviewDecision = useCallback(
-    (decision: 'APPROVE' | 'REQUEST_CHANGES' | 'REJECT') => {
-      if (idea == null) {
-        return;
-      }
-      const comment =
-        decision === 'APPROVE'
-          ? undefined
-          : decision === 'REQUEST_CHANGES'
-            ? 'Changes requested via mobile'
-            : 'Rejected via mobile';
-      void decideIdeaReview(scope, idea.id, {
-        decision,
-        ...(comment !== undefined ? {comment} : {}),
-      }).then(res => {
-        if (res.stillCurrent) {
-          if (res.result.ok) {
-            query.refresh();
-          } else {
-            Alert.alert('Review failed', res.result.problem.detail ?? 'Could not record review decision.');
-          }
-        }
-      });
+  const menu: Array<{label: string; danger?: boolean; show: boolean; onPress: () => void}> = [
+    {label: 'Edit', show: can?.edit === true, onPress: () => setSheet({kind: 'edit'})},
+    {label: 'Move to another stage', show: can?.move === true && targets.length > 0, onPress: () => setSheet({kind: 'move'})},
+    {label: 'Choose reviewer', show: can?.assignReviewer === true, onPress: () => setSheet({kind: 'assign'})},
+    {label: 'Enhance with AI', show: canUseAi && !stale, onPress: () => setSheet({kind: 'ai'})},
+    {label: 'Schedule conversion', show: can?.schedule === true && (idea.conversionState === 'NONE' || idea.conversionState === 'CANCELLED'), onPress: () => setSheet({kind: 'schedule'})},
+    {
+      label: 'Cancel scheduled conversion',
+      show: can?.schedule === true && ['SCHEDULED', 'WAITING_APPROVAL', 'BLOCKED', 'FAILED'].includes(idea.conversionState),
+      onPress: () => confirm('Cancel the scheduled conversion?', 'The idea stays as it is.', 'Cancel conversion', async () => void (await write.run(() => cancelIdeaConversion(scope, idea.id), 'Conversion cancelled.'))),
     },
-    [scope, idea, query],
+    {label: 'Retry conversion', show: can?.promote === true && (idea.conversionState === 'FAILED' || idea.conversionState === 'BLOCKED'), onPress: () => void write.run(() => retryIdeaConversion(scope, idea.id), 'Conversion retried.')},
+    {
+      label: idea.archivedAt != null ? 'Restore' : 'Archive',
+      show: can?.archive === true,
+      onPress: () =>
+        idea.archivedAt != null
+          ? void write.run(() => restoreIdea(scope, idea.id), 'Idea restored.')
+          : confirm('Archive this idea?', 'It moves to the archived shelf and can be restored.', 'Archive', async () => void (await write.run(() => archiveIdea(scope, idea.id), 'Idea archived.'))),
+    },
+    {
+      label: 'Delete',
+      danger: true,
+      show: can?.delete === true,
+      onPress: () =>
+        confirm('Delete this idea?', 'This removes the idea. It cannot be undone from the app.', 'Delete', async () => {
+          if (await write.run(() => deleteIdea(scope, idea.id), '')) {
+            navigation.goBack();
+          }
+        }),
+    },
+  ];
+
+  const renderComment = (c: IdeaReply, root: IdeaComment | null) => (
+    <View key={c.id} style={[styles.entry, root == null && styles.reply]}>
+      <Avatar name={c.author?.displayName} url={c.author?.avatarUrl} size={root == null ? 22 : 28} />
+      <View style={styles.flex}>
+        <Text variant="caption" color="muted">
+          {c.author?.displayName ?? 'Member'} · {relativeTime(c.createdAt)}
+          {c.edited ? ' · edited' : ''}
+          {c.suggestionStatus != null && root != null ? ` · ${humanize(c.suggestionStatus)}` : ''}
+        </Text>
+        <Text variant="bodySm" color={c.removed ? 'muted' : 'primary'}>
+          {c.removed ? 'Removed' : c.body}
+        </Text>
+        {!c.removed && !stale && (
+          <View style={styles.commentActions}>
+            {c.reactions.map(r => (
+              <TextAction
+                key={r.emoji}
+                label={`${r.emoji} ${r.count}`}
+                selected={r.mine}
+                disabled={can?.comment !== true}
+                accessibilityLabel={`${r.emoji}, ${r.count}${r.mine ? ', yours' : ''}`}
+                onPress={() => void write.run(() => toggleIdeaReaction(scope, idea.id, c.id, r.emoji), '')}
+              />
+            ))}
+            {root != null && can?.comment === true && <TextAction label="Reply" onPress={() => setReplyTo(root)} />}
+            {(can?.comment === true || c.canDelete || c.canResolve) && <TextAction label="More" accessibilityLabel="Comment actions" onPress={() => setSheet({kind: 'comment', comment: c})} />}
+          </View>
+        )}
+      </View>
+    </View>
   );
 
-  if (!canRead) {
-    return (
-      <View style={[styles.container, {backgroundColor: tokens.canvas}]}>
-        <ScreenState kind="denied" message="You do not have access to this idea." />
-      </View>
-    );
-  }
-
-  if (query.status === 'loading' && idea == null) {
-    return (
-      <View style={[styles.container, {backgroundColor: tokens.canvas}]}>
-        <ScreenState kind="loading" />
-      </View>
-    );
-  }
-
-  if (idea == null) {
-    return (
-      <View style={[styles.container, {backgroundColor: tokens.canvas}]}>
-        <ScreenState
-          kind={query.status === 'offline' ? 'offline' : 'error'}
-          message={query.error}
-          onRetry={query.refresh}
-        />
-      </View>
-    );
-  }
-
-  const caps = idea.capabilities;
-
   return (
-    <View style={[styles.container, {backgroundColor: tokens.canvas}]}>
-      <ScrollView
-        contentContainerStyle={styles.content}
-        refreshControl={
-          <RefreshControl
-            refreshing={query.refreshing}
-            onRefresh={query.refresh}
-            tintColor={tokens.brandPrimary}
-          />
-        }
-      >
-        {isFromCache && (
-          <View style={[styles.banner, {backgroundColor: tokens.semanticInfoSurface}]}>
-            <Text variant="bodySm">Offline snapshot · Reconnect to edit, comment, or convert.</Text>
-          </View>
-        )}
+    <KeyboardAvoidingView style={[styles.flex, {backgroundColor: tokens.canvas}]} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={insets.top + 44}>
+      <ScrollView keyboardShouldPersistTaps="handled" refreshControl={<RefreshControl refreshing={query.refreshing} onRefresh={refreshAll} tintColor={tokens.brandPrimary} />} contentContainerStyle={styles.content}>
+        <View style={[styles.column, {backgroundColor: tokens.surface}]}>
+          {stale && <Notice tone="warning" text="Offline. This may be out of date, and changes need a connection." />}
+          {banner != null && <Notice tone={banner.tone} text={banner.text} />}
 
-        <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.borderDefault}]}>
-          {editing ? (
-            <>
-              <TextInput
-                value={editTitle}
-                onChangeText={setEditTitle}
-                style={[
-                  styles.input,
-                  {color: tokens.textPrimary, borderColor: tokens.borderDefault, backgroundColor: tokens.canvas},
-                ]}
-              />
-              <TextInput
-                value={editDescription}
-                onChangeText={setEditDescription}
-                multiline
-                style={[
-                  styles.input,
-                  styles.multiline,
-                  {color: tokens.textPrimary, borderColor: tokens.borderDefault, backgroundColor: tokens.canvas},
-                ]}
-              />
-              <View style={styles.row}>
-                <Button label="Save changes" loading={savingEdit} style={styles.flexOne} onPress={() => void handleSaveEdit()} />
-                <Button label="Cancel" variant="secondary" onPress={() => setEditing(false)} />
-              </View>
-            </>
-          ) : (
-            <>
-              <View style={styles.rowBetween}>
-                <Text variant="headingMd" style={styles.flexOne}>
-                  {idea.title}
-                </Text>
-                {idea.linkedTaskId != null ? (
-                  <StatusTag label="Converted" semantic="success" />
-                ) : idea.reviewStatus !== 'NONE' ? (
-                  <StatusTag label={idea.reviewStatus.replace(/_/g, ' ')} semantic="warning" />
-                ) : null}
-              </View>
-
-              <Text variant="bodySm" color="muted" style={styles.mono}>
-                {idea.category} · {idea.priority} ·{' '}
-                {idea.visibility === 'PRIVATE' ? 'Personal' : idea.visibility === 'WORKSPACE' ? 'Open Floor' : 'Team Room'}
+          <View style={styles.header}>
+            <Text variant="labelSm" color={review != null ? TONE_TEXT[review.tone] : 'secondary'} accessibilityLiveRegion="polite">
+              {[stageName(idea, meta.data), review?.label, idea.archivedAt != null ? 'Archived' : null].filter(Boolean).join(' · ')}
+            </Text>
+            <Text variant="headingMd" accessibilityRole="header">
+              {idea.title}
+            </Text>
+            <View style={styles.line}>
+              <Avatar name={author} url={idea.author?.avatarUrl} size={28} />
+              <Text variant="bodySm" style={styles.flex}>
+                {author} · {stamp(idea.createdAt)}
               </Text>
-              <Text variant="bodySm" color="secondary">
-                By {idea.author?.displayName ?? 'Member'} · Updated{' '}
-                {new Date(idea.updatedAt ?? idea.createdAt).toLocaleDateString()}
+            </View>
+            <Text variant="bodySm" color="secondary">
+              {[
+                humanize(idea.category),
+                `${humanize(idea.priority)} priority`,
+                idea.visibility === 'DEPARTMENTS' ? idea.sharedDepartments.map(d => d.name).join(', ') || 'Departments' : VISIBILITY_LABEL[idea.visibility],
+                idea.reviewer?.displayName != null ? `Reviewer: ${idea.reviewer.displayName}` : null,
+                idea.assignee?.displayName != null ? `Owner: ${idea.assignee.displayName}` : null,
+                idea.project?.name,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </Text>
+            {idea.description ? <Text variant="bodyMd">{idea.description}</Text> : null}
+            {idea.tags.length > 0 && (
+              <Text variant="bodySm" color="brand">
+                {idea.tags.map(t => `#${t}`).join('  ')}
               </Text>
-
-              {idea.description != null && idea.description !== '' && (
-                <Text variant="bodyMd" style={styles.description}>
-                  {idea.description}
-                </Text>
-              )}
-
-              {idea.tags.length > 0 && (
-                <View style={styles.tagRow}>
-                  {idea.tags.map(tag => (
-                    <StatusTag key={tag} label={`#${tag}`} semantic="neutral" />
-                  ))}
-                </View>
-              )}
-            </>
-          )}
-        </View>
-
-        <View style={styles.actionGrid}>
-          {caps?.vote && (
-            <Button
-              label={`${idea.voted ? 'Voted' : 'Vote'} (${idea.voteCount})`}
-              size="sm"
-              variant={idea.voted ? 'primary' : 'secondary'}
-              disabled={isFromCache}
-              onPress={() => void handleVote()}
-            />
-          )}
-          <Button
-            label={idea.following ? 'Following' : 'Follow'}
-            size="sm"
-            variant="secondary"
-            disabled={isFromCache}
-            onPress={() => void handleFollow()}
-          />
-          {caps?.edit && !editing && (
-            <Button label="Edit" size="sm" variant="secondary" disabled={isFromCache} onPress={() => setEditing(true)} />
-          )}
-          {canUseAi && !isFromCache && (
-            <Button label="Enhance with AI" size="sm" variant="secondary" onPress={() => setAiModalOpen(true)} />
-          )}
-          {caps?.promote && idea.linkedTaskId == null && !isFromCache && (
-            <Button
-              label="Convert to task"
-              size="sm"
-              variant="primary"
-              onPress={() =>
-                navigation.navigate('IdeaConvert', {
-                  ideaId: idea.id,
-                  workspaceId: scope.workspaceId,
-                })
-              }
-            />
-          )}
-          {caps?.submitReview && !isFromCache && (
-            <Button
-              label="Submit for review"
-              size="sm"
-              variant="secondary"
-              onPress={() =>
-                void submitIdeaForReview(scope, idea.id).then(r => {
-                  if (r.stillCurrent && r.result.ok) {
-                    query.refresh();
-                  }
-                })
-              }
-            />
-          )}
-          {caps?.archive && !isFromCache && (
-            <Button
-              label={idea.archivedAt != null ? 'Restore' : 'Archive'}
-              size="sm"
-              variant="ghost"
-              onPress={() =>
-                void (idea.archivedAt != null ? restoreIdea(scope, idea.id) : archiveIdea(scope, idea.id)).then(r => {
-                  if (r.stillCurrent && r.result.ok) {
-                    invalidateScoped(['ideas'], scope);
-                    query.refresh();
-                  }
-                })
-              }
-            />
-          )}
-        </View>
-
-        {caps?.review && idea.reviewStatus === 'PENDING' && !isFromCache && (
-          <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.borderDefault}]}>
-            <Text variant="labelMd">Idea review decision</Text>
-            <View style={styles.row}>
-              <Button label="Approve" size="sm" style={styles.flexOne} onPress={() => handleReviewDecision('APPROVE')} />
-              <Button label="Changes" size="sm" variant="secondary" style={styles.flexOne} onPress={() => handleReviewDecision('REQUEST_CHANGES')} />
-              <Button label="Reject" size="sm" variant="destructive" style={styles.flexOne} onPress={() => handleReviewDecision('REJECT')} />
+            )}
+            <View style={styles.commentActions}>
+              {can?.vote === true ? (
+                <TextAction label={`${idea.voted ? 'Voted' : 'Vote'} · ${idea.voteCount}`} selected={idea.voted} disabled={write.busy} onPress={() => void write.run(() => toggleIdeaVote(scope, idea.id, !idea.voted), '')} />
+              ) : null}
+              {idea.voteCount > 0 && !stale && <TextAction label="Voters" onPress={() => setSheet({kind: 'voters'})} />}
+              {!stale && <TextAction label={idea.following ? 'Following' : 'Follow'} selected={idea.following} disabled={write.busy} onPress={() => void write.run(() => toggleIdeaFollow(scope, idea.id, !idea.following), '')} />}
+              {menu.some(m => m.show) && <TextAction label="More" accessibilityLabel="Idea actions" onPress={() => setSheet({kind: 'menu'})} />}
             </View>
           </View>
-        )}
 
-        {idea.linkedTask != null && (() => {
-          const linked = idea.linkedTask;
-          return (
-            <Pressable
-              onPress={() =>
-                navigation.navigate('TaskDetail', {
-                  taskId: linked.id,
-                  workspaceId: scope.workspaceId,
-                })
-              }
-              style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.borderDefault}]}
-            >
-              <Text variant="labelSm" color="brand">
-                Linked task: {linked.taskKey ?? linked.id} ›
-              </Text>
-              <Text variant="bodySm" color="secondary">
-                {linked.statusName ?? 'Active'} · {linked.progress}%
-              </Text>
-            </Pressable>
-          );
-        })()}
+          {idea.conversionState !== 'NONE' && idea.linkedTaskId == null && (
+            <Notice tone={idea.conversionState === 'FAILED' || idea.conversionState === 'BLOCKED' ? 'danger' : 'info'} text={[CONVERSION_STATE[idea.conversionState], idea.conversionError].filter(Boolean).join(': ')} />
+          )}
 
-        {attachmentsQuery.data != null && attachmentsQuery.data.length > 0 && (
-          <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.borderDefault}]}>
-            <Text variant="labelSm" color="secondary">
-              Attachments ({attachmentsQuery.data.length})
-            </Text>
-            {attachmentsQuery.data.map(att => (
-              <Text key={att.id} variant="bodySm" color="secondary">
-                • {att.originalFileName}
-              </Text>
-            ))}
-          </View>
-        )}
-
-        <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.borderDefault}]}>
-          <Text variant="labelSm" color="secondary">
-            Comments ({idea.commentCount})
-          </Text>
-          {(comments.data?.items ?? []).length === 0 ? (
-            <Text variant="bodySm" color="muted">
-              No comments yet.
-            </Text>
-          ) : (
-            (comments.data?.items ?? []).map(c => (
-              <View key={c.id} style={styles.commentItem}>
-                <Text variant="labelSm">
-                  {c.author?.displayName ?? 'Member'} · {new Date(c.createdAt).toLocaleString()}
-                </Text>
+          {linked != null && (
+            <Section title="Linked task">
+              {linked.removed ? (
                 <Text variant="bodySm" color="secondary">
-                  {c.body}
+                  The task created from this idea was removed.
                 </Text>
-              </View>
-            ))
+              ) : (
+                <Pressable accessibilityRole="button" style={styles.link} onPress={() => navigation.navigate('TaskDetail', {taskId: linked.id, workspaceId: scope.workspaceId})}>
+                  <Text variant="bodyMd" color="brand">
+                    {[linked.taskKey, linked.title].filter(Boolean).join(' · ') || 'Open task'}
+                  </Text>
+                  <Text variant="bodySm" color="secondary">
+                    {linked.completed ? 'Completed' : (linked.statusName ?? 'Open')} · {linked.progress}%
+                  </Text>
+                </Pressable>
+              )}
+            </Section>
           )}
 
-          {caps?.comment && !isFromCache && (
-            <View style={styles.commentComposer}>
-              <TextInput
-                value={commentText}
-                onChangeText={setCommentText}
-                placeholder="Add a comment..."
-                placeholderTextColor={tokens.textMuted}
-                style={[
-                  styles.commentInput,
-                  {color: tokens.textPrimary, borderColor: tokens.borderDefault, backgroundColor: tokens.canvas},
+          {(attachments.data?.length ?? 0) > 0 && (
+            <Section title="Attachments">
+              {attachments.data?.map(a => {
+                const image = a.mimeType?.startsWith('image/') === true;
+                const source = preview === a.id ? secureImageSource(`${apiPaths.workspaceIdeaAttachment(scope.workspaceId, idea.id, a.id)}/download`) : null;
+                return (
+                  <View key={a.id}>
+                    <View style={styles.line}>
+                      <Text variant="bodySm" style={styles.flex}>
+                        {a.originalFileName}
+                      </Text>
+                      {image ? <TextAction label={preview === a.id ? 'Hide' : 'Preview'} accessibilityLabel={`Preview ${a.originalFileName}`} onPress={() => setPreview(preview === a.id ? null : a.id)} /> : <Text variant="caption" color="muted">Open on web</Text>}
+                    </View>
+                    {source?.ok === true && <Image source={source.source} style={styles.preview} resizeMode="contain" accessibilityLabel={a.originalFileName} />}
+                  </View>
+                );
+              })}
+            </Section>
+          )}
+
+          {(history.data?.length ?? 0) > 0 && (
+            <Section title="Review history">
+              {history.data?.map(h => (
+                <View key={h.id}>
+                  <Text variant="bodySm">
+                    {h.actor?.displayName ?? 'Member'} · {humanize(h.action.replace(/^DECISION_/, ''))}
+                  </Text>
+                  <Text variant="caption" color="muted">
+                    {[stamp(h.createdAt), h.comment].filter(Boolean).join(' · ')}
+                  </Text>
+                </View>
+              ))}
+            </Section>
+          )}
+
+          <Section title="Discussion">
+            <View style={styles.bleed}>
+              <Segmented
+                options={[
+                  {value: 'COMMENT', label: `Comments ${idea.commentCount}`},
+                  {value: 'SUGGESTION', label: `Suggestions ${idea.suggestionCount}`},
                 ]}
-              />
-              <Button
-                label="Post"
-                size="sm"
-                loading={postingComment}
-                disabled={commentText.trim() === ''}
-                onPress={() => void handlePostComment()}
+                value={tab}
+                onChange={v => {
+                  setTab(v);
+                  setPages(1);
+                  setReplyTo(null);
+                }}
               />
             </View>
-          )}
+            {thread.status === 'loading' && <Text variant="bodySm" color="secondary">Loading…</Text>}
+            {thread.error != null && <TextAction label="Could not load. Try again" onPress={thread.refresh} />}
+            {thread.status === 'ready' && threadItems.length === 0 && (
+              <Text variant="bodySm" color="secondary">
+                {tab === 'COMMENT' ? 'No comments yet.' : 'No suggestions yet.'}
+              </Text>
+            )}
+            {threadItems.map(c => (
+              <View key={c.id}>
+                {renderComment(c, c)}
+                {c.replies.map(r => renderComment(r, null))}
+              </View>
+            ))}
+            {moreComments && <TextAction label="Show older" onPress={() => setPages(p => p + 1)} />}
+            {canWrite && (
+              <View style={styles.composer}>
+                {replyTo != null && (
+                  <View style={styles.line}>
+                    <Text variant="bodySm" color="secondary" style={styles.flex}>
+                      Replying to {replyTo.author?.displayName ?? 'Member'}
+                    </Text>
+                    <TextAction label="Stop replying" onPress={() => setReplyTo(null)} />
+                  </View>
+                )}
+                <Field label={replyTo != null ? 'Reply' : tab === 'COMMENT' ? 'Add a comment' : 'Suggest an improvement'} value={draft} onChangeText={setDraft} multiline maxLength={4000} />
+                <View style={styles.end}>
+                  <Button label="Post" variant="secondary" loading={write.busy} disabled={draft.trim() === ''} onPress={() => void post()} />
+                </View>
+              </View>
+            )}
+          </Section>
+
+          <Section title="Activity" trailing={<TextAction label={showHistory ? 'Hide' : 'Show'} accessibilityLabel={`${showHistory ? 'Hide' : 'Show'} activity`} onPress={() => setShowHistory(s => !s)} />}>
+            {showHistory &&
+              activity.data?.map(a => (
+                <Text key={a.id} variant="bodySm" color="secondary">
+                  {a.actor?.displayName ?? 'Automatic'} · {activityText(a.action)} · {relativeTime(a.createdAt)}
+                </Text>
+              ))}
+          </Section>
         </View>
       </ScrollView>
 
-      <IdeaAiEnhanceSheet
-        scope={scope}
-        visible={aiModalOpen}
-        idea={idea}
-        onClose={() => setAiModalOpen(false)}
-        onApplied={() => {
-          invalidateScoped(['ideas'], scope);
-          query.refresh();
-        }}
-      />
-    </View>
+      {(can?.review === true || can?.submitReview === true || can?.promote === true) && (
+        <View style={[styles.bar, {backgroundColor: tokens.surface, borderTopColor: tokens.hairline}]}>
+          <View style={styles.barRow}>
+            {can.review ? (
+              (['APPROVE', 'REQUEST_CHANGES', 'REJECT'] as const).map(d => (
+                <Button key={d} label={REVIEW_ACTIONS[d].label} size="lg" variant={d === 'APPROVE' ? 'primary' : 'secondary'} style={styles.barButton} onPress={() => setSheet({kind: 'decide', decision: d})} />
+              ))
+            ) : (
+              <>
+                {can.submitReview && <Button label="Submit for review" size="lg" style={styles.barButton} onPress={() => setSheet({kind: 'submit'})} />}
+                {can.promote && <Button label="Convert to task" size="lg" variant={can.submitReview ? 'secondary' : 'primary'} style={styles.barButton} onPress={() => navigation.navigate('IdeaConvert', {ideaId: idea.id, workspaceId: scope.workspaceId})} />}
+              </>
+            )}
+          </View>
+        </View>
+      )}
+
+      {sheet?.kind === 'menu' && (
+        <Sheet title="Idea actions" onClose={closeSheet}>
+          {menu
+            .filter(m => m.show)
+            .map(m => (
+              <SheetRow
+                key={m.label}
+                label={m.label}
+                danger={m.danger}
+                onPress={() => {
+                  closeSheet();
+                  m.onPress();
+                }}
+              />
+            ))}
+        </Sheet>
+      )}
+      {sheet?.kind === 'move' && (
+        <Sheet title="Move to stage" onClose={closeSheet}>
+          {targets.map(s => (
+            <SheetRow
+              key={s.id}
+              label={s.name}
+              onPress={() => {
+                closeSheet();
+                void write.run(() => moveIdea(scope, idea.id, s.id), `Moved to ${s.name}.`);
+              }}
+            />
+          ))}
+        </Sheet>
+      )}
+      {sheet?.kind === 'voters' && (
+        <Sheet title="Voters" onClose={closeSheet}>
+          {voters.data?.map((v, i) => <SheetRow key={v.id ?? i} label={v.displayName ?? 'Member'} onPress={closeSheet} />)}
+          {voters.status === 'loading' && <Skeleton rows={2} />}
+        </Sheet>
+      )}
+      {sheet?.kind === 'comment' && (
+        <Sheet title="Comment" onClose={closeSheet}>
+          {can?.comment === true &&
+            (meta.data?.reactions ?? []).map(emoji => (
+              <SheetRow
+                key={emoji}
+                label={`React ${emoji}`}
+                onPress={() => {
+                  closeSheet();
+                  void write.run(() => toggleIdeaReaction(scope, idea.id, sheet.comment.id, emoji), '');
+                }}
+              />
+            ))}
+          {sheet.comment.canResolve &&
+            (['ACCEPTED', 'DECLINED', 'OPEN'] as const)
+              .filter(s => s !== (sheet.comment.suggestionStatus ?? 'OPEN'))
+              .map(s => (
+                <SheetRow
+                  key={s}
+                  label={s === 'ACCEPTED' ? 'Accept suggestion' : s === 'DECLINED' ? 'Decline suggestion' : 'Reopen suggestion'}
+                  onPress={() => {
+                    closeSheet();
+                    void write.run(() => updateIdeaComment(scope, idea.id, sheet.comment.id, {suggestionStatus: s}), 'Suggestion updated.');
+                  }}
+                />
+              ))}
+          {sheet.comment.canEdit && <SheetRow label="Edit" onPress={() => setSheet({kind: 'editComment', comment: sheet.comment})} />}
+          {sheet.comment.canDelete && (
+            <SheetRow
+              label="Delete"
+              danger
+              onPress={() => confirm('Delete this comment?', 'It is replaced by “Removed”.', 'Delete', async () => void (await write.run(() => deleteIdeaComment(scope, idea.id, sheet.comment.id), 'Comment deleted.')))}
+            />
+          )}
+        </Sheet>
+      )}
+      {sheet?.kind === 'editComment' && (
+        <EditCommentSheet
+          initial={sheet.comment.body}
+          busy={write.busy}
+          onClose={closeSheet}
+          onSave={body => void write.run(() => updateIdeaComment(scope, idea.id, sheet.comment.id, {body}), 'Comment updated.').then(ok => ok && closeSheet())}
+        />
+      )}
+      {sheet?.kind === 'confirm' && (
+        <FormSheet
+          title={sheet.title}
+          onClose={closeSheet}
+          busy={write.busy}
+          footer={<Button label={sheet.label} size="lg" variant="destructive" loading={write.busy} onPress={() => void sheet.run().then(closeSheet)} />}
+        >
+          <Text variant="bodyMd">{sheet.text}</Text>
+        </FormSheet>
+      )}
+      {sheet?.kind === 'edit' && <IdeaEditSheet scope={scope} idea={idea} meta={meta.data} onClose={closeSheet} onOutcome={onOutcome} />}
+      {sheet?.kind === 'schedule' && <ScheduleSheet scope={scope} idea={idea} onClose={closeSheet} onOutcome={onOutcome} />}
+      {(sheet?.kind === 'submit' || sheet?.kind === 'assign') && <ReviewerSheet scope={scope} idea={idea} meta={meta.data} mode={sheet.kind} onClose={closeSheet} onOutcome={onOutcome} />}
+      {sheet?.kind === 'decide' && <ReviewDecisionSheet scope={scope} idea={idea} decision={sheet.decision} onClose={closeSheet} onOutcome={onOutcome} />}
+      <IdeaAiEnhanceSheet scope={scope} visible={sheet?.kind === 'ai'} idea={idea} onClose={closeSheet} onApplied={refreshAll} />
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {flex: 1},
-  content: {padding: spacing.base, gap: spacing.md, paddingBottom: spacing['2xl']},
-  banner: {padding: spacing.md, borderRadius: radius.md},
-  card: {
-    borderWidth: hairlineWidth,
-    borderRadius: radius.md,
-    padding: spacing.base,
-    gap: spacing.sm,
-  },
-  rowBetween: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: spacing.sm},
-  row: {flexDirection: 'row', gap: spacing.sm},
-  flexOne: {flex: 1},
-  mono: {fontFamily: fontFamilies.monoRegular, fontSize: 12},
-  description: {marginTop: spacing.xs},
-  tagRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
-  actionGrid: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
-  input: {
-    borderWidth: hairlineWidth,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    fontFamily: fontFamilies.sansRegular,
-    fontSize: 14,
-  },
-  multiline: {minHeight: 110, textAlignVertical: 'top'},
-  commentItem: {gap: 2},
-  commentComposer: {flexDirection: 'row', gap: spacing.sm, alignItems: 'center', marginTop: spacing.xs},
-  commentInput: {
-    flex: 1,
-    borderWidth: hairlineWidth,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    height: 36,
-    fontFamily: fontFamilies.sansRegular,
-    fontSize: 13,
-  },
+  flex: {flex: 1},
+  content: {paddingBottom: spacing.xl},
+  column: {width: '100%', maxWidth: MAX_COLUMN, alignSelf: 'center'},
+  header: {padding: spacing.base, gap: spacing.sm},
+  line: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
+  entry: {flexDirection: 'row', gap: spacing.sm, paddingVertical: spacing.xs},
+  reply: {paddingLeft: spacing['2xl']},
+  commentActions: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md},
+  composer: {gap: spacing.xs},
+  end: {alignItems: 'flex-end'},
+  link: {minHeight: 44, justifyContent: 'center'},
+  preview: {width: '100%', height: 240, borderRadius: radius.md},
+  bleed: {marginHorizontal: -spacing.base},
+  bar: {borderTopWidth: hairlineWidth, paddingHorizontal: spacing.base, paddingVertical: spacing.sm},
+  barRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, width: '100%', maxWidth: MAX_COLUMN, alignSelf: 'center'},
+  barButton: {flexGrow: 1},
 });

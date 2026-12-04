@@ -166,3 +166,26 @@ Add to `android/app/proguard-rules.pro`:
 -keep class com.google.android.libraries.identity.googleid.** { *; }
 -keep class androidx.credentials.** { *; }
 ```
+
+## Device location (`AtmpLocation`, PROPOSED — DEC-136)
+
+Location-aware tasks read the device position through an in-repo native module named `AtmpLocation`, which uses the platform `LocationManager`, so it needs no Google Play services dependency. Until the module exists, `src/infrastructure/location/locationAdapter.ts` fails closed. Each attempt is still recorded as `FAILED`, and the person can request an exception.
+
+### AndroidManifest.xml
+
+```xml
+<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+```
+
+Do **not** add `ACCESS_BACKGROUND_LOCATION` or a foreground location service. If a person grants only approximate location, readings carry its larger accuracy and the server rejects them as `LOW_ACCURACY`. The app explains this and offers Open settings.
+
+### Module contract
+
+| JS method | Behaviour |
+|---|---|
+| `requestPermission(): Promise<'granted' \| 'denied' \| 'services_off'>` | `LocationManagerCompat.isLocationEnabled` false → `services_off`; otherwise request the runtime permissions and return `granted` only for FINE. |
+| `getCurrentPosition({timeoutMs, highAccuracy, maximumAgeMs})` | `LocationManagerCompat.getCurrentLocation(GPS_PROVIDER, …)` (fallback `FUSED_PROVIDER` on API 31+). A fix older than `maximumAgeMs` is not accepted. Resolve `{latitude, longitude, accuracy, timestamp: location.time, isFromMockProvider: location.isMock() (API 31+) / isFromMockProvider()}`. Reject with "timeout" after `timeoutMs`. |
+| `openSettings()` | `Settings.ACTION_APPLICATION_DETAILS_SETTINGS` for the package. |
+
+One fix per call. There are no requestLocationUpdates listeners left running and no geofencing APIs.

@@ -16,10 +16,12 @@ import {
 } from '../dto/automation.dto';
 import { DomainEvent } from '../../events/interfaces/domain-event.interface';
 import { v4 as uuidv4 } from 'uuid';
+import { TaskLocationService } from '../../tasks/location/task-location.service';
 
 @Injectable()
 export class AutomationsService implements OnModuleInit {
   @Optional() @Inject(forwardRef(() => ApprovalGateService)) private readonly approvalGate?: ApprovalGateService;
+  @Optional() @Inject(forwardRef(() => TaskLocationService)) private readonly taskLocation?: TaskLocationService;
   private readonly logger = new Logger(AutomationsService.name);
   private recentExecutions = new Map<string, number>();
   private processedEventIds = new Set<string>();
@@ -648,6 +650,7 @@ export class AutomationsService implements OnModuleInit {
           return { updatedStatus: config.statusId, completedAuthoritatively: true };
         }
         if (targetStatus) await this.approvalGate?.status(rule.createdById, task, targetStatus);
+        if (targetStatus) await this.taskLocation?.assertStartGate(task, targetStatus.category);
 
         await this.prisma.task.update({
           where: { id: task.id },

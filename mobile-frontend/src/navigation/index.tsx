@@ -131,6 +131,8 @@ export function RootNavigator(): React.JSX.Element {
       // effects fire before parent effects in the same commit and call loadProviders().
       if (prevStatus !== 'bootstrapping' && prevStatus !== 'signed-out') {
         authCoordinator.reset();
+        // The sign-in screen's own load ran before this effect and was just discarded.
+        void authCoordinator.loadProviders();
       }
       workspaceContext.stop();
       organizationAnswers.clear();

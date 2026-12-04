@@ -24,6 +24,7 @@ import {
   CreatedApprovalRequestSchema,
   CreatedOccurrenceSchema,
   IdOnlySchema,
+  LocationStateSchema,
   LocationVerificationSchema,
   LocationVerificationsSchema,
   MaybeRecurrenceSchema,
@@ -156,9 +157,36 @@ export interface VerifyLocationBody {
   longitude?: number;
   accuracyMeters?: number;
   capturedAt?: string;
-  deviceSource: 'MOBILE';
+  /** MOBILE for the device GPS module, BROWSER for the web preview's browser reading. */
+  deviceSource: 'MOBILE' | 'BROWSER';
   permissionDenied?: boolean;
   failureReason?: string;
+  isMocked?: boolean | undefined;
+  queuedOffline?: boolean;
+  clientEventId?: string;
+}
+
+export type LocationPhase = 'CHECK_IN' | 'CHECK_OUT' | 'CHECKPOINT';
+
+/** GET /tasks/{id}/location: rules, progress and the caller's next step. */
+export function fetchLocationState(scope: ConfirmedScope, taskId: string, signal: Signal) {
+  return scopedRead(scope, apiPaths.taskLocationState(taskId), LocationStateSchema, {signal});
+}
+
+/** POST check-in / check-out / checkpoint verify. Assignees only; the server decides and records every attempt. */
+export function submitLocationReading(scope: ConfirmedScope, taskId: string, phase: LocationPhase, body: VerifyLocationBody, checkpointId?: string) {
+  const path =
+    phase === 'CHECK_IN'
+      ? apiPaths.taskLocationCheckIn(taskId)
+      : phase === 'CHECK_OUT'
+        ? apiPaths.taskLocationCheckOut(taskId)
+        : apiPaths.taskLocationCheckpoint(taskId, checkpointId ?? '');
+  return scopedWrite(scope, path, LocationVerificationSchema, {method: 'POST', body});
+}
+
+/** POST /tasks/{id}/location/exceptions {reason, phase, checkpointId?}. */
+export function requestStepException(scope: ConfirmedScope, taskId: string, body: {reason: string; phase: LocationPhase; checkpointId?: string}) {
+  return scopedWrite(scope, apiPaths.taskLocationExceptions(taskId), LocationVerificationSchema, {method: 'POST', body});
 }
 
 /** POST /tasks/{id}/location/verify (task.read). The server decides the status. */
@@ -172,7 +200,7 @@ export function requestLocationException(scope: ConfirmedScope, taskId: string, 
 }
 
 /** POST /tasks/{id}/location/exception/review {decision, note?} (task.approve). */
-export function reviewLocationException(scope: ConfirmedScope, taskId: string, body: {decision: 'APPROVE' | 'REJECT'; note?: string}) {
+export function reviewLocationException(scope: ConfirmedScope, taskId: string, body: {decision: 'APPROVE' | 'REJECT'; note?: string; verificationId?: string}) {
   return scopedWrite(scope, apiPaths.taskLocationExceptionReview(taskId), LocationVerificationSchema, {method: 'POST', body});
 }
 

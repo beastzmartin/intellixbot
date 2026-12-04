@@ -141,20 +141,23 @@ export const IdeaMetaSchema = z.object({
   stages: z.array(IdeaStageSchema).default([]),
   categories: z.array(str).default(['GENERAL']),
   tags: z.array(str).default([]),
-  departments: z.array(IdeaNamedSchema).default([]),
+  departments: z.array(IdeaNamedSchema.extend({canShare: z.boolean().optional().default(false)})).default([]),
+  reactions: z.array(str).default([]),
+  permissions: z.record(z.boolean()).default({}),
   members: z
     .array(
       z.object({
         id: str,
         displayName: nstr,
         avatarUrl: nstr,
+        canReview: z.boolean().optional().default(false),
       }),
     )
     .default([]),
 });
 export type IdeaMeta = z.infer<typeof IdeaMetaSchema>;
 
-export const IdeaCommentSchema = z.object({
+const commentShape = {
   id: str,
   parentId: nstr,
   kind: z.enum(['COMMENT', 'SUGGESTION']).default('COMMENT'),
@@ -164,8 +167,14 @@ export const IdeaCommentSchema = z.object({
   edited: z.boolean().optional().default(false),
   createdAt: str,
   author: IdeaPersonSchema.nullable().optional(),
-});
+  reactions: z.array(z.object({emoji: str, count: z.number(), mine: z.boolean()})).optional().default([]),
+  canEdit: z.boolean().optional().default(false),
+  canDelete: z.boolean().optional().default(false),
+  canResolve: z.boolean().optional().default(false),
+};
+export const IdeaCommentSchema = z.object({...commentShape, replies: z.array(z.object(commentShape)).optional().default([])});
 export type IdeaComment = z.infer<typeof IdeaCommentSchema>;
+export type IdeaReply = Omit<IdeaComment, 'replies'>;
 
 export const IdeaCommentsResponseSchema = z.object({
   items: z.array(IdeaCommentSchema),
@@ -316,3 +325,9 @@ export const WorkspaceProjectOptionSchema = z.object({
   color: nstr,
 });
 export type WorkspaceProjectOption = z.infer<typeof WorkspaceProjectOptionSchema>;
+
+export const IdeaHistorySchema = z.array(
+  z.object({id: str, action: str, status: nstr, comment: nstr, createdAt: str, actor: IdeaPersonSchema.nullable().optional()}),
+);
+export const IdeaActivitySchema = z.array(z.object({id: str, action: str, createdAt: str, actor: IdeaPersonSchema.nullable().optional()}));
+export const IdeaVotersSchema = z.array(z.object({id: nstr, displayName: nstr, avatarUrl: nstr}));

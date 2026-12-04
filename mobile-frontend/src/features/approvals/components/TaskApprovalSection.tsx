@@ -1,97 +1,62 @@
-/**
- * Compact Approval Status section embedded inside TaskDetailScreen.
- *
- * Fetches GET /tasks/:taskId/approval (if user has `approvals.read`) and provides
- * a direct navigation link to ApprovalDetail on ApprovalsTab.
- */
+/** The approval state of a task, as GET /tasks/{id}/approval reports it, linking to the review screen. */
 
-import React from 'react';
+import React, {useCallback} from 'react';
 import {Pressable, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery} from '../../../api/scoped';
-import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
+import {useRealtimeEventSubscription} from '../../../infrastructure/realtime';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {fetchTaskApprovalSummary} from '../api/approvalsApi';
+import {useApprovalsChanged} from '../bus';
+import {statusMeta} from '../logic';
 
-interface Props {
-  scope: ConfirmedScope;
-  taskId: string;
-  onOpenApproval: (approvalId: string) => void;
-}
+import {TONE_TEXT} from './ApprovalRow';
 
-export function TaskApprovalSection({
-  scope,
-  taskId,
-  onOpenApproval,
-}: Props): React.JSX.Element | null {
+const EVENTS = ['approval.'];
+
+export function TaskApprovalSection({scope, taskId, onOpenApproval}: {scope: ConfirmedScope; taskId: string; onOpenApproval: (approvalId: string) => void}): React.JSX.Element | null {
   const tokens = useTheme();
   const canRead = useCapability('approvals.read', scope);
-
   const query = useScopedQuery({
     scope,
     key: ['task-approval-summary', taskId],
     enabled: canRead === 'allowed',
-    load: signal => fetchTaskApprovalSummary(scope, taskId, signal),
+    load: useCallback(signal => fetchTaskApprovalSummary(scope, taskId, signal), [scope, taskId]),
   });
+  useApprovalsChanged(query.refresh);
+  useRealtimeEventSubscription(scope, EVENTS, query.refresh);
 
-  if (canRead !== 'allowed' || query.data == null || !query.data.enabled || query.data.request == null) {
+  const req = query.data?.request;
+  if (canRead !== 'allowed' || query.data == null || !query.data.enabled || req == null) {
     return null;
   }
-
-  const req = query.data.request;
-  const tone: 'success' | 'danger' | 'warning' | 'info' =
-    req.status === 'APPROVED'
-      ? 'success'
-      : req.status === 'REJECTED' || req.status === 'OVERDUE'
-        ? 'danger'
-        : req.status === 'CHANGES_REQUESTED'
-          ? 'warning'
-          : 'info';
-
+  const status = statusMeta(req.displayStatus ?? req.status);
   return (
     <Pressable
       onPress={() => onOpenApproval(req.id)}
-      style={[
-        styles.card,
-        {
-          backgroundColor: tokens.surface,
-          borderColor: tokens.hairline,
-        },
-      ]}
       accessibilityRole="button"
+      accessibilityLabel={`Approval: ${status.label}. Open request`}
+      style={[styles.row, {backgroundColor: tokens.surface, borderColor: tokens.hairline}]}
     >
-      <View style={styles.row}>
-        <Text variant="labelSm" color="secondary">
-          Approval workflow
-        </Text>
-        <StatusTag label={req.displayStatus} semantic={tone} />
+      <View style={styles.flex}>
+        <Text variant="labelMd">Approval</Text>
+        {req.ruleName != null && (
+          <Text variant="bodySm" color="secondary">
+            {req.ruleName}
+          </Text>
+        )}
       </View>
-      {req.ruleName != null && (
-        <Text variant="bodySm" color="muted">
-          {req.ruleName}
-        </Text>
-      )}
-      <Text variant="labelSm" color="brand">
-        Open approval decision ›
+      <Text variant="labelSm" color={TONE_TEXT[status.tone]}>
+        {status.label}
       </Text>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
-    padding: spacing.base,
-    borderRadius: radius.md,
-    borderWidth: hairlineWidth,
-    gap: spacing.xs,
-  },
-  row: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
+  flex: {flex: 1},
+  row: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 52, paddingHorizontal: spacing.base, paddingVertical: spacing.sm, borderRadius: radius.md, borderWidth: hairlineWidth},
 });

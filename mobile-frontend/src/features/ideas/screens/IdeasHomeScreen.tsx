@@ -1,278 +1,225 @@
 /**
- * Ideas Workspace Home Screen.
- *
- * Supports search, space tabs (All, Sketchpad/Personal, Open Floor, Team Room),
- * sort options, pagination, pull-to-refresh, offline drafts, and quick capture.
+ * Ideas workspace: a compact, searchable list of what the server lets this
+ * person see in the active workspace, with quick capture one tap away.
  */
 
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
-import React, {useCallback, useState} from 'react';
-import {
-  FlatList,
-  Pressable,
-  RefreshControl,
-  StyleSheet,
-  TextInput,
-  View,
-} from 'react-native';
+import React, {useCallback, useEffect, useState} from 'react';
+import {FlatList, Pressable, RefreshControl, StyleSheet, TextInput, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
-import {invalidateScoped} from '../../../api/scoped';
+import {Chips, FormSheet, MAX_COLUMN, Notice, TextAction} from '../../../components/workflow';
 import {Button} from '../../../design/components/Button';
 import {ScreenState} from '../../../design/components/ScreenState';
-import {StatusTag} from '../../../design/components/StatusTag';
+import {Segmented} from '../../../design/components/Segmented';
 import {Text} from '../../../design/components/Text';
 import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
 import type {IdeasStackParamList} from '../../../navigation/types';
+import {Avatar} from '../../account/Avatar';
+import {TONE_TEXT} from '../../approvals/components/ApprovalRow';
+import {relativeTime} from '../../approvals/logic';
+import {IconButton, Skeleton} from '../../tasks/workspace/ui';
 import {useScope} from '../../workspaces';
 import {QuickIdeaCaptureSheet} from '../components/QuickIdeaCaptureSheet';
 import {useIdeasInbox} from '../hooks/useIdeas';
+import {IDEA_VIEWS, ideaFilterCount, NO_IDEA_FILTERS, reviewMeta, stageName, type IdeaFilters} from '../logic';
 import type {OfflineIdeaDraft} from '../services/ideaDraftStore';
-import type {IdeaItem, IdeaScopeFilter, IdeaSpaceFilter} from '../types';
+import type {IdeaItem, IdeaMeta} from '../types';
 
 type Props = NativeStackScreenProps<IdeasStackParamList, 'IdeasHome'>;
 
-const SPACES: ReadonlyArray<{key: IdeaSpaceFilter; label: string}> = [
-  {key: 'ALL', label: 'All'},
-  {key: 'SKETCHPAD', label: 'Personal'},
-  {key: 'OPEN', label: 'Open Floor'},
-  {key: 'TEAM', label: 'Team Room'},
-];
+function IdeaRow({idea, meta, onPress}: {idea: IdeaItem; meta: IdeaMeta | null; onPress: () => void}): React.JSX.Element {
+  const tokens = useTheme();
+  const review = idea.linkedTaskId != null ? {label: 'Converted', tone: 'success' as const} : reviewMeta(idea.reviewStatus);
+  const author = idea.author?.displayName ?? 'Member';
+  const line = [stageName(idea, meta), author, relativeTime(idea.lastActivityAt ?? idea.updatedAt ?? idea.createdAt)].filter(Boolean).join(' · ');
+  const counts = [
+    `${idea.voteCount} ${idea.voteCount === 1 ? 'vote' : 'votes'}`,
+    `${idea.commentCount} ${idea.commentCount === 1 ? 'comment' : 'comments'}`,
+    idea.priority === 'HIGH' || idea.priority === 'URGENT' ? `${idea.priority === 'URGENT' ? 'Urgent' : 'High'} priority` : null,
+    idea.visibility === 'PRIVATE' ? 'Only you' : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={[idea.title, review?.label, line, counts].filter(Boolean).join(', ')}
+      style={({pressed}) => [styles.row, {borderBottomColor: tokens.hairline, backgroundColor: pressed ? tokens.surfaceElevated : tokens.surface}]}
+    >
+      <Avatar name={author} url={idea.author?.avatarUrl} size={32} />
+      <View style={styles.rowBody}>
+        <View style={styles.line}>
+          <Text variant="bodyMd" numberOfLines={2} style={styles.flex}>
+            {idea.title}
+          </Text>
+          {review != null && (
+            <Text variant="labelSm" color={TONE_TEXT[review.tone]}>
+              {review.label}
+            </Text>
+          )}
+        </View>
+        {idea.excerpt !== '' && (
+          <Text variant="bodySm" color="secondary" numberOfLines={1}>
+            {idea.excerpt}
+          </Text>
+        )}
+        <Text variant="bodySm" color="secondary" numberOfLines={1}>
+          {line}
+        </Text>
+        <Text variant="caption" color={idea.capabilities?.review === true && idea.reviewStatus === 'PENDING' ? 'brand' : 'muted'}>
+          {idea.capabilities?.review === true && idea.reviewStatus === 'PENDING' ? 'Waiting for your review · ' : ''}
+          {counts}
+        </Text>
+      </View>
+    </Pressable>
+  );
+}
 
-const SCOPES: ReadonlyArray<{key: IdeaScopeFilter; label: string}> = [
-  {key: 'all', label: 'Active'},
-  {key: 'mine', label: 'Mine'},
-  {key: 'trending', label: 'Trending'},
-  {key: 'archived', label: 'Archived'},
-];
+function FilterSheet({filters, meta, onApply, onClose}: {filters: IdeaFilters; meta: IdeaMeta | null; onApply: (f: IdeaFilters) => void; onClose: () => void}): React.JSX.Element {
+  const [f, setF] = useState(filters);
+  const set = <K extends keyof IdeaFilters>(k: K) => (v: IdeaFilters[K]) => setF(prev => ({...prev, [k]: v}));
+  const any = {value: '', label: 'Any'};
+  return (
+    <FormSheet title="Filter and sort" onClose={onClose} footer={<Button label="Show ideas" size="lg" onPress={() => onApply(f)} />}>
+      <Chips label="Space" value={f.space} onChange={set('space')} options={[{value: 'ALL', label: 'All'}, {value: 'SKETCHPAD', label: 'Sketchpad'}, {value: 'OPEN', label: 'Open floor'}, {value: 'TEAM', label: 'Team room'}]} />
+      <Chips label="Shelf" value={f.shelf} onChange={set('shelf')} options={[{value: '', label: 'Active'}, {value: 'archived', label: 'Archived'}, {value: 'rejected', label: 'Rejected'}]} />
+      <Chips label="Sort" value={f.sort} onChange={set('sort')} options={[{value: '', label: 'Default'}, {value: 'recent', label: 'Recent activity'}, {value: 'created', label: 'Newest'}, {value: 'popular', label: 'Most voted'}, {value: 'discussed', label: 'Most discussed'}, {value: 'priority', label: 'Priority'}, {value: 'title', label: 'Title'}]} />
+      {meta != null && meta.stages.length > 0 && <Chips label="Stage" value={f.stageId} onChange={set('stageId')} options={[any, ...meta.stages.map(s => ({value: s.id, label: s.name}))]} />}
+      <Chips label="Priority" value={f.priority} onChange={set('priority')} options={[any, {value: 'URGENT', label: 'Urgent'}, {value: 'HIGH', label: 'High'}, {value: 'MEDIUM', label: 'Medium'}, {value: 'LOW', label: 'Low'}]} />
+      {meta != null && meta.categories.length > 1 && <Chips label="Category" value={f.category} onChange={set('category')} options={[any, ...meta.categories.map(c => ({value: c, label: c}))]} />}
+      {meta != null && meta.departments.length > 0 && <Chips label="Department" value={f.departmentId} onChange={set('departmentId')} options={[any, ...meta.departments.map(d => ({value: d.id, label: d.name}))]} />}
+      {meta != null && meta.tags.length > 0 && <Chips label="Tag" value={f.tag} onChange={set('tag')} options={[any, ...meta.tags.slice(0, 30).map(t => ({value: t, label: t}))]} />}
+      <Chips label="Conversion" value={f.conversion} onChange={set('conversion')} options={[any, {value: 'CONVERTED', label: 'Converted'}, {value: 'NOT_CONVERTED', label: 'Not converted'}, {value: 'SCHEDULED', label: 'Scheduled'}, {value: 'BLOCKED', label: 'Blocked'}, {value: 'FAILED', label: 'Failed'}]} />
+      <TextAction label="Clear all filters" onPress={() => setF(NO_IDEA_FILTERS)} />
+    </FormSheet>
+  );
+}
 
 export function IdeasHomeScreen({navigation}: Props): React.JSX.Element {
   const scope = useScope();
   const tokens = useTheme();
   const canCreate = useCapability('ideas.create', scope) === 'allowed';
-
-  const [space, setSpace] = useState<IdeaSpaceFilter>('ALL');
-  const [scopeFilter, setScopeFilter] = useState<IdeaScopeFilter>('all');
+  const [view, setView] = useState('all');
+  const [text, setText] = useState('');
   const [search, setSearch] = useState('');
-  const [sort, setSort] = useState<'recent' | 'popular' | 'priority'>('recent');
-  const [captureOpen, setCaptureOpen] = useState(false);
-  const [activeDraft, setActiveDraft] = useState<OfflineIdeaDraft | null>(null);
+  const [filters, setFilters] = useState<IdeaFilters>(NO_IDEA_FILTERS);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [capture, setCapture] = useState<{draft: OfflineIdeaDraft | null} | null>(null);
+  const {canRead, meta, list, cached, drafts, reloadDrafts} = useIdeasInbox(scope, view, search, filters);
 
-  const {canRead, meta, list, cached, drafts, reloadDrafts} = useIdeasInbox(
-    scope,
-    space,
-    scopeFilter,
-    search,
-    sort,
-  );
+  useEffect(() => {
+    const t = setTimeout(() => setSearch(text), 300);
+    return () => clearTimeout(t);
+  }, [text]);
 
-  const items: ReadonlyArray<IdeaItem> = list.items.length > 0 ? list.items : (cached ?? []);
-
-  const openDetail = useCallback(
-    (idea: IdeaItem) => {
-      navigation.navigate('IdeaDetail', {
-        ideaId: idea.id,
-        workspaceId: scope.workspaceId,
-      });
-    },
-    [navigation, scope.workspaceId],
-  );
+  const open = useCallback((id: string) => navigation.navigate('IdeaDetail', {ideaId: id, workspaceId: scope.workspaceId}), [navigation, scope.workspaceId]);
 
   if (!canRead) {
     return (
-      <View style={[styles.container, {backgroundColor: tokens.canvas}]}>
-        <ScreenState kind="denied" message="Your role does not allow viewing workspace ideas." />
+      <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
+        <ScreenState kind="denied" message="Your role does not allow viewing ideas in this workspace." />
       </View>
     );
   }
 
+  const items = list.items.length > 0 ? list.items : (cached ?? []);
+  const count = ideaFilterCount(filters);
+  const narrowed = count > 0 || search.trim() !== '';
+
   return (
-    <View style={[styles.container, {backgroundColor: tokens.canvas}]}>
-      <View style={[styles.header, {backgroundColor: tokens.surface, borderBottomColor: tokens.hairline}]}>
-        <Text variant="bodySm" color="secondary" style={styles.tagline}>
-          Capture now. Organize later.
-        </Text>
-
-        <View style={styles.searchRow}>
-          <TextInput
-            value={search}
-            onChangeText={setSearch}
-            placeholder="Search ideas"
-            placeholderTextColor={tokens.textMuted}
-            style={[
-              styles.searchInput,
-              {color: tokens.textPrimary, borderColor: tokens.borderDefault, backgroundColor: tokens.canvas},
-            ]}
-          />
-          <Pressable
-            onPress={() =>
-              setSort(prev => (prev === 'recent' ? 'popular' : prev === 'popular' ? 'priority' : 'recent'))
-            }
-            style={[styles.sortChip, {borderColor: tokens.borderDefault, backgroundColor: tokens.canvas}]}
-          >
-            <Text variant="labelSm" color="secondary">
-              Sort: {sort}
+    <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
+      <View style={styles.column}>
+        <View style={[styles.header, {backgroundColor: tokens.surface, borderBottomColor: tokens.hairline}]}>
+          <Segmented options={IDEA_VIEWS} value={view as (typeof IDEA_VIEWS)[number]['value']} onChange={setView} />
+          <View style={styles.searchRow}>
+            <TextInput
+              value={text}
+              onChangeText={setText}
+              placeholder="Search ideas"
+              placeholderTextColor={tokens.textMuted}
+              accessibilityLabel="Search ideas"
+              returnKeyType="search"
+              style={[styles.search, {color: tokens.textPrimary, backgroundColor: tokens.canvas, borderColor: tokens.borderDefault}]}
+            />
+            <IconButton icon="filter" label={count > 0 ? `Filter and sort, ${count} active` : 'Filter and sort'} active={count > 0 || filters.sort !== ''} onPress={() => setFiltersOpen(true)} />
+            {canCreate && <IconButton icon="plus" label="New idea" onPress={() => setCapture({draft: null})} color={tokens.brandPrimary} />}
+          </View>
+          <View style={styles.summary}>
+            <Text variant="bodySm" color="secondary" style={styles.flex}>
+              {list.total != null ? `${list.total} ${list.total === 1 ? 'idea' : 'ideas'}` : ''}
             </Text>
-          </Pressable>
+            {narrowed && (
+              <TextAction
+                label="Reset"
+                onPress={() => {
+                  setFilters(NO_IDEA_FILTERS);
+                  setText('');
+                  setSearch('');
+                }}
+              />
+            )}
+          </View>
         </View>
 
-        <View style={styles.tabRow}>
-          {SPACES.map(s => {
-            const active = s.key === space;
-            return (
-              <Pressable
-                key={s.key}
-                onPress={() => setSpace(s.key)}
-                style={[
-                  styles.tabButton,
-                  active && {borderBottomColor: tokens.brandPrimary, borderBottomWidth: 2},
-                ]}
-              >
-                <Text variant="labelSm" color={active ? 'primary' : 'secondary'}>
-                  {s.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
+        {drafts.length > 0 && (
+          <Notice tone="warning" text={`${drafts.length} unsent ${drafts.length === 1 ? 'draft' : 'drafts'} on this device`}>
+            <Button label="Resume" size="sm" variant="secondary" onPress={() => setCapture({draft: drafts[0] ?? null})} />
+          </Notice>
+        )}
+        {list.status === 'offline' && items.length > 0 && <Notice tone="warning" text="Offline. Showing the last loaded ideas." />}
 
-        <View style={styles.scopeRow}>
-          {SCOPES.map(sc => {
-            const active = sc.key === scopeFilter;
-            return (
-              <Pressable
-                key={sc.key}
-                onPress={() => setScopeFilter(sc.key)}
-                style={[
-                  styles.chip,
-                  {
-                    borderColor: active ? tokens.brandPrimary : tokens.borderDefault,
-                    backgroundColor: active ? tokens.surfaceElevated : tokens.canvas,
-                  },
-                ]}
-              >
-                <Text variant="labelSm" color={active ? 'brand' : 'secondary'}>
-                  {sc.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
+        {list.status === 'loading' && items.length === 0 ? (
+          <Skeleton rows={6} />
+        ) : (list.status === 'error' || list.status === 'offline' || list.status === 'denied') && items.length === 0 ? (
+          <ScreenState kind={list.status} message={list.error} onRetry={list.refresh} />
+        ) : (
+          <FlatList
+            data={items}
+            keyExtractor={i => i.id}
+            renderItem={({item}) => <IdeaRow idea={item} meta={meta.data} onPress={() => open(item.id)} />}
+            refreshControl={<RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} tintColor={tokens.brandPrimary} />}
+            onEndReached={list.hasMore ? list.loadMore : undefined}
+            onEndReachedThreshold={0.4}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            ListEmptyComponent={
+              <ScreenState
+                kind={narrowed ? 'empty-search' : 'empty'}
+                message={narrowed ? 'Try a different search or clear the filters.' : view === 'review' ? 'No ideas are waiting for review.' : 'Capture the first idea with the plus button.'}
+              />
+            }
+            ListFooterComponent={list.hasMore ? <TextAction label={list.loadingMore ? 'Loading…' : 'Load more'} onPress={list.loadMore} /> : null}
+          />
+        )}
       </View>
 
-      {drafts.length > 0 && (
-        <View style={[styles.draftBanner, {backgroundColor: tokens.semanticWarningSurface}]}>
-          <Text variant="bodySm" color="warning" style={styles.flexOne}>
-            {drafts.length} offline idea draft(s) saved locally.
-          </Text>
-          <Button
-            label="Resume draft"
-            size="sm"
-            variant="secondary"
-            onPress={() => {
-              setActiveDraft(drafts[0] ?? null);
-              setCaptureOpen(true);
-            }}
-          />
-        </View>
-      )}
-
-      {list.status === 'loading' && items.length === 0 ? (
-        <ScreenState kind="loading" />
-      ) : list.status === 'error' && items.length === 0 ? (
-        <ScreenState kind="error" message={list.error} onRetry={list.refresh} />
-      ) : list.status === 'offline' && items.length === 0 ? (
-        <ScreenState kind="offline" message={list.error} onRetry={list.refresh} />
-      ) : items.length === 0 ? (
-        <ScreenState
-          kind={search.trim() !== '' ? 'empty-search' : 'empty'}
-          message="Capture your first idea to start building."
+      {filtersOpen && (
+        <FilterSheet
+          filters={filters}
+          meta={meta.data}
+          onClose={() => setFiltersOpen(false)}
+          onApply={f => {
+            setFilters(f);
+            setFiltersOpen(false);
+          }}
         />
-      ) : (
-        <FlatList
-          data={items}
-          keyExtractor={item => item.id}
-          refreshControl={
-            <RefreshControl
-              refreshing={list.refreshing}
-              onRefresh={list.refresh}
-              tintColor={tokens.brandPrimary}
-            />
-          }
-          onEndReached={() => list.loadMore()}
-          onEndReachedThreshold={0.4}
-          contentContainerStyle={styles.listContent}
-          renderItem={({item}) => (
-            <Pressable
-              onPress={() => openDetail(item)}
-              style={({pressed}) => [
-                styles.card,
-                {
-                  backgroundColor: tokens.surface,
-                  borderBottomColor: tokens.hairline,
-                  opacity: pressed ? 0.75 : 1,
-                },
-              ]}
-            >
-              <View style={styles.cardTop}>
-                <Text variant="labelMd" style={styles.flexOne} numberOfLines={2}>
-                  {item.title}
-                </Text>
-                {item.linkedTaskId != null ? (
-                  <StatusTag label="Converted" semantic="success" />
-                ) : item.reviewStatus !== 'NONE' ? (
-                  <StatusTag
-                    label={item.reviewStatus.replace(/_/g, ' ')}
-                    semantic={
-                      item.reviewStatus === 'APPROVED'
-                        ? 'success'
-                        : item.reviewStatus === 'REJECTED'
-                          ? 'danger'
-                          : 'warning'
-                    }
-                  />
-                ) : null}
-              </View>
-
-              {item.excerpt !== '' && (
-                <Text variant="bodySm" color="secondary" numberOfLines={2}>
-                  {item.excerpt}
-                </Text>
-              )}
-
-              <Text variant="bodySm" color="muted" style={styles.mono}>
-                {item.category} · {item.visibility === 'PRIVATE' ? 'Personal' : item.visibility === 'WORKSPACE' ? 'Open Floor' : 'Team'}
-                {` · ${item.voteCount} votes · ${item.commentCount} comments`}
-              </Text>
-            </Pressable>
-          )}
-        />
-      )}
-
-      {canCreate && (
-        <View style={styles.fabWrap}>
-          <Button
-            label="+ Capture idea"
-            size="lg"
-            onPress={() => {
-              setActiveDraft(null);
-              setCaptureOpen(true);
-            }}
-          />
-        </View>
       )}
 
       <QuickIdeaCaptureSheet
         scope={scope}
-        visible={captureOpen}
-        initialDraft={activeDraft}
+        visible={capture != null}
+        initialDraft={capture?.draft ?? null}
         categories={meta.data?.categories}
-        onClose={() => setCaptureOpen(false)}
-        onSaved={() => {
+        onClose={() => setCapture(null)}
+        onSaved={(id, asDraft) => {
           reloadDrafts();
-          invalidateScoped(['ideas'], scope);
-          list.refresh();
+          if (!asDraft && id != null) {
+            list.refresh();
+            open(id);
+          }
         }}
       />
     </View>
@@ -280,64 +227,13 @@ export function IdeasHomeScreen({navigation}: Props): React.JSX.Element {
 }
 
 const styles = StyleSheet.create({
-  container: {flex: 1},
-  header: {borderBottomWidth: hairlineWidth, paddingTop: spacing.sm},
-  tagline: {paddingHorizontal: spacing.base, paddingBottom: spacing.xs},
-  searchRow: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.base,
-  },
-  searchInput: {
-    flex: 1,
-    borderWidth: hairlineWidth,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    height: 36,
-    fontFamily: fontFamilies.sansRegular,
-    fontSize: 13,
-  },
-  sortChip: {
-    borderWidth: hairlineWidth,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    justifyContent: 'center',
-    height: 36,
-  },
-  tabRow: {flexDirection: 'row', paddingHorizontal: spacing.base, marginTop: spacing.xs},
-  tabButton: {paddingVertical: spacing.sm, paddingHorizontal: spacing.md},
-  scopeRow: {
-    flexDirection: 'row',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.base,
-    paddingVertical: spacing.sm,
-  },
-  chip: {
-    borderWidth: hairlineWidth,
-    borderRadius: radius.full,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 4,
-  },
-  draftBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: spacing.base,
-    paddingVertical: spacing.sm,
-    gap: spacing.sm,
-  },
-  flexOne: {flex: 1},
-  listContent: {paddingBottom: 96},
-  card: {
-    paddingHorizontal: spacing.base,
-    paddingVertical: spacing.md,
-    borderBottomWidth: hairlineWidth,
-    gap: 4,
-  },
-  cardTop: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: spacing.sm},
-  mono: {fontFamily: fontFamilies.monoRegular, fontSize: 11},
-  fabWrap: {
-    position: 'absolute',
-    right: spacing.base,
-    bottom: spacing.base,
-  },
+  flex: {flex: 1},
+  column: {flex: 1, width: '100%', maxWidth: MAX_COLUMN, alignSelf: 'center'},
+  header: {borderBottomWidth: hairlineWidth},
+  searchRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingLeft: spacing.base, paddingRight: spacing.xs},
+  search: {flex: 1, height: 40, borderWidth: hairlineWidth, borderRadius: radius.md, paddingHorizontal: spacing.md, fontFamily: fontFamilies.sansRegular, fontSize: 16},
+  summary: {flexDirection: 'row', alignItems: 'center', minHeight: 36, paddingHorizontal: spacing.base},
+  row: {flexDirection: 'row', gap: spacing.md, paddingHorizontal: spacing.base, paddingVertical: spacing.md, borderBottomWidth: hairlineWidth},
+  rowBody: {flex: 1, gap: 3},
+  line: {flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm},
 });

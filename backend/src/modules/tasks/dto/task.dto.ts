@@ -2106,6 +2106,39 @@ export class VerifyTaskLocationDto {
   @IsString()
   @MaxLength(500)
   failureReason?: string;
+
+  @ApiPropertyOptional({ enum: ['CHECK_IN', 'CHECK_OUT', 'CHECKPOINT'], description: 'Step this reading is for. Omitted: check-in if one is required and missing, else check-out.' })
+  @IsOptional()
+  @IsIn(['CHECK_IN', 'CHECK_OUT', 'CHECKPOINT'])
+  phase?: 'CHECK_IN' | 'CHECK_OUT' | 'CHECKPOINT';
+
+  @ApiPropertyOptional({ description: 'Checkpoint id when phase is CHECKPOINT' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  checkpointId?: string;
+
+  @ApiPropertyOptional({ description: 'The OS flagged this reading as mock/simulated (Android isFromMockProvider / iOS isSimulatedBySoftware). A risk signal, not proof either way.' })
+  @IsOptional()
+  @IsBoolean()
+  isMocked?: boolean;
+
+  @ApiPropertyOptional({ description: 'Captured while offline and sent later. Recorded as PENDING_REVIEW (never verified) if too old and the task allows it.' })
+  @IsOptional()
+  @IsBoolean()
+  queuedOffline?: boolean;
+
+  @ApiPropertyOptional({ description: 'Client-generated id (8–80 chars [A-Za-z0-9_-]). Re-sending the same id returns the original record.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  clientEventId?: string;
+
+  @ApiPropertyOptional({ description: 'Free-form device/app description for audit' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  deviceHint?: string;
 }
 
 export class RequestLocationExceptionDto {
@@ -2114,6 +2147,83 @@ export class RequestLocationExceptionDto {
   @IsNotEmpty()
   @MaxLength(1500)
   reason!: string;
+
+  @ApiPropertyOptional({ enum: ['CHECK_IN', 'CHECK_OUT', 'CHECKPOINT'] })
+  @IsOptional()
+  @IsIn(['CHECK_IN', 'CHECK_OUT', 'CHECKPOINT'])
+  phase?: 'CHECK_IN' | 'CHECK_OUT' | 'CHECKPOINT';
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  checkpointId?: string;
+}
+
+export class SavedLocationDto {
+  @ApiPropertyOptional({ maxLength: 200 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  name?: string;
+
+  @ApiPropertyOptional({ enum: ['OFFICE', 'BRANCH', 'WAREHOUSE', 'CLIENT_SITE', 'OTHER'] })
+  @IsOptional()
+  @IsIn(['OFFICE', 'BRANCH', 'WAREHOUSE', 'CLIENT_SITE', 'OTHER'])
+  kind?: string;
+
+  @ApiPropertyOptional({ maxLength: 500 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  address?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  latitude?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  longitude?: number;
+
+  @ApiPropertyOptional({ minimum: 20, maximum: 5000 })
+  @IsOptional()
+  @IsNumber()
+  @Min(20)
+  @Max(5000)
+  defaultRadiusMeters?: number;
+
+  @ApiPropertyOptional({ maxLength: 2000 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  notes?: string | null;
+}
+
+export class UpdateSavedLocationDto extends SavedLocationDto {
+  @ApiPropertyOptional({ description: 'Archive (true) or restore (false). Archived locations cannot be assigned to new tasks; existing tasks keep their copy.' })
+  @IsOptional()
+  @IsBoolean()
+  archived?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  expectedVersion?: number;
+}
+
+export class LocationSettingsDto {
+  @ApiProperty({ minimum: 7, maximum: 3650, description: 'Days to keep captured coordinates before they are erased' })
+  @IsInt()
+  @Min(7)
+  @Max(3650)
+  retentionDays!: number;
 }
 
 export class ReviewLocationExceptionDto {
@@ -2132,4 +2242,10 @@ export class ReviewLocationExceptionDto {
   @IsString()
   @MaxLength(1500)
   note?: string;
+
+  @ApiPropertyOptional({ description: 'Decide this specific pending record; default is the oldest pending one' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  verificationId?: string;
 }

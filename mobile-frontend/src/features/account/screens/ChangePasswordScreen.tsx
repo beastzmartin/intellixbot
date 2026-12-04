@@ -1,141 +1,112 @@
 /**
- * Change password — PUT /account/password (recent authentication required).
- *
- * 403 REAUTH_REQUIRED opens Part 2's step-up for exactly this action and
- * target. After proof the form re-checks the account and asks the person to
- * submit again (replay is not documented as safe). A lost response is
- * reconciled against password.changedAt before another submission is offered.
+ * Set or change the password — PUT /account/password (recent authentication).
+ * Requirements come from the server policy. After step-up the person submits
+ * again (no silent replay); a lost response is reconciled against
+ * password.changedAt before another submission is offered.
  */
 
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
-import React, {useEffect, useRef, useState} from 'react';
-import {KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput} from 'react-native';
+import React, {useRef, useState} from 'react';
 
 import {isStepUpRequired} from '../../../api/problem-details';
 import {Button} from '../../../design/components/Button';
 import {ScreenState} from '../../../design/components/ScreenState';
-import {Text} from '../../../design/components/Text';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
 import type {AccountStackParamList} from '../../../navigation/types';
 import {stepUpBroker} from '../../auth/stepUp';
 import {changePassword, loadAccountSecurity} from '../api';
+import {useResource} from '../hooks';
+import {passwordRequirements} from '../logic';
+import {Group, Message, Page, PasswordField, Row, Skeleton, Status} from '../ui';
 
 type Props = NativeStackScreenProps<AccountStackParamList, 'ChangePassword'>;
 
 export function ChangePasswordScreen({navigation}: Props): React.JSX.Element {
-  const tokens = useTheme();
-  const [hasPassword, setHasPassword] = useState<boolean | null>(null);
-  const [changedAt, setChangedAt] = useState<string | null>(null);
+  const security = useResource(() => loadAccountSecurity());
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [confirm, setConfirm] = useState('');
-  const [status, setStatus] = useState<{tone: 'danger' | 'secondary'; text: string} | null>(null);
+  const [status, setStatus] = useState<{tone: 'danger' | 'neutral' | 'success'; text: string} | null>(null);
   const [busy, setBusy] = useState(false);
-  const busyRef = useRef(false);
-  const mounted = useRef(true);
-  useEffect(() => () => void (mounted.current = false), []);
+  const [done, setDone] = useState(false);
+  const pending = useRef(false);
 
-  const readAccount = async (): Promise<{set: boolean; changedAt: string | null} | null> => {
-    const r = await loadAccountSecurity();
-    if (!r.ok) {return null;}
-    return {set: r.data.password.set, changedAt: r.data.password.changedAt ?? null};
+  if (security.data == null) {
+    return security.error != null ? <ScreenState kind={security.error.kind} message={security.error.message} onRetry={() => void security.reload()} /> : <Skeleton rows={3} />;
+  }
+  const hasPassword = security.data.password.set;
+  const before = security.data.password.changedAt ?? null;
+  const policy = security.data.providers?.passwordPolicy;
+  const requirements = policy != null ? passwordRequirements(policy, next) : [];
+  const mismatch = confirm.length > 0 && next !== confirm;
+  const valid = next.length > 0 && next === confirm && requirements.every(r => r.met) && (!hasPassword || current.length > 0);
+
+  const finish = (text: string): void => {
+    setCurrent('');
+    setNext('');
+    setConfirm('');
+    setDone(true);
+    setStatus({tone: 'success', text});
   };
-
-  useEffect(() => {
-    void readAccount().then(a => {
-      if (!mounted.current) {return;}
-      if (a == null) {
-        setStatus({tone: 'danger', text: 'Your account couldn’t be read. Go back and try again.'});
-        setHasPassword(false);
-        return;
-      }
-      setHasPassword(a.set);
-      setChangedAt(a.changedAt);
-    });
-  }, []);
-
-  const valid = next.length > 0 && next === confirm && (hasPassword !== true || current.length > 0);
 
   const submit = async (): Promise<void> => {
-    if (busyRef.current || !valid) {return;}
-    busyRef.current = true;
+    if (pending.current || !valid) {
+      return;
+    }
+    pending.current = true;
     setBusy(true);
     setStatus(null);
-    const before = changedAt;
-    const r = await changePassword({currentPassword: hasPassword === true ? current : undefined, newPassword: next});
-    busyRef.current = false;
-    if (!mounted.current) {return;}
-    setBusy(false);
-
-    if (r.ok) {
-      navigation.goBack();
-      return;
-    }
-    if (isStepUpRequired(r.problem)) {
-      const outcome = await stepUpBroker.request({action: 'Change password', target: 'Your account password'});
-      if (!mounted.current) {return;}
-      if (outcome === 'verified') {
-        const a = await readAccount();
-        if (!mounted.current) {return;}
-        if (a != null) {
-          setHasPassword(a.set);
-          setChangedAt(a.changedAt);
-        }
-        setStatus({tone: 'secondary', text: 'Identity confirmed. Tap Change password to finish.'});
-      }
-      return;
-    }
-    if (r.isNetworkError) {
-      // Outcome unknown: reconcile before offering another submission.
-      const a = await readAccount();
-      if (!mounted.current) {return;}
-      if (a != null && a.changedAt !== before && a.changedAt != null) {
-        navigation.goBack();
+    try {
+      const r = await changePassword({currentPassword: hasPassword ? current : undefined, newPassword: next});
+      if (r.ok) {
+        finish(hasPassword ? 'Password changed. Your other devices were signed out.' : 'Password set.');
         return;
       }
-      setStatus({
-        tone: 'danger',
-        text: a == null ? 'You are offline. We couldn’t confirm whether the password changed.' : 'The password was not changed. You can try again.',
-      });
-      return;
+      if (isStepUpRequired(r.problem)) {
+        if ((await stepUpBroker.request({action: 'Change password', target: 'Your account password'})) === 'verified') {
+          setStatus({tone: 'neutral', text: `Identity confirmed. Tap ${hasPassword ? 'Change password' : 'Set password'} to finish.`});
+        }
+        return;
+      }
+      if (r.isNetworkError) {
+        const fresh = await security.reload();
+        if (fresh != null && fresh.password.changedAt != null && fresh.password.changedAt !== before) {
+          finish('Password saved.');
+          return;
+        }
+        setStatus({tone: 'danger', text: fresh == null ? 'You are offline. We couldn’t confirm whether the password changed.' : 'The password was not changed. You can try again.'});
+        return;
+      }
+      const issues = r.problem.fieldIssues?.map(i => i.message).filter(Boolean).join(' ');
+      setStatus({tone: 'danger', text: issues || r.problem.detail || 'The password was not changed.'});
+    } finally {
+      pending.current = false;
+      setBusy(false);
     }
-    const issues = r.problem.fieldIssues?.map(i => i.message).filter(Boolean).join(' ');
-    setStatus({tone: 'danger', text: issues || r.problem.detail || 'The password was not changed.'});
   };
 
-  if (hasPassword == null) {
-    return <ScreenState kind="loading" />;
+  if (done) {
+    return (
+      <Page>
+        <Message tone="success" text={status?.text ?? null} />
+        <Button label="Done" size="lg" onPress={() => navigation.goBack()} />
+      </Page>
+    );
   }
-  const inputStyle = [styles.input, {color: tokens.textPrimary, borderColor: tokens.borderDefault, backgroundColor: tokens.surface}];
+
   return (
-    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView style={{backgroundColor: tokens.canvas}} contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
-        {hasPassword && (
-          <TextInput value={current} onChangeText={setCurrent} secureTextEntry textContentType="password" autoComplete="current-password" placeholder="Current password" placeholderTextColor={tokens.textMuted} accessibilityLabel="Current password" style={inputStyle} />
-        )}
-        <TextInput value={next} onChangeText={setNext} secureTextEntry textContentType="newPassword" autoComplete="new-password" placeholder="New password" placeholderTextColor={tokens.textMuted} accessibilityLabel="New password" style={inputStyle} />
-        <TextInput value={confirm} onChangeText={setConfirm} secureTextEntry textContentType="newPassword" placeholder="Confirm new password" placeholderTextColor={tokens.textMuted} accessibilityLabel="Confirm new password" style={inputStyle} />
-        {next.length > 0 && confirm.length > 0 && next !== confirm && (
-          <Text variant="bodySm" color="danger">
-            Passwords don’t match.
-          </Text>
-        )}
-        {status != null && (
-          <Text variant="bodySm" color={status.tone} accessibilityRole="alert" accessibilityLiveRegion="polite">
-            {status.text}
-          </Text>
-        )}
-        <Button label={hasPassword ? 'Change password' : 'Set password'} size="lg" loading={busy} disabled={!valid} onPress={() => void submit()} />
-        <Text variant="caption" color="muted">
-          The server applies your account’s password policy.
-        </Text>
-      </ScrollView>
-    </KeyboardAvoidingView>
+    <Page>
+      {hasPassword && <PasswordField label="Current password" value={current} onChangeText={setCurrent} />}
+      <PasswordField label="New password" value={next} onChangeText={setNext} isNew />
+      <PasswordField label="Confirm new password" value={confirm} onChangeText={setConfirm} isNew error={mismatch ? 'Passwords don’t match.' : null} />
+      {requirements.length > 0 && (
+        <Group title="Requirements" footer="Common passwords and ones based on your name or contacts are refused.">
+          {requirements.map(r => (
+            <Row key={r.label} label={r.label} trailing={<Status tone={r.met ? 'success' : 'neutral'} label={r.met ? 'Met' : 'Needed'} />} />
+          ))}
+        </Group>
+      )}
+      <Message tone={status?.tone ?? 'neutral'} text={status?.text ?? null} />
+      <Button label={hasPassword ? 'Change password' : 'Set password'} size="lg" loading={busy} disabled={!valid || busy} onPress={() => void submit()} />
+    </Page>
   );
 }
-
-const styles = StyleSheet.create({
-  flex: {flex: 1},
-  page: {padding: spacing.base, gap: spacing.md},
-  input: {minHeight: 44, borderWidth: hairlineWidth * 2, borderRadius: radius.md, paddingHorizontal: spacing.md, fontSize: 16},
-});

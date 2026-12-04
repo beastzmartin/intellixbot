@@ -10564,6 +10564,468 @@
         ]
       }
     },
+    "/api/v1/tasks/{taskId}/location": {
+      "get": {
+        "operationId": "TaskLocationController_getState",
+        "summary": "Task location rules, progress and the caller's next step",
+        "parameters": [
+          {
+            "name": "taskId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Task Location"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tasks/{taskId}/location/check-in": {
+      "post": {
+        "operationId": "TaskLocationController_checkIn",
+        "summary": "Check in with one device reading (assignees only). Recorded even when it fails.",
+        "parameters": [
+          {
+            "name": "taskId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyTaskLocationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Task Location"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tasks/{taskId}/location/check-out": {
+      "post": {
+        "operationId": "TaskLocationController_checkOut",
+        "summary": "Check out with one device reading (assignees only). Recorded even when it fails.",
+        "parameters": [
+          {
+            "name": "taskId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyTaskLocationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Task Location"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tasks/{taskId}/location/checkpoints/{checkpointId}/verify": {
+      "post": {
+        "operationId": "TaskLocationController_verifyCheckpoint",
+        "summary": "Verify one checkpoint with one device reading",
+        "parameters": [
+          {
+            "name": "taskId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "checkpointId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyTaskLocationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Task Location"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tasks/{taskId}/location/exceptions": {
+      "post": {
+        "operationId": "TaskLocationController_requestException",
+        "summary": "Request a location exception for a specific step",
+        "parameters": [
+          {
+            "name": "taskId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestLocationExceptionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Task Location"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/locations": {
+      "get": {
+        "operationId": "TaskLocationController_listSaved",
+        "summary": "Saved workspace locations",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "includeArchived",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Task Location"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "TaskLocationController_createSaved",
+        "summary": "Create a saved location (settings.update)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SavedLocationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Task Location"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/locations/{locationId}": {
+      "patch": {
+        "operationId": "TaskLocationController_updateSaved",
+        "summary": "Edit, archive or restore a saved location (settings.update). Existing tasks keep their own copy.",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "locationId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSavedLocationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Task Location"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/location-tasks/nearby": {
+      "get": {
+        "operationId": "TaskLocationController_nearby",
+        "summary": "Open tasks assigned to the caller near a point (point is not stored)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "latitude",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "longitude",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "radiusMeters",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Task Location"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/location-settings": {
+      "get": {
+        "operationId": "TaskLocationController_getSettings",
+        "summary": "Location privacy settings (settings.read)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Task Location"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "TaskLocationController_updateSettings",
+        "summary": "Change location data retention (settings.security)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocationSettingsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Task Location"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/location-settings/purge": {
+      "post": {
+        "operationId": "TaskLocationController_purge",
+        "summary": "Erase captured coordinates past the retention period now (settings.security)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Task Location"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{workspaceId}/tasks/archived": {
       "get": {
         "operationId": "TasksController_listArchivedTasks",
@@ -45991,6 +46453,190 @@
           }
         }
       },
+      "VerifyTaskLocationDto": {
+        "type": "object",
+        "properties": {
+          "latitude": {
+            "type": "number",
+            "description": "Measured device WGS84 latitude"
+          },
+          "longitude": {
+            "type": "number",
+            "description": "Measured device WGS84 longitude"
+          },
+          "accuracyMeters": {
+            "type": "number",
+            "description": "GPS horizontal accuracy in meters"
+          },
+          "capturedAt": {
+            "type": "string",
+            "description": "ISO timestamp when coordinates were captured"
+          },
+          "deviceSource": {
+            "type": "string",
+            "enum": [
+              "BROWSER",
+              "WEB",
+              "MOBILE"
+            ]
+          },
+          "permissionDenied": {
+            "type": "boolean"
+          },
+          "failureReason": {
+            "type": "string"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "CHECK_IN",
+              "CHECK_OUT",
+              "CHECKPOINT"
+            ],
+            "description": "Step this reading is for. Omitted: check-in if one is required and missing, else check-out."
+          },
+          "checkpointId": {
+            "type": "string",
+            "description": "Checkpoint id when phase is CHECKPOINT"
+          },
+          "isMocked": {
+            "type": "boolean",
+            "description": "The OS flagged this reading as mock/simulated (Android isFromMockProvider / iOS isSimulatedBySoftware). A risk signal, not proof either way."
+          },
+          "queuedOffline": {
+            "type": "boolean",
+            "description": "Captured while offline and sent later. Recorded as PENDING_REVIEW (never verified) if too old and the task allows it."
+          },
+          "clientEventId": {
+            "type": "string",
+            "description": "Client-generated id (8–80 chars [A-Za-z0-9_-]). Re-sending the same id returns the original record."
+          },
+          "deviceHint": {
+            "type": "string",
+            "description": "Free-form device/app description for audit"
+          }
+        }
+      },
+      "RequestLocationExceptionDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Reason why on-site GPS verification could not pass normally"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "CHECK_IN",
+              "CHECK_OUT",
+              "CHECKPOINT"
+            ]
+          },
+          "checkpointId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ]
+      },
+      "SavedLocationDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "OFFICE",
+              "BRANCH",
+              "WAREHOUSE",
+              "CLIENT_SITE",
+              "OTHER"
+            ]
+          },
+          "address": {
+            "type": "object",
+            "maxLength": 500
+          },
+          "latitude": {
+            "type": "number"
+          },
+          "longitude": {
+            "type": "number"
+          },
+          "defaultRadiusMeters": {
+            "type": "number",
+            "minimum": 20,
+            "maximum": 5000
+          },
+          "notes": {
+            "type": "object",
+            "maxLength": 2000
+          }
+        }
+      },
+      "UpdateSavedLocationDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "OFFICE",
+              "BRANCH",
+              "WAREHOUSE",
+              "CLIENT_SITE",
+              "OTHER"
+            ]
+          },
+          "address": {
+            "type": "object",
+            "maxLength": 500
+          },
+          "latitude": {
+            "type": "number"
+          },
+          "longitude": {
+            "type": "number"
+          },
+          "defaultRadiusMeters": {
+            "type": "number",
+            "minimum": 20,
+            "maximum": 5000
+          },
+          "notes": {
+            "type": "object",
+            "maxLength": 2000
+          },
+          "archived": {
+            "type": "boolean",
+            "description": "Archive (true) or restore (false). Archived locations cannot be assigned to new tasks; existing tasks keep their copy."
+          },
+          "expectedVersion": {
+            "type": "number"
+          }
+        }
+      },
+      "LocationSettingsDto": {
+        "type": "object",
+        "properties": {
+          "retentionDays": {
+            "type": "number",
+            "minimum": 7,
+            "maximum": 3650,
+            "description": "Days to keep captured coordinates before they are erased"
+          }
+        },
+        "required": [
+          "retentionDays"
+        ]
+      },
       "InlineTagInputDto": {
         "type": "object",
         "properties": {
@@ -46926,53 +47572,6 @@
           "decision"
         ]
       },
-      "VerifyTaskLocationDto": {
-        "type": "object",
-        "properties": {
-          "latitude": {
-            "type": "number",
-            "description": "Measured device WGS84 latitude"
-          },
-          "longitude": {
-            "type": "number",
-            "description": "Measured device WGS84 longitude"
-          },
-          "accuracyMeters": {
-            "type": "number",
-            "description": "GPS horizontal accuracy in meters"
-          },
-          "capturedAt": {
-            "type": "string",
-            "description": "ISO timestamp when coordinates were captured"
-          },
-          "deviceSource": {
-            "type": "string",
-            "enum": [
-              "BROWSER",
-              "WEB",
-              "MOBILE"
-            ]
-          },
-          "permissionDenied": {
-            "type": "boolean"
-          },
-          "failureReason": {
-            "type": "string"
-          }
-        }
-      },
-      "RequestLocationExceptionDto": {
-        "type": "object",
-        "properties": {
-          "reason": {
-            "type": "string",
-            "description": "Reason why on-site GPS verification could not pass normally"
-          }
-        },
-        "required": [
-          "reason"
-        ]
-      },
       "ReviewLocationExceptionDto": {
         "type": "object",
         "properties": {
@@ -46990,6 +47589,10 @@
           },
           "note": {
             "type": "string"
+          },
+          "verificationId": {
+            "type": "string",
+            "description": "Decide this specific pending record; default is the oldest pending one"
           }
         },
         "required": [

@@ -1,4 +1,5 @@
 import { EntitlementsService } from '../../saas/core/entitlements.service';
+import { TaskLocationService } from '../location/task-location.service';
 import { PlatformStorageService } from '../../integrations/platform-storage.service';
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, Optional, forwardRef } from '@nestjs/common';
 import * as fs from 'fs';
@@ -61,6 +62,7 @@ import { Prisma } from '@prisma/client';
 @Injectable()
 export class TasksService implements OnModuleInit, OnModuleDestroy {
   @Optional() @Inject(forwardRef(() => ApprovalGateService)) private readonly approvalGate?: ApprovalGateService;
+  @Optional() @Inject(forwardRef(() => TaskLocationService)) private readonly taskLocation?: TaskLocationService;
 
   /** A copy of a finished task starts over. */
   private async openStatusFor(original: { workspaceId: string; statusId: string }): Promise<string> {
@@ -580,10 +582,25 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     workspaceId: string,
     dto: {
       requiresLocationVerification?: boolean | null;
+      locationVerificationConfig?: Record<string, any> | null;
       completionProofType?: string | null;
       completionProofTypes?: string[] | null;
     },
+    existing?: { requiresLocationVerification?: boolean | null; locationVerificationConfig?: unknown },
   ): Promise<void> {
+    // Location rules are validated and normalised on the server whichever client saved them.
+    if (this.taskLocation && (dto.locationVerificationConfig !== undefined || dto.requiresLocationVerification !== undefined)) {
+      const turningOff = dto.requiresLocationVerification === false && dto.locationVerificationConfig === undefined;
+      const normalized = turningOff
+        ? { requiresLocationVerification: false, locationVerificationConfig: null }
+        : await this.taskLocation.normalizeForWrite(
+            workspaceId,
+            dto.requiresLocationVerification !== undefined ? dto.requiresLocationVerification : existing?.requiresLocationVerification,
+            dto.locationVerificationConfig !== undefined ? dto.locationVerificationConfig : existing?.locationVerificationConfig ?? null,
+          );
+      dto.requiresLocationVerification = normalized.requiresLocationVerification;
+      dto.locationVerificationConfig = normalized.locationVerificationConfig as Record<string, any> | null;
+    }
     if (dto.requiresLocationVerification) {
       await this.entitlements?.assertFeature(workspaceId, 'location_verification');
     }
@@ -3059,7 +3076,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     await this.authz.assertPermission(userId, PermissionKey.TASK_UPDATE, {
       workspaceId: task.workspaceId,
     });
-    await this.assertPlanOptions(task.workspaceId, dto);
+    await this.assertPlanOptions(task.workspaceId, dto, task);
 
     if (task.projectId && this.projectAccess) {
       await this.projectAccess.assertProjectAction(userId, task.projectId, 'create_edit_tasks');
@@ -3150,6 +3167,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       }
       newStatusCategory = newStatus.category;
       await this.approvalGate?.status(userId, task, newStatus);
+      await this.taskLocation?.assertStartGate(task, newStatus.category);
 
       if (['DONE', 'CANCELLED'].includes(newStatus.category)) {
         if (newStatus.category === 'DONE') {

@@ -220,11 +220,19 @@ class SessionManagerImpl {
 
     if (revokeServer) {
       try {
-        await rawRequest<unknown>(
-          API_PATHS.AUTH_LOGOUT,
-          {method: 'POST'},
-          refreshCoordinator.getAccessToken() ?? undefined,
-        );
+        const logout = () =>
+          rawRequest<unknown>(
+            API_PATHS.AUTH_LOGOUT,
+            {method: 'POST'},
+            refreshCoordinator.getAccessToken() ?? undefined,
+          );
+        const first = await logout();
+        // An expired access token must not leave the session alive on the server.
+        if (first != null && !first.ok && first.status === 401) {
+          if ((await refreshCoordinator.handleExpiredToken(new AbortController().signal)) != null) {
+            await logout();
+          }
+        }
       } catch {
         // Best-effort: proceed with local sign-out regardless.
       }

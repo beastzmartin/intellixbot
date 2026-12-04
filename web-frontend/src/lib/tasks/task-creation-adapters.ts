@@ -345,9 +345,8 @@ export function buildUnifiedTaskPayload(params: {
     instructions: params.instructions?.trim() || undefined,
     links: validLinks.length > 0 ? validLinks : undefined,
     requiresLocationVerification: Boolean(params.requiresLocationVerification),
-    locationVerificationConfig: params.requiresLocationVerification
-      ? params.locationVerificationConfig || null
-      : undefined,
+    // Informational locations have requiresLocationVerification=false but still carry a config.
+    locationVerificationConfig: params.locationVerificationConfig ?? undefined,
     priority: params.priority || 'MEDIUM',
     taskType: params.taskType || 'TASK',
     category: params.category?.trim() || null,
@@ -629,9 +628,7 @@ export function buildTaskUpdatePayload(params: {
     instructions: params.instructions?.trim() || null,
     links: validLinks,
     requiresLocationVerification: Boolean(params.requiresLocationVerification),
-    locationVerificationConfig: params.requiresLocationVerification
-      ? params.locationVerificationConfig || {}
-      : null,
+    locationVerificationConfig: params.locationVerificationConfig ?? null,
     priority: params.priority || 'MEDIUM',
     taskType: params.taskType || 'TASK',
     category: params.category?.trim() || null,

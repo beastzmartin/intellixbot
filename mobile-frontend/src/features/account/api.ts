@@ -26,13 +26,14 @@ export async function loadSessions(signal?: AbortSignal): Promise<ApiResult<Sess
 }
 
 export async function revokeSession(sessionId: string): Promise<ApiResult<unknown>> {
-  const r = await sessionManager.performProtectedRequest<unknown>(apiPaths.authSession(sessionId), {method: 'DELETE'});
+  const r = await sessionManager.performProtectedRequest<unknown>(apiPaths.authSession(sessionId), {method: 'DELETE', idempotencyKey: `revoke-${sessionId}`});
   return parseResult(r, MessageSchema);
 }
 
 export async function revokeOtherSessions(): Promise<ApiResult<unknown>> {
   const r = await sessionManager.performProtectedRequest<unknown>(API_PATHS.AUTH_SESSIONS_REVOKE_OTHERS, {
     method: 'POST',
+    idempotencyKey: `revoke-others-${Date.now()}`,
   });
   return parseResult(r, MessageSchema);
 }

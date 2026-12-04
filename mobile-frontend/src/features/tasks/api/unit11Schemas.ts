@@ -171,8 +171,64 @@ export const LocationVerificationSchema = z.object({
   exceptionReviewNote: nstr,
   createdAt: str,
   message: nstr,
+  phase: z.enum(['CHECK_IN', 'CHECK_OUT', 'CHECKPOINT']).nullable().optional(),
+  checkpointId: nstr,
+  deviceSource: nstr,
+  queuedOffline: nbool,
+  riskFlags: z.array(z.string()).nullable().optional(),
+  /** Set when the viewer may not see another person's accuracy/distance. */
+  coordinatesRestricted: nbool,
+  user: z.object({id: str, displayName: nstr}).nullable().optional(),
 });
 export type LocationVerification = z.infer<typeof LocationVerificationSchema>;
+
+/** Site or checkpoint of a task (the task's own copy). */
+const LocationSiteSchema = z.object({
+  id: nstr,
+  name: nstr,
+  address: nstr,
+  latitude: z.number(),
+  longitude: z.number(),
+  radiusMeters: z.number(),
+  required: nbool,
+});
+export type LocationSite = z.infer<typeof LocationSiteSchema>;
+
+/** GET /tasks/{id}/location (task-location.service.ts getState). */
+export const LocationStateSchema = z.object({
+  taskId: str,
+  policy: z.object({
+    mode: z.enum(['NONE', 'INFORMATIONAL', 'START', 'COMPLETION', 'START_AND_COMPLETION']),
+    site: LocationSiteSchema.nullable(),
+    checkpoints: z.array(LocationSiteSchema),
+    maxAccuracyMeters: z.number(),
+    maxReadingAgeSeconds: z.number(),
+    requireMobileDevice: z.boolean(),
+    allowOfflinePending: z.boolean(),
+    instructions: nstr,
+  }),
+  progress: z.object({
+    checkedIn: z.boolean(),
+    checkedOut: z.boolean(),
+    checkpointsDone: z.array(z.string()),
+    checkpointsMissing: z.array(z.string()),
+    startSatisfied: z.boolean(),
+    completionSatisfied: z.boolean(),
+    pendingException: z.boolean(),
+  }),
+  me: z.object({
+    userId: str,
+    checkedIn: z.boolean(),
+    checkedOut: z.boolean(),
+    checkpointsDone: z.array(z.string()),
+    pendingException: z.boolean(),
+    isAssignee: z.boolean(),
+    canVerify: z.boolean(),
+    canReview: z.boolean(),
+    nextAction: z.enum(['CHECK_IN', 'VERIFY_CHECKPOINT', 'CHECK_OUT', 'AWAIT_EXCEPTION']).nullable(),
+  }),
+});
+export type LocationState = z.infer<typeof LocationStateSchema>;
 export const LocationVerificationsSchema = z.array(LocationVerificationSchema);
 
 // ---------------------------------------------------------------- approval request

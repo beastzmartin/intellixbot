@@ -1,52 +1,144 @@
 /**
- * Enterprise Approval Detail Screen.
- *
- * Displays request summary, linked task navigation, native workflow stage
- * timeline, decision comments, attachments, audit trail, conflict/outbox
- * banners, and permission/state-gated action controls.
+ * Full review screen of one request. Everything shown comes from
+ * GET /approvals/{id}; the bottom bar offers only the actions the server flags,
+ * each behind its own confirmation sheet. Opening the screen decides nothing.
  */
 
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
-import React, {useCallback, useEffect, useState} from 'react';
-import {Alert, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
+import {Image, KeyboardAvoidingView, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
+import {useScopedQuery} from '../../../api/scoped';
+import {Field, MAX_COLUMN, Notice, Section, TextAction} from '../../../components/workflow';
 import {Button} from '../../../design/components/Button';
 import {ScreenState} from '../../../design/components/ScreenState';
-import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
+import {attachmentImageSource} from '../../../infrastructure/downloads/secureAttachment';
 import type {ApprovalsStackParamList} from '../../../navigation/types';
+import {Avatar} from '../../account/Avatar';
+import {loadPeoplePage} from '../../directory/api';
+import {fetchTaskStatuses} from '../../tasks/api/collaboration';
+import {Sheet, SheetRow, Skeleton} from '../../tasks/workspace/ui';
 import {useScope} from '../../workspaces';
-import {
-  addApprovalComment,
-  cancelApprovalRequest,
-  resubmitApprovalRequest,
-  retryBlockedApprovers,
-  withdrawApprovalRequest,
-} from '../api/approvalsApi';
-import {ApprovalDecisionSheet} from '../components/ApprovalDecisionSheet';
-import {ApprovalHandoverSheet} from '../components/ApprovalHandoverSheet';
+import {addApprovalComment} from '../api/approvalsApi';
+import {approvalsChanged} from '../bus';
+import {ApprovalActionSheet} from '../components/ApprovalActionSheet';
+import {TONE_TEXT} from '../components/ApprovalRow';
 import {ApprovalStageTimeline} from '../components/ApprovalStageTimeline';
 import {useApprovalDetail} from '../hooks/useApprovals';
-import {dismissQueuedDecision} from '../services/approvalOfflineService';
-import type {ApprovalDecisionType} from '../types';
+import {availableActions, classifyFailure, deadlineText, humanize, proposedChange, requestTitle, stamp, statusMeta, typeLabel, type ActionDef} from '../logic';
+import type {ApprovalDetails} from '../types';
 
 type Props = NativeStackScreenProps<ApprovalsStackParamList, 'ApprovalDetail'>;
+
+const DECISION: Record<string, string> = {APPROVE: 'Approved', REJECT: 'Rejected', REQUEST_CHANGES: 'Requested changes', REQUEST_PROOF: 'Asked for proof'};
+
+/** Names for the ids a held change refers to. Unresolved ids are described generically. */
+function useChangeLookups(details: ApprovalDetails | null) {
+  const scope = useScope();
+  const change = details?.pendingChange as {type?: unknown} | null | undefined;
+  const type = typeof change?.type === 'string' ? change.type : null;
+  const statuses = useScopedQuery({
+    scope,
+    key: ['approval-change-statuses', details?.projectId ?? null],
+    enabled: type === 'STATUS',
+    load: useCallback(signal => fetchTaskStatuses(scope, details?.projectId ?? null, signal), [scope, details?.projectId]),
+  });
+  const people = useScopedQuery({
+    scope,
+    key: ['approval-change-people'],
+    enabled: type === 'ASSIGN',
+    load: useCallback(signal => loadPeoplePage(scope, '', 0, signal), [scope]),
+  });
+  return {
+    statusName: (id: string) => (statuses.data as Array<{id: string; name: string}> | null)?.find(s => s.id === id)?.name ?? null,
+    personName: (id: string) => people.data?.items.find(p => p.userId === id)?.name ?? null,
+  };
+}
+
+function Meta({label, value}: {label: string; value: string | null | undefined}): React.JSX.Element | null {
+  if (value == null || value === '') {
+    return null;
+  }
+  return (
+    <View style={styles.meta}>
+      <Text variant="bodySm" color="secondary" style={styles.metaLabel}>
+        {label}
+      </Text>
+      <Text variant="bodySm" style={styles.flex}>
+        {value}
+      </Text>
+    </View>
+  );
+}
+
+function Attachments({files}: {files: NonNullable<ApprovalDetails['task']>['attachments']}): React.JSX.Element {
+  const tokens = useTheme();
+  const [open, setOpen] = useState<string | null>(null);
+  return (
+    <View style={styles.stack}>
+      {files.map(f => {
+        const name = f.originalFileName ?? f.fileName ?? 'Attachment';
+        const isImage = f.mimeType?.startsWith('image/') === true;
+        const source = open === f.id ? attachmentImageSource(f.id) : null;
+        return (
+          <View key={f.id} style={styles.stack}>
+            <View style={styles.line}>
+              <Text variant="bodySm" style={styles.flex} numberOfLines={2}>
+                {name}
+              </Text>
+              {isImage ? (
+                <TextAction label={open === f.id ? 'Hide' : 'Preview'} accessibilityLabel={`${open === f.id ? 'Hide' : 'Preview'} ${name}`} onPress={() => setOpen(open === f.id ? null : f.id)} />
+              ) : (
+                <Text variant="caption" color="muted">
+                  Open on web
+                </Text>
+              )}
+            </View>
+            {source != null &&
+              (source.ok ? (
+                <Image source={source.source} style={[styles.preview, {backgroundColor: tokens.surfaceElevated}]} resizeMode="contain" accessibilityLabel={name} />
+              ) : (
+                <Text variant="bodySm" color="danger">
+                  {source.message}
+                </Text>
+              ))}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+function Link({url}: {url: string}): React.JSX.Element | null {
+  if (!/^https?:\/\//i.test(url)) {
+    return null;
+  }
+  return (
+    <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(url)} style={styles.link}>
+      <Text variant="bodySm" color="brand">
+        {url}
+      </Text>
+    </Pressable>
+  );
+}
 
 export function ApprovalDetailScreen({route, navigation}: Props): React.JSX.Element {
   const {approvalId, workspaceId} = route.params;
   const scope = useScope();
   const tokens = useTheme();
-  const {canRead, query, detail, isFromCache, queuedMutation} = useApprovalDetail(scope, approvalId);
+  const insets = useSafeAreaInsets();
+  const {canRead, query, detail, isFromCache} = useApprovalDetail(scope, approvalId);
+  const lookups = useChangeLookups(detail);
 
-  const [decisionModalOpen, setDecisionModalOpen] = useState(false);
-  const [initialDecision, setInitialDecision] = useState<ApprovalDecisionType>('APPROVE');
-  const [handoverMode, setHandoverMode] = useState<'delegate' | 'escalate' | null>(null);
-  const [commentText, setCommentText] = useState('');
-  const [submittingComment, setSubmittingComment] = useState(false);
-  const [bannerMessage, setBannerMessage] = useState<string | null>(null);
-  const [actionBusy, setActionBusy] = useState(false);
+  const [action, setAction] = useState<ActionDef | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [banner, setBanner] = useState<{text: string; tone: 'success' | 'warning' | 'danger'} | null>(null);
+  const [comment, setComment] = useState('');
+  const [posting, setPosting] = useState(false);
+  const postingRef = useRef(false);
 
   useEffect(() => {
     if (workspaceId !== scope.workspaceId) {
@@ -54,555 +146,336 @@ export function ApprovalDetailScreen({route, navigation}: Props): React.JSX.Elem
     }
   }, [workspaceId, scope.workspaceId, navigation]);
 
-  const openDecisionSheet = useCallback((mode: ApprovalDecisionType) => {
-    setInitialDecision(mode);
-    setDecisionModalOpen(true);
-  }, []);
-
-  const handleAddComment = useCallback(async () => {
-    const trimmed = commentText.trim();
-    if (trimmed === '' || submittingComment) {
+  const postComment = async (): Promise<void> => {
+    const text = comment.trim();
+    if (text === '' || postingRef.current) {
       return;
     }
-    setSubmittingComment(true);
+    postingRef.current = true;
+    setPosting(true);
     try {
-      const write = await addApprovalComment(scope, approvalId, trimmed);
-      if (write.stillCurrent && write.result.ok) {
-        setCommentText('');
+      const {result, stillCurrent} = await addApprovalComment(scope, approvalId, text);
+      if (!stillCurrent) {
+        return;
+      }
+      if (result.ok) {
+        setComment('');
+        setBanner(null);
         query.refresh();
-      } else if (write.stillCurrent && !write.result.ok) {
-        Alert.alert('Could not add comment', write.result.problem.detail ?? 'Please try again.');
-      }
-    } finally {
-      setSubmittingComment(false);
-    }
-  }, [commentText, submittingComment, scope, approvalId, query]);
-
-  const handleWithdraw = useCallback(() => {
-    Alert.alert('Withdraw request?', 'The pending approval will be closed.', [
-      {text: 'Keep open', style: 'cancel'},
-      {
-        text: 'Withdraw',
-        style: 'destructive',
-        onPress: () => {
-          setActionBusy(true);
-          void withdrawApprovalRequest(scope, approvalId).then(res => {
-            setActionBusy(false);
-            if (res.stillCurrent) {
-              if (res.result.ok) {
-                setBannerMessage('Request withdrawn.');
-                query.refresh();
-              } else {
-                Alert.alert('Failed', res.result.problem.detail ?? 'Could not withdraw request.');
-              }
-            }
-          });
-        },
-      },
-    ]);
-  }, [scope, approvalId, query]);
-
-  const handleCancel = useCallback(() => {
-    Alert.alert('Cancel approval?', 'Administrative cancellation will close this approval.', [
-      {text: 'Keep open', style: 'cancel'},
-      {
-        text: 'Cancel request',
-        style: 'destructive',
-        onPress: () => {
-          setActionBusy(true);
-          void cancelApprovalRequest(scope, approvalId, 'Cancelled from mobile').then(res => {
-            setActionBusy(false);
-            if (res.stillCurrent) {
-              if (res.result.ok) {
-                setBannerMessage('Request cancelled.');
-                query.refresh();
-              } else {
-                Alert.alert('Failed', res.result.problem.detail ?? 'Could not cancel request.');
-              }
-            }
-          });
-        },
-      },
-    ]);
-  }, [scope, approvalId, query]);
-
-  const handleResubmit = useCallback(async () => {
-    setActionBusy(true);
-    try {
-      const res = await resubmitApprovalRequest(scope, approvalId);
-      if (res.stillCurrent) {
-        if (res.result.ok) {
-          setBannerMessage('Resubmitted for approval.');
-          query.refresh();
-        } else {
-          Alert.alert('Cannot resubmit', res.result.problem.detail ?? 'Resolve blockers before resubmitting.');
+      } else {
+        const f = classifyFailure(result);
+        setBanner({text: f.kind === 'unknown_outcome' ? 'The comment may not have been sent. It is still in the box.' : f.message, tone: 'danger'});
+        if (f.refetch) {
+          approvalsChanged(scope);
         }
       }
     } finally {
-      setActionBusy(false);
+      postingRef.current = false;
+      setPosting(false);
     }
-  }, [scope, approvalId, query]);
+  };
 
-  const handleRetryBlocked = useCallback(async () => {
-    setActionBusy(true);
-    try {
-      const res = await retryBlockedApprovers(scope, approvalId);
-      if (res.stillCurrent) {
-        if (res.result.ok) {
-          setBannerMessage('Re-evaluated stage approvers.');
-          query.refresh();
-        } else {
-          Alert.alert('Could not resolve approvers', res.result.problem.detail ?? 'Please check workflow rules.');
-        }
-      }
-    } finally {
-      setActionBusy(false);
-    }
-  }, [scope, approvalId, query]);
-
+  const frame = (child: React.ReactNode) => <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>{child}</View>;
   if (!canRead) {
-    return (
-      <View style={[styles.container, {backgroundColor: tokens.canvas}]}>
-        <ScreenState kind="denied" message="You do not have permission to view this approval." />
-      </View>
-    );
+    return frame(<ScreenState kind="denied" message="You do not have permission to view approvals here." />);
   }
-
-  if (query.status === 'loading' && detail == null) {
-    return (
-      <View style={[styles.container, {backgroundColor: tokens.canvas}]}>
-        <ScreenState kind="loading" />
-      </View>
-    );
-  }
-
   if (detail == null) {
-    return (
-      <View style={[styles.container, {backgroundColor: tokens.canvas}]}>
+    if (query.status === 'loading') {
+      return frame(<Skeleton rows={6} />);
+    }
+    return frame(
+      <>
+        {banner != null && <Notice tone={banner.tone} text={banner.text} />}
         <ScreenState
           kind={query.status === 'offline' ? 'offline' : query.status === 'denied' ? 'denied' : 'error'}
-          message={query.error}
+          message={query.status === 'denied' ? 'This request no longer exists, or you can no longer see it.' : query.error}
           onRetry={query.refresh}
         />
-      </View>
+      </>,
     );
   }
 
-  const levels = detail.levels.length > 0 ? detail.levels : detail.workflowStages;
-  const canDecide = detail.actions.approve || detail.actions.reject || detail.actions.requestChanges;
+  const status = statusMeta(detail.displayStatus);
+  const deadline = deadlineText(detail.dueAt, detail.status);
+  const task = detail.task;
+  const change = proposedChange(detail, lookups);
+  const stale = isFromCache || query.data == null || query.error != null;
+  const actions = stale ? {primary: [], more: []} : availableActions(detail);
+  const checklistItems = task?.checklists.flatMap(c => c.items) ?? [];
+  const requester = detail.requester.displayName ?? 'Member';
 
   return (
-    <View style={[styles.container, {backgroundColor: tokens.canvas}]}>
+    <KeyboardAvoidingView style={[styles.flex, {backgroundColor: tokens.canvas}]} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={insets.top + 44}>
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        refreshControl={
-          <RefreshControl
-            refreshing={query.refreshing}
-            onRefresh={query.refresh}
-            tintColor={tokens.brandPrimary}
-          />
-        }
+        keyboardShouldPersistTaps="handled"
+        refreshControl={<RefreshControl refreshing={query.refreshing} onRefresh={query.refresh} tintColor={tokens.brandPrimary} />}
+        contentContainerStyle={styles.content}
       >
-        {isFromCache && (
-          <View style={[styles.noticeBanner, {backgroundColor: tokens.semanticInfoSurface}]}>
-            <Text variant="bodySm" color="primary">
-              Offline snapshot · Reconnect to submit changes or load live status.
-            </Text>
-          </View>
-        )}
+        <View style={[styles.column, {backgroundColor: tokens.surface}]}>
+          {stale && <Notice tone="warning" text="Could not reach the server. This may be out of date, and decisions need a connection." />}
+          {banner != null && <Notice tone={banner.tone} text={banner.text} />}
 
-        {bannerMessage != null && (
-          <View style={[styles.noticeBanner, {backgroundColor: tokens.semanticInfoSurface}]}>
-            <Text variant="bodySm" color="primary">
-              {bannerMessage}
+          <View style={styles.header}>
+            <Text variant="labelSm" color={TONE_TEXT[status.tone]} accessibilityLiveRegion="polite">
+              {status.label}
+              {detail.totalStages > 1 && (detail.status === 'PENDING' || detail.status === 'IN_REVIEW') ? ` · Level ${detail.currentStage} of ${detail.totalStages}` : ''}
             </Text>
-          </View>
-        )}
-
-        {queuedMutation != null && (
-          <View
-            style={[
-              styles.noticeBanner,
-              {
-                backgroundColor:
-                  queuedMutation.status === 'conflict'
-                    ? tokens.semanticDangerSurface
-                    : tokens.semanticWarningSurface,
-              },
-            ]}
-          >
-            <Text
-              variant="bodySm"
-              color={queuedMutation.status === 'conflict' ? 'danger' : 'warning'}
-              style={styles.flexOne}
-            >
-              {queuedMutation.status === 'conflict'
-                ? queuedMutation.lastError ?? 'Conflict detected while syncing your queued decision.'
-                : 'Decision queued · Awaiting synchronization'}
+            <Text variant="headingMd" accessibilityRole="header">
+              {requestTitle(detail)}
             </Text>
-            {queuedMutation.status === 'conflict' && (
-              <Button
-                label="Dismiss"
-                size="sm"
-                variant="secondary"
-                onPress={() => void dismissQueuedDecision(queuedMutation.localMutationId)}
-              />
+            <Text variant="bodySm" color="secondary" selectable>
+              {[task?.taskKey ?? `Request ${detail.id.slice(0, 8)}`, typeLabel(detail), detail.submissionVersion > 1 ? `Attempt ${detail.submissionVersion}` : null].filter(Boolean).join(' · ')}
+            </Text>
+            <View style={styles.line}>
+              <Avatar name={requester} url={detail.requester.avatarUrl} size={28} />
+              <Text variant="bodySm" style={styles.flex}>
+                {requester} submitted {stamp(detail.requestedAt)}
+              </Text>
+            </View>
+            {deadline != null && (
+              <Text variant="bodySm" color={deadline.late ? 'danger' : 'secondary'}>
+                {deadline.text} ({stamp(detail.dueAt)})
+              </Text>
+            )}
+            {detail.resolvedAt != null && (
+              <Text variant="bodySm" color="secondary">
+                Resolved {stamp(detail.resolvedAt)}
+              </Text>
             )}
           </View>
-        )}
 
-        <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.borderDefault}]}>
-          <View style={styles.titleRow}>
-            <Text variant="headingMd" style={styles.flexOne}>
-              {detail.title ?? detail.task?.title ?? 'Approval request'}
-            </Text>
-            <StatusTag
-              label={detail.displayStatus.replace(/_/g, ' ')}
-              semantic={
-                detail.status === 'APPROVED'
-                  ? 'success'
-                  : detail.status === 'REJECTED' || detail.blockedAt != null
-                    ? 'danger'
-                    : detail.status === 'CHANGES_REQUESTED'
-                      ? 'warning'
-                      : 'info'
-              }
-            />
-          </View>
+          {detail.status === 'CHANGES_REQUESTED' && detail.revisionNotes ? <Notice tone="warning" text={`${status.label}: ${detail.revisionNotes}`} /> : null}
+          {detail.status === 'REJECTED' && detail.rejectionReason ? <Notice tone="danger" text={`Rejected: ${detail.rejectionReason}`} /> : null}
+          {detail.blockedReason ? <Notice tone="danger" text={detail.blockedReason} /> : null}
+          {detail.cancelledReason ? <Notice tone="info" text={detail.cancelledReason} /> : null}
 
-          <Text variant="bodySm" color="secondary">
-            Rule: {detail.rule?.name ?? 'Standard approval'} · Attempt #{detail.submissionVersion}
-          </Text>
-          <Text variant="bodySm" color="secondary">
-            Requested by {detail.requester.displayName ?? 'Team member'} on{' '}
-            {new Date(detail.requestedAt).toLocaleDateString()}
-            {detail.dueAt != null ? ` · Due ${new Date(detail.dueAt).toLocaleString()}` : ''}
-          </Text>
-
-          {detail.notes != null && detail.notes !== '' && (
-            <Text variant="bodyMd" style={styles.notesBlock}>
-              {detail.notes}
-            </Text>
+          {change != null && (
+            <Section title="Proposed change">
+              {change.note != null && <Text variant="bodySm">{change.note}</Text>}
+              {change.rows.map(r => (
+                <View key={r.label} style={styles.stack}>
+                  <Text variant="bodySm" color="secondary">
+                    {r.label}
+                  </Text>
+                  <Meta label="Before" value={r.before ?? 'Not recorded on this request'} />
+                  <Meta label="After" value={r.after} />
+                </View>
+              ))}
+            </Section>
           )}
 
-          {detail.revisionNotes != null && detail.revisionNotes !== '' && (
-            <View style={[styles.callout, {backgroundColor: tokens.semanticWarningSurface}]}>
-              <Text variant="labelSm" color="warning">
-                Revision guidance
-              </Text>
-              <Text variant="bodySm">{detail.revisionNotes}</Text>
-            </View>
+          {(detail.notes || task?.description) && (
+            <Section title="Description">
+              {detail.notes ? <Text variant="bodyMd">{detail.notes}</Text> : null}
+              {task?.description && task.description !== detail.notes ? <Text variant="bodyMd" color={detail.notes ? 'secondary' : 'primary'}>{task.description}</Text> : null}
+            </Section>
           )}
 
-          {detail.rejectionReason != null && detail.rejectionReason !== '' && (
-            <View style={[styles.callout, {backgroundColor: tokens.semanticDangerSurface}]}>
-              <Text variant="labelSm" color="danger">
-                Rejection reason
-              </Text>
-              <Text variant="bodySm">{detail.rejectionReason}</Text>
-            </View>
-          )}
+          <Section title="Details">
+            <Meta label="Policy" value={detail.rule != null ? `${detail.rule.name}${detail.rule.version ? `, version ${detail.rule.version}` : ''}` : null} />
+            <Meta label="Priority" value={detail.priority != null ? humanize(detail.priority) : null} />
+            <Meta label="Project" value={task?.project?.name} />
+            <Meta label="Department" value={task?.department?.name} />
+            <Meta label="Created by" value={task?.creator?.displayName} />
+            <Meta label="Assigned to" value={task?.assignments.map(a => a.user?.displayName ?? 'Member').join(', ')} />
+            <Meta label="Task due" value={stamp(task?.dueDate)} />
+            {task?.customValues.map(v => (
+              <Meta key={v.id} label={v.customField.name} value={typeof v.value === 'string' || typeof v.value === 'number' || typeof v.value === 'boolean' ? String(v.value) : null} />
+            ))}
+          </Section>
 
-          {detail.task != null && (() => {
-            const linkedTask = detail.task;
-            return (
+          {task != null && (
+            <Section title="Linked task">
               <Pressable
-                onPress={() =>
-                  navigation.navigate('TaskDetail', {
-                    taskId: linkedTask.id,
-                    workspaceId: scope.workspaceId,
-                  })
-                }
-                style={[styles.linkedTask, {borderColor: tokens.borderDefault, backgroundColor: tokens.canvas}]}
+                onPress={() => navigation.navigate('TaskDetail', {taskId: task.id, workspaceId: scope.workspaceId})}
                 accessibilityRole="button"
+                accessibilityLabel={`Open task ${task.title}`}
+                style={styles.link}
               >
-                <Text variant="labelSm" color="brand">
-                  Open linked task{linkedTask.taskKey != null ? ` (${linkedTask.taskKey})` : ''} ›
+                <Text variant="bodyMd" color="brand">
+                  {task.taskKey ? `${task.taskKey} · ` : ''}
+                  {task.title}
                 </Text>
-                <Text variant="bodySm" color="secondary" numberOfLines={1}>
-                  {linkedTask.title}
-                </Text>
+                {task.status?.name != null && (
+                  <Text variant="bodySm" color="secondary">
+                    Task status: {task.status.name}
+                  </Text>
+                )}
               </Pressable>
-            );
-          })()}
-        </View>
-
-        {canDecide && !isFromCache && (
-          <View style={styles.decisionBar}>
-            {detail.actions.approve && (
-              <Button
-                label="Approve"
-                variant="primary"
-                style={styles.flexOne}
-                onPress={() => openDecisionSheet('APPROVE')}
-              />
-            )}
-            {detail.actions.requestChanges && (
-              <Button
-                label="Changes"
-                variant="secondary"
-                style={styles.flexOne}
-                onPress={() => openDecisionSheet('REQUEST_CHANGES')}
-              />
-            )}
-            {detail.actions.reject && (
-              <Button
-                label="Reject"
-                variant="destructive"
-                style={styles.flexOne}
-                onPress={() => openDecisionSheet('REJECT')}
-              />
-            )}
-          </View>
-        )}
-
-        {(detail.actions.delegate ||
-          detail.actions.escalate ||
-          detail.actions.resubmit ||
-          detail.actions.withdraw ||
-          detail.actions.cancel ||
-          detail.actions.retryBlocked) && (
-          <View style={styles.secondaryActions}>
-            {detail.actions.delegate && (
-              <Button label="Delegate" size="sm" variant="secondary" onPress={() => setHandoverMode('delegate')} />
-            )}
-            {detail.actions.escalate && (
-              <Button label="Escalate" size="sm" variant="secondary" onPress={() => setHandoverMode('escalate')} />
-            )}
-            {detail.actions.resubmit && (
-              <Button label="Resubmit" size="sm" variant="primary" loading={actionBusy} onPress={() => void handleResubmit()} />
-            )}
-            {detail.actions.retryBlocked && (
-              <Button label="Resolve approvers" size="sm" variant="secondary" loading={actionBusy} onPress={() => void handleRetryBlocked()} />
-            )}
-            {detail.actions.withdraw && (
-              <Button label="Withdraw" size="sm" variant="ghost" loading={actionBusy} onPress={handleWithdraw} />
-            )}
-            {detail.actions.cancel && (
-              <Button label="Cancel" size="sm" variant="destructive" loading={actionBusy} onPress={handleCancel} />
-            )}
-          </View>
-        )}
-
-        <Text variant="labelSm" color="secondary" style={styles.sectionLabel}>
-          Workflow stages
-        </Text>
-        <ApprovalStageTimeline
-          levels={levels}
-          requesterName={detail.requester.displayName}
-          requestedAt={detail.requestedAt}
-        />
-
-        {detail.task?.attachments != null && detail.task.attachments.length > 0 && (
-          <>
-            <Text variant="labelSm" color="secondary" style={styles.sectionLabel}>
-              Supporting documents
-            </Text>
-            <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.borderDefault}]}>
-              {detail.task.attachments.map(att => (
-                <Text key={att.id} variant="bodySm" color="secondary">
-                  • {att.originalFileName ?? att.fileName ?? att.id}
-                </Text>
-              ))}
-            </View>
-          </>
-        )}
-
-        {detail.decisions.length > 0 && (
-          <>
-            <Text variant="labelSm" color="secondary" style={styles.sectionLabel}>
-              Recorded decisions
-            </Text>
-            <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.borderDefault}]}>
-              {detail.decisions.map(dec => (
-                <View key={dec.id} style={styles.decisionRow}>
-                  <Text variant="labelSm">
-                    {dec.approver.displayName ?? 'Reviewer'} · {dec.decision.replace(/_/g, ' ')}
-                    {dec.isOverride ? ' (Override)' : ''}
-                  </Text>
-                  <Text variant="bodySm" color="muted">
-                    {new Date(dec.decidedAt).toLocaleString()}
-                  </Text>
-                  {(dec.comment ?? dec.rejectionReason ?? dec.revisionInstructions) != null && (
-                    <Text variant="bodySm" color="secondary">
-                      {dec.comment ?? dec.rejectionReason ?? dec.revisionInstructions}
-                    </Text>
-                  )}
-                </View>
-              ))}
-            </View>
-          </>
-        )}
-
-        <Text variant="labelSm" color="secondary" style={styles.sectionLabel}>
-          Discussion
-        </Text>
-        <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.borderDefault}]}>
-          {detail.comments.length === 0 ? (
-            <Text variant="bodySm" color="muted">
-              No comments yet.
-            </Text>
-          ) : (
-            detail.comments.map(c => (
-              <View key={c.id} style={styles.commentRow}>
-                <Text variant="labelSm">
-                  {c.author.displayName ?? 'Member'} · {new Date(c.createdAt).toLocaleString()}
-                </Text>
-                <Text variant="bodySm" color="secondary">
-                  {c.content}
-                </Text>
-              </View>
-            ))
+            </Section>
           )}
-          <View style={styles.commentComposer}>
-            <TextInput
-              value={commentText}
-              onChangeText={setCommentText}
-              placeholder="Add review comment..."
-              placeholderTextColor={tokens.textMuted}
-              style={[
-                styles.commentInput,
-                {
-                  color: tokens.textPrimary,
-                  borderColor: tokens.borderDefault,
-                  backgroundColor: tokens.canvas,
-                },
-              ]}
-            />
-            <Button
-              label="Post"
-              size="sm"
-              loading={submittingComment}
-              disabled={commentText.trim() === ''}
-              onPress={() => void handleAddComment()}
-            />
-          </View>
-        </View>
 
-        {detail.timeline.length > 0 && (
-          <>
-            <Text variant="labelSm" color="secondary" style={styles.sectionLabel}>
-              Approval history
-            </Text>
-            <View style={[styles.card, {backgroundColor: tokens.surface, borderColor: tokens.borderDefault}]}>
-              {detail.timeline.slice(0, 15).map(entry => (
-                <View key={entry.id} style={styles.timelineItem}>
-                  <Text variant="bodySm">
-                    {entry.actor?.displayName ?? 'System'} {entry.text}
+          {checklistItems.length > 0 && (
+            <Section title={`Checklist ${checklistItems.filter(i => i.isCompleted).length}/${checklistItems.length}`}>
+              {checklistItems.map(i => (
+                <Text key={i.id} variant="bodySm" color={i.isCompleted ? 'primary' : 'secondary'}>
+                  {i.isCompleted ? '✓ ' : '○ '}
+                  {i.title}
+                  {i.isCompleted ? '' : ' (open)'}
+                </Text>
+              ))}
+            </Section>
+          )}
+
+          {(detail.submissions.length > 0 || (task?.proofSubmissions.length ?? 0) > 0) && (
+            <Section title="Submitted work">
+              {detail.submissions.map(s => (
+                <View key={s.id} style={styles.stack}>
+                  <Text variant="bodySm" color="secondary">
+                    Attempt {s.version} · {s.submittedBy?.displayName ?? 'Member'} · {stamp(s.submittedAt ?? s.createdAt)}
                   </Text>
-                  <Text variant="bodySm" color="muted" style={styles.mono}>
-                    {new Date(entry.at).toLocaleString()}
+                  {s.notes ? <Text variant="bodySm">{s.notes}</Text> : null}
+                  {s.changed.length > 0 && <Text variant="bodySm">Changed since the previous attempt: {s.changed.map(humanize).join(', ')}</Text>}
+                </View>
+              ))}
+              {task?.proofSubmissions.map(p => (
+                <View key={p.id} style={styles.stack}>
+                  <Text variant="bodySm" color="secondary">
+                    Completion proof {p.version} · {p.submittedBy?.displayName ?? 'Member'}
+                  </Text>
+                  {p.notes ? <Text variant="bodySm">{p.notes}</Text> : null}
+                  {p.externalUrl ? <Link url={p.externalUrl} /> : null}
+                </View>
+              ))}
+            </Section>
+          )}
+
+          {(task?.attachments.length ?? 0) > 0 && (
+            <Section title="Attachments">
+              <Attachments files={task?.attachments ?? []} />
+            </Section>
+          )}
+
+          {detail.levels.length > 0 && (
+            <Section title="Review levels">
+              <ApprovalStageTimeline levels={detail.levels} requestStatus={detail.status} />
+            </Section>
+          )}
+
+          {detail.decisions.length > 0 && (
+            <Section title="Decisions">
+              {detail.decisions.map(d => (
+                <View key={d.id} style={styles.entry}>
+                  <Avatar name={d.approver.displayName} url={d.approver.avatarUrl} size={28} />
+                  <View style={styles.flex}>
+                    <Text variant="bodySm">
+                      {d.approver.displayName ?? 'Reviewer'} · {DECISION[d.decision] ?? humanize(d.decision)}
+                      {d.isOverride ? ' (override)' : ''}
+                    </Text>
+                    <Text variant="caption" color="muted">
+                      Attempt {d.submissionVersion} · {stamp(d.decidedAt)}
+                    </Text>
+                    {d.comment ? <Text variant="bodySm" color="secondary">{d.comment}</Text> : null}
+                  </View>
+                </View>
+              ))}
+            </Section>
+          )}
+
+          <Section title="Comments">
+            {detail.comments.length === 0 && (
+              <Text variant="bodySm" color="secondary">
+                No comments yet.
+              </Text>
+            )}
+            {detail.comments.map(c => (
+              <View key={c.id} style={styles.entry}>
+                <Avatar name={c.author.displayName} url={c.author.avatarUrl} size={28} />
+                <View style={styles.flex}>
+                  <Text variant="caption" color="muted">
+                    {c.author.displayName ?? 'Member'} · {stamp(c.createdAt)}
+                  </Text>
+                  <Text variant="bodySm">{c.content}</Text>
+                </View>
+              </View>
+            ))}
+            {detail.actions.comment && !stale && (
+              <View style={styles.stack}>
+                <Field label="Add a comment" value={comment} onChangeText={setComment} multiline maxLength={4000} />
+                <View style={styles.end}>
+                  <Button label="Post comment" size="md" variant="secondary" loading={posting} disabled={comment.trim() === ''} onPress={() => void postComment()} />
+                </View>
+              </View>
+            )}
+          </Section>
+
+          {detail.timeline.length > 0 && (
+            <Section title="History">
+              {detail.timeline.map(t => (
+                <View key={t.id}>
+                  <Text variant="bodySm">
+                    {t.actor?.displayName != null && /^[a-z]/.test(t.text) ? `${t.actor.displayName} ${t.text}` : t.text}
+                  </Text>
+                  <Text variant="caption" color="muted">
+                    {[stamp(t.at), t.notes].filter(Boolean).join(' · ')}
                   </Text>
                 </View>
               ))}
-            </View>
-          </>
-        )}
+            </Section>
+          )}
+        </View>
       </ScrollView>
 
-      <ApprovalDecisionSheet
-        scope={scope}
-        visible={decisionModalOpen}
-        details={detail}
-        initialDecision={initialDecision}
-        onClose={() => setDecisionModalOpen(false)}
-        onDecided={(_, message) => {
-          setBannerMessage(message);
-          query.refresh();
-        }}
-      />
-
-      {handoverMode != null && (
-        <ApprovalHandoverSheet
-          scope={scope}
-          visible
-          mode={handoverMode}
-          approvalId={detail.id}
-          stageId={detail.actions.stageId}
-          onClose={() => setHandoverMode(null)}
-          onCompleted={message => {
-            setBannerMessage(message);
-            query.refresh();
-          }}
-        />
+      {(actions.primary.length > 0 || actions.more.length > 0) && (
+        <View style={[styles.bar, {backgroundColor: tokens.surface, borderTopColor: tokens.hairline}]}>
+          <View style={styles.barRow}>
+            {actions.primary.map(a => (
+              <Button
+                key={a.key}
+                label={a.key === 'requestChanges' ? 'Changes' : a.label}
+                accessibilityLabel={a.label}
+                size="lg"
+                variant={a.key === 'approve' || a.key === 'resubmit' ? 'primary' : 'secondary'}
+                style={styles.barButton}
+                onPress={() => {
+                  setBanner(null);
+                  setAction(a);
+                }}
+              />
+            ))}
+            {actions.more.length > 0 && <Button label="More" size="lg" variant="ghost" accessibilityLabel="More actions" onPress={() => setMoreOpen(true)} />}
+          </View>
+        </View>
       )}
-    </View>
+
+      {moreOpen && (
+        <Sheet title="More actions" onClose={() => setMoreOpen(false)}>
+          {actions.more.map(a => (
+            <SheetRow
+              key={a.key}
+              label={a.label}
+              danger={a.danger}
+              onPress={() => {
+                setMoreOpen(false);
+                setBanner(null);
+                setAction(a);
+              }}
+            />
+          ))}
+        </Sheet>
+      )}
+
+      {action != null && (
+        <ApprovalActionSheet scope={scope} details={detail} action={action} onClose={() => setAction(null)} onResult={(text, tone) => setBanner({text, tone})} />
+      )}
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {flex: 1},
-  scrollContent: {
-    padding: spacing.base,
-    gap: spacing.md,
-    paddingBottom: spacing['2xl'],
-  },
-  noticeBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: spacing.md,
-    borderRadius: radius.md,
-    gap: spacing.sm,
-  },
-  flexOne: {flex: 1},
-  card: {
-    borderWidth: hairlineWidth,
-    borderRadius: radius.md,
-    padding: spacing.base,
-    gap: spacing.sm,
-  },
-  titleRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    gap: spacing.sm,
-  },
-  notesBlock: {marginTop: spacing.xs},
-  callout: {
-    padding: spacing.sm,
-    borderRadius: radius.sm,
-    gap: 2,
-  },
-  linkedTask: {
-    borderWidth: hairlineWidth,
-    borderRadius: radius.sm,
-    padding: spacing.sm,
-    gap: 2,
-    marginTop: spacing.xs,
-  },
-  decisionBar: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  secondaryActions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.xs,
-  },
-  sectionLabel: {marginTop: spacing.xs},
-  decisionRow: {
-    borderBottomWidth: hairlineWidth,
-    borderBottomColor: 'rgba(128,128,128,0.15)',
-    paddingBottom: spacing.xs,
-    gap: 2,
-  },
-  commentRow: {gap: 2},
-  commentComposer: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    alignItems: 'center',
-    marginTop: spacing.xs,
-  },
-  commentInput: {
-    flex: 1,
-    borderWidth: hairlineWidth,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    height: 36,
-    fontFamily: fontFamilies.sansRegular,
-    fontSize: 13,
-  },
-  timelineItem: {gap: 2},
-  mono: {fontFamily: fontFamilies.monoRegular, fontSize: 11},
+  flex: {flex: 1},
+  content: {paddingBottom: spacing.xl},
+  column: {width: '100%', maxWidth: MAX_COLUMN, alignSelf: 'center'},
+  header: {padding: spacing.base, gap: spacing.xs},
+  line: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
+  stack: {gap: spacing.xs},
+  meta: {flexDirection: 'row', gap: spacing.md},
+  metaLabel: {width: 96},
+  entry: {flexDirection: 'row', gap: spacing.sm},
+  link: {minHeight: 44, justifyContent: 'center'},
+  end: {alignItems: 'flex-end'},
+  preview: {width: '100%', height: 240, borderRadius: radius.md},
+  bar: {borderTopWidth: hairlineWidth, paddingHorizontal: spacing.base, paddingVertical: spacing.sm},
+  barRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, width: '100%', maxWidth: MAX_COLUMN, alignSelf: 'center'},
+  barButton: {flexGrow: 1},
 });

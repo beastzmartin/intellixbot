@@ -1,11 +1,11 @@
 import {useNavigation} from '@react-navigation/native';
 import React, {useState, useSyncExternalStore} from 'react';
-import {Alert, ScrollView, StyleSheet, View} from 'react-native';
+import {Alert, ScrollView, StyleSheet, TextInput, View} from 'react-native';
 
 import {Button} from '../../../design/components/Button';
 import {ListRow} from '../../../design/components/ListRow';
 import {Text} from '../../../design/components/Text';
-import {spacing, useTheme} from '../../../design/theme';
+import {radius, spacing, useTheme} from '../../../design/theme';
 import {reorderWorkspaces, setWorkspacePreference} from '../../daily/api';
 import {moveItem} from '../../daily/logic';
 import {notificationCenter} from '../../notifications/notificationCenter';
@@ -28,6 +28,7 @@ export function WorkspaceSwitcherSheet(): React.JSX.Element | null {
   const counts = useSyncExternalStore(l => notificationCenter.subscribe(l), notificationCenter.getState);
   const [organizing, setOrganizing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [query, setQuery] = useState('');
   if (state.phase !== 'ready') {
     return null;
   }
@@ -68,20 +69,35 @@ export function WorkspaceSwitcherSheet(): React.JSX.Element | null {
     );
   }
 
+  const q = query.trim().toLowerCase();
+  const shown = q === '' ? list : list.filter(w => `${w.name} ${w.organization?.name ?? ''}`.toLowerCase().includes(q));
+
   return (
     <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
+      <View style={styles.head}>
+        <Text variant="headingMd" accessibilityRole="header" style={styles.flex}>
+          Switch workspace
+        </Text>
+        {list.length > 1 && <Button label="Organize" size="sm" variant="ghost" onPress={() => setOrganizing(true)} />}
+      </View>
+      <TextInput
+        value={query}
+        onChangeText={setQuery}
+        placeholder="Search workspaces"
+        placeholderTextColor={tokens.textMuted}
+        accessibilityLabel="Search workspaces"
+        autoCorrect={false}
+        style={[styles.search, {color: tokens.textPrimary, borderColor: tokens.borderDefault, backgroundColor: tokens.surface}]}
+      />
+      {shown.length === 0 && (
+        <Text variant="bodySm" color="secondary" style={styles.pad}>
+          No workspace matches “{query.trim()}”.
+        </Text>
+      )}
       <WorkspaceList
-        snapshot={state.snapshot}
+        snapshot={{...state.snapshot, workspaces: shown}}
         currentId={scope.workspaceId}
         unread={counts.byWorkspace}
-        ListHeaderComponent={
-          <View style={styles.head}>
-            <Text variant="headingMd" accessibilityRole="header" style={styles.flex}>
-              Switch workspace
-            </Text>
-            {list.length > 1 && <Button label="Organize" size="sm" variant="ghost" onPress={() => setOrganizing(true)} />}
-          </View>
-        }
         onSelect={id => {
           navigation.goBack();
           if (id !== scope.workspaceId) {
@@ -101,4 +117,5 @@ const styles = StyleSheet.create({
   title: {paddingHorizontal: spacing.base, paddingTop: spacing.xl, paddingBottom: spacing.sm},
   row: {flexDirection: 'row', alignItems: 'center'},
   pad: {margin: spacing.base},
+  search: {minHeight: 44, borderWidth: 1, borderRadius: radius.md, marginHorizontal: spacing.base, paddingHorizontal: spacing.md, fontSize: 16},
 });

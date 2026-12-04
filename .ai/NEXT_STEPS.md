@@ -1,5 +1,29 @@
 # Prioritized Next Steps Queue
 
+## Location-Based Task Management (2026-12-04)
+1. Owner review of `docs/product/LOCATION_TASKS_REPORT.md`, then commit.
+2. Browser walkthrough of the web editor/panel/settings and mobile panel (LOC-003).
+3. Approve and implement the `AtmpLocation` native module (DEC-163), then test on real Android and iOS devices (LOC-002).
+4. Decide on device-integrity attestation (LOC-001) and a production geocoder (LOC-006).
+5. Nearby-tasks screens and mobile configuration screens (LOC-004).
+
+## Organizational Hierarchy & RBAC Remediation Roadmap (2026-12-04 — Pending Owner Approval)
+1. **Owner review** of `docs/audits/organizational-hierarchy/MASTER_HIERARCHY_AUDIT_REPORT.md` and `15_IMPLEMENTATION_ROADMAP.md` (`DEC-158`).
+2. **Phase 0 (P0 Security Hotfixes)**: Close unprotected/unscoped endpoints (`HIER-001`, `HIER-002`, `HIER-003`, `HIER-004`, `HIER-016`).
+3. **Phase 1 (P0 Notifications & Outbox)**: Fix 13+ dot-vs-underscore `eventKey` mismatches, privacy checks (`ADMIN` on `PRIVATE`, `[]` guest scope), and non-tx Outbox durability (`HIER-006`, `HIER-022`).
+4. **Phases 2–4 (P1 Core RBAC, Transitive Reporting & Task Access)**: Fix `ORG_INHERITED` scope/owner bypass (`HIER-008`), invalidate `Departments`/`Hierarchy` caches (`HIER-012`), deploy `HierarchyGraphService` (`HIER-005`, `HIER-011`, `HIER-018`, `HIER-019`), and deploy unified `TaskAccessService` (`HIER-010`, `HIER-014`, `HIER-017`).
+5. **Phases 5–7 (P2–P3 Structural & Parity)**: Unify `Team` under workspaces + split `TEAM` vs `DEPARTMENT` scopes (`HIER-009`), cascade offboarding + scope Socket.IO room names + harden Automations (`HIER-007`, `HIER-013`, `HIER-015`), complete Web `route-access.ts`, fix 6 mobile TS test fixture errors (`HIER-030`), and run full PostgreSQL E2E verification.
+
+## Mobile Approvals & Ideas (2026-12-04)
+1. Owner review of the parity gaps in the report, then commit.
+2. Native iOS/Android pass, including realtime and notification taps.
+3. Exercise delegate / reassign / escalate / override / request proof live.
+
+## Mobile Account & Security Center (2026-12-04)
+1. Check ACC-008 on a device (likely one-line fix: `credentials: 'omit'` in `mobile-frontend/src/api/client.ts`).
+2. Owner review, then commit.
+3. Native iOS/Android and tablet pass, including scanning the 2FA QR code.
+
 ## Mobile Part 4 (repo units 13–14) Complete (2026-12-04)
 1. Owner review, then commit Parts 12, 5 and 4 on `feat/mobile-app` (all uncommitted).
 2. Next in order: Part 6 (repo units 17–18: workspace, organization, roles and audit administration; clients and client portal).

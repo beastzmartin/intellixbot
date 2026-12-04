@@ -71,7 +71,7 @@ export async function fetchSecureText(path: string | null, expectedMime: string,
   }
   let response: Response;
   try {
-    response = await fetchImpl(`${getApiBase()}${path}`, {method: 'GET', headers: {Authorization: `Bearer ${token}`}});
+    response = await fetchImpl(`${getApiBase()}${path}`, {method: 'GET', credentials: 'omit', headers: {Authorization: `Bearer ${token}`}});
   } catch {
     return {ok: false, reason: 'offline', message: 'You are offline. Previews need a connection.'};
   }

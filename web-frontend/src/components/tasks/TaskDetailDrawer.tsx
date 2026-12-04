@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { TaskFieldsCard } from './fields/TaskFieldsCard';
+import { TaskLocationPanel } from './TaskLocationPanel';
 import { timeLabel } from '@/lib/tasks/custom-fields';
 import { useRouter } from 'next/navigation';
 import {
@@ -3192,6 +3193,11 @@ export function TaskDetailDrawer({
                         </div>
                       </div>
                     </div>
+
+                    {/* Task location: view, directions, check-in / checkpoints / check-out */}
+                    {task.locationVerificationConfig && (
+                      <TaskLocationPanel taskId={task.id} onChanged={() => void loadTask(task.id)} />
+                    )}
 
                     {/* Task Completion Proof Card (if required) */}
                     {task.requiresCompletionProof && (

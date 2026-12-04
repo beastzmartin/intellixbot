@@ -1,5 +1,39 @@
 # Project Milestone Progress & Verification Record
 
+## Location-Based Task Management (`backend/` + `web-frontend/` + `mobile-frontend/`) (2026-12-04)
+
+- **Status**: `COMPLETED` in code, `PARTIALLY VERIFIED`. Not committed. Branch `feat/mobile-app`. Report: `docs/product/LOCATION_TASKS_REPORT.md`.
+- **Verification**: backend `tsc` 0; unit+integration 50/50 suites 459/459; PostgreSQL E2E `task-location-postgres` 10/10, `tasks-postgres` 9/10 (QA-003), `part08b-http` fails on HEAD too (§39); OpenAPI re-exported. Web `tsc` 0, `npm test` 167/167. Mobile `npm test` 1003 passed / 72 skipped; `tsc` 6 baseline errors; ESLint 0 errors on changed files.
+- **Not verified**: browser walkthrough of the new web/mobile screens; real Android/iOS GPS (no native projects in repo).
+
+## Organizational Hierarchy, RBAC & System Integrity Audit (2026-12-04)
+
+- **Status**: `COMPLETED` (Read-only audit & reporting phase; zero production code modified).
+- **Deliverables**: 17 audit reports (`00_EXECUTIVE_SUMMARY.md` through `15_IMPLEMENTATION_ROADMAP.md` + `MASTER_HIERARCHY_AUDIT_REPORT.md`) under `docs/audits/organizational-hierarchy/`, logging **30 findings (`HIER-001`–`HIER-030`: 7 Critical, 11 High, 8 Medium, 4 Low)**, **12 Mermaid diagrams**, complete **RBAC & Notification Recipient matrices**, **18-category System Health Scorecard**, **30-case edge-test evaluation matrix**, and **8-phase remediation roadmap**.
+- **Verification**:
+  - `backend/` unit tests (`npm run test:unit -- --silent`): **43/43 suites, 426/426 tests passed**.
+  - `backend/` integration tests (`npm run test:integration -- --silent`): **7/7 suites, 33/33 tests passed**.
+  - `backend/` cross-tenant security E2E (`test/e2e/cross-tenant-security.e2e-spec.ts`): **1/1 suite, 11/11 tests passed**.
+  - `backend/` `tsc --noEmit`: **0 errors**; `web-frontend/` `tsc --noEmit`: **0 errors**; `web-frontend/` `npm test`: **31/31 suites, 160/160 tests passed**.
+  - `mobile-frontend/` `npm test`: **51 passed, 12 skipped / 63 suites (992 passed, 72 skipped / 1,064 tests)**; `check:permissions-drift`: **OK (230/230 keys)**; `mobile-frontend/` `tsc --noEmit`: **FAIL (6 errors in 4 test files)**.
+  - PostgreSQL E2E suites (`team-access.e2e-spec.ts`, `tasks-postgres.e2e-spec.ts`): **NOT VERIFIED** (`POSTGRES_DOWN_OR_UNREACHABLE`).
+
+---
+
+## Mobile Approvals & Ideas redesign (2026-12-04)
+
+- **Status**: `COMPLETED` in code, `PARTIALLY VERIFIED`. Uncommitted.
+- **Verification**: live `live-approvals-ideas.test.ts` 5/5; `npm test` 992 passed / 72 skipped; `tsc` 6 fixture errors; eslint only the 16 baseline; signed-in web preview at 375px light and dark. No native run.
+
+---
+
+## Mobile Account & Security Center (`mobile-frontend/`) (2026-12-04)
+
+- **Status**: `COMPLETED` in code, `PARTIALLY VERIFIED` (no native device or tablet run). Uncommitted.
+- **Verification**: `npm test` 49 suites passed, 11 skipped, 968 tests passed (one small navigator edit followed; `jest tests/unit` re-run: 946 passed); `tsc` only the 7 pre-existing test-fixture errors; eslint errors only the 16 pre-existing in `tests/unit/tasks/schemas.test.ts`; API and permission drift OK; live `live-account-center.test.ts` 6/6 and `live-part15.test.ts` 6/6 on `task_management_account_test`; signed-in web preview: overview, profile (unsaved guard, save), identities, set password, 2FA (wrong code, enable, disable), history, revoke another session, workspace switch, remote revocation, sign-out, light and dark at 375px (dialogs driven through a temporary Alert shim). Release bundles not rebuilt.
+
+---
+
 ## Mobile Part 4 (repo units 13–14) — Notifications, Push, Search, My Work, Saved Views, Dashboard & Activity (`mobile-frontend/`) (2026-12-04)
 
 - **Status**: `COMPLETED` in code; `PARTIALLY VERIFIED` (native push needs the PROPOSED messaging module; native/devices/browser preview not run). Built after Part 5 at the owner's request.

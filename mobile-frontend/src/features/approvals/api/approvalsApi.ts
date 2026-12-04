@@ -24,6 +24,9 @@ export interface ApprovalInboxQuery {
   readonly priority?: string | undefined;
   readonly status?: string | undefined;
   readonly sort?: string | undefined;
+  readonly projectId?: string | undefined;
+  readonly employeeId?: string | undefined;
+  readonly from?: string | undefined;
   readonly page?: number | undefined;
   readonly limit?: number | undefined;
 }
@@ -50,6 +53,9 @@ export function fetchApprovalInbox(
       priority: query.priority,
       status: query.status,
       sort: query.sort,
+      projectId: query.projectId,
+      employeeId: query.employeeId,
+      from: query.from,
       page: query.page ?? 1,
       limit: query.limit ?? 25,
     },
@@ -76,7 +82,7 @@ export function submitApprovalDecision(
   scope: ConfirmedScope,
   approvalId: string,
   body: {
-    decision: ApprovalDecisionType;
+    decision: ApprovalDecisionType | 'REQUEST_PROOF';
     comment?: string | undefined;
     rejectionReason?: string | undefined;
     revisionInstructions?: string | undefined;
@@ -167,4 +173,24 @@ export function retryBlockedApprovers(
     method: 'POST',
     body: {},
   });
+}
+
+export function reassignApprovalRequest(
+  scope: ConfirmedScope,
+  approvalId: string,
+  body: {fromUserId?: string | undefined; toUserId: string; reason: string},
+) {
+  return scopedWrite(scope, apiPaths.approvalReassign(approvalId), ApprovalAckSchema, {method: 'POST', body});
+}
+
+export function overrideApprovalRequest(
+  scope: ConfirmedScope,
+  approvalId: string,
+  body: {decision: 'APPROVE'; stageId?: string | undefined; reason: string},
+) {
+  return scopedWrite(scope, apiPaths.approvalOverride(approvalId), ApprovalAckSchema, {method: 'POST', body});
+}
+
+export function retryApprovalActions(scope: ConfirmedScope, approvalId: string) {
+  return scopedWrite(scope, apiPaths.approvalRetryActions(approvalId), ApprovalAckSchema, {method: 'POST', body: {}});
 }

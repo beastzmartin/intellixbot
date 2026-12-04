@@ -419,6 +419,15 @@ export const AccountSecuritySchema = z.object({
     }),
   ),
   password: z.object({set: z.boolean(), changedAt: nstr}),
+  providers: z
+    .object({
+      whatsappOtp: z.boolean().optional(),
+      emailOtp: z.boolean().optional(),
+      passwordPolicy: z
+        .object({minLength: z.number(), maxLength: z.number(), requireUppercase: z.boolean(), requireNumber: z.boolean(), requireSpecial: z.boolean()})
+        .optional(),
+    })
+    .optional(),
   google: z.object({connected: z.boolean(), email: nstr, configuredOnServer: z.boolean()}),
   mfa: z.object({
     enabled: z.boolean(),
@@ -440,6 +449,8 @@ export const SessionRowSchema = z.object({
   createdAt: date,
   lastActivityAt: date,
   isCurrent: z.boolean(),
+  authMethods: z.array(str).optional(),
+  mfaVerified: z.boolean().optional(),
 });
 export type SessionRow = z.infer<typeof SessionRowSchema>;
 export const SessionsSchema = z.array(SessionRowSchema);

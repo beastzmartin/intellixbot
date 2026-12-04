@@ -1,152 +1,80 @@
-/**
- * Native multi-stage workflow timeline for approvals.
- *
- * Renders actual server-returned levels and stages (supporting sequential,
- * parallel, conditional, blocked, carried-over, and external client stages)
- * without assuming a fixed sequential shape.
- */
+/** Levels exactly as the server lists them, with who reviews each and what they did. No routing logic here. */
 
 import React from 'react';
 import {StyleSheet, View} from 'react-native';
 
-import {StatusTag, type StatusSemantic} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
-import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
+import {spacing, useTheme} from '../../../design/theme';
+import {Avatar} from '../../account/Avatar';
+import {levelState, stamp, statusMeta} from '../logic';
 import type {ApprovalLevelDetail} from '../types';
 
-function stageSemantic(status: string): StatusSemantic {
-  switch (status) {
-    case 'APPROVED':
-    case 'DONE':
-      return 'success';
-    case 'ACTIVE':
-    case 'IN_REVIEW':
-      return 'info';
-    case 'BLOCKED':
-    case 'REJECTED':
-      return 'danger';
-    case 'CHANGES_REQUESTED':
-    case 'OVERDUE':
-      return 'warning';
-    default:
-      return 'neutral';
-  }
-}
+import {TONE_TEXT} from './ApprovalRow';
 
-function stageLabel(status: string): string {
-  switch (status) {
-    case 'ACTIVE':
-      return 'Awaiting decision';
-    case 'APPROVED':
-      return 'Approved';
-    case 'REJECTED':
-      return 'Rejected';
-    case 'CHANGES_REQUESTED':
-      return 'Changes requested';
-    case 'BLOCKED':
-      return 'Blocked';
-    case 'UPCOMING':
-      return 'Pending';
-    case 'CANCELLED':
-      return 'Closed';
-    default:
-      return status.replace(/_/g, ' ').toLowerCase();
-  }
-}
+const MODE: Record<string, string> = {
+  SINGLE: 'One designated approver',
+  EVERYONE: 'Everyone must approve',
+  FIRST_RESPONSE: 'First response decides',
+  ANY_ONE: 'Any one approval is enough',
+  MIN_COUNT: 'Minimum number of approvals',
+  MAJORITY: 'Majority must approve',
+};
 
-function policyLabel(mode: string, minApprovals?: number | null): string {
-  switch (mode) {
-    case 'ALL_MUST_APPROVE':
-      return 'All approvers';
-    case 'MINIMUM_COUNT':
-      return `Min ${minApprovals ?? 1} approval(s)`;
-    default:
-      return 'Any one approver';
-  }
-}
+const SEAT: Record<string, string> = {PENDING: 'Waiting', APPROVED: 'Approved', REJECTED: 'Rejected', CHANGES_REQUESTED: 'Asked for changes', DELEGATED: 'Delegated', REASSIGNED: 'Reassigned', SKIPPED: 'Not needed'};
 
-export function ApprovalStageTimeline({
-  levels,
-  requesterName,
-  requestedAt,
-}: {
-  levels: ReadonlyArray<ApprovalLevelDetail>;
-  requesterName: string | null | undefined;
-  requestedAt: string;
-}): React.JSX.Element {
+export function ApprovalStageTimeline({levels, requestStatus}: {levels: ReadonlyArray<ApprovalLevelDetail>; requestStatus: string}): React.JSX.Element {
   const tokens = useTheme();
-
   return (
-    <View style={[styles.container, {backgroundColor: tokens.surface, borderColor: tokens.borderDefault}]}>
-      <View style={styles.nodeRow}>
-        <View style={styles.rail}>
-          <View style={[styles.dot, {backgroundColor: tokens.semanticSuccess}]} />
-          {levels.length > 0 && <View style={[styles.line, {backgroundColor: tokens.hairline}]} />}
-        </View>
-        <View style={styles.nodeBody}>
-          <Text variant="labelMd">Request submitted</Text>
-          <Text variant="bodySm" color="secondary">
-            {requesterName ?? 'Team member'} · {new Date(requestedAt).toLocaleString()}
-          </Text>
-        </View>
-      </View>
-
-      {levels.map((level, idx) => {
-        const isLast = idx === levels.length - 1;
-        const semantic = stageSemantic(level.status);
-        const dotColor =
-          semantic === 'success'
-            ? tokens.semanticSuccess
-            : semantic === 'info'
-              ? tokens.brandPrimary
-              : semantic === 'danger'
-                ? tokens.semanticDanger
-                : semantic === 'warning'
-                  ? tokens.semanticWarning
-                  : tokens.textDisabled;
-
+    <View>
+      {levels.map((level, i) => {
+        const state = levelState(level, requestStatus);
+        const color = {done: state.tone === 'danger' ? tokens.semanticDanger : state.tone === 'success' ? tokens.semanticSuccess : tokens.textMuted, current: tokens.brandPrimary, upcoming: tokens.borderDefault}[state.phase];
         return (
-          <View key={level.stageId ?? level.nodeId} style={styles.nodeRow}>
+          <View key={level.nodeId} style={styles.row} accessibilityLabel={`Level ${level.levelNumber}, ${level.name}, ${state.label}`}>
             <View style={styles.rail}>
-              <View style={[styles.dot, {backgroundColor: dotColor}]} />
-              {!isLast && <View style={[styles.line, {backgroundColor: tokens.hairline}]} />}
+              <View style={[styles.dot, {borderColor: color, backgroundColor: state.phase === 'done' ? color : 'transparent'}]} />
+              {i < levels.length - 1 && <View style={[styles.line, {backgroundColor: tokens.hairline}]} />}
             </View>
-            <View style={styles.nodeBody}>
-              <View style={styles.headerRow}>
-                <Text variant="labelMd" style={styles.stageTitle}>
-                  {level.levelNumber}. {level.name}
+            <View style={styles.body}>
+              <View style={styles.head}>
+                <Text variant="labelMd" color={state.phase === 'upcoming' ? 'secondary' : 'primary'} style={styles.flex}>
+                  {level.name}
                 </Text>
-                <StatusTag label={stageLabel(level.status)} semantic={semantic} />
+                <Text variant="labelSm" color={TONE_TEXT[state.tone]}>
+                  {state.label}
+                </Text>
               </View>
-
-              <Text variant="bodySm" color="secondary" style={styles.metaLine}>
-                {policyLabel(level.mode, level.minApprovals)}
-                {level.carriedOver ? ' · Carried from earlier submission' : ''}
-                {level.dueAt != null ? ` · Due ${new Date(level.dueAt).toLocaleDateString()}` : ''}
+              <Text variant="bodySm" color="secondary">
+                {[
+                  MODE[level.mode],
+                  level.carriedOver ? 'Carried over from an earlier attempt' : null,
+                  level.completedAt != null ? stamp(level.completedAt) : level.dueAt != null && state.phase === 'current' ? `Due ${stamp(level.dueAt)}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
               </Text>
-
-              {level.blockedReason != null && level.blockedReason !== '' && (
+              {level.blockedReason != null && (
                 <Text variant="bodySm" color="danger">
                   {level.blockedReason}
                 </Text>
               )}
-
-              {level.approvers.length > 0 ? (
-                <View style={styles.approverList}>
-                  {level.approvers.map(seat => (
-                    <Text key={seat.id} variant="bodySm" color="secondary">
-                      • {seat.user.displayName ?? 'Reviewer'} ({seat.status.toLowerCase()}
-                      {seat.isExternal ? ' · external client' : ''}
-                      {seat.originalName != null ? ` · from ${seat.originalName}` : ''})
-                    </Text>
-                  ))}
+              {level.approvers.map(a => (
+                <View key={a.id} style={styles.seat}>
+                  <Avatar name={a.user.displayName} url={a.user.avatarUrl} size={24} />
+                  <Text variant="bodySm" style={styles.flex} numberOfLines={2}>
+                    {a.user.displayName ?? 'Member'}
+                    {a.originalName != null ? ` (for ${a.originalName})` : ''}
+                  </Text>
+                  <Text variant="bodySm" color="secondary">
+                    {SEAT[a.status] ?? statusMeta(a.status).label}
+                  </Text>
                 </View>
-              ) : level.expected.length > 0 ? (
-                <Text variant="bodySm" color="muted">
-                  Assigned role: {level.expected.join(', ')}
+              ))}
+              {level.approvers.length === 0 && level.expected.length > 0 && (
+                <Text variant="bodySm" color="secondary">
+                  Reviewers: {level.expected.join(', ')}
                 </Text>
-              ) : null}
+              )}
             </View>
           </View>
         );
@@ -156,50 +84,12 @@ export function ApprovalStageTimeline({
 }
 
 const styles = StyleSheet.create({
-  container: {
-    borderWidth: hairlineWidth,
-    borderRadius: radius.md,
-    padding: spacing.base,
-  },
-  nodeRow: {
-    flexDirection: 'row',
-    alignItems: 'stretch',
-    gap: spacing.md,
-  },
-  rail: {
-    width: 16,
-    alignItems: 'center',
-  },
-  dot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    marginTop: 4,
-  },
-  line: {
-    width: 1.5,
-    flex: 1,
-    marginVertical: 2,
-  },
-  nodeBody: {
-    flex: 1,
-    paddingBottom: spacing.md,
-    gap: 4,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  stageTitle: {
-    flex: 1,
-  },
-  metaLine: {
-    fontFamily: fontFamilies.sansRegular,
-  },
-  approverList: {
-    gap: 2,
-    marginTop: 2,
-  },
+  flex: {flex: 1},
+  row: {flexDirection: 'row', gap: spacing.md},
+  rail: {width: 12, alignItems: 'center'},
+  dot: {width: 11, height: 11, borderRadius: 6, borderWidth: 1.5, marginTop: 4},
+  line: {flex: 1, width: 1, marginVertical: 2},
+  body: {flex: 1, gap: 3, paddingBottom: spacing.md},
+  head: {flexDirection: 'row', gap: spacing.sm},
+  seat: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 28},
 });

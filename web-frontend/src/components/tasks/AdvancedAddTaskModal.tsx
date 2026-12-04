@@ -79,10 +79,15 @@ import {
   computeExpectedCreatedTaskCount,
   validateTaskCreationForm,
 } from '@/lib/tasks/task-creation-adapters';
+import { TaskLocationEditor } from './TaskLocationEditor';
 import {
-  LocationPinPickerMap,
-  LocationVerificationConfigValue,
-} from './LocationPinPickerMap';
+  LocationPolicyInput,
+  emptyPolicy,
+  isEnforcedMode,
+  policyFromTask,
+  policyPayload,
+  policyProblem,
+} from '@/lib/tasks/task-location';
 import {
   extractDateAndTimeInTimezone,
   formatTimeInTimezone,
@@ -529,17 +534,8 @@ export function AdvancedAddTaskModal({
   const [completionProofTypes, setCompletionProofTypes] = useState<string[]>(['COMMENT']);
   const [completionProofMinAttachments, setCompletionProofMinAttachments] = useState<number>(0);
   const [completionProofPrompt, setCompletionProofPrompt] = useState('');
-  const [requiresLocationVerification, setRequiresLocationVerification] = useState(false);
-  const [locationConfig, setLocationConfig] = useState<LocationVerificationConfigValue>({
-    enabled: false,
-    latitude: null,
-    longitude: null,
-    radiusMeters: 150,
-    maxAccuracyMeters: 250,
-    locationLabel: '',
-    address: '',
-    instructions: '',
-  });
+  const [locationPolicy, setLocationPolicy] = useState<LocationPolicyInput>(emptyPolicy);
+  const requiresLocationVerification = isEnforcedMode(locationPolicy.mode);
   const [visibility, setVisibility] = useState<'INTERNAL_ONLY' | 'CLIENT_VISIBLE' | 'SELECTED_CLIENTS'>('INTERNAL_ONLY');
   const [visibleClientIds, setVisibleClientIds] = useState<string[]>([]);
   const [requiresClientApproval, setRequiresClientApproval] = useState(false);
@@ -645,17 +641,7 @@ export function AdvancedAddTaskModal({
     setProjectPickerOpen(false);
     setInstructions('');
     setLinks([]);
-    setRequiresLocationVerification(false);
-    setLocationConfig({
-      enabled: false,
-      latitude: null,
-      longitude: null,
-      radiusMeters: 150,
-      maxAccuracyMeters: 250,
-      locationLabel: '',
-      address: '',
-      instructions: '',
-    });
+    setLocationPolicy(emptyPolicy());
     setOwnerId('');
     setExpectedVersion(undefined);
     setLoadedEditTask(null);
@@ -924,47 +910,7 @@ export function AdvancedAddTaskModal({
     setCompletionProofMinAttachments(Number((t as any).completionProofMinAttachments || 0));
     setCompletionProofPrompt(t.completionProofPrompt || '');
 
-    setRequiresLocationVerification(Boolean(t.requiresLocationVerification));
-    if (t.locationVerificationConfig) {
-      try {
-        const cfg =
-          typeof t.locationVerificationConfig === 'string'
-            ? JSON.parse(t.locationVerificationConfig)
-            : t.locationVerificationConfig;
-        setLocationConfig({
-          enabled: Boolean(t.requiresLocationVerification),
-          latitude: cfg?.latitude ?? cfg?.targetLatitude ?? null,
-          longitude: cfg?.longitude ?? cfg?.targetLongitude ?? null,
-          radiusMeters: Number(cfg?.radiusMeters || 150),
-          maxAccuracyMeters: Number(cfg?.maxAccuracyMeters || 250),
-          locationLabel: cfg?.locationLabel || '',
-          address: cfg?.address || '',
-          instructions: cfg?.instructions || '',
-        });
-      } catch {
-        setLocationConfig({
-          enabled: Boolean(t.requiresLocationVerification),
-          latitude: null,
-          longitude: null,
-          radiusMeters: 150,
-          maxAccuracyMeters: 250,
-          locationLabel: '',
-          address: '',
-          instructions: '',
-        });
-      }
-    } else {
-      setLocationConfig({
-        enabled: false,
-        latitude: null,
-        longitude: null,
-        radiusMeters: 150,
-        maxAccuracyMeters: 250,
-        locationLabel: '',
-        address: '',
-        instructions: '',
-      });
-    }
+    setLocationPolicy(policyFromTask(t));
 
     setVisibility((t.visibility || 'INTERNAL_ONLY') as any);
     if (Array.isArray(t.visibleClientIds)) {
@@ -1502,11 +1448,10 @@ export function AdvancedAddTaskModal({
       requiresCompletionProof,
       completionProofType: completionProofTypes[0] || completionProofType,
       completionProofTypes,
-      requiresLocationVerification,
-      locationVerificationConfig: requiresLocationVerification ? locationConfig : null,
     });
-    if (validationError) {
-      setError(validationError);
+    const locationError = policyProblem(locationPolicy);
+    if (validationError || locationError) {
+      setError(validationError || locationError);
       return;
     }
     if (fieldsLoading) {
@@ -1551,18 +1496,7 @@ export function AdvancedAddTaskModal({
       .filter((a) => !a._file)
       .map(({ _file, ...rest }) => rest);
 
-    const normalizedLocationCfg = requiresLocationVerification
-      ? {
-          enabled: true,
-          latitude: locationConfig.latitude ?? undefined,
-          longitude: locationConfig.longitude ?? undefined,
-          radiusMeters: Number(locationConfig.radiusMeters) || 150,
-          maxAccuracyMeters: Number(locationConfig.maxAccuracyMeters) || 250,
-          locationLabel: locationConfig.locationLabel?.trim() || undefined,
-          address: locationConfig.address?.trim() || undefined,
-          instructions: locationConfig.instructions?.trim() || undefined,
-        }
-      : null;
+    const normalizedLocationCfg = policyPayload(locationPolicy);
 
     // A task keeps the zone its deadline was saved in
     const tzResolved =
@@ -3808,21 +3742,14 @@ export function AdvancedAddTaskModal({
 
                     {/* Location Verification Policy Metadata & Pin Map */}
                     <div className="space-y-2.5 p-3.5">
-                      <RuleRow
-                        icon={MapPin}
-                        label="On-site location check"
-                        checked={requiresLocationVerification}
-                        onChange={(next) => {
-                          setRequiresLocationVerification(next);
-                          setLocationConfig((prev) => ({ ...prev, enabled: next }));
-                        }}
+                      <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                        <MapPin className="h-3.5 w-3.5" aria-hidden /> Task location
+                      </div>
+                      <TaskLocationEditor
+                        workspaceId={resolvedWorkspaceId}
+                        value={locationPolicy}
+                        onChange={setLocationPolicy}
                       />
-                      {requiresLocationVerification && (
-                        <LocationPinPickerMap
-                          value={{ ...locationConfig, enabled: true }}
-                          onChange={(cfg) => setLocationConfig(cfg)}
-                        />
-                      )}
                     </div>
             </div>
           </section>

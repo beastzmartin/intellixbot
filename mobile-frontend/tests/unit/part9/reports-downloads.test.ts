@@ -160,6 +160,7 @@ describe('secure report downloads', () => {
     expect(r).toEqual({ok: true, text: 'a,b\n1,2'});
     expect(fetchImpl).toHaveBeenCalledWith(`https://api.example.test/api/v1${path}`, {
       method: 'GET',
+      credentials: 'omit',
       headers: {Authorization: 'Bearer access-token', Accept: 'text/csv'},
     });
   });

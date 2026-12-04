@@ -10,7 +10,7 @@
 
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useCallback, useEffect, useReducer, useRef, useState} from 'react';
-import {Alert, Linking, ScrollView, StyleSheet, View} from 'react-native';
+import {Alert, Linking, StyleSheet, View} from 'react-native';
 
 import type {ApiError} from '../../../api/client';
 import {isStepUpRequired} from '../../../api/problem-details';
@@ -25,7 +25,9 @@ import type {AccountStackParamList} from '../../../navigation/types';
 import {stepUpBroker} from '../../auth/stepUp';
 import {loadAccountSecurity} from '../api';
 import {groupSecret, initialMfa, isTotpCode, mfaReducer} from '../mfaFlow';
+import {QrCode} from '../QrCode';
 import {beginTotp, confirmTotp, disableTotp, regenerateRecoveryCodes, securityError} from '../security';
+import {Page, Skeleton, Status} from '../ui';
 
 type Props = NativeStackScreenProps<AccountStackParamList, 'TwoFactor'>;
 
@@ -36,6 +38,8 @@ export function TwoFactorScreen({navigation}: Props): React.JSX.Element {
   const [flow, dispatch] = useReducer(mfaReducer, false, initialMfa);
   const [code, setCode] = useState('');
   const [useRecovery, setUseRecovery] = useState(false);
+  const [remaining, setRemaining] = useState<number | null>(null);
+  const [justEnabled, setJustEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(true);
@@ -47,6 +51,7 @@ export function TwoFactorScreen({navigation}: Props): React.JSX.Element {
     }
     if (r.ok) {
       setServerEnabled(r.data.mfa.enabled);
+      setRemaining(r.data.mfa.recoveryCodesRemaining);
       dispatch({type: 'leave', serverEnabled: r.data.mfa.enabled});
     } else {
       setError(r.isNetworkError ? 'You are offline.' : r.problem.detail ?? r.problem.title);
@@ -54,6 +59,7 @@ export function TwoFactorScreen({navigation}: Props): React.JSX.Element {
   }, []);
 
   useEffect(() => {
+    mounted.current = true;
     void refresh();
     return () => {
       mounted.current = false;
@@ -90,7 +96,7 @@ export function TwoFactorScreen({navigation}: Props): React.JSX.Element {
   };
 
   if (serverEnabled == null) {
-    return error != null ? <ScreenState kind="error" message={error} onRetry={() => void refresh()} /> : <ScreenState kind="loading" />;
+    return error != null ? <ScreenState kind="error" message={error} onRetry={() => void refresh()} /> : <Skeleton rows={3} />;
   }
 
   if (privacy.covered && (flow.kind === 'scan' || flow.kind === 'codes')) {
@@ -105,7 +111,7 @@ export function TwoFactorScreen({navigation}: Props): React.JSX.Element {
 
   const sensitive = flow.kind === 'scan' || flow.kind === 'codes';
   return (
-    <ScrollView style={{backgroundColor: tokens.canvas}} contentContainerStyle={styles.body} contentInsetAdjustmentBehavior="automatic">
+    <Page>
       {sensitive && privacy.disclosure != null && (
         <Text variant="caption" color="warning" accessibilityRole="alert">
           {privacy.disclosure}
@@ -114,7 +120,8 @@ export function TwoFactorScreen({navigation}: Props): React.JSX.Element {
 
       {flow.kind === 'off' && (
         <>
-          <Text variant="bodyMd">Two-factor authentication is off. Turn it on to ask for a code from an authenticator app each time you sign in.</Text>
+          <Status tone="neutral" label="Off" />
+          <Text variant="bodyMd">With two-factor authentication, signing in also asks for a 6-digit code from an authenticator app, so a stolen password or SIM isn’t enough.</Text>
           <Button
             label="Set up authenticator app"
             loading={busy}
@@ -137,14 +144,12 @@ export function TwoFactorScreen({navigation}: Props): React.JSX.Element {
 
       {flow.kind === 'scan' && (
         <>
-          <Text variant="bodyMd">Add this account to your authenticator app, then enter the 6-digit code it shows.</Text>
+          <Text variant="bodyMd">Scan this with your authenticator app, then enter the 6-digit code it shows.</Text>
+          <QrCode value={flow.otpauthUrl} />
           <Button label="Open in authenticator app" variant="secondary" onPress={() => void Linking.openURL(flow.otpauthUrl).catch(() => setError('No authenticator app on this device handles setup links. Enter the key by hand.'))} />
           <Text variant="labelSm">Or enter this key by hand</Text>
           <Text selectable style={[styles.secret, {borderColor: tokens.borderDefault, color: tokens.textPrimary}]} accessibilityLabel="Setup key">
             {groupSecret(flow.secret)}
-          </Text>
-          <Text variant="caption" color="muted">
-            A QR code isn’t shown in this build (no QR renderer is approved yet). Use the link or the key.
           </Text>
           <Field label="Code from the app" value={code} onChangeText={t => setCode(t.replace(/\D/g, '').slice(0, 6))} keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="one-time-code" />
           <Button
@@ -160,12 +165,38 @@ export function TwoFactorScreen({navigation}: Props): React.JSX.Element {
                 setCode('');
                 if (r.ok) {
                   setServerEnabled(true);
+                  setRemaining(r.data.recoveryCodes.length);
+                  setJustEnabled(true);
                   dispatch({type: 'confirmed', recoveryCodes: r.data.recoveryCodes});
+                } else if (r.isNetworkError) {
+                  // Outcome unknown: ask the server before saying anything.
+                  const check = await loadAccountSecurity();
+                  if (!mounted.current) {
+                    return;
+                  }
+                  if (check.ok && check.data.mfa.enabled) {
+                    setServerEnabled(true);
+                    setRemaining(check.data.mfa.recoveryCodesRemaining);
+                    dispatch({type: 'leave', serverEnabled: true});
+                    setError('Two-factor is on, but your recovery codes didn’t arrive. Create new ones now.');
+                  } else {
+                    setError('You are offline. Two-factor was not turned on.');
+                  }
                 } else {
                   await failed(r, 'Turn on two-factor authentication');
                 }
               })
             }
+          />
+          <Button
+            label="Start again with a new key"
+            variant="ghost"
+            disabled={busy}
+            onPress={() => {
+              setCode('');
+              setError(null);
+              dispatch({type: 'leave', serverEnabled: false});
+            }}
           />
         </>
       )}
@@ -189,7 +220,13 @@ export function TwoFactorScreen({navigation}: Props): React.JSX.Element {
 
       {flow.kind === 'on' && (
         <>
-          <Text variant="bodyMd">Two-factor authentication is on.</Text>
+          <Status tone="success" label={justEnabled ? 'Two-factor authentication is now on' : 'On'} />
+          <Text variant="bodyMd">
+            Signing in asks for a code from your authenticator app.{justEnabled ? ' Your other devices were signed out.' : ''}
+          </Text>
+          {remaining != null && (
+            <Status tone={remaining <= 2 ? 'warning' : 'neutral'} label={`${remaining} recovery codes left`} />
+          )}
           <Button
             label="Create new recovery codes"
             variant="secondary"
@@ -206,6 +243,7 @@ export function TwoFactorScreen({navigation}: Props): React.JSX.Element {
                         return;
                       }
                       if (r.ok) {
+                        setRemaining(r.data.recoveryCodes.length);
                         dispatch({type: 'regenerated', recoveryCodes: r.data.recoveryCodes});
                       } else {
                         await failed(r, 'Create recovery codes');
@@ -226,7 +264,9 @@ export function TwoFactorScreen({navigation}: Props): React.JSX.Element {
             loading={busy}
             disabled={code.trim() === '' || (!useRecovery && !isTotpCode(code))}
             onPress={() =>
-              void handle(async () => {
+              Alert.alert('Turn off two-factor authentication?', 'Signing in will no longer ask for an authenticator code, and your recovery codes stop working.', [
+                {text: 'Cancel', style: 'cancel'},
+                {text: 'Turn off', style: 'destructive', onPress: () => void handle(async () => {
                 const r = await disableTotp(useRecovery ? {recoveryCode: code.trim()} : {code: code.trim()});
                 if (!mounted.current) {
                   return;
@@ -234,11 +274,13 @@ export function TwoFactorScreen({navigation}: Props): React.JSX.Element {
                 setCode('');
                 if (r.ok) {
                   setServerEnabled(false);
+                  setJustEnabled(false);
                   dispatch({type: 'disabled'});
                 } else {
                   await failed(r, 'Turn off two-factor authentication');
                 }
-              })
+              })},
+              ])
             }
           />
         </>
@@ -249,12 +291,11 @@ export function TwoFactorScreen({navigation}: Props): React.JSX.Element {
           {error}
         </Text>
       )}
-    </ScrollView>
+    </Page>
   );
 }
 
 const styles = StyleSheet.create({
-  body: {padding: spacing.base, gap: spacing.md, paddingBottom: spacing['3xl']},
   cover: {flex: 1, alignItems: 'center', justifyContent: 'center'},
   secret: {fontFamily: fontFamilies.monoRegular, fontSize: 18, letterSpacing: 1, padding: spacing.sm, borderWidth: 1, borderRadius: radius.md},
   codes: {borderWidth: 1, borderRadius: radius.md, padding: spacing.sm, flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm},

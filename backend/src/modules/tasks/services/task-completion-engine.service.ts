@@ -24,6 +24,8 @@ import { TimeTrackingService } from '../../time-tracking/services/time-tracking.
 import { ApprovalsService } from '../../approvals/services/approvals.service';
 import { ApprovalGateService } from '../../approvals/services/approval-gate.service';
 import { TasksService } from './tasks.service';
+import { TaskLocationService } from '../location/task-location.service';
+import { computeProgress, decideReading, haversineMeters, readPolicy, requiresCompletion, isEnforced } from '../location/location-policy';
 
 export interface CompletionBlocker {
   code: string;
@@ -66,21 +68,8 @@ export interface CompletionReadinessResult {
 /**
  * Pure WGS84 Haversine distance calculation in meters.
  */
-export function computeHaversineMeters(
-  lat1: number,
-  lon1: number,
-  lat2: number,
-  lon2: number,
-): number {
-  const R = 6371000;
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return Math.round(R * c * 100) / 100;
+export function computeHaversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  return haversineMeters(lat1, lon1, lat2, lon2);
 }
 
 @Injectable()
@@ -91,6 +80,7 @@ export class TaskCompletionEngineService {
 
   @Optional() @Inject(CustomFieldsService) private readonly customFields?: CustomFieldsService;
   @Optional() @Inject(forwardRef(() => ApprovalGateService)) private readonly approvalGate?: ApprovalGateService;
+  @Optional() @Inject(forwardRef(() => TaskLocationService)) private readonly location?: TaskLocationService;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -210,8 +200,9 @@ export class TaskCompletionEngineService {
 
     const locationVerifications = await ((this.prisma as any).taskLocationVerification?.findMany?.({
       where: { taskId },
+      select: { id: true, status: true, phase: true, checkpointId: true, userId: true, createdAt: true },
       orderBy: { createdAt: 'desc' },
-      take: 5,
+      take: 500,
     }).catch(() => []) ?? []);
 
     return {
@@ -397,38 +388,45 @@ export class TaskCompletionEngineService {
       }
     }
 
-    // 5. On-Site Location Verification
+    // 5. On-Site Location Verification (check-out, checkpoints; check-in is enforced when the task starts)
     let locationVerified = true;
-    if (task.requiresLocationVerification) {
-      const locConfig = this.parseJsonSafe<Record<string, any>>(task.locationVerificationConfig, {});
-      const latestLoc = (task.locationVerifications || [])[0];
-      const status = latestLoc?.status || task.locationVerificationStatus || 'PENDING';
-      const isOk = status === 'VERIFIED' || status === 'EXCEPTION_APPROVED';
-      if (!isOk) {
+    const locPolicy = readPolicy(task.locationVerificationConfig, task.requiresLocationVerification);
+    if (isEnforced(locPolicy)) {
+      const locRecords = task.locationVerifications || [];
+      const progress = computeProgress(locPolicy, locRecords);
+      if (!progress.completionSatisfied) {
         locationVerified = false;
+        const siteName = locPolicy.site?.name || locPolicy.site?.address || null;
+        const latest = locRecords.find((r: any) => (r.phase || 'CHECK_OUT') === 'CHECK_OUT') || null;
+        const status: string = progress.pendingException ? 'EXCEPTION_REQUESTED' : latest?.status || 'PENDING';
+        const needCheckout = requiresCompletion(locPolicy) && !progress.checkedOut;
+        const missingNames = locPolicy.checkpoints.filter((c) => progress.checkpointsMissing.includes(c.id)).map((c) => c.name || c.id);
         blockers.push({
-          code: 'LOCATION_VERIFICATION_REQUIRED',
+          code: needCheckout ? 'LOCATION_VERIFICATION_REQUIRED' : 'LOCATION_CHECKPOINTS_REQUIRED',
           category: 'LOCATION',
-          title: 'On-Site Location Verification Required',
-          message:
-            status === 'EXCEPTION_REQUESTED'
-              ? 'Location exception is pending manager approval.'
-              : status === 'OUTSIDE_RADIUS'
-                ? `Last GPS reading was outside the permitted ${locConfig.radiusMeters || 100}m site radius.`
-                : status === 'LOW_ACCURACY'
-                  ? 'Last GPS reading had low location accuracy. Capture a fresh location reading or request an authorized exception.'
-                  : `Verify on-site presence${locConfig.locationName || locConfig.address ? ` at ${locConfig.locationName || locConfig.address}` : ''} before completing this task.`,
-          nextAction:
-            status === 'EXCEPTION_REQUESTED' ? 'AWAIT_LOCATION_EXCEPTION' : 'VERIFY_LOCATION',
+          title: needCheckout ? 'On-Site Location Verification Required' : 'Location Checkpoints Required',
+          message: progress.pendingException
+            ? 'Location exception is pending manager approval.'
+            : needCheckout
+              ? status === 'OUTSIDE_RADIUS'
+                ? `Last reading was outside the ${locPolicy.site?.radiusMeters ?? 100} m site area.`
+                : status === 'LOW_ACCURACY' || status === 'UNCERTAIN'
+                  ? 'Last reading was not accurate enough to confirm. Take a fresh reading or request an authorized exception.'
+                  : `Check out on site${siteName ? ` at ${siteName}` : ''} before completing this task.`
+              : `Verify the remaining checkpoints: ${missingNames.join(', ')}.`,
+          nextAction: progress.pendingException ? 'AWAIT_LOCATION_EXCEPTION' : needCheckout ? 'VERIFY_LOCATION' : 'VERIFY_CHECKPOINT',
           metadata: {
             locationStatus: status,
-            locationName: locConfig.locationName || null,
-            address: locConfig.address || null,
-            radiusMeters: locConfig.radiusMeters || 100,
+            locationMode: locPolicy.mode,
+            locationName: locPolicy.site?.name ?? null,
+            address: locPolicy.site?.address ?? null,
+            radiusMeters: locPolicy.site?.radiusMeters ?? null,
+            checkpointsMissing: progress.checkpointsMissing,
           },
         });
       }
     }
+
 
     // 6. Task-Level Completion Proof
     let proofSatisfied = true;
@@ -1575,59 +1573,35 @@ export class TaskCompletionEngineService {
       permissionDenied?: boolean;
       failureReason?: string;
       deviceHint?: string;
+      deviceSource?: string;
+      phase?: 'CHECK_IN' | 'CHECK_OUT' | 'CHECKPOINT';
+      checkpointId?: string;
+      isMocked?: boolean;
+      queuedOffline?: boolean;
+      clientEventId?: string;
     },
   ) {
     const { task, isDev } = await this.loadTaskGraph(taskId);
+    if (!isDev && this.location) {
+      return this.location.submitReading(userId, taskId, dto.phase, dto, dto.checkpointId);
+    }
+    // Offline development store only: same decision rules, no locking or assignment checks.
     await this.authz.assertPermission(userId, PermissionKey.TASK_READ, {
       workspaceId: task.workspaceId,
     });
 
-    const config = this.parseJsonSafe<Record<string, any>>(task.locationVerificationConfig, {});
-    const targetLat = Number(config.latitude ?? config.targetLatitude);
-    const targetLon = Number(config.longitude ?? config.targetLongitude);
-    const allowedRadius = Math.max(10, Number(config.radiusMeters || 100));
-    const maxAccuracy = Math.max(50, Number(config.maxAccuracyMeters || 250));
-    const maxAgeSec = Math.max(60, Number(config.maxReadingAgeSeconds || 300));
-
+    const policy = readPolicy(task.locationVerificationConfig, task.requiresLocationVerification);
+    const site = policy.site;
+    const targetLat = site ? site.latitude : NaN;
+    const targetLon = site ? site.longitude : NaN;
+    const allowedRadius = site?.radiusMeters ?? 100;
     const now = new Date();
-    const capturedAt = dto.capturedAt ? new Date(dto.capturedAt) : now;
-    const readingAgeSeconds = Math.max(0, Math.round((now.getTime() - capturedAt.getTime()) / 1000));
-
-    let status:
-      | 'VERIFIED'
-      | 'OUTSIDE_RADIUS'
-      | 'LOW_ACCURACY'
-      | 'PERMISSION_DENIED'
-      | 'FAILED' = 'FAILED';
-    let distanceMeters: number | null = null;
-    let message = '';
-
-    if (dto.permissionDenied) {
-      status = 'PERMISSION_DENIED';
-      message = 'Location permission is required to complete this on-site task.';
-    } else if (dto.latitude === undefined || dto.longitude === undefined || Number.isNaN(dto.latitude) || Number.isNaN(dto.longitude)) {
-      status = 'FAILED';
-      message = dto.failureReason || 'Unable to capture valid GPS coordinates.';
-    } else if (Number.isNaN(targetLat) || Number.isNaN(targetLon)) {
-      status = 'FAILED';
-      message = 'Task location verification target coordinates are not configured by a manager yet.';
-    } else if (readingAgeSeconds > maxAgeSec) {
-      status = 'LOW_ACCURACY';
-      message = `GPS reading is ${readingAgeSeconds}s old (max ${maxAgeSec}s). Capture a fresh location reading.`;
-    } else if (dto.accuracyMeters !== undefined && dto.accuracyMeters > maxAccuracy) {
-      status = 'LOW_ACCURACY';
-      distanceMeters = computeHaversineMeters(dto.latitude, dto.longitude, targetLat, targetLon);
-      message = `GPS accuracy (±${Math.round(dto.accuracyMeters)}m) exceeds permitted tolerance (±${maxAccuracy}m).`;
-    } else {
-      distanceMeters = computeHaversineMeters(dto.latitude, dto.longitude, targetLat, targetLon);
-      if (distanceMeters <= allowedRadius) {
-        status = 'VERIFIED';
-        message = `Location verified (${Math.round(distanceMeters)}m from site, within ${allowedRadius}m limit).`;
-      } else {
-        status = 'OUTSIDE_RADIUS';
-        message = `Outside allowed radius: ${Math.round(distanceMeters)}m from site (allowed: ${allowedRadius}m).`;
-      }
-    }
+    const capturedAt = dto.capturedAt ? new Date(dto.capturedAt) : null;
+    const decision = decideReading(dto, site, policy, now);
+    const status = decision.status;
+    const distanceMeters = decision.distanceMeters;
+    const message = decision.message;
+    const readingAgeSeconds = decision.readingAgeSeconds;
 
     const recordData = {
       workspaceId: task.workspaceId,
@@ -1713,7 +1687,12 @@ export class TaskCompletionEngineService {
   /**
    * Requests a supervisor exception for genuine GPS or connectivity difficulties without fake location spoofing.
    */
-  async requestLocationException(userId: string, taskId: string, reason: string) {
+  async requestLocationException(
+    userId: string,
+    taskId: string,
+    reason: string,
+    extra: { phase?: 'CHECK_IN' | 'CHECK_OUT' | 'CHECKPOINT'; checkpointId?: string } = {},
+  ) {
     if (!reason?.trim()) {
       throw new BadRequestException({
         code: 'EXCEPTION_REASON_REQUIRED',
@@ -1721,6 +1700,9 @@ export class TaskCompletionEngineService {
       });
     }
     const { task, isDev } = await this.loadTaskGraph(taskId);
+    if (!isDev && this.location) {
+      return this.location.requestException(userId, taskId, { reason, ...extra });
+    }
     await this.authz.assertPermission(userId, PermissionKey.TASK_READ, {
       workspaceId: task.workspaceId,
     });
@@ -1775,9 +1757,12 @@ export class TaskCompletionEngineService {
   async reviewLocationException(
     userId: string,
     taskId: string,
-    dto: { decision: 'APPROVE' | 'REJECT'; note?: string },
+    dto: { decision: 'APPROVE' | 'REJECT'; note?: string; verificationId?: string },
   ) {
     const { task, isDev } = await this.loadTaskGraph(taskId);
+    if (!isDev && this.location) {
+      return this.location.reviewException(userId, taskId, dto);
+    }
     await this.authz.assertPermission(userId, PermissionKey.TASK_APPROVE, {
       workspaceId: task.workspaceId,
     });
@@ -1787,9 +1772,12 @@ export class TaskCompletionEngineService {
 
     if (isDev) {
       const prev = this.devStore!.taskLocationVerifications.get(taskId) || [];
-      const req = prev.find((r) => r.status === 'EXCEPTION_REQUESTED') || prev[0];
+      const req = prev.find((r) => r.status === 'EXCEPTION_REQUESTED');
       if (!req) {
-        throw new NotFoundException({ code: 'LOCATION_RECORD_NOT_FOUND', message: 'No location verification or exception found.' });
+        throw new NotFoundException({ code: 'LOCATION_EXCEPTION_NOT_FOUND', message: 'No pending location exception found.' });
+      }
+      if (req.userId === userId) {
+        throw new ForbiddenException({ code: 'LOCATION_SELF_REVIEW', message: 'You cannot decide your own location exception.' });
       }
       req.status = nextStatus;
       req.exceptionReviewedById = userId;
@@ -1828,6 +1816,9 @@ export class TaskCompletionEngineService {
 
   async listLocationVerifications(userId: string, taskId: string) {
     const { task, isDev } = await this.loadTaskGraph(taskId);
+    if (!isDev && this.location) {
+      return this.location.listHistory(userId, taskId);
+    }
     await this.authz.assertPermission(userId, PermissionKey.TASK_READ, {
       workspaceId: task.workspaceId,
     });

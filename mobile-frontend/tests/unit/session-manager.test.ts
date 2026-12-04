@@ -138,3 +138,27 @@ describe('SessionManager.acceptAuthResponse', () => {
     expect(states).toContain('ready');
   });
 });
+
+describe('SessionManager.endSession', () => {
+  const {refreshCoordinator} = jest.requireMock('../../src/session/RefreshCoordinator');
+
+  it('refreshes once when the access token expired, so the server session is really revoked', async () => {
+    mockRawRequest
+      .mockResolvedValueOnce({ok: false, status: 401, problem: {type: 'about:blank', title: 'Unauthorized', status: 401}, isNetworkError: false, isCancelled: false})
+      .mockResolvedValueOnce({ok: true, status: 200, data: {}});
+    refreshCoordinator.handleExpiredToken.mockResolvedValue('fresh');
+    await sessionManager.endSession({revokeServer: true});
+    expect(mockRawRequest).toHaveBeenCalledTimes(2);
+    expect(mockDelete).toHaveBeenCalled();
+    expect(sessionManager.getState().status).toBe('signed-out');
+  });
+
+  it('still clears local credentials when the session was already revoked elsewhere', async () => {
+    mockRawRequest.mockResolvedValue({ok: false, status: 401, problem: {type: 'about:blank', title: 'Unauthorized', status: 401}, isNetworkError: false, isCancelled: false});
+    refreshCoordinator.handleExpiredToken.mockResolvedValue(null);
+    await sessionManager.endSession({revokeServer: true});
+    expect(mockRawRequest).toHaveBeenCalledTimes(1);
+    expect(refreshCoordinator.clear).toHaveBeenCalled();
+    expect(mockDelete).toHaveBeenCalled();
+  });
+});

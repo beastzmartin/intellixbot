@@ -1,8 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import {
-  canQueueDecisionOffline,
-  isApprovalConflict,
   registerApprovalSyncHandlers,
 } from '../../../src/features/approvals/services/approvalOfflineService';
 import {
@@ -72,6 +70,7 @@ const makeDetail = (over: Partial<ApprovalDetails> = {}): ApprovalDetails => ({
       mode: 'ALL',
       status: 'AWAITING_DECISION',
       expected: [],
+      carriedOver: false,
       requireComment: false,
       requireProof: false,
       allowDelegation: true,
@@ -89,6 +88,8 @@ const makeDetail = (over: Partial<ApprovalDetails> = {}): ApprovalDetails => ({
     approve: true,
     reject: true,
     requestChanges: true,
+    requestProof: false,
+    retryBlocked: false,
     delegate: false,
     reassign: false,
     escalate: false,
@@ -139,91 +140,16 @@ describe('Module A — Approvals', () => {
     expect(summary.request?.id).toBe('apr-1');
   });
 
-  it('recognizes all backend 409 concurrency conflict codes', () => {
-    expect(isApprovalConflict(409)).toBe(true);
-    expect(isApprovalConflict(400, 'STAGE_ALREADY_DECIDED')).toBe(true);
-    expect(isApprovalConflict(400, 'APPROVAL_ALREADY_RESOLVED')).toBe(true);
-    expect(isApprovalConflict(400, 'ALREADY_RESPONDED')).toBe(true);
-    expect(isApprovalConflict(400, 'APPROVAL_STALE')).toBe(true);
-    expect(isApprovalConflict(400, 'TASK_NOT_AVAILABLE')).toBe(true);
-    expect(isApprovalConflict(400, 'VALIDATION_ERROR')).toBe(false);
-  });
-
-  it('enforces offline policy gates for proof, required comments, and checklists', () => {
-    const detail = makeDetail();
-    const baseStage = detail.levels[0];
-    if (baseStage == null) {
-      throw new Error('Expected baseStage');
-    }
-    const proofStage = {...baseStage, requireProof: true};
-    expect(canQueueDecisionOffline(detail, proofStage, 'APPROVE', 'ok', []).allowed).toBe(false);
-
-    expect(canQueueDecisionOffline(detail, baseStage, 'REJECT', '', []).allowed).toBe(false);
-    expect(canQueueDecisionOffline(detail, baseStage, 'REQUEST_CHANGES', ' ', []).allowed).toBe(false);
-
-    const commentStage = {...baseStage, requireComment: true};
-    expect(canQueueDecisionOffline(detail, commentStage, 'APPROVE', '', []).allowed).toBe(false);
-    expect(canQueueDecisionOffline(detail, commentStage, 'APPROVE', 'Looks good', []).allowed).toBe(true);
-
-    const checklistStage = {
-      ...baseStage,
-      reviewChecklist: [{id: 'c1', label: 'Check budget', required: true}],
-    };
-    expect(canQueueDecisionOffline(detail, checklistStage, 'APPROVE', 'ok', []).allowed).toBe(false);
-    expect(canQueueDecisionOffline(detail, checklistStage, 'APPROVE', 'ok', ['c1']).allowed).toBe(true);
-  });
-
-  it('replays FIFO outbox items and marks 409/stale version conflicts without overwriting server state', async () => {
-    const scope = makeScope();
+  it('never sends a queued decision: it fails visibly and no write is made', async () => {
+    await AsyncStorage.clear();
+    await outboxQueue.ensureLoaded();
     registerApprovalSyncHandlers();
-
-    const m1 = await outboxQueue.enqueueApprovalDecision(scope, {
-      approvalId: 'apr-1',
-      decision: 'APPROVE',
-      comment: 'Approved offline',
-      stageId: 'stage-1',
-      submissionVersion: 3,
-    });
-    const m2 = await outboxQueue.enqueueApprovalDecision(scope, {
-      approvalId: 'apr-2',
-      decision: 'APPROVE',
-      comment: 'Approved second',
-      stageId: 'stage-2',
-      submissionVersion: 1,
-    });
-
-    expect(m1.idempotencyKey).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
-    );
-
-    // apr-1 succeeds
-    approvalsApi.fetchApprovalDetails.mockResolvedValueOnce({ok: true, data: makeDetail({id: 'apr-1'})});
-    approvalsApi.submitApprovalDecision.mockResolvedValueOnce({
-      stillCurrent: true,
-      result: {ok: true, data: {id: 'apr-1', status: 'APPROVED'}},
-    });
-    approvalsApi.fetchApprovalDetails.mockResolvedValueOnce({
-      ok: true,
-      data: makeDetail({id: 'apr-1', status: 'APPROVED', displayStatus: 'Approved'}),
-    });
-
-    // apr-2 already decided on server -> submissionVersion bumped to 2 -> conflict
-    approvalsApi.fetchApprovalDetails.mockResolvedValueOnce({
-      ok: true,
-      data: makeDetail({id: 'apr-2', submissionVersion: 2, status: 'REJECTED', displayStatus: 'Rejected'}),
-    });
+    const scope = makeScope();
+    await outboxQueue.enqueueApprovalDecision(scope, {approvalId: 'apr-1', decision: 'APPROVE', submissionVersion: 3});
 
     await offlineSyncEngine.flushScope(scope);
 
-    // First decision was submitted with preserved idempotency key and removed
-    expect(approvalsApi.submitApprovalDecision).toHaveBeenCalledTimes(1);
-    expect(approvalsApi.submitApprovalDecision.mock.calls[0]?.[2]?.idempotencyKey).toBe(
-      m1.idempotencyKey,
-    );
-
-    const remaining = outboxQueue.getForScope(scope);
-    expect(remaining.map(r => r.localMutationId)).toEqual([m2.localMutationId]);
-    expect(remaining[0]?.status).toBe('conflict');
-    expect(remaining[0]?.conflictCode).toBe('STAGE_ALREADY_DECIDED');
+    expect(approvalsApi.submitApprovalDecision).not.toHaveBeenCalled();
+    expect(outboxQueue.getForScope(scope).map(m => m.status)).toEqual(['failed']);
   });
 });

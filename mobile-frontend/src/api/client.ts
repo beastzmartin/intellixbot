@@ -15,6 +15,7 @@
 
 import {getApiBase, API_PREFIX, PRE_SESSION_PATHS} from '../config/api';
 
+import {getInstallId} from './installId';
 import {extractProblemDetails, type ProblemDetails} from './problem-details';
 
 export const SAFE_RETRY_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -142,8 +143,17 @@ export async function rawRequest<T>(
     headers['Idempotency-Key'] = idempotencyKey;
   }
 
+  // Sign-ins are writes; the marker keeps them from looking like a new device each time.
+  if (!SAFE_RETRY_METHODS.has(method)) {
+    headers['X-Device-Id'] = await getInstallId();
+  }
+
   const init: RequestInit = {
     method,
+    // Bearer-only client. The server also sets auth cookies on native sign-ins,
+    // and a cookie-bearing write without Authorization or an allowed Origin is
+    // refused (403 CSRF_ORIGIN_REJECTED). Never send or store cookies.
+    credentials: 'omit',
     headers,
     body: body != null ? (isFormData ? (body as RequestInit['body']) : JSON.stringify(body)) : undefined,
   };

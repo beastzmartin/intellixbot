@@ -6,6 +6,40 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Added (Location-Based Task Management — 2026-12-04)
+- Task location modes (none, informational, required to start, to complete, or both) with a site, up to 20 checkpoints and server-clamped geofence thresholds; version 1 configs read unchanged.
+- Check-in, checkpoint and check-out endpoints; start blocked until check-in on every status path; completion blocked until check-out and required checkpoints.
+- Conservative geofence decision (accuracy circle, `UNCERTAIN` at the boundary, server-clock freshness, mock-location risk flag), assignee-only recording, idempotent retries, replay and duplicate protection, advisory-lock concurrency control.
+- Saved workspace locations (snapshot into tasks), nearby assigned tasks API, location retention settings with purge, coordinate privacy in history.
+- Web: location editor in Add/Edit Task, task drawer location panel, Settings → Locations. Mobile: location panel with every capture state, browser preview fallback labelled `BROWSER`, offline `location.reading` outbox kind.
+- Migration `20261217000000_task_location_management` (additive); OpenAPI re-exported; report `docs/product/LOCATION_TASKS_REPORT.md`.
+
+### Fixed (Location verification — 2026-12-04)
+- Future client capture times counted as fresh; any task reader could verify; boundary readings ignored accuracy; any task reader saw employee coordinates; reviewers could approve their own exception.
+
+### Added (Organizational Hierarchy, RBAC & System Integrity Audit — 2026-12-04)
+- Completed read-only platform-wide organizational hierarchy, RBAC, task access, notification, approval, HRMS, real-time, and cross-platform parity audit across `backend/`, `web-frontend/`, `mobile-frontend/`, and `backend/prisma/schema.prisma`.
+- Authored 17 structured audit reports (`00_EXECUTIVE_SUMMARY.md`–`15_IMPLEMENTATION_ROADMAP.md` and `MASTER_HIERARCHY_AUDIT_REPORT.md`) in `docs/audits/organizational-hierarchy/` with 12 Mermaid architecture diagrams, full RBAC & Notification Recipient matrices, 18-category System Health Scorecard, 30 verified findings (`HIER-001`–`HIER-030`), verified unit/integration/typecheck execution ledger, 30-case edge-test evaluation matrix, and an 8-phase remediation roadmap (`DEC-158`).
+
+### Changed (Mobile Approvals & Ideas — 2026-12-04)
+- Approvals is a decision inbox with all web views, server filters, a full review screen with level timeline, confirmation sheets for every server-offered action and a tab badge.
+- Ideas has a compact list and a full detail screen with review, discussion, history and conversion controls.
+- Approval decisions are no longer queued offline. Fixed: idea review from the phone sent a canned rejection text; department-visibility capture sent no departments.
+
+### Fixed (Mobile cookie handling, ACC-008 — 2026-12-04)
+- The mobile app no longer sends or stores cookies (`credentials: 'omit'`), so the cookies set at sign-in cannot get refresh or OTP send rejected with `403 CSRF_ORIGIN_REJECTED`. The server check is unchanged. Not verified on a simulator or device. 
+- ACC-009: so that native sign-ins are not each treated as a new device, the app sends a per-install `X-Device-Id` header and the backend accepts it when there is no `device_id` cookie.
+
+### Changed (Mobile Account & Security Center — 2026-12-04)
+- The Account tab is one overview (identity, active workspace) with grouped rows: Profile, Preferences, Invitations, Sign-in identities, Sign-in methods, Two-factor, Devices and sessions, Security history, Sign out.
+- Profile has searchable time zone and language selectors, unsaved-change protection, and Save only for a valid change; uploaded avatars now display.
+- Password shows server requirements with show/hide; it can also be removed when another method remains.
+- Two-factor draws the QR code on the device (port of the web encoder, no new dependency).
+- Devices and sessions: current session separated, overflow menu and confirm dialogs for one / others / this / everywhere.
+- Security history is grouped by day with event icons; the workspace switcher is searchable.
+- Fixed: the sign-in screen showed no buttons after signing out.
+- Fixed: sign-out with an expired access token left the server session alive; "sign out of all devices" cleared the phone even when the server refused.
+
 ### Changed (Mobile Tasks module redesign — 2026-12-04)
 - Tasks home is now one workspace with All Tasks, My Tasks and Created by Me over `POST /tasks/query`: server counts, debounced search, filter sheet with removable chips, sorting, grouping, paging, grouped list or status board, remembered view per workspace.
 - My Tasks groups Overdue, Today, Upcoming, No due date and a collapsible Completed section, with today's progress.

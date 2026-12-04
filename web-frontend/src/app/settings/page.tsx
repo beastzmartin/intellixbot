@@ -624,6 +624,12 @@ export default function SettingsPage() {
                     {t.label}
                   </Link>
                 ))}
+                <Link
+                  href="/settings/locations"
+                  className="px-3 py-1.5 rounded-xl border border-border bg-surface hover:bg-surface-hover text-xs font-medium text-foreground transition-colors"
+                >
+                  Locations
+                </Link>
               </div>
               <Link
                 href="/settings/tasks"

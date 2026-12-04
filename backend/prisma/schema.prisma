@@ -516,6 +516,8 @@ model Workspace {
   taskTablePreferences         UserTaskTablePreference[]
   taskCompletionProofs         TaskCompletionProof[]
   taskLocationVerifications    TaskLocationVerification[]
+  savedLocations               WorkspaceLocation[]
+  locationSettings             WorkspaceLocationSettings?
   notificationWorkspaceSetting NotificationWorkspaceSetting?
   notificationWorkspaceEvents  NotificationWorkspaceEventConfig[]
   notificationRules            NotificationRule[]
@@ -4397,6 +4399,17 @@ model TaskLocationVerification {
   exceptionReviewedAt   DateTime? @map("exception_reviewed_at")
   exceptionReviewNote   String?   @map("exception_review_note")
   deviceHint            String?   @map("device_hint")
+  /// CHECK_IN, CHECK_OUT, CHECKPOINT. Rows from before this column existed were completion checks.
+  phase                 String    @default("CHECK_OUT")
+  checkpointId          String?   @map("checkpoint_id")
+  /// MOBILE or BROWSER, as declared by the client
+  deviceSource          String?   @map("device_source")
+  clientEventId         String?   @map("client_event_id")
+  marginMeters          Float?    @map("margin_meters")
+  riskFlags             String?   @map("risk_flags") // JSON string[]
+  isMocked              Boolean   @default(false) @map("is_mocked")
+  queuedOffline         Boolean   @default(false) @map("queued_offline")
+  coordinatesPurgedAt   DateTime? @map("coordinates_purged_at")
   createdAt             DateTime  @default(now()) @map("created_at")
   updatedAt             DateTime  @updatedAt @map("updated_at")
 
@@ -4405,9 +4418,52 @@ model TaskLocationVerification {
   user              User      @relation("TaskLocationUser", fields: [userId], references: [id], onDelete: Cascade)
   exceptionReviewer User?     @relation("TaskLocationReviewer", fields: [exceptionReviewedById], references: [id], onDelete: SetNull)
 
+  @@unique([taskId, userId, clientEventId], map: "task_location_verifications_task_user_client_event_key")
   @@index([taskId, createdAt])
   @@index([workspaceId, status])
+  @@index([taskId, phase, status], map: "task_location_verifications_task_id_phase_status_idx")
+  @@index([workspaceId, createdAt], map: "task_location_verifications_workspace_id_created_at_idx")
   @@map("task_location_verifications")
+}
+
+/// Reusable workspace work locations (offices, branches, warehouses, client sites).
+/// Tasks copy a location's coordinates when it is chosen, so editing or archiving
+/// a saved location never changes existing tasks or their verification history.
+model WorkspaceLocation {
+  id                  String    @id @default(uuid())
+  workspaceId         String    @map("workspace_id")
+  name                String
+  kind                String    @default("OTHER") // OFFICE, BRANCH, WAREHOUSE, CLIENT_SITE, OTHER
+  address             String?
+  latitude            Float
+  longitude           Float
+  defaultRadiusMeters Float     @default(100) @map("default_radius_meters")
+  notes               String?
+  archivedAt          DateTime? @map("archived_at")
+  createdById         String?   @map("created_by_id")
+  updatedById         String?   @map("updated_by_id")
+  version             Int       @default(1)
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, archivedAt])
+  @@map("workspace_locations")
+}
+
+/// Location privacy settings per workspace.
+model WorkspaceLocationSettings {
+  workspaceId   String   @id @map("workspace_id")
+  /// Captured coordinates older than this are erased; the outcome record stays for audit.
+  retentionDays Int      @default(365) @map("retention_days")
+  updatedById   String?  @map("updated_by_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@map("workspace_location_settings")
 }
 
 // ---------------------------------------------------------------------------

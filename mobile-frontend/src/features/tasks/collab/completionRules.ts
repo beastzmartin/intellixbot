@@ -215,6 +215,16 @@ export function locationStatusLabel(status: string): {label: string; tone: 'info
       return {label: 'Location not accurate enough', tone: 'warning'};
     case 'PERMISSION_DENIED':
       return {label: 'Location permission denied', tone: 'warning'};
+    case 'UNCERTAIN':
+      return {label: 'Too close to the edge to confirm', tone: 'warning'};
+    case 'STALE':
+      return {label: 'Reading too old', tone: 'warning'};
+    case 'CLOCK_INVALID':
+      return {label: 'Device time is wrong', tone: 'warning'};
+    case 'RISK_FLAGGED':
+      return {label: 'Simulated location reported', tone: 'danger'};
+    case 'PENDING_REVIEW':
+      return {label: 'Taken offline, waiting for review', tone: 'info'};
     default:
       return {label: 'Could not verify', tone: 'warning'};
   }

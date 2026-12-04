@@ -207,7 +207,7 @@ export class TasksController {
     if (!this.completionEngine) {
       throw new BadRequestException({ code: 'ENGINE_UNAVAILABLE', message: 'Completion engine not available.' });
     }
-    return this.completionEngine.requestLocationException(userId, taskId, dto.reason);
+    return this.completionEngine.requestLocationException(userId, taskId, dto.reason, { phase: dto.phase, checkpointId: dto.checkpointId });
   }
 
   @Post('tasks/:taskId/location/exception/review')
@@ -225,6 +225,7 @@ export class TasksController {
     return this.completionEngine.reviewLocationException(userId, taskId, {
       decision: normalizedDecision,
       note: dto.note ?? dto.comment,
+      verificationId: dto.verificationId,
     });
   }
 

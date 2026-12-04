@@ -510,7 +510,11 @@ describe('Part 08B: Scheduling, Recurrence, WhatsApp Reminders, Location Verific
     expect(outRes.status).toBe('OUTSIDE_RADIUS');
 
     await completionEngine.requestLocationException(DEV_ADMIN_USER_ID, taskId, 'Indoor signal blockage');
-    const approvedLoc = await completionEngine.reviewLocationException(DEV_ADMIN_USER_ID, taskId, {
+    // Nobody decides their own exception.
+    await expect(
+      completionEngine.reviewLocationException(DEV_ADMIN_USER_ID, taskId, { decision: 'APPROVE' }),
+    ).rejects.toThrow(ForbiddenException);
+    const approvedLoc = await completionEngine.reviewLocationException(bobId, taskId, {
       decision: 'APPROVE',
       note: 'Approved by supervisor',
     });

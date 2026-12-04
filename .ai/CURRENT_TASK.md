@@ -1,5 +1,38 @@
 # Active Task Specification
 
+## Completed (2026-12-04): Location-Based Task Management (Part 01)
+
+- **Status**: `COMPLETED` in code, `PARTIALLY VERIFIED`. Not committed. Branch `feat/mobile-app`.
+- **Deliverables**: `backend/src/modules/tasks/location/` (policy, service, controller), migration `20261217000000_task_location_management`, start gate on all status paths, completion gate for check-out/checkpoints; web `TaskLocationEditor`, `TaskLocationPanel`, `/settings/locations`; mobile `LocationPanel` rewrite, adapter (native → browser preview, mock flag, settings), outbox kind `location.reading`; tests; `docs/product/LOCATION_TASKS_REPORT.md`.
+- **Verification / gaps**: see `.ai/PROGRESS.md` and `.ai/KNOWN_ISSUES.md` §39.
+
+---
+
+## Completed (2026-12-04): Organizational Hierarchy, RBAC & System Integrity Audit (`docs/audits/organizational-hierarchy/`)
+
+- **Status**: `COMPLETED` (Read-only audit & reporting phase — zero application source modifications, zero destructive DB commands).
+- **Deliverables**: 17 audit reports in `docs/audits/organizational-hierarchy/` (`00_EXECUTIVE_SUMMARY.md`..`15_IMPLEMENTATION_ROADMAP.md`, `MASTER_HIERARCHY_AUDIT_REPORT.md`), plus consolidated single-file bundle `docs/audits/organizational-hierarchy/INTELLIX_FULL_HIERARCHY_RBAC_AUDIT_BUNDLE.md` (174,097 bytes, 1,469 lines). covering 256 Prisma models, 35 migrations, 62 controllers / 1,121 endpoints, 230 RBAC permission keys, 97 notification event definitions, Web (`Next.js`) & Mobile (`React Native`) parity, 12 Mermaid architecture diagrams, and `HIER-001`..`HIER-030` findings + 8-phase remediation roadmap.
+- **Verification**: Backend unit (43 suites / 426 tests PASS), backend integration (7 suites / 33 tests PASS), cross-tenant E2E (11 tests PASS), web unit (31 suites / 160 tests PASS), web & backend `tsc` PASS, mobile tests (51/63 suites, 992 pass / 72 skipped), mobile `check:permissions-drift` (230/230 PASS), mobile `tsc --noEmit` (6 test fixture errors), live PostgreSQL E2E suites `NOT VERIFIED` (`POSTGRES_DOWN_OR_UNREACHABLE`).
+
+---
+
+## Completed (2026-12-04): Mobile Approvals & Ideas redesign (`mobile-frontend/`)
+
+- **Status**: `COMPLETED` in code, `PARTIALLY VERIFIED`. Not committed. Branch `feat/mobile-app`.
+- **Deliverables and gaps**: `mobile-frontend/docs/APPROVALS_IDEAS_REPORT.md`.
+- **Verification**: live `live-approvals-ideas.test.ts` 5/5; `npm test` 992 passed / 72 skipped; `tsc` 6 fixture errors; eslint only the 16 baseline; signed-in web preview at 375px light and dark. No native run.
+
+---
+
+## Completed (2026-12-04): Mobile Account & Security Center (`mobile-frontend/`)
+
+- **Status**: `COMPLETED` in code, `PARTIALLY VERIFIED`. Not committed. Branch `feat/mobile-app`.
+- **Deliverables**: `src/features/account/{ui,icons,logic,hooks,qr,QrCode,Avatar,timezones}`; screens AccountHome (replaces AccountSecurityScreen, route name `AccountSecurity` kept), Profile, Preferences, Identities, SignInMethods, ChangePassword, TwoFactor, SecurityEvents, Devices, IdentifierSheet; searchable `WorkspaceSwitcherSheet`; logout retry in `SessionManager.endSession`; `tests/unit/account/`, `tests/integration/live-account-center.test.ts`.
+- **Verification**: see `.ai/PROGRESS.md`.
+- **Not done / not verified**: see `.ai/KNOWN_ISSUES.md` §36.
+
+---
+
 ## Completed (2026-12-04): Mobile Tasks module redesign (`mobile-frontend/`)
 
 - **Status**: `COMPLETED` in code, `PARTIALLY VERIFIED`. Not committed. Branch `feat/mobile-app`.

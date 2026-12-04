@@ -1,21 +1,19 @@
 import {useCallback, useEffect, useState} from 'react';
 
 import {useCapability} from '../../../access/usePermission';
-import {invalidateScoped, useScopedPagedList, useScopedQuery} from '../../../api/scoped';
+import {useScopedPagedList, useScopedQuery} from '../../../api/scoped';
 import {readScopedCache, writeScopedCache} from '../../../infrastructure/offline';
 import {useRealtimeEventSubscription} from '../../../infrastructure/realtime';
 import type {ConfirmedScope} from '../../workspaces/types';
 import {fetchIdeaComments, fetchIdeaDetail, fetchIdeasList, fetchIdeasMeta} from '../api/ideasApi';
+import {useIdeasChanged} from '../bus';
+import {ideaFilterCount, ideaQuery, type IdeaFilters} from '../logic';
 import {loadIdeaDrafts, type OfflineIdeaDraft} from '../services/ideaDraftStore';
-import type {IdeaItem, IdeaScopeFilter, IdeaSpaceFilter} from '../types';
+import type {IdeaItem} from '../types';
 
-export function useIdeasInbox(
-  scope: ConfirmedScope,
-  space: IdeaSpaceFilter,
-  scopeFilter: IdeaScopeFilter,
-  search: string,
-  sort: string,
-) {
+const EVENTS = ['idea.'];
+
+export function useIdeasInbox(scope: ConfirmedScope, view: string, search: string, filters: IdeaFilters) {
   const canRead = useCapability('ideas.read', scope) === 'allowed';
   const [cached, setCached] = useState<ReadonlyArray<IdeaItem> | null>(null);
   const [drafts, setDrafts] = useState<OfflineIdeaDraft[]>([]);
@@ -35,64 +33,49 @@ export function useIdeasInbox(
     load: useCallback(signal => fetchIdeasMeta(scope, signal), [scope]),
   });
 
+  const term = search.trim();
+  const query = ideaQuery(view, filters);
+  const key = JSON.stringify(query);
+  const plain = term === '' && ideaFilterCount(filters) === 0;
+
   const list = useScopedPagedList<IdeaItem>({
     scope,
-    key: ['ideas', 'list', space, scopeFilter, search.trim(), sort],
+    key: ['ideas', 'list', term, key],
     enabled: canRead,
     pageSize: 24,
-    loadPage: useCallback(
-      async (pageIndex, signal) => {
-        const res = await fetchIdeasList(
-          scope,
-          {
-            space,
-            scope: scopeFilter,
-            search: search.trim() || undefined,
-            sort,
-            page: pageIndex + 1,
-            limit: 24,
-          },
-          signal,
-        );
-        if (res != null && res.ok) {
-          if (pageIndex === 0) {
-            void writeScopedCache(scope, `ideas:list:${space}:${scopeFilter}`, res.data.items);
-          }
-          return {ok: true, status: res.status, data: {items: res.data.items, total: res.data.meta.total}};
+    loadPage: async (pageIndex, signal) => {
+      const res = await fetchIdeasList(scope, {...query, search: term || undefined, page: pageIndex + 1, limit: 24}, signal);
+      if (res != null && res.ok) {
+        if (pageIndex === 0 && plain) {
+          void writeScopedCache(scope, `ideas:list:${view}`, res.data.items);
         }
-        return res;
-      },
-      [scope, space, scopeFilter, search, sort],
-    ),
+        return {ok: true, status: res.status, data: {items: res.data.items, total: res.data.meta.total}};
+      }
+      return res;
+    },
   });
 
   useEffect(() => {
-    if (list.status === 'offline' && list.items.length === 0) {
-      void readScopedCache<IdeaItem[]>(scope, `ideas:list:${space}:${scopeFilter}`).then(env => {
-        if (env != null) {
-          setCached(env.payload);
-        }
-      });
-    } else if (list.status === 'ready') {
-      setCached(null);
+    setCached(null);
+    if (list.status !== 'offline' || !plain) {
+      return;
     }
-  }, [scope, space, scopeFilter, list.status, list.items.length]);
+    let live = true;
+    void readScopedCache<IdeaItem[]>(scope, `ideas:list:${view}`).then(env => {
+      if (live && env != null) {
+        setCached(env.payload);
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [scope, view, list.status, plain]);
 
-  const onRealtime = useCallback(() => {
-    invalidateScoped(['ideas'], scope);
-    list.refresh();
-  }, [scope, list]);
+  const {refresh} = list;
+  useIdeasChanged(refresh);
+  useRealtimeEventSubscription(scope, EVENTS, refresh);
 
-  useRealtimeEventSubscription(scope, ['idea.'], onRealtime);
-
-  return {
-    canRead,
-    meta,
-    list,
-    cached,
-    drafts,
-    reloadDrafts,
-  };
+  return {canRead, meta, list, cached, drafts, reloadDrafts};
 }
 
 export function useIdeaDetail(scope: ConfirmedScope, ideaId: string) {
@@ -134,19 +117,19 @@ export function useIdeaDetail(scope: ConfirmedScope, ideaId: string) {
     }
   }, [scope, ideaId, query.status, query.data]);
 
+  const refreshDetail = query.refresh;
+  const refreshComments = comments.refresh;
   const onRealtime = useCallback(
     (event: {resourceId?: string | undefined}) => {
       if (event.resourceId == null || event.resourceId === ideaId) {
-        invalidateScoped(['ideas', 'detail', ideaId], scope);
-        invalidateScoped(['ideas', 'comments', ideaId], scope);
-        query.refresh();
-        comments.refresh();
+        refreshDetail();
+        refreshComments();
       }
     },
-    [scope, ideaId, query, comments],
+    [ideaId, refreshDetail, refreshComments],
   );
 
-  useRealtimeEventSubscription(scope, ['idea.'], onRealtime);
+  useRealtimeEventSubscription(scope, EVENTS, onRealtime);
 
   return {
     canRead,

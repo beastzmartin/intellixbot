@@ -7,6 +7,7 @@
  * detail stacks, search text, cursors and selections start empty.
  */
 
+import {registerLocationSyncHandlers} from '../features/tasks/location/locationOfflineService';
 import {createBottomTabNavigator} from '@react-navigation/bottom-tabs';
 import {useNavigation} from '@react-navigation/native';
 import {createNativeStackNavigator, type NativeStackNavigationOptions} from '@react-navigation/native-stack';
@@ -19,14 +20,19 @@ import {organizationAnswers} from '../access/organizationAnswers';
 import {Glyph, type GlyphName} from '../design/components/Glyph';
 import {useTheme} from '../design/theme';
 import {fontFamilies} from '../design/typography';
-import {AccountSecurityScreen} from '../features/account/screens/AccountSecurityScreen';
+import {AccountHomeScreen} from '../features/account/screens/AccountHomeScreen';
 import {ChangePasswordScreen} from '../features/account/screens/ChangePasswordScreen';
+import {DevicesScreen} from '../features/account/screens/DevicesScreen';
+import {IdentitiesScreen} from '../features/account/screens/IdentitiesScreen';
+import {PreferencesScreen} from '../features/account/screens/PreferencesScreen';
 import {ProfileScreen} from '../features/account/screens/ProfileScreen';
 import {SecurityEventsScreen} from '../features/account/screens/SecurityEventsScreen';
+import {SignInMethodsScreen} from '../features/account/screens/SignInMethodsScreen';
 import {TwoFactorScreen} from '../features/account/screens/TwoFactorScreen';
 import {AiAssistantScreen} from '../features/ai/screens/AiAssistantScreen';
 import {AiTaskCreatorScreen} from '../features/ai/screens/AiTaskCreatorScreen';
 import {AnalyticsScreen} from '../features/analytics/screens/AnalyticsScreen';
+import {useApprovalDashboard} from '../features/approvals/hooks/useApprovals';
 import {ApprovalDetailScreen} from '../features/approvals/screens/ApprovalDetailScreen';
 import {ApprovalsInboxScreen} from '../features/approvals/screens/ApprovalsInboxScreen';
 import {registerApprovalSyncHandlers} from '../features/approvals/services/approvalOfflineService';
@@ -211,9 +217,14 @@ export function AccountStackScreens({withWorkspaceHeader}: {withWorkspaceHeader:
     <AccountStack.Navigator screenOptions={options}>
       <AccountStack.Screen
         name="AccountSecurity"
-        component={AccountSecurityScreen}
+        component={AccountHomeScreen}
         options={withWorkspaceHeader ? {headerTitle: renderWorkspaceHeader} : {title: 'Account'}}
       />
+      <AccountStack.Screen name="Preferences" component={PreferencesScreen} options={{title: 'Preferences'}} />
+      <AccountStack.Screen name="NotificationSettings" component={NotificationSettingsScreen} options={{title: 'Notification settings'}} />
+      <AccountStack.Screen name="Identities" component={IdentitiesScreen} options={{title: 'Sign-in identities'}} />
+      <AccountStack.Screen name="SignInMethods" component={SignInMethodsScreen} options={{title: 'Sign-in methods'}} />
+      <AccountStack.Screen name="Devices" component={DevicesScreen} options={{title: 'Devices and sessions'}} />
       <AccountStack.Screen name="ChangePassword" component={ChangePasswordScreen} options={{title: 'Password'}} />
       <AccountStack.Screen name="Profile" component={ProfileScreen} options={{title: 'Profile'}} />
       <AccountStack.Screen name="TwoFactor" component={TwoFactorScreen} options={{title: 'Two-factor authentication'}} />
@@ -308,6 +319,9 @@ export function TenantNavigator(): React.JSX.Element {
 
   useRealtimeLifecycle(scope);
 
+  // The Approvals badge is the server's own "awaiting my decision" count.
+  const awaiting = useApprovalDashboard(scope).data?.metrics.awaitingMyApproval ?? 0;
+
   // Repo unit 13: authoritative unread counts + live refresh; push registration follows
   // every confirmed scope (sign-in and each workspace switch).
   useEffect(() => {
@@ -331,6 +345,7 @@ export function TenantNavigator(): React.JSX.Element {
     registerApprovalSyncHandlers();
     registerTaskSyncHandlers();
     registerChecklistSyncHandlers();
+    registerLocationSyncHandlers();
     registerProjectSyncHandlers();
     registerNotificationSyncHandlers();
     void offlineSyncEngine.flushScope(scope);
@@ -502,7 +517,11 @@ export function TenantNavigator(): React.JSX.Element {
       }}
     >
       {tabs.map(t => (
-        <Tabs.Screen key={t.name} name={t.name} component={t.component} options={{title: t.title, tabBarAccessibilityLabel: t.title}} />
+        <Tabs.Screen key={t.name} name={t.name} component={t.component} options={
+            t.name === 'ApprovalsTab' && awaiting > 0
+              ? {title: t.title, tabBarBadge: awaiting > 99 ? '99+' : awaiting, tabBarAccessibilityLabel: `${t.title}, ${awaiting} awaiting your decision`, tabBarBadgeStyle: {backgroundColor: tokens.brandPrimary, color: tokens.textOnBrand, fontSize: 11}}
+              : {title: t.title, tabBarAccessibilityLabel: t.title}
+          } />
       ))}
     </Tabs.Navigator>
   );

@@ -233,7 +233,7 @@ describe('location', () => {
 
   it('uses an injected adapter (permission prompt only on Verify)', async () => {
     const captureOnce = jest.fn().mockResolvedValue({kind: 'denied'});
-    setLocationAdapter({isAvailable: () => true, captureOnce});
+    setLocationAdapter({isAvailable: () => true, source: () => 'MOBILE', openSettings: async () => false, captureOnce});
     expect(captureOnce).not.toHaveBeenCalled();
     expect((await getLocationAdapter().captureOnce(5)).kind).toBe('denied');
   });

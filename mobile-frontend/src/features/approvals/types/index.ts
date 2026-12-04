@@ -111,6 +111,9 @@ export const ApprovalDashboardSchema = z.object({
     submittedByMe: z.number(),
     averageTurnaroundHours: z.number(),
   }),
+  permissions: z
+    .object({viewAll: nbool, viewDepartment: nbool, manage: nbool, reassign: nbool, override: nbool})
+    .optional(),
 });
 export type ApprovalDashboard = z.infer<typeof ApprovalDashboardSchema>;
 
@@ -268,6 +271,14 @@ export const ApprovalDetailsSchema = z.object({
   task: ApprovalTaskRefSchema.extend({
     description: nstr,
     attachments: z.array(ApprovalAttachmentSchema).optional().default([]),
+    creator: ApprovalPersonSchema.nullable().optional(),
+    assignments: z.array(z.object({userId: str, user: ApprovalPersonSchema.nullable().optional()})).optional().default([]),
+    checklists: z.array(z.object({items: z.array(z.object({id: str, title: str, isCompleted: nbool})).optional().default([])})).optional().default([]),
+    customValues: z.array(z.object({id: str, value: z.unknown().optional(), customField: z.object({name: str, fieldType: nstr})})).optional().default([]),
+    proofSubmissions: z
+      .array(z.object({id: str, version: nnum, notes: nstr, externalUrl: nstr, submittedBy: ApprovalPersonSchema.nullable().optional()}))
+      .optional()
+      .default([]),
   })
     .nullable()
     .optional(),
@@ -278,6 +289,23 @@ export const ApprovalDetailsSchema = z.object({
   comments: z.array(ApprovalCommentRecordSchema).optional().default([]),
   timeline: z.array(ApprovalTimelineEntrySchema).optional().default([]),
   actions: ApprovalActionsSchema,
+  /** The step the server holds until approval (approval-gate.service.ts guard()). Shape depends on `type`. */
+  pendingChange: z.unknown().optional(),
+  submissions: z
+    .array(
+      z.object({
+        id: str,
+        version: z.number(),
+        notes: nstr,
+        description: nstr,
+        submittedAt: nstr,
+        createdAt: nstr,
+        submittedBy: ApprovalPersonSchema.nullable().optional(),
+        changed: z.array(str).optional().default([]),
+      }),
+    )
+    .optional()
+    .default([]),
 });
 export type ApprovalDetails = z.infer<typeof ApprovalDetailsSchema>;
 

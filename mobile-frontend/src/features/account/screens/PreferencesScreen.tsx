@@ -1,0 +1,57 @@
+/** Personal preferences (never workspace settings): time format and notifications. */
+
+import type {NativeStackScreenProps} from '@react-navigation/native-stack';
+import React from 'react';
+
+import {ScreenState} from '../../../design/components/ScreenState';
+import type {AccountStackParamList} from '../../../navigation/types';
+import {useOptionalScope, workspaceContext} from '../../workspaces';
+import {useAction, useResource} from '../hooks';
+import {loadProfile, updateProfile} from '../security';
+import {Group, Message, Page, Row, Skeleton, Status} from '../ui';
+
+type Props = NativeStackScreenProps<AccountStackParamList, 'Preferences'>;
+
+export function PreferencesScreen({navigation}: Props): React.JSX.Element {
+  const scope = useOptionalScope();
+  const profile = useResource(loadProfile);
+  const action = useAction();
+
+  if (profile.data == null) {
+    return profile.error != null ? <ScreenState kind={profile.error.kind} message={profile.error.message} onRetry={() => void profile.reload()} /> : <Skeleton rows={3} />;
+  }
+  const format = profile.data.timeFormat ?? '12H';
+
+  const choose = (timeFormat: '12H' | '24H'): void => {
+    if (timeFormat === format) {
+      return;
+    }
+    void action.run('Save time format', 'Your preferences', () => updateProfile({timeFormat}), async () => {
+      await Promise.all([profile.reload(), workspaceContext.revalidate()]);
+      action.setNotice({tone: 'success', text: 'Saved.'});
+    });
+  };
+
+  return (
+    <Page>
+      <Group title="Time format">
+        {(['12H', '24H'] as const).map(value => (
+          <Row
+            key={value}
+            label={value === '12H' ? '12-hour' : '24-hour'}
+            trailing={format === value ? <Status tone="neutral" label="Selected" /> : null}
+            disabled={action.busy != null}
+            accessibilityLabel={`${value === '12H' ? '12-hour' : '24-hour'}${format === value ? ', selected' : ''}`}
+            onPress={() => choose(value)}
+          />
+        ))}
+      </Group>
+      <Message tone={action.notice?.tone ?? 'neutral'} text={action.notice?.text ?? null} />
+      {scope != null && (
+        <Group title="Notifications">
+          <Row icon="bell" label="Notification settings" detail="What reaches you, quiet hours and push" chevron onPress={() => navigation.navigate('NotificationSettings')} />
+        </Group>
+      )}
+    </Page>
+  );
+}

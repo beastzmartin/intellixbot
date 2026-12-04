@@ -115,6 +115,12 @@ export type AccountStackParamList = {
   Profile: undefined;
   TwoFactor: undefined;
   SecurityEvents: undefined;
+  // Account & Security Center
+  Preferences: undefined;
+  NotificationSettings: undefined;
+  Identities: undefined;
+  SignInMethods: undefined;
+  Devices: undefined;
 };
 
 export type TenantTabParamList = {

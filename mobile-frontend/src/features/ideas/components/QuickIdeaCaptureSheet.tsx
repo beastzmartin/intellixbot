@@ -21,13 +21,14 @@ import {
 } from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
+import {useScopedQuery} from '../../../api/scoped';
 import {Button} from '../../../design/components/Button';
 import {Text} from '../../../design/components/Text';
 import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
 import {VoiceCaptureBar} from '../../ai/components/VoiceCaptureBar';
 import type {ConfirmedScope} from '../../workspaces/types';
-import {createIdea, structureIdeaWithAi, transcribeIdeaAudio} from '../api/ideasApi';
+import {createIdea, fetchIdeasMeta, structureIdeaWithAi, transcribeIdeaAudio} from '../api/ideasApi';
 import {deleteIdeaDraft, saveIdeaDraft, type OfflineIdeaDraft} from '../services/ideaDraftStore';
 import type {IdeaPriority, IdeaVisibility} from '../types';
 
@@ -41,9 +42,9 @@ interface Props {
 }
 
 const VISIBILITIES: ReadonlyArray<{key: IdeaVisibility; label: string}> = [
-  {key: 'PRIVATE', label: 'Sketchpad (Only me)'},
-  {key: 'WORKSPACE', label: 'Open Floor'},
-  {key: 'DEPARTMENTS', label: 'Team Room'},
+  {key: 'PRIVATE', label: 'Only me'},
+  {key: 'WORKSPACE', label: 'Open to workspace'},
+  {key: 'DEPARTMENTS', label: 'Departments'},
 ];
 
 const PRIORITIES: ReadonlyArray<IdeaPriority> = ['LOW', 'MEDIUM', 'HIGH', 'URGENT'];
@@ -68,6 +69,14 @@ export function QuickIdeaCaptureSheet({
   const [enhancing, setEnhancing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [departmentIds, setDepartmentIds] = useState<string[]>([]);
+  const meta = useScopedQuery({
+    scope,
+    key: ['ideas', 'meta'],
+    enabled: visible,
+    load: useCallback(signal => fetchIdeasMeta(scope, signal), [scope]),
+  });
+  const shareable = meta.data?.departments.filter(d => d.canShare) ?? [];
 
   useEffect(() => {
     if (visible) {
@@ -78,6 +87,7 @@ export function QuickIdeaCaptureSheet({
       setVisibility(initialDraft?.visibility ?? 'PRIVATE');
       setTagsRaw(initialDraft?.tags.join(', ') ?? '');
       setErrorText(null);
+      setDepartmentIds([]);
       setEnhancing(false);
       setSaving(false);
     }
@@ -128,6 +138,10 @@ export function QuickIdeaCaptureSheet({
       setErrorText('Enter an idea title or note.');
       return;
     }
+    if (visibility === 'DEPARTMENTS' && departmentIds.length === 0) {
+      setErrorText('Choose at least one department.');
+      return;
+    }
     setSaving(true);
     setErrorText(null);
     try {
@@ -138,6 +152,7 @@ export function QuickIdeaCaptureSheet({
         priority,
         tags: parsedTags,
         visibility,
+        ...(visibility === 'DEPARTMENTS' ? {departmentIds} : {}),
       });
       if (!write.stillCurrent) {
         onClose();
@@ -180,6 +195,7 @@ export function QuickIdeaCaptureSheet({
     priority,
     parsedTags,
     visibility,
+    departmentIds,
     initialDraft?.id,
     onClose,
     onSaved,
@@ -302,6 +318,32 @@ export function QuickIdeaCaptureSheet({
                 );
               })}
             </View>
+
+            {visibility === 'DEPARTMENTS' && (
+              <View style={styles.chipRow}>
+                {shareable.map(d => {
+                  const active = departmentIds.includes(d.id);
+                  return (
+                    <Pressable
+                      key={d.id}
+                      onPress={() => setDepartmentIds(active ? departmentIds.filter(x => x !== d.id) : [...departmentIds, d.id])}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{checked: active}}
+                      style={[styles.chip, {borderColor: active ? tokens.brandPrimary : tokens.borderDefault, backgroundColor: active ? tokens.surfaceElevated : tokens.canvas}]}
+                    >
+                      <Text variant="labelSm" color={active ? 'brand' : 'secondary'}>
+                        {d.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+                {shareable.length === 0 && (
+                  <Text variant="bodySm" color="secondary">
+                    You are not in a department you can share with.
+                  </Text>
+                )}
+              </View>
+            )}
 
             <Text variant="labelSm" color="secondary">
               Priority & Category

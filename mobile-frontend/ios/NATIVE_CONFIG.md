@@ -156,3 +156,28 @@ cd ios && pod install
 ```
 
 The package's native module is auto-linked in React Native 0.76+.
+
+## 10. Device location (`AtmpLocation`, PROPOSED — DEC-136)
+
+Location-aware tasks (check-in, checkpoints, check-out) read the device position through an in-repo native module named `AtmpLocation`. No third-party location library is used. Until the module exists, `src/infrastructure/location/locationAdapter.ts` fails closed. Each attempt is still recorded as `FAILED`, and the person can request an exception.
+
+### 10.1 Info.plist
+
+Foreground ("When In Use") only. The app never asks for "Always" and has no background location mode.
+
+```xml
+<key>NSLocationWhenInUseUsageDescription</key>
+<string>Your location is checked once when you check in, verify a checkpoint or check out of a task that requires it. It is not tracked in the background.</string>
+```
+
+Do **not** add `NSLocationAlwaysAndWhenInUseUsageDescription` or the `location` entry in `UIBackgroundModes`.
+
+### 10.2 Module contract (CoreLocation)
+
+| JS method | Behaviour |
+|---|---|
+| `requestPermission(): Promise<'granted' \| 'denied' \| 'services_off'>` | `CLLocationManager.locationServicesEnabled()` false → `services_off`; `.notDetermined` → `requestWhenInUseAuthorization()` and wait; `.authorizedWhenInUse` / `.authorizedAlways` → `granted`; else `denied`. |
+| `getCurrentPosition({timeoutMs, highAccuracy, maximumAgeMs})` | `desiredAccuracy = kCLLocationAccuracyBest`, `requestLocation()`; reject a fix older than `maximumAgeMs` (0 = only a fresh fix). Resolve `{latitude, longitude, accuracy: horizontalAccuracy, timestamp: ms since epoch, isSimulatedBySoftware: location.sourceInformation?.isSimulatedBySoftware ?? false}`. Reject with "timeout" after `timeoutMs`. Never resolve a negative `horizontalAccuracy`. |
+| `openSettings()` | `UIApplication.openSettingsURLString`. |
+
+Stop updates as soon as one fix is delivered. There is no `startMonitoringSignificantLocationChanges`, no region monitoring and no background task.

@@ -51,6 +51,7 @@ export const SecurityEventsSchema = z.object({
       ipAddress: nstr,
       browser: nstr,
       os: nstr,
+      metadata: z.record(z.unknown()).nullable().optional(),
       createdAt: str,
     }),
   ),
@@ -139,8 +140,13 @@ export async function regenerateRecoveryCodes(): Promise<ApiResult<{recoveryCode
   return parseResult(await req(API_PATHS.ACCOUNT_MFA_RECOVERY_CODES, 'POST'), RecoveryCodesSchema);
 }
 
+/** Idempotent on the server, so it may be replayed once after an access-token refresh. */
 export async function logoutEverywhere(): Promise<ApiResult<unknown>> {
-  return parseResult(await req(API_PATHS.AUTH_LOGOUT_ALL, 'POST'), AnySchema);
+  return parseResult(await sessionManager.performProtectedRequest<unknown>(API_PATHS.AUTH_LOGOUT_ALL, {method: 'POST', idempotencyKey: `logout-all-${Date.now()}`}), AnySchema);
+}
+
+export async function removePassword(): Promise<ApiResult<unknown>> {
+  return parseResult(await req(API_PATHS.ACCOUNT_PASSWORD, 'DELETE'), AnySchema);
 }
 
 /** Copy for this module's server codes. */
@@ -164,6 +170,18 @@ export function securityError(code: string | undefined, detail: string | undefin
       return 'Nothing to remove.';
     case 'INVALID_TIMEZONE':
       return 'That time zone is not recognised.';
+    case 'IDENTIFIER_UNCHANGED':
+      return 'This is already verified on your account.';
+    case 'IDENTIFIER_TAKEN':
+      return 'Another account just claimed this contact. Try again.';
+    case 'OTP_INVALID':
+      return detail ?? 'That code is not correct.';
+    case 'OTP_EXPIRED':
+    case 'OTP_REPLACED':
+    case 'OTP_ALREADY_USED':
+      return 'That code is no longer valid. Request a new one.';
+    case 'OTP_ATTEMPTS_EXCEEDED':
+      return 'Too many wrong codes. Request a new one.';
     case 'INVALID_AVATAR_TYPE':
       return 'Profile pictures must be images.';
     case 'STORAGE_UNAVAILABLE':

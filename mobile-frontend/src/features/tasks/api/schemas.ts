@@ -171,6 +171,8 @@ export const TaskDetailSchema = TaskRowSchema.extend({
   completionProofStatus: nstr,
   requiresLocationVerification: nbool,
   locationVerificationStatus: nstr,
+  /** JSON string or object; read with the location state endpoint, only checked for presence here. */
+  locationVerificationConfig: z.unknown().optional(),
   recurrenceSeriesId: nstr,
   isRecurrenceOccurrence: nbool,
   remindersDisabled: nbool,

@@ -28,7 +28,8 @@ export type OutboxMutationKind =
   | 'checklist.reorder'
   | 'project.comment'
   | 'milestone.status'
-  | 'notification.action';
+  | 'notification.action'
+  | 'location.reading';
 
 export interface ApprovalDecisionPayload {
   readonly approvalId: string;
@@ -112,7 +113,26 @@ export interface NotificationActionPayload {
   readonly action: 'read' | 'archive';
 }
 export type NotificationActionOutboxMutation = OutboxBase & {readonly kind: 'notification.action'; readonly payload: NotificationActionPayload};
+/**
+ * A location reading taken while offline, for a task whose rules accept late
+ * readings for review. The server records it as PENDING_REVIEW (never verified)
+ * if it arrives too late. Coordinates stay on the device only until it syncs.
+ */
+export interface LocationReadingPayload {
+  readonly taskId: string;
+  readonly phase: 'CHECK_IN' | 'CHECK_OUT' | 'CHECKPOINT';
+  readonly checkpointId?: string | undefined;
+  readonly clientEventId: string;
+  readonly latitude: number;
+  readonly longitude: number;
+  readonly accuracyMeters: number;
+  readonly capturedAt: string;
+  readonly deviceSource: 'MOBILE' | 'BROWSER';
+  readonly isMocked?: boolean | undefined;
+}
+export type LocationReadingOutboxMutation = OutboxBase & {readonly kind: 'location.reading'; readonly payload: LocationReadingPayload};
 export type OutboxMutation =
+  | LocationReadingOutboxMutation
   | NotificationActionOutboxMutation
   | ProjectCommentOutboxMutation
   | MilestoneStatusOutboxMutation
@@ -303,6 +323,27 @@ class OfflineOutboxQueueImpl {
       i => !(i.kind === 'checklist.toggle' && i.status === 'queued' && i.accountId === scope.accountId && i.workspaceId === scope.workspaceId && i.payload.itemId === payload.itemId),
     );
     const entry: ChecklistToggleOutboxMutation = {...this.baseFor(scope), kind: 'checklist.toggle', payload};
+    this.items = [...this.items, entry];
+    await this.persist();
+    return entry;
+  }
+
+  /** Queues one offline location reading; one per task + phase + checkpoint (a newer one replaces it). */
+  async enqueueLocationReading(scope: ConfirmedScope, payload: LocationReadingPayload): Promise<LocationReadingOutboxMutation> {
+    await this.ensureLoaded();
+    this.items = this.items.filter(
+      i =>
+        !(
+          i.kind === 'location.reading' &&
+          i.status === 'queued' &&
+          i.accountId === scope.accountId &&
+          i.workspaceId === scope.workspaceId &&
+          i.payload.taskId === payload.taskId &&
+          i.payload.phase === payload.phase &&
+          i.payload.checkpointId === payload.checkpointId
+        ),
+    );
+    const entry: LocationReadingOutboxMutation = {...this.baseFor(scope), kind: 'location.reading', payload};
     this.items = [...this.items, entry];
     await this.persist();
     return entry;

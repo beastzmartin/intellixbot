@@ -363,3 +363,59 @@
 - **MOB2-001** (`CLOSED` 2026-12-04 by repo unit 15): Native registration and the resumable onboarding wizard are built and passed live (`live-part15.test.ts`).
 - **MOB2-002** (`OPEN`, Part 1, low): The iOS vault uses `USER_PRESENCE` access control even without biometric lock, which may prompt on every refresh-token read. Review in Part 1 hardening.
 
+## 36. Mobile Account & Security Center (2026-12-04)
+- **ACC-001**: `GET /account/security-events` has no filter parameters, so history has no filters.
+- **ACC-002**: the backend has no list of supported languages and the app is not translated; the language choice is only stored. The list in `features/account/logic.ts` is static, as is `timezones.ts` (the server validates the zone).
+- **ACC-003**: native app sessions carry no usable user agent, so they appear as "iOS app" / "Android app" with no model. A device name would need a backend field.
+- **ACC-004**: remote revocation is noticed on the next request (or app foreground), not pushed to the app.
+- **ACC-005**: avatar change needs the PROPOSED document picker (DEC-132).
+- **ACC-006**: connecting a Google account from the signed-in app is not offered (disconnect only), as before.
+- **ACC-007**: existing behaviour noticed, not changed: any non-network refresh failure (including 429 or 5xx) signs the device out (`RefreshCoordinator.executeRefresh`).
+- **ACC-008 (fixed 2026-12-04, not verified on a simulator or device)**: auth cookies set on native sign-ins would be replayed by the React Native cookie jar without an `Origin`, so `AuthRequestMiddleware` refused refresh and OTP send (`403 CSRF_ORIGIN_REJECTED`). The mobile client and its download fetches now use `credentials: 'omit'`; the server check is unchanged. Checked: the local backend answers 403 to both with a `refresh_token` cookie and no `Origin`, and not without the cookie; RN 0.76.5 iOS/Android source disables cookies when `withCredentials` is false; unit tests cover the option. The failure itself was never observed natively (no Xcode, Android tools or native projects here).
+- **ACC-009 (fixed 2026-12-04, not verified on a device or a running server)**: with cookies omitted (ACC-008), native apps lost the `device_id` cookie, so later sign-ins would be recorded as `NEW_DEVICE_LOGIN`. The app now sends a stored per-install id as `X-Device-Id` on writes and the backend uses it when there is no `device_id` cookie. Covered by unit tests only; the header is not in the OpenAPI contract. The id comes from `Math.random` (alerts only, not a credential). Existing native users may see one new-device entry at their first sign-in after the update.
+- **Fixed here**: the sign-in screen had no buttons after any sign-out (root navigator reset discarded the provider load).
+- **Not verified**: email add/verify, expired step-up through the UI, offline behaviour in the UI, native iOS/Android and tablet runs, scanning the QR with a real authenticator, email identity flows (no email delivery locally), Google disconnect.
+
+
+## 37. Mobile Approvals & Ideas (2026-12-04)
+
+- Idea review decisions carry no submission version (backend): a decision applies to the latest submission.
+- Not on mobile: bulk approve, standing delegations, reports, rules, review file upload, idea upload/board/bulk/stages. Full list in `mobile-frontend/docs/APPROVALS_IDEAS_REPORT.md`.
+- Not verified: native runs, live realtime in the UI, notification taps, delegate/reassign/escalate/override/request-proof, held-change rendering with real data.
+
+---
+
+## 38. Organizational Hierarchy, RBAC & System Integrity Audit Findings (`HIER-001` – `HIER-030`, 2026-12-04)
+
+Full evidence, line citations, reproduction steps, and remediation specs are documented in `docs/audits/organizational-hierarchy/MASTER_HIERARCHY_AUDIT_REPORT.md`:
+
+- **Critical (`HIER-001` – `HIER-007`)**:
+  - `HIER-001`: Direct task endpoints (`getTask`, `getTaskActivity`, `getTaskComments`, `getTaskAttachments`, `bulkOperations`, `ChecklistsService.listReviewQueue`) bypass `TASK_READ` `PermissionScope` (and `getTaskActivity`/`listReviewQueue` omit `ProjectAccessService`).
+  - `HIER-002`: `ActivityFeedService.getWorkspaceActivity` / `getActivityDetails` / `exportActivity` expose `PRIVATE` & `RESTRICTED` project activity workspace-wide.
+  - `HIER-003`: `EmployeesService.listEmployeeDocuments`/`downloadEmployeeDocument`, `AttendanceService.approveAttendance`, and `HierarchyService.getPerson` skip `getVisibleUserIdsForScope()`.
+  - `HIER-004`: `WorkspacesController.getModuleDisableImpact` has no permission check; `FilesController.assertCanReadAsset` permits downloading `TASK_ATTACHMENT` / `EMPLOYEE_DOCUMENT` / `PROJECT_FILE` with only `WORKSPACE_READ`.
+  - `HIER-005`: Reporting manager scope resolves only 1-hop (`reportingManagerId: actorId`) across HR, Report Center, and RBAC (`managedTeamScope`), omitting indirect subordinates.
+  - `HIER-006`: `NotificationEngineService` dispatches 13+ underscore/prefixed `eventKey`s (`task.status_changed`, `task.comment_added`, `project.member_added`, etc.) that fail exact `NotificationRegistryService.getDescriptor()` lookup against dotted `CORE_NOTIFICATION_EVENTS`, dropping default recipients and workspace rules.
+  - `HIER-007`: `OrganizationsService.suspendMember`/`removeMember` do not cascade to `WorkspaceMembership`, `Employee`, or cache invalidation; `WorkspacesService.removeMember` leaves dangling subordinate `reportingManagerId` and role-assignment rows.
+- **High (`HIER-008` – `HIER-018`)**:
+  - `HIER-008`: `AuthorizationService.can()` grants Org Owners `OWNER_ONLY_PERMISSIONS` and skips `PermissionScope` on `ORG_INHERITED`, while `UserContextService` & `ProjectAccessService` hide org workspaces from non-member Org Admins/Owners.
+  - `HIER-009`: `Team`/`TeamMember` is org-only and orphaned from Workspaces, Departments & RBAC, while `PermissionScope.TEAM` conflates Departments, 1-hop Managers, and combined sets across modules.
+  - `HIER-010`: `TasksService.createTask` omits `TASK_ASSIGN` for non-self assignees; `createSubtask` skips `projectAccess`, `validateActiveInternalAssignees`, `validateAssigneesForProject`, and workload checks.
+  - `HIER-011`: Reporting cycle validation omitted on `secondaryManagerId`, `teamLeadId`, `EmployeesService.createOrLinkEmployee`, and bulk provisioning scopes.
+  - `HIER-012`: `DepartmentsService` & `HierarchyService` mutations never invalidate `AuthorizationService` caches (`secCtxCache`/`matrixCache`).
+  - `HIER-013`: Socket.IO `SubscriptionService.verifyTaskAccess` / `verifyDepartmentAccess` omit `TASK_READ`/scope for non-project tasks; `RealtimeGateway.revokeUserWorkspaceSubscriptions` over-evicts cross-workspace rooms.
+  - `HIER-014`: `ProjectAccessService` omits `createdBy` in `getAccessibleProjectIds`, skips `scopedProjectSet` in `evaluateBatchPermissions`, and `NotificationRecipientService` exposes `PRIVATE` projects to `ADMIN` `memberType`.
+  - `HIER-015`: `AutomationsService` bypasses assignee/project checks in `ASSIGN_USER` and counts `ROUND_ROBIN` assignments across ALL workspaces globally.
+  - `HIER-016`: `AnalyticsService` (`getOperationalInsights`, `getDepartmentAnalytics`, `getOrganizationOverview`) leaks `PRIVATE` project tasks/approvals.
+  - `HIER-017`: Project `customPermissions` overrides skip workspace RBAC intersection on 8 of 12 project actions.
+  - `HIER-018`: `EmployeesService.updateEmployee` does not verify `reportingManagerId` belongs to active member of target `workspaceId`.
+- **Medium & Low (`HIER-019` – `HIER-030`)**: Hardcoded depth bounds & cross-workspace `parentDepartmentId` update gap (`HIER-019`), `PRIVATE` org workspace list leak (`HIER-020`), `PeopleDirectory` perm-vs-scope split & dashboard member fallback leak (`HIER-021`), non-retryable non-tx outbox & empty guest `scopedProjectIds: "[]"` (`HIER-022`), WhatsApp inbound & Mobile admin parity gaps (`HIER-023`), Web `route-access.ts` missing prefixes (`HIER-024`), missing `TEAM_LEADER` system role (`HIER-025`), duplicate `removeAssignee` call & dept fallback (`HIER-026`), stale notification deep-link/titles (`HIER-027`), `DevFallbackStore` drift (`HIER-028`), legacy v1 approval adoption (`HIER-029`), and 6 TS errors in mobile test fixtures (`HIER-030`).
+
+## 39. Location-Based Task Management (2026-12-04)
+- **LOC-001** (`OPEN`, inherent): Location evidence is client-reported; mock/rooted devices or modified clients can fake readings. Server rules are conservative but not spoof-proof. No Play Integrity / App Attest (needs an approved dependency).
+- **LOC-002** (`OPEN`, blocked): `AtmpLocation` native module not implemented — `mobile-frontend/ios` and `android` contain no native projects. Real-device GPS untested.
+- **LOC-003** (`OPEN`): No browser walkthrough yet of `TaskLocationEditor`, `TaskLocationPanel`, `/settings/locations` or the mobile `LocationPanel` (isolated QA stack: API :4105 via `scratchpad/loc-backend.sh`, web :3105 config `location-qa-web`).
+- **LOC-004** (`OPEN`): No nearby-tasks screen (API only); no mobile screens to configure location rules or saved locations.
+- **LOC-005** (`OPEN`): Offline location readings are stored unencrypted in AsyncStorage until synced.
+- **LOC-006** (`OPEN`): Address search uses public Nominatim (pre-existing); needs an approved geocoder for production.
+- **QA-004** (`OPEN`, pre-existing): `part08b-http.e2e-spec.ts` fails at its first request (403 instead of 400) on HEAD as well; unrelated to location.
