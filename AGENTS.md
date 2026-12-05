@@ -72,3 +72,11 @@ Immediately after completing work, you MUST update:
 - **NO DESTRUCTIVE GIT/FS ACTIONS**: Do not run `rm -rf`, reset Git history, or overwrite existing user code without explicit instruction.
 - **NO PREMATURE MOBILE CODING**: Mobile frontend implementation is blocked until the official mobile master prompt is supplied.
 - **NO SILENT TECH ADOPTION**: Any library or technology outside the documented tech stack must be presented as `PROPOSED` and receive formal approval before inclusion.
+
+---
+
+## 4. Deployment Protocol (Backend → Production VPS)
+
+- **Always push to GitHub first, then update the backend.** Every backend change that should go live is committed, pushed to `origin` (https://github.com/beastzmartin/intellixbot), and only then deployed with `infrastructure/deploy/deploy-backend.sh`. The script refuses unpushed commits.
+- Full procedure and server layout: [`docs/operations/VPS_DEPLOYMENT.md`](docs/operations/VPS_DEPLOYMENT.md).
+- Server access details are in the git-ignored `.private/SERVER_CREDENTIALS.md` (local only). App secrets live only on the server in `/opt/intellixbot/.env` and `backend.env`. Never copy either into tracked files, commits, chat or AI memory documents.

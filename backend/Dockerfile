@@ -23,7 +23,8 @@ COPY assets ./assets/
 
 # Generate Prisma Client & compile TypeScript
 RUN npx prisma generate
-RUN npm run build
+# The TypeScript build needs more than the default Node heap; without this it runs out of memory
+RUN NODE_OPTIONS=--max-old-space-size=3072 npm run build
 
 # Prune dev dependencies for lean production container
 RUN npm prune --production

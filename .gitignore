@@ -69,3 +69,6 @@ temp/
 uploads/
 *.dump
 .next-*/
+
+# Local-only secrets (server credentials etc.) - never committed
+.private/
