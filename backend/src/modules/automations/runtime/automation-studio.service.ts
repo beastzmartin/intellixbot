@@ -35,6 +35,8 @@ import {
   parseDefinition,
   WorkflowDefinition,
 } from '../foundation/workflow-definition';
+import { diffDefinitions } from '../foundation/definition-diff';
+import { AutomationCatalogService } from './automation-catalog.service';
 import { AutomationRuntimeService } from './automation-runtime.service';
 import {
   FLOW_SUBWORKFLOW,
@@ -71,6 +73,7 @@ export class AutomationStudioService {
     @Inject(AUTOMATION_CLOCK) private readonly clock: Clock,
     private readonly audit: AuditService,
     private readonly wallet: CentralWalletService,
+    private readonly catalog: AutomationCatalogService,
   ) {}
 
   private async ruleFor(
@@ -190,43 +193,162 @@ export class AutomationStudioService {
           ),
         );
     });
+    const trigger = def.nodes.find((n) => n.kind === 'TRIGGER');
+    const parentHasTask =
+      Boolean(trigger?.capability.key.startsWith('tasks.trigger.')) ||
+      (trigger?.capability.key === MANUAL_TRIGGER && trigger.config.resourceType === 'TASK');
     for (const [i, n] of def.nodes.entries()) {
       if (n.capability.key !== FLOW_SUBWORKFLOW) continue;
+      const path = `nodes[${i}].config`;
       if (n.config.ruleId === ruleId) {
-        out.push(
-          err('SUBWORKFLOW_SELF', `nodes[${i}].config.ruleId`, 'An automation cannot run itself.'),
-        );
+        out.push(err('SUBWORKFLOW_SELF', `${path}.ruleId`, 'An automation cannot run itself.'));
         continue;
       }
-      const v = await this.prisma.automationRuleVersion.findFirst({
-        where: {
-          ruleId: String(n.config.ruleId),
-          version: Number(n.config.version),
-          rule: { workspaceId, engine: 'STUDIO_V1' },
-        },
-      });
-      if (!v?.definition)
+      const child = await this.pinnedChild(workspaceId, n.config);
+      if (!child) {
         out.push(
           err(
             'SUBWORKFLOW_VERSION_MISSING',
-            `nodes[${i}].config`,
+            path,
             'Choose a published version of a Studio automation in this workspace.',
           ),
         );
-      else {
-        const child = parseDefinition(v.definition).definition;
-        if (child?.nodes.find((x) => x.kind === 'TRIGGER')?.capability.key !== MANUAL_TRIGGER) {
-          out.push(
-            err(
-              'SUBWORKFLOW_TRIGGER',
-              `nodes[${i}].config`,
-              'Only automations that run on demand can be called.',
-            ),
-          );
-        }
+        continue;
       }
+      const childTrigger = child.def.nodes.find((x) => x.kind === 'TRIGGER');
+      if (childTrigger?.capability.key !== MANUAL_TRIGGER) {
+        out.push(
+          err('SUBWORKFLOW_TRIGGER', path, 'Only automations that run on demand can be called.'),
+        );
+        continue;
+      }
+      // Inputs: the child receives the parent's task (if any). A child that needs a task cannot run without one.
+      if (childTrigger.config.resourceType === 'TASK' && !parentHasTask) {
+        out.push(
+          err(
+            'SUBWORKFLOW_INPUT_MISMATCH',
+            path,
+            'This automation runs for a task, but this workflow has no task to pass to it.',
+          ),
+        );
+      }
+      // Pinned versions never change, so the whole call chain can be checked now: no rule twice, depth bounded
+      const problem = await this.walkSubworkflows(
+        workspaceId,
+        child.def,
+        [ruleId, child.ruleId],
+        1,
+      );
+      if (problem) out.push(err(problem.code, path, problem.message));
     }
     return out;
+  }
+
+  private async pinnedChild(workspaceId: string, config: JsonObject) {
+    const v = await this.prisma.automationRuleVersion.findFirst({
+      where: {
+        ruleId: String(config.ruleId),
+        version: Number(config.version),
+        rule: { workspaceId, engine: 'STUDIO_V1' },
+      },
+    });
+    const def = v?.definition ? parseDefinition(v.definition).definition : null;
+    return v && def ? { ruleId: v.ruleId, version: v.version, def } : null;
+  }
+
+  /** Follows pinned sub-workflow calls. Depth counts calls below the rule being published. */
+  private async walkSubworkflows(
+    workspaceId: string,
+    def: WorkflowDefinition,
+    chain: string[],
+    depth: number,
+  ): Promise<{ code: string; message: string } | null> {
+    if (depth > RUNTIME_LIMITS.maxSubworkflowDepth)
+      return {
+        code: 'SUBWORKFLOW_TOO_DEEP',
+        message: `Automations may call each other at most ${RUNTIME_LIMITS.maxSubworkflowDepth} levels deep.`,
+      };
+    for (const n of def.nodes) {
+      if (n.capability.key !== FLOW_SUBWORKFLOW) continue;
+      const child = await this.pinnedChild(workspaceId, n.config);
+      if (!child) continue; // reported when that rule itself was published; the runtime fails the step visibly
+      if (chain.includes(child.ruleId))
+        return {
+          code: 'SUBWORKFLOW_RECURSION',
+          message: 'The automations it calls end up calling an automation already in the chain.',
+        };
+      if (depth + 1 > RUNTIME_LIMITS.maxSubworkflowDepth)
+        return {
+          code: 'SUBWORKFLOW_TOO_DEEP',
+          message: `Automations may call each other at most ${RUNTIME_LIMITS.maxSubworkflowDepth} levels deep.`,
+        };
+      const deeper = await this.walkSubworkflows(
+        workspaceId,
+        child.def,
+        [...chain, child.ruleId],
+        depth + 1,
+      );
+      if (deeper) return deeper;
+    }
+    return null;
+  }
+
+  /**
+   * Every check a definition must pass to go live now, shared by publish, rollback and the publish check: schema,
+   * registry and capability state for this person (fresh entitlements), workspace references, fan-out, pinned
+   * sub-workflow chain, schedule and the spending policy against the worst-case run cost.
+   */
+  async publishChecks(userId: string, workspaceId: string, ruleId: string, raw: unknown) {
+    this.entitlements.invalidate(workspaceId);
+    const v = await this.foundation.validateForWorkspace(
+      userId,
+      workspaceId,
+      raw,
+      'PUBLISH',
+      'STUDIO_V1',
+    );
+    const def = parseDefinition(raw).definition;
+    const errors = [
+      ...v.issues.filter((i) => i.severity === 'ERROR'),
+      ...(v.valid && def ? await this.runtimeIssues(workspaceId, ruleId, def) : []),
+      ...(v.valid && def ? await this.scheduleIssues(workspaceId, def) : []),
+    ];
+    const spend = v.valid && def ? await this.spendPolicy(workspaceId, def) : null;
+    if (spend?.error) errors.push(spend.error);
+    return {
+      def,
+      errors,
+      warnings: [
+        ...v.issues.filter((i) => i.severity === 'WARNING'),
+        ...(spend?.warnings || []).map((w) => ({
+          ...w,
+          severity: 'WARNING' as const,
+          path: 'policy',
+        })),
+      ],
+      cost: spend?.bounds ?? null,
+    };
+  }
+
+  /** Dry run of publish for the editor: nothing is written. */
+  async checkPublish(userId: string, ruleId: string, raw?: Record<string, unknown>) {
+    const rule = await this.ruleFor(userId, ruleId);
+    const source = raw ?? rule.draftDefinition;
+    if (!source)
+      throw new ConflictException({
+        code: 'AUTOMATION_DRAFT_CONFLICT',
+        message: 'There is no draft to check.',
+      });
+    const c = await this.publishChecks(userId, rule.workspaceId, ruleId, source);
+    const money = await this.authz.can(userId, PermissionKey.BILLING_VIEW, {
+      workspaceId: rule.workspaceId,
+    });
+    return {
+      valid: c.errors.length === 0,
+      issues: [...c.errors, ...c.warnings],
+      cost: money ? c.cost : null,
+      definitionHash: c.def ? definitionHash(c.def) : null,
+    };
   }
 
   /** Publishes the draft as a new immutable version. In-flight runs stay on the version they started with. */
@@ -244,20 +366,9 @@ export class AutomationStudioService {
       });
     }
     // Plan and permission changes since the editor opened apply now: nothing cached is trusted here
-    this.entitlements.invalidate(rule.workspaceId);
-    const v = await this.foundation.validateForWorkspace(
-      userId,
-      rule.workspaceId,
-      rule.draftDefinition,
-      'PUBLISH',
-      'STUDIO_V1',
-    );
-    const def = parseDefinition(rule.draftDefinition).definition as WorkflowDefinition;
-    const issues = [
-      ...v.issues.filter((i) => i.severity === 'ERROR'),
-      ...(v.valid ? await this.runtimeIssues(rule.workspaceId, ruleId, def) : []),
-      ...(v.valid ? await this.scheduleIssues(rule.workspaceId, def) : []),
-    ];
+    const checks = await this.publishChecks(userId, rule.workspaceId, ruleId, rule.draftDefinition);
+    const def = checks.def as WorkflowDefinition;
+    const issues = checks.errors;
     if (issues.length) {
       await this.audit.logEvent({
         userId,
@@ -272,7 +383,9 @@ export class AutomationStudioService {
     }
     if (rule.status !== 'ACTIVE')
       await this.foundation.assertActiveLimit(rule.workspaceId, rule.id);
-    const warnings = await this.spendWarnings(rule.workspaceId, def);
+    const warnings = checks.warnings
+      .filter((w) => w.path === 'policy')
+      .map((w) => ({ code: w.code, message: w.message }));
     const out = await this.writeVersion(userId, rule.id, rule.activeVersion, def, {
       status: 'ACTIVE',
       expectEngine: 'STUDIO_V1',
@@ -313,28 +426,49 @@ export class AutomationStudioService {
         ];
   }
 
-  /** Paid steps under a spending pause or a zero budget publish, but the publisher is told they will pause. */
-  private async spendWarnings(
-    workspaceId: string,
-    def: WorkflowDefinition,
-  ): Promise<Array<{ code: string; message: string }>> {
+  /**
+   * Spending policy at publish time. Paused spending or a zero budget only warns (paid steps wait at run time). A
+   * monthly budget smaller than the worst-case cost of one run (every paid step that can be reached, parallel and
+   * alternative branches added together) is an error: the version could never complete within it. The live limits
+   * are checked again when each step runs.
+   */
+  private async spendPolicy(workspaceId: string, def: WorkflowDefinition) {
     const paid = def.nodes.some(
       (n) => this.registry.get(n.capability.key, n.capability.version)?.billing.mode === 'PER_USE',
     );
-    if (!paid) return [];
-    const c = await this.wallet.getControl(workspaceId, 'AUTOMATION');
-    const out: Array<{ code: string; message: string }> = [];
+    if (!paid) return { warnings: [], error: null, bounds: null };
+    const [c, bounds] = await Promise.all([
+      this.wallet.getControl(workspaceId, 'AUTOMATION'),
+      this.catalog.costBounds(workspaceId, def),
+    ]);
+    const warnings: Array<{ code: string; message: string }> = [];
+    let error: DefinitionIssue | null = null;
     if (c.paused)
-      out.push({
+      warnings.push({
         code: 'SPEND_PAUSED',
         message: 'Automation spending is paused, so paid steps will wait until it resumes.',
       });
-    if (c.monthlyBudgetMinor === 0)
-      out.push({
+    if (
+      c.monthlyBudgetMinor !== null &&
+      c.monthlyBudgetMinor !== undefined &&
+      bounds.maxMinor > c.monthlyBudgetMinor
+    ) {
+      error = err(
+        'ESTIMATE_EXCEEDS_BUDGET',
+        'policy.budget',
+        `One run can cost up to ${bounds.maxMinor} (minor units, ${bounds.currency ?? 'wallet currency'}) when every paid step it can reach runs, more than the monthly automation budget of ${c.monthlyBudgetMinor}. Raise the budget or remove paid steps.`,
+      );
+    } else if (c.monthlyBudgetMinor === 0)
+      warnings.push({
         code: 'BUDGET_ZERO',
         message: 'The automation budget is zero, so paid steps will wait.',
       });
-    return out;
+    if (bounds.unknownSteps.length)
+      warnings.push({
+        code: 'COST_UNKNOWN',
+        message: `${bounds.unknownSteps.length} paid step(s) have no price yet; they are checked when they run.`,
+      });
+    return { warnings, error, bounds };
   }
 
   /**
@@ -432,11 +566,35 @@ export class AutomationStudioService {
     ruleId: string,
     expectedActive: number,
     def: WorkflowDefinition,
-    opts: { status: string; expectEngine: 'LEGACY' | 'STUDIO_V1'; switchEngine?: boolean },
+    opts: {
+      status: string;
+      expectEngine: 'LEGACY' | 'STUDIO_V1';
+      switchEngine?: boolean;
+      restoredFromVersion?: number;
+      changeNote?: string | null;
+      /** Rollback: the draft becomes the restored definition, only if it is still at this revision. */
+      resetDraft?: { expectedRevision: number };
+    },
   ) {
     const now = this.clock.now();
     const version = await this.prisma.$transaction(async (tx) => {
       const n = expectedActive + 1;
+      if (opts.resetDraft) {
+        const d = await tx.automationRule.updateMany({
+          where: { id: ruleId, draftRevision: opts.resetDraft.expectedRevision },
+          data: {
+            draftDefinition: json(def),
+            draftRevision: { increment: 1 },
+            draftUpdatedAt: now,
+            draftUpdatedById: userId,
+          },
+        });
+        if (!d.count)
+          throw new ConflictException({
+            code: 'AUTOMATION_DRAFT_CONFLICT',
+            message: 'Someone saved the draft meanwhile. Reload it first.',
+          });
+      }
       const switched = await tx.automationRule.updateMany({
         where: { id: ruleId, engine: opts.expectEngine, activeVersion: expectedActive },
         data: {
@@ -462,6 +620,8 @@ export class AutomationStudioService {
           schemaVersion: def.schemaVersion,
           definitionHash: definitionHash(def),
           publishedAt: now,
+          restoredFromVersion: opts.restoredFromVersion ?? null,
+          changeNote: opts.changeNote ?? null,
         },
       });
       // Schedules follow the newest version; runs already started keep theirs
@@ -508,6 +668,204 @@ export class AutomationStudioService {
       definitionHash: version.definitionHash,
       engine: 'STUDIO_V1',
     };
+  }
+
+  // ---------------------------------------------------------------- history, compare, rollback
+
+  private async readableRule(userId: string, ruleId: string) {
+    return this.ruleFor(userId, ruleId, PermissionKey.AUTOMATION_READ);
+  }
+
+  private async versionDefinition(ruleId: string, version: number) {
+    const v = await this.prisma.automationRuleVersion.findUnique({
+      where: { ruleId_version: { ruleId, version } },
+    });
+    const def = v?.definition ? parseDefinition(v.definition).definition : null;
+    if (!v || !def)
+      throw new NotFoundException({
+        code: 'AUTOMATION_VERSION_NOT_FOUND',
+        message: `Version ${version} has no Studio definition.`,
+      });
+    return { row: v, def };
+  }
+
+  /** Published versions, newest first. Immutable; runs reference the version they started on. */
+  async listVersions(userId: string, ruleId: string) {
+    const rule = await this.readableRule(userId, ruleId);
+    const rows = await this.prisma.automationRuleVersion.findMany({
+      where: { ruleId },
+      orderBy: { version: 'desc' },
+    });
+    const [runs, open, users] = await Promise.all([
+      this.prisma.automationRun.groupBy({ by: ['versionId'], where: { ruleId }, _count: true }),
+      this.prisma.automationRun.groupBy({
+        by: ['versionId'],
+        where: { ruleId, status: { in: ['RUNNING', 'WAITING', 'PAUSED'] } },
+        _count: true,
+      }),
+      this.prisma.user.findMany({
+        where: { id: { in: [...new Set(rows.map((r) => r.createdById))] } },
+        select: { id: true, displayName: true },
+      }),
+    ]);
+    const count = (list: typeof runs, id: string) =>
+      list.find((x) => x.versionId === id)?._count ?? 0;
+    const draft = rule.draftDefinition ? parseDefinition(rule.draftDefinition).definition : null;
+    const items = rows.map((r) => {
+      const def = r.definition ? parseDefinition(r.definition).definition : null;
+      return {
+        versionId: r.id,
+        version: r.version,
+        publishedAt: r.publishedAt,
+        publishedBy: users.find((u) => u.id === r.createdById) ?? {
+          id: r.createdById,
+          displayName: null,
+        },
+        isActive: r.version === rule.activeVersion,
+        restoredFromVersion: r.restoredFromVersion,
+        changeNote: r.changeNote,
+        hasDefinition: Boolean(def),
+        semanticHash: def ? definitionHash(def) : null,
+        nodes: def?.nodes.length ?? 0,
+        edges: def?.edges.length ?? 0,
+        runs: { total: count(runs, r.id), open: count(open, r.id) },
+      };
+    });
+    const active = items.find((i) => i.isActive);
+    return {
+      ruleId,
+      activeVersion: rule.activeVersion,
+      status: rule.status,
+      draft: draft
+        ? {
+            revision: rule.draftRevision,
+            semanticHash: definitionHash(draft),
+            differsFromActive: active?.semanticHash !== definitionHash(draft),
+          }
+        : null,
+      items,
+    };
+  }
+
+  async getVersion(userId: string, ruleId: string, version: number) {
+    await this.readableRule(userId, ruleId);
+    const { row, def } = await this.versionDefinition(ruleId, version);
+    return {
+      versionId: row.id,
+      version: row.version,
+      publishedAt: row.publishedAt,
+      restoredFromVersion: row.restoredFromVersion,
+      changeNote: row.changeNote,
+      semanticHash: definitionHash(def),
+      definition: def,
+    };
+  }
+
+  /** Differences between two versions, or a version and the draft (`"draft"`). */
+  async compare(userId: string, ruleId: string, from: string, to: string) {
+    const rule = await this.readableRule(userId, ruleId);
+    const load = async (ref: string) => {
+      if (ref === 'draft') {
+        const d = rule.draftDefinition ? parseDefinition(rule.draftDefinition).definition : null;
+        if (!d)
+          throw new NotFoundException({ code: 'AUTOMATION_DRAFT_EMPTY', message: 'No draft.' });
+        return d;
+      }
+      const n = Number(ref);
+      if (!Number.isInteger(n) || n < 1)
+        throw new BadRequestException({
+          code: 'AUTOMATION_VERSION_INVALID',
+          message: 'Compare a version number or "draft".',
+        });
+      return (await this.versionDefinition(ruleId, n)).def;
+    };
+    const [a, b] = await Promise.all([load(from), load(to)]);
+    return { from, to, ...diffDefinitions(a, b) };
+  }
+
+  /**
+   * Re-publishes an earlier version as a new version (history is never rewritten). The old definition is revalidated
+   * under today's permissions, plan, capability state, references, sub-workflow pins, schedule and spending policy, as
+   * if it were new. Runs already started keep the version they started on. An unpublished draft is only replaced when
+   * the caller says so.
+   */
+  async rollback(
+    userId: string,
+    ruleId: string,
+    dto: { version: number; expectedActiveVersion: number; discardDraft?: boolean; note?: string },
+  ) {
+    const rule = await this.ruleFor(userId, ruleId);
+    if (rule.engine !== 'STUDIO_V1')
+      throw new ConflictException({
+        code: 'AUTOMATION_ENGINE_MISMATCH',
+        message: 'Move this automation to Studio first.',
+      });
+    if (rule.activeVersion !== dto.expectedActiveVersion)
+      throw new ConflictException({
+        code: 'AUTOMATION_VERSION_CONFLICT',
+        message: 'A newer version was published meanwhile. Reload the history first.',
+      });
+    if (dto.version === rule.activeVersion)
+      throw new ConflictException({
+        code: 'AUTOMATION_ROLLBACK_TO_ACTIVE',
+        message: `v${dto.version} is already the live version.`,
+      });
+    const { def } = await this.versionDefinition(ruleId, dto.version);
+    const active = rule.activeVersion
+      ? await this.versionDefinition(ruleId, rule.activeVersion).catch(() => null)
+      : null;
+    const draft = rule.draftDefinition ? parseDefinition(rule.draftDefinition).definition : null;
+    if (
+      draft &&
+      !dto.discardDraft &&
+      (!active || definitionHash(draft) !== definitionHash(active.def))
+    ) {
+      throw new ConflictException({
+        code: 'AUTOMATION_DRAFT_UNPUBLISHED',
+        message:
+          'The draft has unpublished changes. Publish them, or confirm that rolling back replaces them.',
+      });
+    }
+    const checks = await this.publishChecks(userId, rule.workspaceId, ruleId, def);
+    if (checks.errors.length) {
+      await this.audit.logEvent({
+        userId,
+        workspaceId: rule.workspaceId,
+        action: 'automation.rollback_rejected',
+        resourceType: 'automation_rule',
+        resourceId: ruleId,
+        result: 'FAILURE',
+        metadata: { toVersion: dto.version, codes: [...new Set(checks.errors.map((i) => i.code))] },
+      });
+      throw definitionInvalid(checks.errors);
+    }
+    if (rule.status !== 'ACTIVE')
+      await this.foundation.assertActiveLimit(rule.workspaceId, rule.id);
+    const out = await this.writeVersion(userId, rule.id, rule.activeVersion, def, {
+      status: 'ACTIVE',
+      expectEngine: 'STUDIO_V1',
+      restoredFromVersion: dto.version,
+      changeNote: dto.note?.trim() || null,
+      resetDraft: { expectedRevision: rule.draftRevision },
+    });
+    const warnings = checks.warnings
+      .filter((w) => w.path === 'policy')
+      .map((w) => ({ code: w.code, message: w.message }));
+    await this.audit.logEvent({
+      userId,
+      workspaceId: rule.workspaceId,
+      action: 'automation.rolled_back',
+      resourceType: 'automation_rule',
+      resourceId: ruleId,
+      previousValues: { version: rule.activeVersion },
+      newValues: {
+        version: out.version,
+        restoredFromVersion: dto.version,
+        definitionHash: out.definitionHash,
+      },
+      metadata: { warnings: warnings.map((w) => w.code), note: dto.note ?? null },
+    });
+    return { ...out, restoredFromVersion: dto.version, warnings };
   }
 
   // ---------------------------------------------------------------- manual runs

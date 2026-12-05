@@ -6,6 +6,17 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Added (Automation Studio Part 4: advanced builder and workflow lifecycle — 2026-12-05)
+- **Web**: canvas builder at `/automations/[ruleId]/advanced` and `/automations/new/advanced`: palette, drag-and-drop steps and connections, port chips, nested condition editor, value picker limited to outputs guaranteed on the path, step policies (attempts, timeout, join ANY/ALL, funds policy), sub-workflow picker with pinned version, zoom/fit/minimap/auto-arrange, undo/redo, full keyboard alternatives, server checks placed on the step and field, local recovery of unsaved edits, version history with compare and rollback, per-run cost range. Simple builder links to it and keeps advanced graphs read-only.
+- **API**: `POST /automations/{id}/publish-check`, `GET /automations/{id}/versions`, `GET /automations/{id}/versions/{version}`, `GET /automations/{id}/versions/compare`, `POST /automations/{id}/rollback`; estimate returns step reach and a min–max range.
+- **Validation**: explicit join policy, branch-only outputs, unsatisfiable joins, missing timeout paths, sub-workflow recursion/depth/input checks across pinned versions, worst-case cost vs monthly budget at publish and rollback.
+- **Database**: migration `20261231000000_automation_version_lineage` (`restored_from_version`, `change_note`; additive, rollback script included).
+- **Mobile**: `basicEditBlockers` and `outlineDefinition` helpers; regenerated API types.
+
+### Fixed (Automation Studio Part 4)
+- A run whose only active step is a wait (later steps pending) is now `WAITING`, not `RUNNING`.
+- Semantic definition hash ignores edge ids and list order and includes step policies.
+
 ### Added (Automation Studio Part 3: dashboard and simple builder — 2026-12-05)
 - **Web**: `/automations` dashboard (window selector, active/total rules, runs, success rate with its denominator, failed, in progress, runs-per-day chart, latest runs) and rule list (search, status/module/owner filters, paging, edit, activate/pause, duplicate, archive, delete for never-run drafts); guided builder at `/automations/new` and `/automations/[ruleId]` (trigger incl. schedules and scope, typed conditions incl. "due date before now", ordered actions with typed fields, pickers and previous-step variables, plain-language preview, cost panel, draft save with conflict handling, publish with field-level errors, read-only view of advanced graphs, move classic rules to Studio).
 - **API**: automation catalog, dashboard, executions, cost estimate, duplicate, delete, status (compare-and-set); publish and activation re-check plan, permissions, active-rule limit and schedules on fresh data; audit entries for publish, status, duplicate and delete.

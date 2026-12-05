@@ -1,3 +1,14 @@
+## 62. Automation Studio Part 4 — advanced builder and lifecycle (2026-12-05)
+
+- **AUTO-ADV-001** (`INFO`): the worst-case run cost adds alternative (exclusive) branches together, so it can overstate a run and refuse a budget that would in fact always suffice. Conservative by design (DEC-240); refine with per-branch maxima if owners hit it.
+- **AUTO-ADV-002** (`INFO`): versions published before Part 4 keep their stored hash (old formula); history/compare recompute with the semantic hash, so a stored hash and `semanticHash` may differ for old rows.
+- **AUTO-ADV-003** (`OPEN`): mobile has read-only helpers (`basicEditBlockers`, `outlineDefinition`) but no Studio screens; a later mobile part should render them and keep advanced graphs read-only.
+- **AUTO-ADV-004** (`OPEN`): the canvas has no multi-select, copy/paste or edge re-routing; edges are drawn bottom-to-top curves and can cross steps in dense graphs ("Arrange" helps).
+- **AUTO-ADV-005** (`INFO`): `next dev` adds its dist dir to `web-frontend/tsconfig.json` `include`; revert it after an isolated preview (done for this part).
+- **AUTO-ADV-007** (`FIXED`): lease recovery reset a step to READY before closing the dead worker's attempts, so a worker claiming it in between had its new attempt marked ABANDONED (seen once in the runtime suite); now one atomic statement.
+- **AUTO-ADV-008** (`INFO`, pre-existing): `saas-platform.e2e-spec.ts` suspension test uses jest's default 5 s timeout and can time out when the machine is loaded; passes alone.
+- **AUTO-ADV-006** (`OPEN`, carried): `next build` still blocked by pre-existing `src/app/notifications/page.tsx` errors (AUTO-UI-003; HRMS payroll errors no longer reproduce on this branch: 11 errors, all in that file).
+
 ## 61. Automation Studio Part 3 — dashboard and simple builder (2026-12-05)
 
 - **AUTO-UI-001** (`DEFERRED`, Part 5): no "task becomes overdue" trigger exists (`task.overdue` is only a reminder notification); the journey uses "Status changed" + "due date before now".

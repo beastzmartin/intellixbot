@@ -8376,6 +8376,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/automations/{automationId}/publish-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run every publish check (validation, references, sub-workflow chain, schedule, budget vs worst-case run cost) without publishing */
+        post: operations["AutomationStudioController_checkPublish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/{automationId}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Published versions, newest first, with lineage and run counts */
+        get: operations["AutomationStudioController_versions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/{automationId}/versions/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Differences between two versions, or a version and the draft */
+        get: operations["AutomationStudioController_compareVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/{automationId}/versions/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One published version and its definition */
+        get: operations["AutomationStudioController_version"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/{automationId}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publish an earlier version again as a new version, revalidated under current policies; running instances keep their version */
+        post: operations["AutomationStudioController_rollback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/automations/{automationId}/cutover": {
         parameters: {
             query?: never;
@@ -24198,6 +24283,21 @@ export interface components {
             /** @description draftRevision you publish */
             expectedRevision: number;
         };
+        CheckPublishAutomationDto: {
+            /** @description Definition to check; the saved draft when absent */
+            definition?: {
+                [key: string]: unknown;
+            };
+        };
+        RollbackAutomationDto: {
+            /** @description Earlier version to publish again */
+            version: number;
+            /** @description activeVersion you saw in the history */
+            expectedActiveVersion: number;
+            /** @description Replace an unpublished draft with the restored definition */
+            discardDraft?: boolean;
+            note?: string;
+        };
         CutoverAutomationDto: {
             /** @description activeVersion of the classic rule you checked */
             expectedActiveVersion: number;
@@ -39080,6 +39180,115 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["PublishAutomationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_checkPublish: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckPublishAutomationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_versions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_compareVersions: {
+        parameters: {
+            query: {
+                /** @description Version number or "draft" */
+                from: string;
+                /** @description Version number or "draft" */
+                to: string;
+            };
+            header?: never;
+            path: {
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                automationId: string;
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_rollback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RollbackAutomationDto"];
             };
         };
         responses: {

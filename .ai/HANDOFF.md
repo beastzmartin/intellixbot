@@ -1,3 +1,17 @@
+# AI Agent Handoff Brief — 2026-12-05 (Automation Studio Part 4: advanced builder and lifecycle)
+
+## State
+- Parts 1–4 live together, uncommitted, on `feat/automation-studio-runtime` in `/Users/muzammil/Documents/tms-automation-runtime`.
+- Read first: `docs/architecture/AUTOMATION_STUDIO_ADVANCED.md` (web canvas, endpoints, join semantics, validation codes, versions/rollback, sub-workflow checks, cost bounds, fixtures, keyboard evidence, Part 5 handoff), DEC-237–240, known issues §62.
+- Changed backend: `foundation/graph-analysis.ts` (new), `foundation/definition-diff.ts` (new), `foundation/definition-validator.ts`, `foundation/workflow-definition.ts` (join policy, semantic hash), `runtime/automation-studio.service.ts` (publishChecks, checkPublish, listVersions, getVersion, compare, rollback, sub-workflow chain), `runtime/automation-catalog.service.ts` (reach, costBounds, range), `runtime/automation-runtime.service.ts` (join ALL, WAITING status fix), controller + DTOs, `prisma/schema.prisma`, migration `20261231000000_automation_version_lineage` + rollback; tests `test/unit/automation-advanced-graph.spec.ts`, `test/e2e/automation-advanced-builder-postgres.e2e-spec.ts`, fixtures `test/fixtures/automation-graph.fixtures.ts`.
+- Changed web: `components/automations/AdvancedBuilder.tsx` (new), `lib/automations/graph.ts` (new), `lib/api/automation-studio.api.ts`, `components/automations/AutomationBuilder.tsx` (exports + links), routes `app/automations/[ruleId]/advanced`, `app/automations/new/advanced`; test `tests/unit/automation-advanced-graph.test.ts`.
+- Changed mobile: `features/automations/types/studioDefinition.ts` (new), `features/automations/index.ts`, `api/generated/openapi.ts`; test `tests/unit/automation-studio-definition.test.ts`. Contract: `contracts/api/openapi.json` (+5 paths, additions only).
+- Migration applied only to `task_management_automation_rt_test`.
+- `web-frontend/node_modules` and `mobile-frontend/node_modules` are symlinks to the main folder while testing: remove before committing.
+- **Owner**: approve DEC-230; decide on committing/merging the branch.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-05 (Automation Studio Part 3: dashboard and simple builder)
 
 ## State

@@ -2397,6 +2397,9 @@ model AutomationRuleVersion {
   schemaVersion   Int?     @map("schema_version")
   /// sha256 of the definition without presentation metadata.
   definitionHash  String?  @map("definition_hash")
+  /// Version a rollback re-published (Automation Studio Part 4); null for ordinary publishes.
+  restoredFromVersion Int?  @map("restored_from_version")
+  changeNote      String?  @map("change_note")
 
   rule       AutomationRule        @relation(fields: [ruleId], references: [id], onDelete: Cascade)
   executions AutomationExecution[]

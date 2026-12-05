@@ -1,5 +1,13 @@
 # Active Task Specification
 
+## Completed (2026-12-05): Automation Studio Part 4 — advanced builder and workflow lifecycle
+
+- **Status**: `COMPLETED`, same branch/worktree as Parts 2–3, uncommitted.
+- **Deliverables**: see `.ai/HANDOFF.md` (Part 4 entry) and `docs/architecture/AUTOMATION_STUDIO_ADVANCED.md`.
+- **Verification**: `.ai/PROGRESS.md` (Part 4 entry).
+
+---
+
 ## Completed (2026-12-05): Automation Studio Part 3 — dashboard, simple builder and publishing
 
 - **Status**: `COMPLETED`, same branch/worktree as Part 2, uncommitted.

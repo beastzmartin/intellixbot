@@ -178,3 +178,41 @@ export class SetAutomationStatusDto {
   @IsIn(['DRAFT', 'ACTIVE', 'PAUSED', 'DISABLED', 'ARCHIVED'])
   expectedStatus?: string;
 }
+
+export class RollbackAutomationDto {
+  @ApiProperty({ description: 'Earlier version to publish again' })
+  @IsInt()
+  @Min(1)
+  version!: number;
+  @ApiProperty({ description: 'activeVersion you saw in the history' })
+  @IsInt()
+  @Min(0)
+  expectedActiveVersion!: number;
+  @ApiPropertyOptional({ description: 'Replace an unpublished draft with the restored definition' })
+  @IsOptional()
+  @IsBoolean()
+  discardDraft?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) note?: string;
+}
+
+export class CheckPublishAutomationDto {
+  @ApiPropertyOptional({
+    type: 'object',
+    additionalProperties: true,
+    description: 'Definition to check; the saved draft when absent',
+  })
+  @IsOptional()
+  @IsObject()
+  definition?: Record<string, unknown>;
+}
+
+export class CompareAutomationVersionsQueryDto {
+  @ApiProperty({ description: 'Version number or "draft"' })
+  @IsString()
+  @MaxLength(12)
+  from!: string;
+  @ApiProperty({ description: 'Version number or "draft"' })
+  @IsString()
+  @MaxLength(12)
+  to!: string;
+}

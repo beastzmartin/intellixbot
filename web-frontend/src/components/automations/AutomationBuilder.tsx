@@ -44,12 +44,12 @@ import {
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { cn } from '@/lib/utils';
 
-const INPUT =
+export const INPUT =
   'h-9 w-full rounded-lg border border-input-border bg-input px-3 text-[13px] text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-60';
 const humanize = (s: string) => s.charAt(0) + s.slice(1).toLowerCase().replace(/_/g, ' ');
 const capId = (r: { key: string; version: number }) => `${r.key}@${r.version}`;
 
-type Pickers = { task_status: Option[]; user: Option[]; department: Option[]; project: Option[] };
+export type Pickers = { task_status: Option[]; user: Option[]; department: Option[]; project: Option[] };
 type Banner = { tone: 'error' | 'info' | 'success' | 'conflict'; text: string; link?: { href: string; label: string } } | null;
 
 export function AutomationBuilder({ ruleId }: { ruleId: string | null }) {
@@ -305,6 +305,17 @@ export function AutomationBuilder({ ruleId }: { ruleId: string | null }) {
         </div>
         {!readOnly && (
           <div className="flex gap-2">
+            {model && (
+              <Link
+                href={ruleId ? `/automations/${ruleId}/advanced` : '/automations/new/advanced'}
+                onClick={(e) => {
+                  if (dirty && !window.confirm('Leave without saving? Save the draft first to keep these changes in the advanced builder.')) e.preventDefault();
+                }}
+                className="inline-flex h-8 items-center rounded-lg px-3 text-[13px] text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                Advanced builder
+              </Link>
+            )}
             <Button variant="outline" size="sm" onClick={onSave} loading={saving === 'save'} disabled={Boolean(saving) || (!dirty && Boolean(ruleId))}>
               Save draft
             </Button>
@@ -365,7 +376,12 @@ export function AutomationBuilder({ ruleId }: { ruleId: string | null }) {
               <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
                 {advancedReasons.map((r) => <li key={r}>{r}</li>)}
               </ul>
-              <p className="mt-3 text-sm text-muted-foreground">Simple mode shows it read-only and does not change it. Edit it in the advanced builder when it is available.</p>
+              <p className="mt-3 text-sm text-muted-foreground">Simple mode shows it read-only and does not change it.</p>
+              {ruleId && (
+                <Link href={`/automations/${ruleId}/advanced`} className="mt-3 inline-flex h-8 items-center rounded-lg border border-border px-3 text-[13px] font-medium text-foreground hover:bg-muted">
+                  Open in the advanced builder
+                </Link>
+              )}
               <ol className="mt-3 space-y-1.5">
                 {base.nodes.map((n, i) => (
                   <li key={n.id} className="flex items-center gap-2 text-[13px]">
@@ -557,14 +573,14 @@ export function AutomationBuilder({ ruleId }: { ruleId: string | null }) {
   );
 }
 
-function setOrDrop(config: JsonObject, key: string, v: JsonValue | undefined): JsonObject {
+export function setOrDrop(config: JsonObject, key: string, v: JsonValue | undefined): JsonObject {
   const next = { ...config };
   if (v === undefined || v === '' || (Array.isArray(v) && !v.length)) delete next[key];
   else next[key] = v;
   return next;
 }
 
-function StepNo({ n }: { n: number }) {
+export function StepNo({ n }: { n: number }) {
   return <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-md border border-border px-1 font-mono text-[11px] text-muted-foreground tabular-nums">{n}</span>;
 }
 
@@ -581,7 +597,7 @@ function Section({ title, step, optional, children }: { title: string; step?: nu
   );
 }
 
-function FieldError({ messages }: { messages?: string[] }) {
+export function FieldError({ messages }: { messages?: string[] }) {
   if (!messages?.length) return null;
   return (
     <p role="alert" className="mt-1.5 text-xs text-destructive">
@@ -590,7 +606,7 @@ function FieldError({ messages }: { messages?: string[] }) {
   );
 }
 
-function FieldInput({
+export function FieldInput({
   field,
   value,
   disabled,
@@ -598,7 +614,9 @@ function FieldInput({
   variables,
   errors,
   onChange,
+  idPrefix = 'f',
 }: {
+  idPrefix?: string;
   field: FieldSpec;
   value: JsonValue | undefined;
   disabled: boolean;
@@ -607,7 +625,7 @@ function FieldInput({
   errors?: string[];
   onChange: (v: JsonValue | undefined) => void;
 }) {
-  const id = `f-${field.name}`;
+  const id = `${idPrefix}-${field.name}`;
   const options = field.entity && field.entity in pickers ? pickers[field.entity as keyof Pickers] : null;
   let control: React.ReactNode;
   if (field.type === 'enum') {
@@ -671,7 +689,7 @@ function FieldInput({
   );
 }
 
-function ConditionRow({ rule, disabled, pickers, onChange, onRemove }: { rule: SimpleCondition; disabled: boolean; pickers: Pickers; onChange: (r: SimpleCondition) => void; onRemove: () => void }) {
+export function ConditionRow({ rule, disabled, pickers, onChange, onRemove }: { rule: SimpleCondition; disabled: boolean; pickers: Pickers; onChange: (r: SimpleCondition) => void; onRemove: () => void }) {
   const field = CONDITION_FIELDS.find((f) => f.path === rule.path) ?? CONDITION_FIELDS[0];
   const ops = OPERATORS_BY_TYPE[field.type];
   const op = ops.find((o) => o.op === rule.operator) ?? ops[0];
@@ -766,7 +784,7 @@ function ConditionRow({ rule, disabled, pickers, onChange, onRemove }: { rule: S
   );
 }
 
-function ScheduleEditor({ config, disabled, tz, onChange }: { config: JsonObject; disabled: boolean; tz?: string; onChange: (c: JsonObject) => void }) {
+export function ScheduleEditor({ config, disabled, tz, onChange }: { config: JsonObject; disabled: boolean; tz?: string; onChange: (c: JsonObject) => void }) {
   const s = (config.schedule && typeof config.schedule === 'object' && !Array.isArray(config.schedule) ? config.schedule : {}) as JsonObject;
   const set = (patch: JsonObject) => onChange({ ...config, timezone: String(config.timezone || tz || 'UTC'), schedule: { ...s, ...patch } });
   return (
@@ -828,11 +846,11 @@ function CostPanel({ estimate, error }: { estimate: Estimate | null; error: stri
   );
 }
 
-function classText(c: string) {
+export function classText(c: string) {
   return c === 'PER_USE' ? 'Charged per use' : c === 'RUN_METER' ? 'Counts toward your monthly runs' : c === 'NONE' ? 'Free' : 'Unknown';
 }
 
-function costText(e: Estimate['steps'][number]['estimate']) {
+export function costText(e: Estimate['steps'][number]['estimate']) {
   switch (e.kind) {
     case 'CHARGEABLE':
       return formatMinor(e.amountMinor, e.currency);

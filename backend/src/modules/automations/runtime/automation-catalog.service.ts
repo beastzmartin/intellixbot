@@ -8,7 +8,12 @@ import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { CentralWalletService } from '../../saas/core/central-wallet.service';
 import { EntitlementsService } from '../../saas/core/entitlements.service';
-import { AutomationCapabilityRegistry } from '../foundation/capability-registry';
+import {
+  AutomationCapabilityRegistry,
+  CapabilityDescriptor,
+} from '../foundation/capability-registry';
+import { altPortsOf } from '../foundation/definition-validator';
+import { analyzeGraph, reachOf } from '../foundation/graph-analysis';
 import { fromLegacyConfig, readLegacyColumns } from '../foundation/legacy-adapter';
 import { parseDefinition, WorkflowDefinition } from '../foundation/workflow-definition';
 import { AUTOMATION_CLOCK, Clock } from './runtime.types';
@@ -474,12 +479,15 @@ export class AutomationCatalogService {
     });
     const personal = (ws?.type || '').toUpperCase() === 'PERSONAL';
     const control = canSeeMoney ? await this.wallet.getControl(workspaceId, 'AUTOMATION') : null;
+    const facts = parsed.definition ? this.graphFacts(parsed.definition) : null;
     const steps = [];
     for (const n of parsed.definition?.nodes || []) {
       if (n.kind === 'TRIGGER') continue;
       const d = this.registry.get(n.capability.key, n.capability.version);
       const base = {
         nodeId: n.id,
+        // Whether the step runs on every run or only on some branches / outcomes
+        reach: facts?.order ? reachOf(facts, n.id) : 'CONDITIONAL',
         capability: `${n.capability.key}@${n.capability.version}`,
         title: d?.title ?? n.capability.key,
         classification: d?.billing.mode ?? 'UNKNOWN',
@@ -531,11 +539,25 @@ export class AutomationCatalogService {
             : { kind: 'UNKNOWN', reason: 'PRICE_MISSING' },
       });
     }
+    const range =
+      canSeeMoney && !personal && parsed.definition
+        ? await this.costBounds(workspaceId, parsed.definition, now)
+        : null;
     return {
       estimatedAt: now.toISOString(),
       // A quote is a preview. The charge is decided again when the step runs, at the price then.
       authorizesSpend: false,
       billingVisible: canSeeMoney,
+      range: range
+        ? {
+            minMinor: range.minMinor,
+            maxMinor: range.maxMinor,
+            currency: range.currency,
+            exact: range.exact,
+            unknownSteps: range.unknownSteps,
+            conditionalPaidSteps: range.conditionalPaidSteps,
+          }
+        : null,
       spend: control
         ? {
             paused: control.paused,
@@ -545,6 +567,69 @@ export class AutomationCatalogService {
         : null,
       steps,
       billingLink: '/billing',
+    };
+  }
+
+  private descriptorsOf(def: WorkflowDefinition): Map<string, CapabilityDescriptor> {
+    const out = new Map<string, CapabilityDescriptor>();
+    for (const n of def.nodes) {
+      const d = this.registry.get(n.capability.key, n.capability.version);
+      if (d) out.set(n.id, d);
+    }
+    return out;
+  }
+
+  graphFacts(def: WorkflowDefinition) {
+    const descriptors = this.descriptorsOf(def);
+    return analyzeGraph(def, (id) => altPortsOf(def, id, descriptors));
+  }
+
+  /**
+   * Per-run cost bounds of a definition, in minor units, for policy checks and the estimate range.
+   * - min: paid steps reached on every run, at today's quote (an included allowance counts as 0).
+   * - max: every paid step that can be reached at all, parallel and alternative branches added together, at the
+   *   full unit price (as if the allowance were used up). Conservative on purpose: it never under-states a run.
+   * Steps without a verified billing contract or price are `unknownSteps` (not in either bound).
+   */
+  async costBounds(workspaceId: string, def: WorkflowDefinition, now = this.clock.now()) {
+    const facts = this.graphFacts(def);
+    let minMinor = 0;
+    let maxMinor = 0;
+    let currency: string | null = null;
+    const unknownSteps: string[] = [];
+    const conditionalPaidSteps: string[] = [];
+    for (const n of def.nodes) {
+      const d = this.registry.get(n.capability.key, n.capability.version);
+      if (!d || d.billing.mode !== 'PER_USE') continue;
+      const reach = facts.order ? reachOf(facts, n.id) : 'CONDITIONAL';
+      if (reach === 'CONDITIONAL') conditionalPaidSteps.push(n.id);
+      if (this.registry.staticUnavailability(d).includes('BILLING_CONTRACT_MISSING')) {
+        unknownSteps.push(n.id);
+        continue;
+      }
+      const rate = await this.prisma.usageRate.findUnique({
+        where: { metric: d.billing.meterKey },
+      });
+      if (!rate) {
+        unknownSteps.push(n.id);
+        continue;
+      }
+      currency = currency ?? rate.currency;
+      const full =
+        rate.isActive && rate.amountMinor > 0 ? Math.ceil(rate.amountMinor / rate.unitSize) : 0;
+      maxMinor += full;
+      if (reach === 'ALWAYS') {
+        const q = await this.wallet.quote(workspaceId, d.billing.meterKey, 1, now);
+        minMinor += q.kind === 'CHARGEABLE' ? q.amountMinor : 0;
+      }
+    }
+    return {
+      minMinor,
+      maxMinor,
+      currency,
+      exact: minMinor === maxMinor && !unknownSteps.length,
+      unknownSteps,
+      conditionalPaidSteps,
     };
   }
 }

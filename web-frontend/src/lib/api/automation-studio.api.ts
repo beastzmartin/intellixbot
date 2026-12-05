@@ -71,6 +71,8 @@ export interface RuleDefinitionView {
 }
 export interface EstimateStep {
   nodeId: string;
+  /** ALWAYS: runs on every run; CONDITIONAL: only on some branches or outcomes. */
+  reach?: 'ALWAYS' | 'CONDITIONAL';
   capability: string;
   title: string;
   classification: 'NONE' | 'RUN_METER' | 'PER_USE' | 'UNKNOWN';
@@ -86,8 +88,59 @@ export interface Estimate {
   authorizesSpend: false;
   billingVisible: boolean;
   spend: { paused: boolean; pausedReason: string | null; monthlyBudgetMinor: number | null } | null;
+  /** Per-run bounds (billing.view only): min = paid steps on every run now; max = every reachable paid step at full price. */
+  range?: CostRange | null;
   steps: EstimateStep[];
   billingLink: string;
+}
+export interface CostRange {
+  minMinor: number;
+  maxMinor: number;
+  currency: string | null;
+  exact: boolean;
+  unknownSteps: string[];
+  conditionalPaidSteps: string[];
+}
+export interface VersionItem {
+  versionId: string;
+  version: number;
+  publishedAt: string;
+  publishedBy: { id: string; displayName: string | null };
+  isActive: boolean;
+  restoredFromVersion: number | null;
+  changeNote: string | null;
+  hasDefinition: boolean;
+  semanticHash: string | null;
+  nodes: number;
+  edges: number;
+  runs: { total: number; open: number };
+}
+export interface VersionHistory {
+  ruleId: string;
+  activeVersion: number;
+  status: string;
+  draft: { revision: number; semanticHash: string; differsFromActive: boolean } | null;
+  items: VersionItem[];
+}
+export interface VersionDiff {
+  from: string;
+  to: string;
+  semanticChange: boolean;
+  layoutOnly: boolean;
+  scopeChanged: boolean;
+  policyChanged: boolean;
+  nodes: {
+    added: Array<{ id: string; kind: string; capability: string; name: string | null }>;
+    removed: Array<{ id: string; kind: string; capability: string; name: string | null }>;
+    changed: Array<{ id: string; fields: string[]; configKeys: string[] }>;
+  };
+  edges: { added: Array<{ from: string; to: string; port: string }>; removed: Array<{ from: string; to: string; port: string }> };
+}
+export interface PublishCheck {
+  valid: boolean;
+  issues: Issue[];
+  cost: CostRange | null;
+  definitionHash: string | null;
 }
 export interface CapabilityContract {
   registryRevision: string;
@@ -140,6 +193,17 @@ export const automationStudioApi = {
     apiClient<{ id: string; status: string }>(`/automations/${ruleId}/status`, { method: 'POST', body: JSON.stringify({ status, expectedStatus }) }),
   cutover: (ruleId: string, expectedActiveVersion: number) =>
     apiClient<{ version: number }>(`/automations/${ruleId}/cutover`, { method: 'POST', body: JSON.stringify({ expectedActiveVersion }) }),
+  publishCheck: (ruleId: string, definition?: WorkflowDefinition) =>
+    apiClient<PublishCheck>(`/automations/${ruleId}/publish-check`, { method: 'POST', body: JSON.stringify(definition ? { definition } : {}) }),
+  versions: (ruleId: string, signal?: AbortSignal) => apiClient<VersionHistory>(`/automations/${ruleId}/versions`, { signal }),
+  version: (ruleId: string, version: number) =>
+    apiClient<{ version: number; definition: WorkflowDefinition; semanticHash: string; restoredFromVersion: number | null; changeNote: string | null }>(`/automations/${ruleId}/versions/${version}`),
+  compare: (ruleId: string, from: string | number, to: string | number) => apiClient<VersionDiff>(`/automations/${ruleId}/versions/compare${qs({ from: String(from), to: String(to) })}`),
+  rollback: (ruleId: string, body: { version: number; expectedActiveVersion: number; discardDraft?: boolean; note?: string }) =>
+    apiClient<{ version: number; versionId: string; restoredFromVersion: number; warnings: Array<{ code: string; message: string }> }>(`/automations/${ruleId}/rollback`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   duplicate: (ruleId: string) => apiClient<{ id: string; name: string }>(`/automations/${ruleId}/duplicate`, { method: 'POST' }),
   remove: (ruleId: string) => apiClient<{ deleted: boolean }>(`/automations/${ruleId}`, { method: 'DELETE' }),
   /** Picker data, normalized to {id, label}. */

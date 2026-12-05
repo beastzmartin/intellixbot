@@ -20871,6 +20871,197 @@
         ]
       }
     },
+    "/api/v1/automations/{automationId}/publish-check": {
+      "post": {
+        "operationId": "AutomationStudioController_checkPublish",
+        "summary": "Run every publish check (validation, references, sub-workflow chain, schedule, budget vs worst-case run cost) without publishing",
+        "parameters": [
+          {
+            "name": "automationId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckPublishAutomationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automations"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/automations/{automationId}/versions": {
+      "get": {
+        "operationId": "AutomationStudioController_versions",
+        "summary": "Published versions, newest first, with lineage and run counts",
+        "parameters": [
+          {
+            "name": "automationId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automations"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/automations/{automationId}/versions/compare": {
+      "get": {
+        "operationId": "AutomationStudioController_compareVersions",
+        "summary": "Differences between two versions, or a version and the draft",
+        "parameters": [
+          {
+            "name": "automationId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": true,
+            "in": "query",
+            "description": "Version number or \"draft\"",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": true,
+            "in": "query",
+            "description": "Version number or \"draft\"",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automations"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/automations/{automationId}/versions/{version}": {
+      "get": {
+        "operationId": "AutomationStudioController_version",
+        "summary": "One published version and its definition",
+        "parameters": [
+          {
+            "name": "automationId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automations"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/automations/{automationId}/rollback": {
+      "post": {
+        "operationId": "AutomationStudioController_rollback",
+        "summary": "Publish an earlier version again as a new version, revalidated under current policies; running instances keep their version",
+        "parameters": [
+          {
+            "name": "automationId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RollbackAutomationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automations"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/automations/{automationId}/cutover": {
       "post": {
         "operationId": "AutomationStudioController_cutover",
@@ -62200,6 +62391,40 @@
         },
         "required": [
           "expectedRevision"
+        ]
+      },
+      "CheckPublishAutomationDto": {
+        "type": "object",
+        "properties": {
+          "definition": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Definition to check; the saved draft when absent"
+          }
+        }
+      },
+      "RollbackAutomationDto": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "number",
+            "description": "Earlier version to publish again"
+          },
+          "expectedActiveVersion": {
+            "type": "number",
+            "description": "activeVersion you saw in the history"
+          },
+          "discardDraft": {
+            "type": "boolean",
+            "description": "Replace an unpublished draft with the restored definition"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "expectedActiveVersion"
         ]
       },
       "CutoverAutomationDto": {

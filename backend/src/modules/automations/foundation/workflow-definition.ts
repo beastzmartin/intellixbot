@@ -81,6 +81,12 @@ export interface NodeRuntimePolicy {
   optional?: boolean;
   /** Seconds before a wait (event, approval, sub-workflow) gives up and leaves through `timeout`. */
   timeoutSeconds?: number;
+  /**
+   * When a node has several incoming paths: ANY (default) runs it once all inputs have finished and at least one path
+   * reached it; ALL runs it only if every path reached it, otherwise it is SKIPPED. Failed, cancelled and skipped inputs
+   * never count as reaching it.
+   */
+  join?: 'ANY' | 'ALL';
 }
 
 export const PORT_PATTERN = /^[a-z][a-z_]{0,31}$/;
@@ -566,21 +572,34 @@ export function canonicalJson(value: unknown): string {
   return JSON.stringify(value);
 }
 
-/** Hash of what the workflow does. Presentation (positions, viewport, notes) does not change it. */
-export function definitionHash(def: WorkflowDefinition): string {
-  const semantic = {
+/**
+ * What the workflow does, without presentation (names, positions, viewport, notes). Edges are keyed by what they
+ * connect, not by their id or list order, so re-laying out or redrawing the same connection keeps the semantics.
+ */
+export function semanticDefinition(def: WorkflowDefinition) {
+  return {
     schemaVersion: def.schemaVersion,
     scope: def.scope,
     policy: def.policy,
-    nodes: def.nodes.map((n) => ({
-      id: n.id,
-      kind: n.kind,
-      capability: n.capability,
-      config: n.config,
-    })),
-    edges: def.edges,
+    nodes: [...def.nodes]
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map((n) => ({
+        id: n.id,
+        kind: n.kind,
+        capability: n.capability,
+        config: n.config,
+        // Step policies change behaviour (retries, joins, funds): part of the hash when present
+        ...(n.runtime && Object.keys(n.runtime).length ? { runtime: n.runtime } : {}),
+      })),
+    edges: def.edges.map((e) => `${e.from}>${e.to}:${e.port ?? DEFAULT_PORT}`).sort(),
   };
-  return createHash('sha256').update(canonicalJson(semantic)).digest('hex');
+}
+
+/** Hash of what the workflow does. Presentation (positions, viewport, notes, edge ids) does not change it. */
+export function definitionHash(def: WorkflowDefinition): string {
+  return createHash('sha256')
+    .update(canonicalJson(semanticDefinition(def)))
+    .digest('hex');
 }
 
 /** One published version handles one source event at most once. */
@@ -600,7 +619,9 @@ function parseRuntimePolicy(
   }
   const out: NodeRuntimePolicy = {};
   for (const key of Object.keys(raw)) {
-    if (!['maxAttempts', 'onInsufficientFunds', 'optional', 'timeoutSeconds'].includes(key)) {
+    if (
+      !['maxAttempts', 'onInsufficientFunds', 'optional', 'timeoutSeconds', 'join'].includes(key)
+    ) {
       issues.push(
         issue('RUNTIME_POLICY_INVALID', `${path}.${key}`, `Unknown runtime setting "${key}".`),
       );
@@ -658,6 +679,10 @@ function parseRuntimePolicy(
           'timeoutSeconds is 1 second to 30 days.',
         ),
       );
+  }
+  if (raw.join !== undefined) {
+    if (raw.join === 'ANY' || raw.join === 'ALL') out.join = raw.join;
+    else issues.push(issue('RUNTIME_POLICY_INVALID', `${path}.join`, 'join is ANY or ALL.'));
   }
   if (out.onInsufficientFunds === 'SKIP' && !out.optional) {
     issues.push(

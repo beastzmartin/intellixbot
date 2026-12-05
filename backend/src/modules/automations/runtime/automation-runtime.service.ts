@@ -265,8 +265,8 @@ export class AutomationRuntimeService implements OnModuleInit, OnModuleDestroy {
   // ---------------------------------------------------------------- graph advancement
 
   /**
-   * Moves PENDING steps to READY when all their inputs are resolved and at least one incoming edge was taken, or to
-   * SKIPPED when none was (dead path). Serialized per run by a row lock, so sibling branches finishing together
+   * Moves PENDING steps to READY when all their inputs are resolved and at least one incoming edge was taken (join
+   * ALL: every incoming edge), or to SKIPPED otherwise (dead path). Serialized per run by a row lock, so sibling branches finishing together
    * produce one join.
    */
   async advance(runId: string): Promise<void> {
@@ -294,12 +294,15 @@ export class AutomationRuntimeService implements OnModuleInit, OnModuleDestroy {
               ['SUCCEEDED', 'SKIPPED', 'FAILED', 'DEAD_LETTER', 'CANCELLED'].includes(src.status),
           );
           if (!resolved) continue;
-          const taken = sources.some(
-            ({ e, src }) =>
+          const took = ({ e, src }: (typeof sources)[number]) =>
+            Boolean(
               src &&
               ['SUCCEEDED', 'SKIPPED'].includes(src.status) &&
               src.takenPort === (e.port ?? 'next'),
-          );
+            );
+          // Join policy: ANY (default) needs one taken input, ALL needs every input taken. Failed, cancelled and
+          // dead-path inputs are never taken.
+          const taken = node.runtime?.join === 'ALL' ? sources.every(took) : sources.some(took);
           const next = taken ? 'READY' : 'SKIPPED';
           const r = await tx.automationStepRun.updateMany({
             where: { id: s.id, status: 'PENDING' },
@@ -344,7 +347,12 @@ export class AutomationRuntimeService implements OnModuleInit, OnModuleDestroy {
           : null;
         finishedAt = now;
       } else if (after.some((s) => s.status === 'HELD')) status = 'PAUSED';
-      else if (open.every((s) => s.status === 'WAITING')) status = 'WAITING';
+      // PENDING steps behind a wait cannot move on their own: the run is WAITING when every step that can act is
+      else if (
+        open.some((s) => s.status === 'WAITING') &&
+        open.every((s) => s.status === 'WAITING' || s.status === 'PENDING')
+      )
+        status = 'WAITING';
       else status = 'RUNNING';
       await tx.automationRun.update({
         where: { id: runId },
@@ -439,17 +447,22 @@ export class AutomationRuntimeService implements OnModuleInit, OnModuleDestroy {
    * may already have been called (`provider_dispatched_at`), the next claim reconciles instead of re-sending.
    */
   async recoverExpiredClaims(now: Date): Promise<number> {
+    // One statement: the dead worker's attempts are closed in the same snapshot that makes the step READY again, so a
+    // worker that claims the step right after can never have its new attempt marked abandoned.
     const rows = await this.prisma.$queryRaw<Array<{ id: string }>>`
+      WITH expired AS (
+        SELECT "id" FROM "automation_step_runs"
+        WHERE "status" = 'RUNNING' AND "claim_expires_at" <= ${utc(now)}
+        FOR UPDATE SKIP LOCKED
+      ), abandoned AS (
+        UPDATE "automation_step_attempts" SET "outcome" = 'ABANDONED', "error_code" = 'WORKER_LEASE_EXPIRED',
+          "finished_at" = ${utc(now)}
+        WHERE "step_run_id" IN (SELECT "id" FROM expired) AND "outcome" = 'RUNNING'
+      )
       UPDATE "automation_step_runs" SET "status" = 'READY', "claimed_by" = NULL, "claim_expires_at" = NULL, "due_at" = ${utc(now)},
         "updated_at" = ${utc(now)}
-      WHERE "status" = 'RUNNING' AND "claim_expires_at" <= ${utc(now)}
+      WHERE "id" IN (SELECT "id" FROM expired)
       RETURNING "id"`;
-    if (rows.length) {
-      await this.prisma.automationStepAttempt.updateMany({
-        where: { stepRunId: { in: rows.map((r) => r.id) }, outcome: 'RUNNING' },
-        data: { outcome: 'ABANDONED', errorCode: 'WORKER_LEASE_EXPIRED', finishedAt: now },
-      });
-    }
     return rows.length;
   }
 

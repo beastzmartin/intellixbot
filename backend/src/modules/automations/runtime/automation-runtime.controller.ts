@@ -1,4 +1,5 @@
 import {
+  ParseIntPipe,
   Body,
   Controller,
   Delete,
@@ -26,6 +27,9 @@ import { AutomationRuntimeService } from './automation-runtime.service';
 import { AutomationStudioService } from './automation-studio.service';
 import {
   AutomationCatalogQueryDto,
+  CheckPublishAutomationDto,
+  CompareAutomationVersionsQueryDto,
+  RollbackAutomationDto,
   AutomationDashboardQueryDto,
   AutomationExecutionsQueryDto,
   CreateStudioAutomationDto,
@@ -155,6 +159,60 @@ export class AutomationStudioController {
     @Body() dto: PublishAutomationDto,
   ) {
     return this.studio.publish(u, id, dto);
+  }
+
+  @Post('automations/:automationId/publish-check')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Run every publish check (validation, references, sub-workflow chain, schedule, budget vs worst-case run cost) without publishing',
+  })
+  checkPublish(
+    @CurrentUser('id') u: string,
+    @Param('automationId', ParseUUIDPipe) id: string,
+    @Body() dto: CheckPublishAutomationDto,
+  ) {
+    return this.studio.checkPublish(u, id, dto.definition);
+  }
+
+  @Get('automations/:automationId/versions')
+  @ApiOperation({ summary: 'Published versions, newest first, with lineage and run counts' })
+  versions(@CurrentUser('id') u: string, @Param('automationId', ParseUUIDPipe) id: string) {
+    return this.studio.listVersions(u, id);
+  }
+
+  @Get('automations/:automationId/versions/compare')
+  @ApiOperation({ summary: 'Differences between two versions, or a version and the draft' })
+  compareVersions(
+    @CurrentUser('id') u: string,
+    @Param('automationId', ParseUUIDPipe) id: string,
+    @Query() q: CompareAutomationVersionsQueryDto,
+  ) {
+    return this.studio.compare(u, id, q.from, q.to);
+  }
+
+  @Get('automations/:automationId/versions/:version')
+  @ApiOperation({ summary: 'One published version and its definition' })
+  version(
+    @CurrentUser('id') u: string,
+    @Param('automationId', ParseUUIDPipe) id: string,
+    @Param('version', ParseIntPipe) version: number,
+  ) {
+    return this.studio.getVersion(u, id, version);
+  }
+
+  @Post('automations/:automationId/rollback')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Publish an earlier version again as a new version, revalidated under current policies; running instances keep their version',
+  })
+  rollback(
+    @CurrentUser('id') u: string,
+    @Param('automationId', ParseUUIDPipe) id: string,
+    @Body() dto: RollbackAutomationDto,
+  ) {
+    return this.studio.rollback(u, id, dto);
   }
 
   @Post('automations/:automationId/cutover')

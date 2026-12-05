@@ -1,5 +1,12 @@
 # Prioritized Next Steps Queue
 
+## Automation Studio (2026-12-05) — after Part 4 advanced builder
+
+1. Owner: review branch `feat/automation-studio-runtime` (Parts 1–4) and DEC-230; merge, then `prisma migrate deploy` (migrations `20261230000000_…`, `20261231000000_automation_version_lineage`).
+2. Part 5: domain triggers and capabilities on the Part 4 validation contract (`docs/architecture/AUTOMATION_STUDIO_ADVANCED.md` §3, §11), incl. "task becomes overdue" (AUTO-UI-001) and events that waits can match.
+3. Mobile Studio screens using `outlineDefinition` / `basicEditBlockers` (AUTO-ADV-003).
+4. Fix `src/app/notifications/page.tsx` (AUTO-UI-003) to unblock `next build`.
+
 ## Automation Studio (2026-12-05) — after Part 3 dashboard and simple builder
 
 1. Owner: review the branch `feat/automation-studio-runtime` (Parts 1–3) and DEC-230 (wallet holds); merge, then `prisma migrate deploy`.

@@ -1,5 +1,31 @@
 # Project Milestone Progress & Verification Record
 
+## Automation Studio Part 4 — advanced builder and workflow lifecycle (2026-12-05)
+- **Status**: `COMPLETED` on branch `feat/automation-studio-runtime` (worktree `/Users/muzammil/Documents/tms-automation-runtime`), uncommitted with Parts 1–3. Doc: `docs/architecture/AUTOMATION_STUDIO_ADVANCED.md`; DEC-237–240; known issues §62.
+- **Delivered**: web canvas builder (palette, drag/keyboard editing, nested conditions, step policies incl. join ANY/ALL, sub-workflow pinning, zoom/fit/minimap/arrange, undo/redo, issue placement, local recovery, history/compare/rollback, cost range); API publish-check, versions, version, compare, rollback; graph analysis (reach, guaranteed outputs, exclusive inputs), new validation codes, sub-workflow chain checks, worst-case cost vs budget at publish and rollback; migration `20261231000000_automation_version_lineage`; mobile `basicEditBlockers` / `outlineDefinition`.
+- **Verification** (all from the worktree):
+  | Command | Exit | Result |
+  | :--- | :--- | :--- |
+  | backend `NODE_OPTIONS=--max-old-space-size=6144 npx tsc --noEmit -p tsconfig.json` | 0 | 0 errors |
+  | backend `npx eslint` on the 12 changed/new files | 0 | 0 problems |
+  | backend `npx jest --testPathPattern='test/(unit|integration)' -w 2` | 0 | **70/70 suites, 650/650** (new `automation-advanced-graph.spec.ts` 7/7) |
+  | `npx prisma migrate deploy` on `task_management_automation_rt_test` | 0 | lineage migration applied |
+  | PG `automation-advanced-builder-postgres` (new) | 0 | **7/7** (publish v1 → run waits → v2 → rollback while v1 waits → release twice → one continuation on v1; validation contract; recursion/depth/inputs/foreign pins; RBAC + permission loss; stale draft and unpublished-draft guard; parallel cost bounds and budget vs publish/rollback; join under failure) |
+  | PG regression run 1 (9 suites, `--runInBand`) | 1 | 122/124: runtime "worker stopped before the provider call" (attempt marked ABANDONED) and saas-platform suspension (5 s test timeout under load) |
+  | fix: atomic lease recovery (`recoverExpiredClaims` single CTE statement) | — | pre-existing Part 2 race |
+  | PG rerun runtime + saas-platform | 0 | **15/15, 56/56** |
+  | PG rerun runtime + advanced | 0 | **15/15, 7/7** |
+  | PG regression passing in run 1 | 0 | builder 7/7, foundation 8/8, rehearsal 3/3, prompt4 3/3, team-access 14/14, cross-tenant 11/11 |
+  | `npm run openapi:export` | 0 | +5 paths, additions only (225 lines) |
+  | web `node --test tests/unit/automation-advanced-graph.test.ts` (new) | 0 | **9/9** |
+  | web `npm test` | 0 | **218/218** |
+  | web `tsc --noEmit` | 2 | 11 errors, all pre-existing in `src/app/notifications/page.tsx`; 0 in automation files |
+  | mobile `generate:api`, `check:api-drift`, `tsc --noEmit`, eslint (new files) | 0 | OK, OK, 0, 0 |
+  | mobile `npx jest -w 2` | 0 | 61 suites passed / 12 skipped (live); **1052 passed**, 72 skipped (new test 3/3) |
+  | browser walk (API :4106, web :3106, test DB, test OTP) | — | passed; see doc §9 (4 UI defects found and fixed) |
+- **Found and fixed**: run reported RUNNING while only waiting; lease-recovery race marking a new attempt ABANDONED; semantic hash ignored step policies and depended on edge ids/order; canvas port alignment, stale keyboard moves, click activation, ambiguous connect targets.
+- **BLOCKED / not run**: `next build` (BLOCKED by pre-existing `src/app/notifications/page.tsx`, AUTO-UI-003); real paid providers (Part 6, DEC-230 owner review); two OS-process workers and Redis (as Part 2); native mobile screens (none in this part).
+
 ## Automation Studio Part 3 — dashboard, simple builder and publishing (2026-12-05)
 - **Status**: `COMPLETED` on branch `feat/automation-studio-runtime` (worktree `/Users/muzammil/Documents/tms-automation-runtime`), uncommitted with Parts 1–2. Doc: `docs/architecture/AUTOMATION_STUDIO_BUILDER.md`; DEC-234–236; known issues §61.
 - **Delivered**: backend `AutomationCatalogService` (catalog, dashboard, executions, estimate, duplicate, delete) and status CAS endpoint, publish/activation rechecks (fresh entitlements, active-rule limit, schedule future run, spend warnings, audit), relative-time condition values, draft name/description; web `/automations` dashboard + rule list, `/automations/new` and `/automations/[ruleId]` guided builder (`components/automations/AutomationBuilder.tsx`, `RunsChart.tsx`, `lib/automations/studio.ts`, `lib/api/automation-studio.api.ts`); OpenAPI +6 Part 3 paths; mobile types regenerated.
