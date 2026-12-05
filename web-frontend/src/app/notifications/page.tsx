@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { useRouter } from 'next/navigation';
 import {
   Bell,
   CheckCheck,
@@ -325,29 +324,39 @@ export default function NotificationsPage() {
                     </div>
                   </div>
 
-                      <div className="mt-2 flex flex-wrap items-center gap-3">
-                        <Link
-                          href={resolveNotificationTargetPath(n)}
-                          onClick={async (e) => {
-                            e.preventDefault();
-                            if (isUnread) void markRead(ids);
-                            try {
-                              const opened = await notificationsApi.openNotification(n.id);
-                              const path = resolveNotificationTargetPath({
-                                ...n,
-                                deepLink: opened?.deepLink ?? n.deepLink,
-                              });
-                              const targetWs = opened?.workspaceId || n.workspaceId;
-                              if (targetWs && targetWs !== activeWorkspaceId) {
-                                await switchWorkspace(targetWs, { redirectTo: path });
-                              } else {
-                                router.push(path);
-                              }
-                            } catch {
-                              setNotice('You no longer have access to this item.');
-                            }
-                          }}
-                          className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                  {/* Actions Row */}
+                  <div className="flex items-center space-x-1 shrink-0 opacity-80 group-hover:opacity-100 transition-opacity">
+                    {isUnread ? (
+                      <button
+                        onClick={() => handleMarkAsRead(n.id)}
+                        title="Mark as read"
+                        className="p-1.5 rounded-lg text-muted-foreground hover:text-primary hover:bg-surface transition-colors"
+                      >
+                        <Check className="w-4 h-4" />
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => handleMarkAsUnread(n.id)}
+                        title="Mark as unread"
+                        className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-surface transition-colors"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+
+                    {/* Snooze button with dropdown */}
+                    <div className="relative">
+                      <button
+                        onClick={() => setSnoozeMenuId(snoozeMenuId === n.id ? null : n.id)}
+                        title="Snooze"
+                        className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-surface transition-colors"
+                      >
+                        <Clock className="w-4 h-4" />
+                      </button>
+                      {snoozeMenuId === n.id && (
+                        <div
+                          className="absolute right-0 top-8 w-44 bg-surface border border-border rounded-xl shadow-xl py-1 z-30 text-xs animate-in fade-in"
+                          onMouseLeave={() => setSnoozeMenuId(null)}
                         >
                           <div className="px-3 py-1 font-semibold text-muted-foreground text-[10px] uppercase">
                             Snooze for
