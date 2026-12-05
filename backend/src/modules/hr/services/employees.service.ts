@@ -6,8 +6,18 @@ import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { AuditService } from '../../audit/audit.service';
+import { OutboxService } from '../../events/services/outbox.service';
 import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
 import { CreateEmployeeDto, UpdateEmployeeDto } from '../dto/hr.dto';
+import {
+  acquireHierarchyLock,
+  assertValidReportingMutations,
+  resolveAncestorChainUserIds,
+} from '../hierarchy-graph.helper';
+import {
+  assertUserInVisibleScope,
+  resolveVisibleEmployeeUserIds,
+} from './employee-scope.helper';
 
 @Injectable()
 export class EmployeesService {
@@ -21,6 +31,7 @@ export class EmployeesService {
     private readonly authz: AuthorizationService,
     private readonly audit: AuditService,
     @Optional() private readonly devStore?: DevFallbackStore,
+    @Optional() private readonly outboxService?: OutboxService,
   ) {}
 
   async generateUniqueEmployeeCode(workspaceId: string): Promise<string> {
@@ -45,40 +56,7 @@ export class EmployeesService {
     workspaceId: string,
     scope: PermissionScope,
   ): Promise<string[] | null> {
-    if (scope === PermissionScope.ALL || scope === PermissionScope.SELECTED_PROJECTS) {
-      return null; // Unrestricted within workspace
-    }
-    if (scope === PermissionScope.NO_ACCESS) {
-      return [];
-    }
-    if (scope === PermissionScope.OWN || scope === PermissionScope.ASSIGNED) {
-      return [actorId];
-    }
-
-    // TEAM or DEPARTMENT scope: self + direct reports + members in departments actor manages
-    const [directReports, managedDepts] = await Promise.all([
-      this.prisma.employee.findMany({
-        where: { workspaceId, reportingManagerId: actorId, deletedAt: null },
-        select: { userId: true },
-      }),
-      this.prisma.department.findMany({
-        where: {
-          workspaceId,
-          deletedAt: null,
-          OR: [
-            { managerId: actorId },
-            { members: { some: { userId: actorId, departmentRole: { in: ['HEAD', 'MANAGER'] } } } },
-          ],
-        },
-        include: { members: { select: { userId: true } } },
-      }),
-    ]);
-
-    const ids = new Set<string>([actorId]);
-    directReports.forEach((r) => ids.add(r.userId));
-    managedDepts.forEach((d) => d.members.forEach((m) => ids.add(m.userId)));
-
-    return Array.from(ids);
+    return resolveVisibleEmployeeUserIds(this.prisma, actorId, workspaceId, scope, this.devStore);
   }
 
   async listEmployees(
@@ -138,8 +116,10 @@ export class EmployeesService {
           (e) => e.workspaceId === workspaceId && !e.deletedAt,
         );
         if (scope === PermissionScope.NO_ACCESS) return [];
-        if (scope === PermissionScope.OWN || scope === PermissionScope.ASSIGNED) {
-          list = list.filter((e) => e.userId === actorId);
+        const visibleInDev = await this.getVisibleUserIdsForScope(actorId, workspaceId, scope);
+        if (visibleInDev !== null) {
+          const allowedSet = new Set(visibleInDev);
+          list = list.filter((e) => allowedSet.has(e.userId));
         }
         if (query?.status && query.status !== 'ALL') {
           list = list.filter((e) => e.status === query.status);
@@ -183,6 +163,31 @@ export class EmployeesService {
     const employeeCode = dto.employeeCode || (await this.generateUniqueEmployeeCode(workspaceId));
 
     const employee = await this.prisma.$transaction(async (tx) => {
+      await acquireHierarchyLock(tx, workspaceId);
+      if (dto.departmentId) {
+        const dept = await tx.department.findFirst({
+          where: { id: dto.departmentId, workspaceId, deletedAt: null, status: 'ACTIVE' },
+          select: { id: true },
+        });
+        if (!dept) {
+          throw new BadRequestException('Selected department is invalid or inactive in this workspace.');
+        }
+      }
+      if (dto.reportingManagerId) {
+        await assertValidReportingMutations(tx, workspaceId, [
+          { userId: dto.userId, reportingManagerId: dto.reportingManagerId },
+        ]);
+      }
+
+      let primaryMgrEmpId: string | null = null;
+      if (dto.reportingManagerId) {
+        const mgrEmp = await tx.employee.findFirst({
+          where: { workspaceId, userId: dto.reportingManagerId, deletedAt: null },
+          select: { id: true },
+        });
+        primaryMgrEmpId = mgrEmp?.id || null;
+      }
+
       const created = await tx.employee.create({
         data: {
           workspaceId,
@@ -195,6 +200,7 @@ export class EmployeesService {
           departmentId: dto.departmentId,
           designation: dto.designation,
           reportingManagerId: dto.reportingManagerId,
+          primaryManagerEmployeeId: primaryMgrEmpId,
           employmentType: dto.employmentType || 'FULL_TIME',
           joiningDate: dto.joiningDate ? new Date(dto.joiningDate) : new Date(),
           status: 'ACTIVE',
@@ -216,8 +222,26 @@ export class EmployeesService {
         },
       });
 
+      if (dto.departmentId) {
+        await tx.departmentMember?.upsert?.({
+          where: { departmentId_userId: { departmentId: dto.departmentId, userId: dto.userId } },
+          create: { departmentId: dto.departmentId, userId: dto.userId, addedBy: actorId },
+          update: {},
+        });
+      }
+
       return created;
     });
+
+    if (dto.reportingManagerId || dto.departmentId) {
+      const affected = await resolveAncestorChainUserIds(this.prisma, workspaceId, [
+        dto.userId,
+        dto.reportingManagerId || '',
+      ].filter(Boolean));
+      for (const uid of affected) {
+        await this.authz.invalidateAndNotify?.(workspaceId, uid, actorId, 'HIERARCHY_UPDATED', true);
+      }
+    }
 
     await this.audit.logEvent({
       userId: actorId,
@@ -251,43 +275,99 @@ export class EmployeesService {
       throw new NotFoundException('Employee profile not found in this workspace.');
     }
 
-    if (visibleUserIds && !visibleUserIds.includes(employee.userId)) {
+    if (visibleUserIds && (!employee.userId || !visibleUserIds.includes(employee.userId))) {
       throw new ForbiddenException('You do not have scope authority to edit this employee.');
     }
-    await this.hierarchy?.assertNoReportingCycle(employee.workspaceId, employee.userId, dto.reportingManagerId);
+    let preAncestors: string[] = [];
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await acquireHierarchyLock(tx, workspaceId);
+      if (dto.departmentId) {
+        const dept = await tx.department.findFirst({
+          where: { id: dto.departmentId, workspaceId, deletedAt: null, status: 'ACTIVE' },
+          select: { id: true },
+        });
+        if (!dept) {
+          throw new BadRequestException('Selected department is invalid or inactive in this workspace.');
+        }
+      }
+      if (employee.userId) {
+        preAncestors = await resolveAncestorChainUserIds(tx, workspaceId, [
+          employee.userId,
+          employee.reportingManagerId || '',
+        ].filter(Boolean));
+        if (dto.reportingManagerId !== undefined) {
+          await assertValidReportingMutations(tx, workspaceId, [
+            { userId: employee.userId, reportingManagerId: dto.reportingManagerId },
+          ]);
+        }
+      }
 
-    const updated = await this.prisma.employee.update({
-      where: { id: employeeId },
-      data: {
-        ...(dto.fullName !== undefined ? { fullName: dto.fullName.trim() } : {}),
-        ...(dto.email !== undefined ? { email: dto.email } : {}),
-        ...(dto.departmentId !== undefined ? { departmentId: dto.departmentId } : {}),
-        ...(dto.designation !== undefined ? { designation: dto.designation } : {}),
-        ...(dto.reportingManagerId !== undefined
-          ? { reportingManagerId: dto.reportingManagerId }
-          : {}),
-        ...(dto.employmentType !== undefined ? { employmentType: dto.employmentType } : {}),
-        ...(dto.status !== undefined ? { status: dto.status } : {}),
-        ...(dto.joiningDate !== undefined ? { joiningDate: new Date(dto.joiningDate) } : {}),
-        ...(dto.settings !== undefined ? { settings: JSON.stringify(dto.settings) } : {}),
-      },
-      include: {
-        department: { select: { id: true, name: true, code: true } },
-      },
-    });
+      let primaryMgrEmpId: string | null | undefined = undefined;
+      if (dto.reportingManagerId !== undefined) {
+        if (!dto.reportingManagerId) {
+          primaryMgrEmpId = null;
+        } else {
+          const mgrEmp = await tx.employee.findFirst({
+            where: { workspaceId, userId: dto.reportingManagerId, deletedAt: null },
+            select: { id: true },
+          });
+          primaryMgrEmpId = mgrEmp?.id ?? null;
+        }
+      }
 
-    if (employee.membershipId) {
-      await this.prisma.workspaceMembership.update({
-        where: { id: employee.membershipId },
+      const nextEmp = await tx.employee.update({
+        where: { id: employeeId },
         data: {
+          ...(dto.fullName !== undefined ? { fullName: dto.fullName.trim() } : {}),
+          ...(dto.email !== undefined ? { email: dto.email } : {}),
           ...(dto.departmentId !== undefined ? { departmentId: dto.departmentId } : {}),
           ...(dto.designation !== undefined ? { designation: dto.designation } : {}),
           ...(dto.reportingManagerId !== undefined
-            ? { reportingManagerId: dto.reportingManagerId }
+            ? { reportingManagerId: dto.reportingManagerId, primaryManagerEmployeeId: primaryMgrEmpId }
             : {}),
           ...(dto.employmentType !== undefined ? { employmentType: dto.employmentType } : {}),
+          ...(dto.status !== undefined ? { status: dto.status } : {}),
+          ...(dto.joiningDate !== undefined ? { joiningDate: new Date(dto.joiningDate) } : {}),
+          ...(dto.settings !== undefined ? { settings: JSON.stringify(dto.settings) } : {}),
+        },
+        include: {
+          department: { select: { id: true, name: true, code: true } },
         },
       });
+
+      if (employee.membershipId) {
+        await tx.workspaceMembership.update({
+          where: { id: employee.membershipId },
+          data: {
+            ...(dto.departmentId !== undefined ? { departmentId: dto.departmentId } : {}),
+            ...(dto.designation !== undefined ? { designation: dto.designation } : {}),
+            ...(dto.reportingManagerId !== undefined
+              ? { reportingManagerId: dto.reportingManagerId }
+              : {}),
+            ...(dto.employmentType !== undefined ? { employmentType: dto.employmentType } : {}),
+          },
+        });
+      }
+
+      if (dto.departmentId && employee.userId) {
+        await tx.departmentMember?.upsert?.({
+          where: { departmentId_userId: { departmentId: dto.departmentId, userId: employee.userId } },
+          create: { departmentId: dto.departmentId, userId: employee.userId, addedBy: actorId },
+          update: {},
+        });
+      }
+
+      return nextEmp;
+    });
+
+    if (employee.userId && (dto.reportingManagerId !== undefined || dto.departmentId !== undefined)) {
+      const postAncestors = await resolveAncestorChainUserIds(this.prisma, workspaceId, [
+        employee.userId,
+        dto.reportingManagerId || '',
+      ].filter(Boolean));
+      for (const uid of new Set([...preAncestors, ...postAncestors])) {
+        await this.authz.invalidateAndNotify?.(workspaceId, uid, actorId, 'HIERARCHY_UPDATED', true);
+      }
     }
 
     await this.audit.logEvent({
@@ -298,6 +378,26 @@ export class EmployeesService {
       resourceId: employeeId,
       newValues: { ...dto },
     });
+
+    if (dto.departmentId !== undefined && dto.departmentId !== employee.departmentId && employee.userId) {
+      await this.outboxService
+        ?.recordEvent({
+          eventType: 'employee.department.changed',
+          workspaceId,
+          actorId,
+          resourceType: 'department',
+          resourceId: dto.departmentId || employee.departmentId || workspaceId,
+          resourceVersion: 1,
+          data: {
+            targetUserId: employee.userId,
+            userId: employee.userId,
+            departmentId: dto.departmentId || null,
+            departmentName: updated.department?.name || '',
+            previousDepartmentId: employee.departmentId || null,
+          },
+        })
+        ?.catch?.(() => null);
+    }
 
     return updated;
   }
@@ -316,9 +416,27 @@ export class EmployeesService {
     return emp;
   }
 
-  async listEmployeeDocuments(actorId: string, workspaceId: string, employeeId: string) {
+  private async assertCanReadEmployeeDocuments(actorId: string, workspaceId: string, emp: any) {
+    if (emp.userId === actorId) {
+      await this.authz.assertPermission(actorId, PermissionKey.WORKSPACE_READ, { workspaceId });
+      return;
+    }
     await this.authz.assertPermission(actorId, PermissionKey.EMPLOYEES_VIEW, { workspaceId });
-    await this.resolveEmployeeForDocuments(workspaceId, employeeId);
+    const scope =
+      typeof (this.authz as any).getEffectiveScope === 'function'
+        ? await this.authz.getEffectiveScope(actorId, PermissionKey.EMPLOYEES_VIEW, { workspaceId })
+        : PermissionScope.NO_ACCESS;
+    const visibleUserIds = await this.getVisibleUserIdsForScope(actorId, workspaceId, scope);
+    assertUserInVisibleScope(
+      visibleUserIds,
+      emp.userId,
+      'You cannot view employee documents outside your authorized reporting or department scope.',
+    );
+  }
+
+  async listEmployeeDocuments(actorId: string, workspaceId: string, employeeId: string) {
+    const emp = await this.resolveEmployeeForDocuments(workspaceId, employeeId);
+    await this.assertCanReadEmployeeDocuments(actorId, workspaceId, emp);
     if (this.devStore?.isDevModeActive()) {
       const devDocs = Array.from(this.devStore.storedFileAssets.values()).filter(
         (a) => !a.deletedAt && a.workspaceId === workspaceId && a.entityType === 'EMPLOYEE_DOCUMENT' && a.entityId === employeeId,
@@ -377,8 +495,8 @@ export class EmployeesService {
     employeeId: string,
     documentId: string,
   ) {
-    await this.authz.assertPermission(actorId, PermissionKey.EMPLOYEES_VIEW, { workspaceId });
-    await this.resolveEmployeeForDocuments(workspaceId, employeeId);
+    const emp = await this.resolveEmployeeForDocuments(workspaceId, employeeId);
+    await this.assertCanReadEmployeeDocuments(actorId, workspaceId, emp);
     if (!this.platformStorage) {
       throw new BadRequestException({ code: 'STORAGE_UNAVAILABLE', message: 'Storage service unavailable.' });
     }

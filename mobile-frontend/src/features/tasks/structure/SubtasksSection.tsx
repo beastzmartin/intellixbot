@@ -176,7 +176,7 @@ export function SubtasksSection({scope, taskId}: Props): React.JSX.Element {
           <TextInput
             style={[styles.addInput, {fontFamily: fontFamilies.sansRegular, color: tokens.textPrimary, borderColor: tokens.borderFocus}]}
             placeholder="Subtask title"
-            placeholderTextColor={tokens.textDisabled}
+            placeholderTextColor={tokens.textMuted}
             value={newTitle}
             onChangeText={setNewTitle}
             autoFocus

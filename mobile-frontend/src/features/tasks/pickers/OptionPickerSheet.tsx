@@ -14,8 +14,9 @@
  */
 
 import React, {useEffect, useMemo, useState} from 'react';
-import {ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, TextInput, View} from 'react-native';
+import {ActivityIndicator, FlatList, Pressable, StyleSheet, TextInput, View} from 'react-native';
 
+import {Modal} from '../../../design/components/Modal';
 import {Button} from '../../../design/components/Button';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
@@ -146,7 +147,7 @@ export function OptionPickerSheet({
             setPages(1);
           }}
           placeholder="Search"
-          placeholderTextColor={tokens.textDisabled}
+          placeholderTextColor={tokens.textMuted}
           accessibilityLabel={`Search ${title.toLowerCase()}`}
           autoCorrect={false}
           style={[styles.search, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}]}

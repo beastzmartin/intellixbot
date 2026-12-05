@@ -129,9 +129,39 @@ export class DashboardStatisticsService implements OnModuleInit {
 
     const canAllDepts = secCtx.isOwner || (secCtx.permissionScopes?.['departments.view'] || '') === 'ALL';
     const canAllProjects = secCtx.isOwner || (secCtx.permissionScopes?.['project.read'] || '') === 'ALL';
+    const empPermScope = secCtx.permissionScopes?.['employees.view'] || '';
+    const memPermScope = secCtx.permissionScopes?.['workspace.members.read'] || '';
     const canViewMembers =
       secCtx.isOwner ||
-      ['MANAGER_OVERVIEW', 'DEPARTMENT_HEAD_OVERVIEW', 'PROJECT_MANAGER_OVERVIEW', 'HR_ATTENDANCE_OVERVIEW', 'OWNER_OVERVIEW', 'ADMIN_OVERVIEW'].includes(perspective);
+      ((['MANAGER_OVERVIEW', 'DEPARTMENT_HEAD_OVERVIEW', 'PROJECT_MANAGER_OVERVIEW', 'HR_ATTENDANCE_OVERVIEW', 'OWNER_OVERVIEW', 'ADMIN_OVERVIEW'].includes(perspective)) &&
+        (Boolean(empPermScope) || Boolean(memPermScope)));
+
+    const scopedPeopleIds = (() => {
+      if (secCtx.isOwner) return null;
+      const effectivePeopleScope = (() => {
+        if (empPermScope && memPermScope) {
+          const rank: Record<string, number> = {
+            NO_ACCESS: 0,
+            OWN: 1,
+            ASSIGNED: 2,
+            SELECTED_PROJECTS: 2,
+            TEAM: 3,
+            DEPARTMENT: 4,
+            ALL: 5,
+          };
+          return (rank[empPermScope] ?? 0) <= (rank[memPermScope] ?? 0) ? empPermScope : memPermScope;
+        }
+        return empPermScope || memPermScope;
+      })();
+      if (effectivePeopleScope === 'ALL') return null;
+      if (!effectivePeopleScope || effectivePeopleScope === 'NO_ACCESS') return [] as string[];
+      if (effectivePeopleScope === 'OWN' || effectivePeopleScope === 'ASSIGNED') {
+        return [] as string[];
+      }
+      // TEAM / DEPARTMENT: empty managed scope yields empty dashboard people options (no fallback leak).
+      const teamIds = Array.from(new Set(secCtx.managedTeamScope || []));
+      return teamIds;
+    })();
 
     let departments: Array<{ id: string; name: string }> = [];
     let projects: Array<{ id: string; name: string; color?: string | null }> = [];
@@ -176,16 +206,14 @@ export class DashboardStatisticsService implements OnModuleInit {
           select: { id: true, name: true, color: true },
           orderBy: { name: 'asc' },
         }),
-        canViewMembers && secCtx.workspaceType !== 'PERSONAL'
+        canViewMembers &&
+        secCtx.workspaceType !== 'PERSONAL' &&
+        (scopedPeopleIds === null || scopedPeopleIds.length > 0)
           ? this.prisma.workspaceMembership.findMany({
             where: {
               workspaceId,
               status: 'ACTIVE',
-              ...(!secCtx.isOwner &&
-              ['MANAGER_OVERVIEW', 'DEPARTMENT_HEAD_OVERVIEW'].includes(perspective) &&
-              secCtx.managedTeamScope.length > 0
-                ? { userId: { in: [userId, ...secCtx.managedTeamScope] } }
-                : {}),
+              ...(scopedPeopleIds !== null ? { userId: { in: scopedPeopleIds } } : {}),
             },
             include: { user: { select: { id: true, displayName: true } } },
           })
@@ -222,12 +250,16 @@ export class DashboardStatisticsService implements OnModuleInit {
           name: p.name,
           color: p.color,
         }));
-        employees = canViewMembers
-          ? this.devStore.getWorkspaceMembers(workspaceId).map((m) => ({
-            id: m.userId,
-            name: m.user?.displayName || 'Member',
-          }))
-          : [];
+        employees =
+          canViewMembers && (scopedPeopleIds === null || scopedPeopleIds.length > 0)
+            ? this.devStore
+                .getWorkspaceMembers(workspaceId)
+                .filter((m) => scopedPeopleIds === null || scopedPeopleIds.includes(m.userId))
+                .map((m) => ({
+                  id: m.userId,
+                  name: m.user?.displayName || 'Member',
+                }))
+            : [];
         clients = (this.devStore.clients.get(workspaceId) || [])
           .filter((c) => !c.deletedAt)
           .map((c) => ({ id: c.id, name: c.name }));

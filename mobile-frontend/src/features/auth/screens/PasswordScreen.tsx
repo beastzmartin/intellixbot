@@ -62,7 +62,8 @@ export function PasswordScreen(): React.JSX.Element {
         <Button
           variant="ghost"
           size="sm"
-          label="← Back"
+          label="Back"
+          icon="arrow-left"
           onPress={actions.goBack}
           style={styles.backButton}
         />

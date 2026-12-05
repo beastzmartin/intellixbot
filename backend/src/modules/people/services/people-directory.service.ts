@@ -5,9 +5,10 @@ import { AuditService } from '../../audit/audit.service';
 import { AccountNoticeService } from '../../auth/services/account-notice.service';
 import { RateLimiterService } from '../../auth/services/rate-limiter.service';
 import { EmployeesService } from '../../hr/services/employees.service';
+import { intersectVisibleUserIds } from '../../hr/services/employee-scope.helper';
 import { InvitationsService } from '../../invitations/services/invitations.service';
 import { ProjectAccessService } from '../../projects/services/project-access.service';
-import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { WorkspacesService } from '../../workspaces/services/workspaces.service';
 import {
@@ -159,13 +160,20 @@ export class PeopleDirectoryService {
     });
     const tab = (PEOPLE_TABS.includes(q.tab as PeopleTab) ? q.tab : 'all') as PeopleTab;
     const can = async (k: PermissionKey) => this.authz.can(actorId, k, { workspaceId });
-    const [canInvites, canClients, scope] = await Promise.all([
+    const [canInvites, canClients, memScope, empScope] = await Promise.all([
       can(PermissionKey.INVITATION_READ),
       can(PermissionKey.CLIENT_READ),
       this.authz.getEffectiveScope(actorId, PermissionKey.WORKSPACE_MEMBERS_READ, { workspaceId }),
+      typeof (this.authz as any).getEffectiveScope === 'function'
+        ? this.authz.getEffectiveScope(actorId, PermissionKey.EMPLOYEES_VIEW, { workspaceId })
+        : Promise.resolve(PermissionScope.NO_ACCESS),
     ]);
-    // People outside the actor's scope are never listed
-    const visible = await this.employees.getVisibleUserIdsForScope(actorId, workspaceId, scope);
+    // People outside either authorizing permission scope are never listed
+    const [memVisible, empVisible] = await Promise.all([
+      this.employees.getVisibleUserIdsForScope(actorId, workspaceId, memScope),
+      this.employees.getVisibleUserIdsForScope(actorId, workspaceId, empScope),
+    ]);
+    const visible = intersectVisibleUserIds(empVisible, memVisible);
 
     const ws = await this.prisma.workspace.findUnique({
       where: { id: workspaceId },
@@ -352,12 +360,17 @@ export class PeopleDirectoryService {
       workspaceId,
     });
     const m = await this.loadMember(workspaceId, memberId);
-    const scope = await this.authz.getEffectiveScope(
-      actorId,
-      PermissionKey.WORKSPACE_MEMBERS_READ,
-      { workspaceId },
-    );
-    const visible = await this.employees.getVisibleUserIdsForScope(actorId, workspaceId, scope);
+    const [memScope, empScope] = await Promise.all([
+      this.authz.getEffectiveScope(actorId, PermissionKey.WORKSPACE_MEMBERS_READ, { workspaceId }),
+      typeof (this.authz as any).getEffectiveScope === 'function'
+        ? this.authz.getEffectiveScope(actorId, PermissionKey.EMPLOYEES_VIEW, { workspaceId })
+        : Promise.resolve(PermissionScope.NO_ACCESS),
+    ]);
+    const [memVisible, empVisible] = await Promise.all([
+      this.employees.getVisibleUserIdsForScope(actorId, workspaceId, memScope),
+      this.employees.getVisibleUserIdsForScope(actorId, workspaceId, empScope),
+    ]);
+    const visible = intersectVisibleUserIds(empVisible, memVisible);
     if (visible && !visible.includes(m.userId)) throw new NotFoundException('Member not found.');
     const [canAttendance, canAudit, canInvites] = await Promise.all([
       this.authz.can(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId }),

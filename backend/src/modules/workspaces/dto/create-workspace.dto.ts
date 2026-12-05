@@ -103,6 +103,11 @@ export class CreateWorkspaceDto {
   @IsOptional()
   organizationId?: string;
 
+  @ApiPropertyOptional({ example: 'user-uuid-123', description: 'Explicit designated workspace owner ID' })
+  @IsString()
+  @IsOptional()
+  ownerId?: string;
+
   @ApiPropertyOptional({ example: 'UTC' })
   @IsString()
   @IsOptional()

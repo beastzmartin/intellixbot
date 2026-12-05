@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { workspaceNotificationsApi } from '@/lib/api/notifications.api';
+import { workspaceNotificationsApi, AudienceSpec } from '@/lib/api/notifications.api';
+import { NotificationAudienceBuilder } from './NotificationAudienceBuilder';
 import { Bell, CheckCircle2, Lock, Play, Plus, RefreshCw, RotateCcw, Search, ShieldAlert, Trash2 } from 'lucide-react';
 
 type WsNotifTab =
@@ -57,6 +58,7 @@ export function WorkspaceNotificationSettings({ workspaceId }: { workspaceId: st
     condOperator: 'EQUALS',
     condValue: 'URGENT',
     recipientTypes: ['TASK_ASSIGNEE', 'WORKSPACE_ADMINS'] as string[],
+    audience: {} as AudienceSpec,
     channels: ['IN_APP', 'EMAIL'] as string[],
     deliveryTiming: 'IMMEDIATE',
     delayMinutes: 0,
@@ -680,7 +682,7 @@ export function WorkspaceNotificationSettings({ workspaceId }: { workspaceId: st
 
             <div className="mt-3 flex flex-wrap gap-2 text-xs">
               <span className="font-semibold">Channels:</span>
-              {['IN_APP', 'EMAIL', 'WHATSAPP'].map((c) => (
+              {['IN_APP', 'EMAIL', 'WHATSAPP', 'WEB_PUSH', 'MOBILE_PUSH'].map((c) => (
                 <label key={c} className="flex items-center gap-1">
                   <input
                     type="checkbox"
@@ -697,9 +699,24 @@ export function WorkspaceNotificationSettings({ workspaceId }: { workspaceId: st
               ))}
             </div>
 
+            <div className="mt-4 border-t border-slate-200 pt-4 dark:border-slate-800">
+              <h4 className="mb-2 text-xs font-semibold">Recipients</h4>
+              <NotificationAudienceBuilder
+                workspaceId={workspaceId}
+                eventKey={ruleForm.eventKey}
+                channels={ruleForm.channels}
+                value={{ recipientTypes: ruleForm.recipientTypes, audience: ruleForm.audience }}
+                onChange={(v) => setRuleForm({ ...ruleForm, recipientTypes: v.recipientTypes, audience: v.audience })}
+              />
+            </div>
+
             <div className="mt-4 flex flex-wrap gap-2">
               <button
                 onClick={async () => {
+                  if (ruleForm.recipientTypes.length === 0) {
+                    flash('err', 'Choose at least one recipient audience.');
+                    return;
+                  }
                   try {
                     await workspaceNotificationsApi.createRule(workspaceId, {
                       name: ruleForm.name || 'Custom Notification Rule',
@@ -710,6 +727,7 @@ export function WorkspaceNotificationSettings({ workspaceId }: { workspaceId: st
                       actions: [
                         {
                           recipientTypes: ruleForm.recipientTypes,
+                          audience: ruleForm.audience,
                           channels: ruleForm.channels,
                           deliveryTiming: ruleForm.deliveryTiming,
                           delayMinutes: Number(ruleForm.delayMinutes || 0),
@@ -731,7 +749,7 @@ export function WorkspaceNotificationSettings({ workspaceId }: { workspaceId: st
                   const res = await workspaceNotificationsApi.testRule(workspaceId, {
                     logicalOperator: ruleForm.logicalOperator,
                     conditions: [{ field: ruleForm.condField, operator: ruleForm.condOperator, value: ruleForm.condValue }],
-                    actions: [{ recipientTypes: ruleForm.recipientTypes, channels: ruleForm.channels }],
+                    actions: [{ recipientTypes: ruleForm.recipientTypes, audience: ruleForm.audience, channels: ruleForm.channels }],
                     sampleFacts: { [ruleForm.condField]: ruleForm.condValue },
                   });
                   setRuleTestResult(res);

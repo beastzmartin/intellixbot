@@ -66,7 +66,8 @@ export function PhoneInputScreen(): React.JSX.Element {
         <Button
           variant="ghost"
           size="sm"
-          label="← Back"
+          label="Back"
+          icon="arrow-left"
           onPress={actions.goBack}
           style={styles.backButton}
           accessibilityHint="Go back to sign-in method selection"

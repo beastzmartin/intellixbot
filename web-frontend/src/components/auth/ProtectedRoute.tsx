@@ -4,7 +4,7 @@ import React, { useEffect } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
-import { Loader2 } from 'lucide-react';
+import { PageLoader } from '@/components/loading/PageLoader';
 
 export function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, isLoading, isAuthenticated } = useAuth();
@@ -60,9 +60,7 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
   // The page behind is not shown, not even for a moment, while setup is still open
   if (isLoading || (mustOnboard && !pathname?.startsWith('/onboarding'))) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <Loader2 className="w-8 h-8 text-primary animate-spin" />
-      </div>
+      <PageLoader variant="fullscreen" label="Opening your workspace" />
     );
   }
 

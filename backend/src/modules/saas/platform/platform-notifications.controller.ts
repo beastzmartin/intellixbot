@@ -192,6 +192,13 @@ export class PlatformNotificationsController {
     return this.providers.testConnection(id, this.actor(a, req));
   }
 
+  @Post('providers/:id/test-push')
+  @Can('notifications.providers.manage')
+  @ApiOperation({ summary: "Send a real test push to the calling admin's own registered mobile devices" })
+  sendTestPush(@Admin() a: AdminContext, @Param('id') id: string, @Req() req: any) {
+    return this.providers.sendTestPush(id, this.actor(a, req));
+  }
+
   @Post('providers/:id/verify-sender')
   @Can('notifications.providers.manage')
   @ApiOperation({ summary: 'Verify SMTP sender domain DNS MX and SPF records' })

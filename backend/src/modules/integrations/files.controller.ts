@@ -6,6 +6,7 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Optional,
   Param,
   Post,
   Query,
@@ -15,14 +16,49 @@ import {
   UseInterceptors,
   Body,
 } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Response } from 'express';
+import { PrismaService } from '../../core/database/prisma.service';
+import { DevFallbackStore } from '../../core/database/dev-fallback.store';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { AuthorizationService } from '../rbac/services/authorization.service';
-import { PermissionKey } from '../rbac/constants/permissions.constant';
+import { PermissionKey, PermissionScope } from '../rbac/constants/permissions.constant';
+import { ProjectAccessService } from '../projects/services/project-access.service';
+import { assertTaskReadable } from '../tasks/services/task-read-policy.helper';
+import {
+  assertUserInVisibleScope,
+  resolveVisibleEmployeeUserIds,
+} from '../hr/services/employee-scope.helper';
 import { PlatformStorageService } from './platform-storage.service';
+
+const TASK_SELECT_FOR_ASSET = {
+  id: true,
+  workspaceId: true,
+  projectId: true,
+  parentTaskId: true,
+  createdBy: true,
+  ownerId: true,
+  departmentId: true,
+  deletedAt: true,
+  assignments: { select: { userId: true } },
+  watchers: { select: { userId: true } },
+  departments: { select: { departmentId: true } },
+  parentTask: {
+    select: {
+      id: true,
+      projectId: true,
+      createdBy: true,
+      ownerId: true,
+      departmentId: true,
+      assignments: { select: { userId: true } },
+      watchers: { select: { userId: true } },
+      departments: { select: { departmentId: true } },
+    },
+  },
+};
 
 @ApiTags('Centralized Storage & Files')
 @Controller()
@@ -32,9 +68,20 @@ export class FilesController {
   constructor(
     private readonly storage: PlatformStorageService,
     private readonly authz: AuthorizationService,
+    @Optional() private readonly prisma?: PrismaService,
+    @Optional() private readonly devStore?: DevFallbackStore,
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
 
-  /** Idea and report files follow rules that only their own endpoints check. */
+  private getProjectAccess(): ProjectAccessService | undefined {
+    try {
+      return this.moduleRef?.get(ProjectAccessService, { strict: false });
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Idea, report, and payment files follow domain-specific rules that only their own endpoints check. */
   private assertNotIdeaFile(entityType?: string) {
     if (String(entityType || '').toUpperCase() === 'REPORT_FILE') {
       throw new ForbiddenException({ code: 'USE_REPORTS', message: 'Open this file from Reports.' });
@@ -45,25 +92,251 @@ export class FilesController {
     if (String(entityType || '').toUpperCase() === 'IDEA_ATTACHMENT') {
       throw new ForbiddenException({ code: 'USE_IDEA_ATTACHMENTS', message: 'Open this file from its idea.' });
     }
+    if (String(entityType || '').toUpperCase() === 'HRMS_DOCUMENT') {
+      throw new ForbiddenException({ code: 'USE_HRMS_DOCUMENTS', message: 'Open this file from HRMS Documents.' });
+    }
+    if (['HRMS_PAYSLIP', 'HRMS_PAYROLL_RECEIPT'].includes(String(entityType || '').toUpperCase())) {
+      throw new ForbiddenException({ code: 'USE_HRMS_PAYROLL', message: 'Open this file from HRMS Payroll.' });
+    }
+  }
+
+  private denyAsset(): never {
+    throw new ForbiddenException({
+      code: 'FILE_ACCESS_DENIED',
+      message: 'You do not have permission to access this private file.',
+    });
+  }
+
+  private async authorizeTaskAsset(userId: string, asset: any, explicitTaskId?: string | null) {
+    const projectAccess = this.getProjectAccess();
+    let task: any = null;
+
+    if (this.devStore?.isDevModeActive() && explicitTaskId) {
+      const devTask = this.devStore.tasks.get(explicitTaskId);
+      if (devTask && !devTask.deletedAt && devTask.workspaceId === asset.workspaceId) {
+        task = { ...devTask, watchers: this.devStore.taskWatchers.get(devTask.id) || [] };
+      }
+    }
+
+    if (!task && this.prisma) {
+      // Check TaskAttachment first (handles storageKey links as well as entityId = taskId/attachmentId)
+      const att = await this.prisma.taskAttachment
+        .findFirst({
+          where: {
+            workspaceId: asset.workspaceId,
+            deletedAt: null,
+            OR: [
+              ...(asset.storageKey ? [{ storageKey: asset.storageKey }] : []),
+              ...(explicitTaskId ? [{ id: explicitTaskId }, { taskId: explicitTaskId }] : []),
+            ],
+          },
+          include: { task: { select: TASK_SELECT_FOR_ASSET } },
+        })
+        .catch(() => null);
+      if (att?.task) {
+        task = att.task;
+      } else if (explicitTaskId) {
+        task = await this.prisma.task
+          .findFirst({
+            where: { id: explicitTaskId, workspaceId: asset.workspaceId, deletedAt: null },
+            select: TASK_SELECT_FOR_ASSET,
+          })
+          .catch(() => null);
+      }
+    }
+
+    if (!task || task.deletedAt) this.denyAsset();
+
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess, devStore: this.devStore },
+      userId,
+      task,
+    );
+  }
+
+  private async authorizeProjectAsset(userId: string, asset: any, projectId: string) {
+    const projectAccess = this.getProjectAccess();
+    if (!projectId) this.denyAsset();
+
+    if (projectAccess) {
+      // Check external client portal authorization cleanly when user is a ProjectClient
+      const clientLink = await (this.prisma as any)?.projectClient
+        ?.findFirst?.({
+          where: {
+            workspaceId: asset.workspaceId,
+            projectId,
+            userId,
+            status: 'ACTIVE',
+            client: { status: 'ACTIVE', deletedAt: null },
+            project: { deletedAt: null, isArchived: false, clientPortalEnabled: true },
+          },
+        })
+        ?.catch?.(() => null);
+      if (clientLink) {
+        const file = await this.prisma?.projectAttachment
+          ?.findFirst?.({
+            where: { projectId, storageKey: asset.storageKey, deletedAt: null },
+          })
+          ?.catch?.(() => null);
+        if (!file || !file.downloadEnabled) this.denyAsset();
+        if (file.visibility === 'CLIENT_VISIBLE') return;
+        if (file.visibility === 'SELECTED_CLIENTS' && String(file.visibleClientIds || '').includes(clientLink.clientId)) {
+          return;
+        }
+        this.denyAsset();
+      }
+      await projectAccess.assertProjectAction(userId, projectId, 'view');
+      return;
+    }
+
+    // Fail closed if project access resolver is unavailable
+    this.denyAsset();
+  }
+
+  private async authorizeEmployeeDocumentAsset(userId: string, asset: any, employeeId: string) {
+    if (!employeeId) this.denyAsset();
+    let emp: any = null;
+    if (this.devStore?.isDevModeActive()) {
+      const devEmp = this.devStore.employees.get(employeeId);
+      if (devEmp && !devEmp.deletedAt && devEmp.workspaceId === asset.workspaceId) emp = devEmp;
+    }
+    if (!emp && this.prisma) {
+      emp = await this.prisma.employee
+        .findFirst({ where: { id: employeeId, workspaceId: asset.workspaceId, deletedAt: null } })
+        .catch(() => null);
+    }
+    if (!emp) this.denyAsset();
+
+    if (emp.userId === userId) {
+      await this.authz.assertPermission(userId, PermissionKey.WORKSPACE_READ, { workspaceId: asset.workspaceId });
+      return;
+    }
+    await this.authz.assertPermission(userId, PermissionKey.EMPLOYEES_VIEW, { workspaceId: asset.workspaceId });
+    const scope =
+      typeof (this.authz as any).getEffectiveScope === 'function'
+        ? await this.authz.getEffectiveScope(userId, PermissionKey.EMPLOYEES_VIEW, { workspaceId: asset.workspaceId })
+        : PermissionScope.NO_ACCESS;
+    const visibleUserIds = await resolveVisibleEmployeeUserIds(
+      this.prisma,
+      userId,
+      asset.workspaceId,
+      scope,
+      this.devStore,
+    );
+    assertUserInVisibleScope(visibleUserIds, emp.userId);
   }
 
   private async assertCanReadAsset(userId: string, asset: any, queryWorkspaceId?: string) {
-    this.assertNotIdeaFile(asset.entityType);
+    const kind = String(asset.entityType || '').toUpperCase();
+    this.assertNotIdeaFile(kind);
     if (queryWorkspaceId && asset.workspaceId) {
       this.storage.assertWorkspaceIsolation(asset.workspaceId, queryWorkspaceId);
     }
-    if (asset.workspaceId) {
-      await this.authz.assertPermission(userId, PermissionKey.WORKSPACE_READ, {
-        workspaceId: asset.workspaceId,
-      });
+
+    // Non-workspace personal assets (e.g. USER_AVATAR)
+    if (!asset.workspaceId) {
+      if (kind !== 'USER_AVATAR' && asset.ownerUserId !== userId) {
+        this.denyAsset();
+      }
       return;
     }
-    // Non-workspace personal assets (e.g. user avatar): allow authenticated owner or active authenticated user for USER_AVATAR only
-    if (asset.entityType !== 'USER_AVATAR' && asset.ownerUserId !== userId) {
-      throw new ForbiddenException({
-        code: 'FILE_ACCESS_DENIED',
-        message: 'You do not have permission to access this private file.',
-      });
+
+    switch (kind) {
+      case 'USER_AVATAR':
+      case 'WORKSPACE_LOGO': {
+        await this.authz.assertPermission(userId, PermissionKey.WORKSPACE_READ, {
+          workspaceId: asset.workspaceId,
+        });
+        return;
+      }
+
+      case 'TASK_ATTACHMENT': {
+        await this.authorizeTaskAsset(userId, asset, asset.entityId || null);
+        return;
+      }
+
+      case 'TASK_PROOF': {
+        let taskId: string | null = asset.entityId || null;
+        if (this.prisma && taskId) {
+          const directTask = await this.prisma.task
+            .findFirst({ where: { id: taskId, workspaceId: asset.workspaceId, deletedAt: null }, select: { id: true } })
+            .catch(() => null);
+          if (!directTask) {
+            const proof = await (this.prisma as any).taskCompletionProof
+              ?.findFirst?.({
+                where: { id: taskId, workspaceId: asset.workspaceId },
+                select: { taskId: true },
+              })
+              ?.catch?.(() => null);
+            taskId = proof?.taskId || null;
+          }
+        }
+        await this.authorizeTaskAsset(userId, asset, taskId);
+        return;
+      }
+
+      case 'COMMENT_ATTACHMENT': {
+        let taskId: string | null = null;
+        if (this.prisma && asset.entityId) {
+          const comment = await this.prisma.taskComment
+            .findFirst({ where: { id: asset.entityId, workspaceId: asset.workspaceId, deletedAt: null }, select: { taskId: true } })
+            .catch(() => null);
+          taskId = comment?.taskId || asset.entityId;
+        }
+        await this.authorizeTaskAsset(userId, asset, taskId);
+        return;
+      }
+
+      case 'PROJECT_ATTACHMENT': {
+        let projectId = asset.entityId || null;
+        if (!projectId && this.prisma && asset.storageKey) {
+          const file = await this.prisma.projectAttachment
+            .findFirst({ where: { workspaceId: asset.workspaceId, storageKey: asset.storageKey, deletedAt: null }, select: { projectId: true } })
+            .catch(() => null);
+          projectId = file?.projectId || null;
+        }
+        await this.authorizeProjectAsset(userId, asset, projectId);
+        return;
+      }
+
+      case 'EMPLOYEE_DOCUMENT': {
+        await this.authorizeEmployeeDocumentAsset(userId, asset, asset.entityId || '');
+        return;
+      }
+
+      case 'GENERAL': {
+        await this.authz.assertPermission(userId, PermissionKey.WORKSPACE_READ, {
+          workspaceId: asset.workspaceId,
+        });
+        // If this asset was later linked to a task or project, enforce that domain's access policy
+        if (this.prisma && asset.storageKey) {
+          const [linkedTaskAtt, linkedProjAtt] = await Promise.all([
+            this.prisma.taskAttachment
+              .findFirst({ where: { workspaceId: asset.workspaceId, storageKey: asset.storageKey, deletedAt: null }, select: { taskId: true } })
+              .catch(() => null),
+            this.prisma.projectAttachment
+              .findFirst({ where: { workspaceId: asset.workspaceId, storageKey: asset.storageKey, deletedAt: null }, select: { projectId: true } })
+              .catch(() => null),
+          ]);
+          if (linkedTaskAtt) {
+            await this.authorizeTaskAsset(userId, asset, linkedTaskAtt.taskId);
+            return;
+          }
+          if (linkedProjAtt) {
+            await this.authorizeProjectAsset(userId, asset, linkedProjAtt.projectId);
+            return;
+          }
+        }
+        // Unlinked workspace upload drafts belong solely to their uploader until attached to a resource
+        if (asset.ownerUserId !== userId) {
+          this.denyAsset();
+        }
+        return;
+      }
+
+      default:
+        // Unknown or unsupported protected entity types always fail closed
+        this.denyAsset();
     }
   }
 
@@ -144,11 +417,15 @@ export class FilesController {
   ) {
     const asset = await this.storage.getAssetById(assetId);
     await this.assertCanReadAsset(userId, asset, workspaceId);
+    const requestedExpiry = expiresSeconds ? Number(expiresSeconds) : 900;
+    const clampedExpiry = Number.isFinite(requestedExpiry)
+      ? Math.min(Math.max(Math.round(requestedExpiry), 30), 900)
+      : 900;
     const url = await this.storage.getSignedUrl({
       providerKey: asset.providerKey,
       storageKey: asset.storageKey,
       bucketName: asset.bucketName,
-      expiresSeconds: expiresSeconds ? Number(expiresSeconds) : undefined,
+      expiresSeconds: clampedExpiry,
     });
     return {
       assetId: asset.id,

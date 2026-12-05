@@ -1,8 +1,9 @@
-import React from 'react';
+import React, {useContext} from 'react';
 import {Pressable, StyleSheet, View} from 'react-native';
 
 import {Text} from '../../design/components/Text';
-import {hairlineWidth, spacing, useTheme} from '../../design/theme';
+import {hairlineWidth, radius, spacing, useTheme} from '../../design/theme';
+import {InPanelContext} from '../Panel';
 import {fontFamilies} from '../../design/typography';
 
 export type MetricTone = 'default' | 'danger' | 'success' | 'warning';
@@ -19,8 +20,13 @@ export interface MetricCardProps {
 /** One figure with a sentence-case label; tabular JetBrains Mono numerals. */
 export function MetricCard({label, value, hint, tone = 'default', onPress}: MetricCardProps): React.JSX.Element {
   const tokens = useTheme();
+  const inPanel = useContext(InPanelContext);
   const shown = value == null || value === '' ? '—' : String(value);
-  const color =
+  // A zero is not a success: colour a figure only when there is something to see.
+  const quiet = value === 0 || value === '0' || value == null;
+  const color = quiet
+    ? tokens.textPrimary
+    :
     tone === 'danger'
       ? tokens.semanticDanger
       : tone === 'success'
@@ -29,7 +35,7 @@ export function MetricCard({label, value, hint, tone = 'default', onPress}: Metr
           ? tokens.semanticWarning
           : tokens.textPrimary;
   const body = (
-    <View style={[styles.card, {borderColor: tokens.hairline, backgroundColor: tokens.surface}]}>
+    <View style={[styles.card, inPanel ? {backgroundColor: tokens.surfaceElevated, borderColor: 'transparent'} : {borderColor: tokens.hairline, backgroundColor: tokens.surface}]}>
       <Text variant="labelSm" color="secondary" numberOfLines={1}>
         {label}
       </Text>
@@ -53,7 +59,7 @@ export function MetricCard({label, value, hint, tone = 'default', onPress}: Metr
   }
   return (
     <Pressable
-      style={({pressed}) => [styles.cell, {opacity: pressed ? 0.7 : 1}]}
+      style={({pressed}) => [styles.cell, {opacity: pressed ? 0.6 : 1}]}
       accessibilityRole="button"
       accessibilityLabel={a11y}
       onPress={onPress}
@@ -73,7 +79,7 @@ const styles = StyleSheet.create({
   cell: {width: '50%', padding: spacing.xs},
   card: {
     borderWidth: hairlineWidth,
-    borderRadius: 8,
+    borderRadius: radius.md,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.md,
     gap: 2,

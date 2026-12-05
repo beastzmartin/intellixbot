@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsString,
   IsNotEmpty,
@@ -12,10 +12,42 @@ import {
   ValidateNested,
   Min,
   Max,
+  MaxLength,
 } from 'class-validator';
 import { IsEntityId } from '../../../common/dto/id-validators';
 
+/**
+ * Query strings arrive as text and the global ValidationPipe converts them
+ * implicitly, which turns "false" into true. Read the raw value instead.
+ */
+export function queryBoolean({ obj, key }: { obj: Record<string, unknown>; key: string }): unknown {
+  const raw = obj[key];
+  if (raw === true || raw === 'true' || raw === '1') return true;
+  if (raw === false || raw === 'false' || raw === '0') return false;
+  return raw;
+}
+
+export const NOTIFICATION_VIEWS = ['all', 'unread', 'mentions', 'important', 'needs_ack'] as const;
+export type NotificationView = (typeof NOTIFICATION_VIEWS)[number];
+
 export class NotificationQueryDto {
+  @ApiPropertyOptional({ enum: NOTIFICATION_VIEWS, description: 'Inbox view: all, unread, mentions, important (high, urgent or mandatory) or needs_ack' })
+  @IsOptional()
+  @IsIn(NOTIFICATION_VIEWS as unknown as string[])
+  view?: NotificationView;
+
+  @ApiPropertyOptional({ description: 'Filter by source module (TASKS, PROJECTS, APPROVALS, ...)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  module?: string;
+
+  @ApiPropertyOptional({ description: 'Filter by resource type (TASK, PROJECT, APPROVAL, ...)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  resourceType?: string;
+
   @ApiPropertyOptional({ description: 'Filter by category (ASSIGNMENT, MENTION, COMMENT, etc.)' })
   @IsOptional()
   @IsString()
@@ -33,21 +65,25 @@ export class NotificationQueryDto {
 
   @ApiPropertyOptional({ description: 'Filter by read status (true for read, false for unread)' })
   @IsOptional()
+  @Transform(queryBoolean)
   @IsBoolean()
   isRead?: boolean;
 
   @ApiPropertyOptional({ description: 'Filter unread only', default: false })
   @IsOptional()
+  @Transform(queryBoolean)
   @IsBoolean()
   unreadOnly?: boolean;
 
   @ApiPropertyOptional({ description: 'Include archived notifications', default: false })
   @IsOptional()
+  @Transform(queryBoolean)
   @IsBoolean()
   includeArchived?: boolean;
 
   @ApiPropertyOptional({ description: 'Alias for archive filter (false hides archived)', default: false })
   @IsOptional()
+  @Transform(queryBoolean)
   @IsBoolean()
   isArchived?: boolean;
 
@@ -279,7 +315,19 @@ export class RegisterDeviceTokenDto {
   @ApiProperty({ description: 'Push registration token or subscription endpoint' })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(4096)
   token!: string;
+
+  @ApiPropertyOptional({ description: 'Firebase Installation ID (FID) of this app instance' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  installationId?: string;
+
+  @ApiPropertyOptional({ enum: ['development', 'staging', 'production'] })
+  @IsOptional()
+  @IsIn(['development', 'staging', 'production'])
+  environment?: 'development' | 'staging' | 'production';
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -335,4 +383,21 @@ export class UpdateConsentDto {
   @ApiProperty({ enum: ['OPTED_IN', 'OPTED_OUT'] })
   @IsIn(['OPTED_IN', 'OPTED_OUT'])
   status!: 'OPTED_IN' | 'OPTED_OUT';
+}
+
+
+export class CreateNotificationMuteDto {
+  @ApiProperty() @IsEntityId() workspaceId!: string;
+  @ApiProperty({ enum: ['TASK', 'PROJECT', 'APPROVAL', 'IDEA', 'DEPARTMENT'] })
+  @IsIn(['TASK', 'PROJECT', 'APPROVAL', 'IDEA', 'DEPARTMENT'])
+  resourceType!: string;
+  @ApiProperty() @IsEntityId() resourceId!: string;
+  @ApiPropertyOptional({ description: 'ISO time the mute ends; omit to mute until turned off' })
+  @IsOptional()
+  @IsDateString()
+  mutedUntil?: string;
+}
+
+export class PushReceiptDto {
+  @ApiProperty() @IsEntityId() deliveryId!: string;
 }

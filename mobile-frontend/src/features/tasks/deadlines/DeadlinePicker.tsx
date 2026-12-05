@@ -12,17 +12,9 @@
  */
 
 import React, {useCallback, useEffect, useState} from 'react';
-import {
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Switch,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import {Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, } from 'react-native';
 
+import {Modal} from '../../../design/components/Modal';
 import {useTheme, spacing, radius} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
 import type {ConfirmedScope} from '../../workspaces/types';
@@ -128,7 +120,7 @@ export function DeadlinePicker({scope, initialDate, initialIsAllDay, initialTime
               value={dateStr}
               onChangeText={setDateStr}
               placeholder="YYYY-MM-DD"
-              placeholderTextColor={tokens.textDisabled}
+              placeholderTextColor={tokens.textMuted}
               keyboardType="numbers-and-punctuation"
               maxLength={10}
             />
@@ -160,7 +152,7 @@ export function DeadlinePicker({scope, initialDate, initialIsAllDay, initialTime
                 value={timeStr}
                 onChangeText={setTimeStr}
                 placeholder="HH:MM"
-                placeholderTextColor={tokens.textDisabled}
+                placeholderTextColor={tokens.textMuted}
                 keyboardType="numbers-and-punctuation"
                 maxLength={5}
               />

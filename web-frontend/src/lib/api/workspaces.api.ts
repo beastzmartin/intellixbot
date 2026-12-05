@@ -100,7 +100,7 @@ export interface NavigationRegistryItem {
   href: string;
   icon: string;
   group: string;
-  moduleGroup: 'tasks' | 'attendance' | 'client';
+  moduleGroup: 'tasks' | 'attendance' | 'hrms' | 'client';
   requiredPermissions?: string[];
   requiredAnyPermissions?: string[];
   requiredModule?: string;
@@ -321,6 +321,7 @@ export interface UserContextSnapshot {
     items: NavigationRegistryItem[];
     groups: NavigationGroupOutput[];
     attendanceAvailable: boolean;
+    hrmsAvailable?: boolean;
   } | null;
   organizations: any[];
   workspaces: Workspace[];

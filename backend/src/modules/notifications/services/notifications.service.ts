@@ -1,6 +1,7 @@
 import {
   Injectable,
   Logger,
+  BadRequestException,
   NotFoundException,
   ForbiddenException,
   OnModuleInit,
@@ -21,6 +22,8 @@ import {
 } from '../dto/notification.dto';
 import { NotificationPolicyService } from './notification-policy.service';
 import { NotificationDeviceService } from './notification-device.service';
+import { NotificationRecipientService } from './notification-recipient.service';
+import { normalizeNotificationEventKey } from '../constants/notification-event-registry';
 import { v4 as uuidv4 } from 'uuid';
 
 @Injectable()
@@ -34,6 +37,7 @@ export class NotificationsService implements OnModuleInit {
     @Optional() private readonly devStore?: DevFallbackStore,
     @Optional() private readonly policy?: NotificationPolicyService,
     @Optional() private readonly deviceService?: NotificationDeviceService,
+    @Optional() private readonly recipients?: NotificationRecipientService,
   ) {}
 
   private async verifyWorkspaceAccess(userId: string, workspaceId?: string) {
@@ -71,6 +75,25 @@ export class NotificationsService implements OnModuleInit {
     if (dto.category) where.category = dto.category;
     if (dto.priority) where.priority = dto.priority;
     if (dto.workspaceId) where.workspaceId = dto.workspaceId;
+    if (dto.module) where.sourceModule = dto.module;
+    if (dto.resourceType) where.resourceType = dto.resourceType.toUpperCase();
+    switch (dto.view) {
+      case 'unread':
+        where.readAt = null;
+        break;
+      case 'mentions':
+        where.AND.push({ OR: [{ category: 'MENTION' }, { eventKey: { endsWith: '.mentioned' } }] });
+        break;
+      case 'important':
+        where.AND.push({ OR: [{ priority: { in: ['HIGH', 'URGENT'] } }, { isMandatory: true }] });
+        break;
+      case 'needs_ack':
+        where.requiresAck = true;
+        where.acknowledgedAt = null;
+        break;
+      default:
+        break;
+    }
 
     if (dto.unreadOnly) {
       where.readAt = null;
@@ -95,6 +118,26 @@ export class NotificationsService implements OnModuleInit {
     }
 
     try {
+      if (this.recipients) {
+        // Fetch active candidates and apply live resource/membership authorization before computing total and page slice.
+        const pageFetchLimit = Math.min(500, Math.max(100, (offset + limit) * 4));
+        const allCandidates = await this.prisma.notification.findMany({
+          where,
+          include: {
+            actor: {
+              select: { id: true, displayName: true, avatarUrl: true, phoneNumber: true },
+            },
+          },
+          orderBy: { createdAt: 'desc' },
+          take: pageFetchLimit,
+        });
+        const authorized = await this.recipients.filterAuthorizedNotifications(userId, allCandidates);
+        return {
+          data: authorized.slice(offset, offset + limit),
+          meta: { total: authorized.length, limit, offset },
+        };
+      }
+
       const [items, total] = await Promise.all([
         this.prisma.notification.findMany({
           where,
@@ -148,14 +191,31 @@ export class NotificationsService implements OnModuleInit {
     }
     try {
       const now = new Date();
+      const baseWhere = {
+        recipientUserId: userId,
+        ...(workspaceId ? { workspaceId } : {}),
+        readAt: null,
+        archivedAt: null,
+        OR: [{ snoozedUntil: null }, { snoozedUntil: { lte: now } }],
+      };
+      if (this.recipients) {
+        const unreadRows = await this.prisma.notification.findMany({
+          where: baseWhere,
+          select: {
+            id: true,
+            workspaceId: true,
+            resourceType: true,
+            resourceId: true,
+            eventKey: true,
+            type: true,
+          },
+          take: 500,
+        });
+        const authorized = await this.recipients.filterAuthorizedNotifications(userId, unreadRows);
+        return { unreadCount: authorized.length };
+      }
       const count = await this.prisma.notification.count({
-        where: {
-          recipientUserId: userId,
-          ...(workspaceId ? { workspaceId } : {}),
-          readAt: null,
-          archivedAt: null,
-          OR: [{ snoozedUntil: null }, { snoozedUntil: { lte: now } }],
-        },
+        where: baseWhere,
       });
       return { unreadCount: count };
     } catch (err: any) {
@@ -181,6 +241,33 @@ export class NotificationsService implements OnModuleInit {
     byWorkspace: Record<string, number>;
   }> {
     try {
+      if (this.recipients) {
+        const now = new Date();
+        const unreadRows = await this.prisma.notification.findMany({
+          where: {
+            recipientUserId: userId,
+            readAt: null,
+            archivedAt: null,
+            OR: [{ snoozedUntil: null }, { snoozedUntil: { lte: now } }],
+          },
+          select: {
+            id: true,
+            workspaceId: true,
+            resourceType: true,
+            resourceId: true,
+            eventKey: true,
+            type: true,
+          },
+          take: 500,
+        });
+        const authorized = await this.recipients.filterAuthorizedNotifications(userId, unreadRows);
+        const byWorkspace: Record<string, number> = {};
+        for (const row of authorized) {
+          byWorkspace[row.workspaceId] = (byWorkspace[row.workspaceId] || 0) + 1;
+        }
+        return { total: authorized.length, byWorkspace };
+      }
+
       if (typeof (this.prisma.notification as any)?.groupBy !== 'function') {
         const { unreadCount } = await this.getUnreadCount(userId);
         return { total: unreadCount, byWorkspace: {} };
@@ -220,6 +307,36 @@ export class NotificationsService implements OnModuleInit {
     }
   }
 
+  async openNotification(userId: string, notificationId: string) {
+    const notif = await this.prisma.notification.findUnique({ where: { id: notificationId } });
+    if (!notif || notif.recipientUserId !== userId) {
+      throw new NotFoundException({ code: 'NOTIFICATION_NOT_FOUND', message: 'Notification not found.' });
+    }
+    if (this.recipients) {
+      const access = await this.recipients.canUserAccessNotificationTarget({
+        userId,
+        workspaceId: notif.workspaceId,
+        resourceType: notif.resourceType,
+        resourceId: notif.resourceId,
+        eventKey: notif.eventKey || notif.type,
+        forInboxRead: true,
+      });
+      if (!access.allowed) {
+        throw new ForbiddenException({
+          code: 'NOTIFICATION_TARGET_ACCESS_DENIED',
+          message: 'You no longer have access to the referenced resource.',
+        });
+      }
+    } else if (notif.workspaceId) {
+      await this.verifyWorkspaceAccess(userId, notif.workspaceId);
+    }
+
+    return {
+      ...notif,
+      deepLink: notif.deepLink || '/notifications',
+    };
+  }
+
   async markAsRead(userId: string, notificationId: string) {
     try {
       const notif = await this.prisma.notification.findUnique({ where: { id: notificationId } });
@@ -255,6 +372,131 @@ export class NotificationsService implements OnModuleInit {
       }
       throw err;
     }
+  }
+
+  /**
+   * Engine V2 acknowledgement: the recipient confirms they have seen and
+   * understood a notification that asked for it. Also marks it read and
+   * syncs every signed-in device.
+   */
+  async acknowledge(userId: string, notificationId: string) {
+    const notif = await this.prisma.notification.findUnique({ where: { id: notificationId } });
+    if (!notif || notif.recipientUserId !== userId) {
+      throw new NotFoundException({ code: 'NOTIFICATION_NOT_FOUND', message: 'Notification not found.' });
+    }
+    if (notif.acknowledgedAt) return notif;
+    const now = new Date();
+    const updated = await this.prisma.notification.update({
+      where: { id: notificationId },
+      data: { acknowledgedAt: now, readAt: notif.readAt ?? now },
+    });
+    await (this.prisma as any).notificationDelivery
+      ?.updateMany?.({
+        where: { notificationId, status: { in: ['SENT', 'DELIVERED', 'ACCEPTED'] } },
+        data: { status: 'READ', readAt: now },
+      })
+      ?.catch?.(() => null);
+    await this.broadcastNotificationSync(userId, updated.workspaceId || undefined, 'notification.updated', {
+      notificationId: updated.id,
+      acknowledgedAt: now.toISOString(),
+      readAt: (updated.readAt || now).toISOString(),
+    });
+    await this.broadcastUnreadCount(userId, updated.workspaceId || undefined);
+    return updated;
+  }
+
+  async listMutes(userId: string, workspaceId?: string) {
+    const now = new Date();
+    const mutes = await this.prisma.notificationMute.findMany({
+      where: {
+        userId,
+        ...(workspaceId ? { workspaceId } : {}),
+        OR: [{ mutedUntil: null }, { mutedUntil: { gt: now } }],
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 500,
+    });
+    // Name each item, but only while the person can still open it.
+    return Promise.all(mutes.map(async (m) => ({ ...m, label: await this.muteLabel(userId, m) })));
+  }
+
+  private async muteLabel(
+    userId: string,
+    m: { workspaceId: string; resourceType: string; resourceId: string },
+  ): Promise<string | null> {
+    if (this.recipients) {
+      const access = await this.recipients
+        .canUserAccessNotificationTarget({
+          userId,
+          workspaceId: m.workspaceId,
+          resourceType: m.resourceType,
+          resourceId: m.resourceId,
+          forInboxRead: true,
+        })
+        .catch(() => ({ allowed: false }));
+      if (!access.allowed) return null;
+    }
+    const where = { id: m.resourceId, workspaceId: m.workspaceId };
+    const row: { name?: string | null; title?: string | null; taskKey?: string | null } | null =
+      m.resourceType === 'TASK'
+        ? await this.prisma.task.findFirst({ where, select: { title: true, taskKey: true } })
+        : m.resourceType === 'PROJECT'
+          ? await this.prisma.project.findFirst({ where, select: { name: true } })
+          : m.resourceType === 'DEPARTMENT'
+            ? await this.prisma.department.findFirst({ where, select: { name: true } })
+            : m.resourceType === 'IDEA'
+              ? await this.prisma.workspaceIdea.findFirst({ where, select: { title: true } })
+              : m.resourceType === 'APPROVAL'
+                ? await this.prisma.approvalRequest.findFirst({ where, select: { title: true } }).catch(() => null)
+                : null;
+    if (!row) return null;
+    const name = row.title || row.name || null;
+    return name && row.taskKey ? `${row.taskKey} ${name}` : name;
+  }
+
+  /** Mutes optional notifications about one item the person can see. Mandatory ones still arrive. */
+  async muteResource(userId: string, dto: { workspaceId: string; resourceType: string; resourceId: string; mutedUntil?: string }) {
+    await this.verifyWorkspaceAccess(userId, dto.workspaceId);
+    const resourceType = dto.resourceType.toUpperCase();
+    if (this.recipients) {
+      const access = await this.recipients.canUserAccessNotificationTarget({
+        userId,
+        workspaceId: dto.workspaceId,
+        resourceType,
+        resourceId: dto.resourceId,
+        forInboxRead: true,
+      });
+      if (!access.allowed) {
+        throw new NotFoundException({ code: 'RESOURCE_NOT_FOUND', message: 'That item was not found.' });
+      }
+    }
+    let mutedUntil: Date | null = null;
+    if (dto.mutedUntil) {
+      mutedUntil = new Date(dto.mutedUntil);
+      if (Number.isNaN(mutedUntil.getTime()) || mutedUntil.getTime() <= Date.now()) {
+        throw new BadRequestException({ code: 'INVALID_MUTE_END', message: 'The mute must end in the future.' });
+      }
+    }
+    return this.prisma.notificationMute.upsert({
+      where: {
+        userId_workspaceId_resourceType_resourceId: {
+          userId,
+          workspaceId: dto.workspaceId,
+          resourceType,
+          resourceId: dto.resourceId,
+        },
+      },
+      update: { mutedUntil },
+      create: { userId, workspaceId: dto.workspaceId, resourceType, resourceId: dto.resourceId, mutedUntil },
+    });
+  }
+
+  async unmuteResource(userId: string, muteId: string) {
+    const res = await this.prisma.notificationMute.deleteMany({ where: { id: muteId, userId } });
+    if (res.count === 0) {
+      throw new NotFoundException({ code: 'MUTE_NOT_FOUND', message: 'Mute not found.' });
+    }
+    return { removed: true };
   }
 
   async markAsUnread(userId: string, notificationId: string) {
@@ -543,12 +785,28 @@ export class NotificationsService implements OnModuleInit {
       return null;
     }
 
-    if (this.policy && payload.eventKey) {
+    const canonicalEventKey = payload.eventKey ? normalizeNotificationEventKey(payload.eventKey) : undefined;
+    if (this.recipients) {
+      const access = await this.recipients
+        .canUserAccessNotificationTarget({
+          userId: payload.recipientUserId,
+          workspaceId: payload.workspaceId,
+          resourceType: payload.resourceType,
+          resourceId: payload.resourceId,
+          eventKey: canonicalEventKey || payload.type,
+        })
+        .catch(() => ({ allowed: true, isPrivateResource: false }));
+      if (!access.allowed) {
+        return null;
+      }
+    }
+
+    if (this.policy && canonicalEventKey) {
       const check = await this.policy
         .evaluateDeliveryPolicy({
           workspaceId: payload.workspaceId,
           userId: payload.recipientUserId,
-          eventKey: payload.eventKey,
+          eventKey: canonicalEventKey,
         })
         .catch(() => null);
       if (check && (!check.eventEnabled || !check.allowedChannels.includes('IN_APP'))) {
@@ -585,7 +843,7 @@ export class NotificationsService implements OnModuleInit {
           actorId: payload.actorId || null,
           type: payload.type,
           category: payload.category,
-          eventKey: payload.eventKey || null,
+          eventKey: canonicalEventKey || null,
           sourceModule: payload.sourceModule || null,
           deepLink: payload.deepLink || payload.metadata?.deepLink || null,
           priority: payload.priority || 'MEDIUM',

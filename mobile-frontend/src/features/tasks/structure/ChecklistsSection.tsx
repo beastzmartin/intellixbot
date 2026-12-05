@@ -283,7 +283,7 @@ export function ChecklistsSection({scope, taskId}: Props): React.JSX.Element {
             {canEdit === 'allowed' &&
               (addingTo === checklist.id ? (
                 <View style={[styles.addRow, {borderTopColor: tokens.hairline}]}>
-                  <TextInput style={input} placeholder="New item" placeholderTextColor={tokens.textDisabled} value={newItem} onChangeText={setNewItem} autoFocus returnKeyType="done" maxLength={255} accessibilityLabel="New item" />
+                  <TextInput style={input} placeholder="New item" placeholderTextColor={tokens.textMuted} value={newItem} onChangeText={setNewItem} autoFocus returnKeyType="done" maxLength={255} accessibilityLabel="New item" />
                   <Button
                     label="Add"
                     size="sm"
@@ -320,7 +320,7 @@ export function ChecklistsSection({scope, taskId}: Props): React.JSX.Element {
       {canEdit === 'allowed' &&
         (newList != null ? (
           <View style={styles.addRow}>
-            <TextInput style={input} value={newList} onChangeText={setNewList} placeholder="Checklist name" placeholderTextColor={tokens.textDisabled} maxLength={100} autoFocus accessibilityLabel="New checklist name" />
+            <TextInput style={input} value={newList} onChangeText={setNewList} placeholder="Checklist name" placeholderTextColor={tokens.textMuted} maxLength={100} autoFocus accessibilityLabel="New checklist name" />
             <Button label="Create" size="sm" disabled={!online || newList.trim() === ''} onPress={() => void run('new-list', () => createChecklist(scope, taskId, newList.trim()), () => setNewList(null))} />
           </View>
         ) : (

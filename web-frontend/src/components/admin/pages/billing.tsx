@@ -697,7 +697,7 @@ export function BillingSettingsPage() {
 function SettingsForm({ s, catalog, manage, onSaved }: { s: any; catalog: any[]; manage: boolean; onSaved: (v: any) => void }) {
   const [f, setF] = useState<Record<string, string>>({
     trialDays: String(s.trialDays), trialMemberLimit: String(s.trialMemberLimit), graceDays: String(s.graceDays), orderValidityDays: String(s.orderValidityDays), renewalNoticeDays: String(s.renewalNoticeDays),
-    currencies: s.currencies.join(', '), taxMode: s.taxMode, taxRate: String(s.taxRateBps / 100), sellerName: s.sellerName, sellerAddress: s.sellerAddress, sellerTaxId: s.sellerTaxId, sellerStateCode: s.sellerStateCode, sellerCountry: s.sellerCountry, sacCode: s.sacCode, invoicePrefix: s.invoicePrefix, receiptPrefix: s.receiptPrefix, expiredAccess: s.expiredAccess,
+    currencies: s.currencies.join(', '), taxMode: s.taxMode, taxRate: String(s.taxRateBps / 100), sellerName: s.sellerName, sellerAddress: s.sellerAddress, sellerTaxId: s.sellerTaxId, sellerStateCode: s.sellerStateCode, sellerCountry: s.sellerCountry, sacCode: s.sacCode, invoicePrefix: s.invoicePrefix, receiptPrefix: s.receiptPrefix, expiredAccess: s.expiredAccess, hrmsExpiredPolicy: s.hrmsExpiredPolicy || 'INHERIT',
   });
   const [trialEnabled, setTrialEnabled] = useState<boolean>(s.trialEnabled);
   const [manual, setManual] = useState<boolean>(s.manualEnabled);
@@ -721,7 +721,7 @@ function SettingsForm({ s, catalog, manage, onSaved }: { s: any; catalog: any[];
           onSaved(
             await adminSend('PUT', '/billing/settings', {
               trialEnabled, manualEnabled: manual, trialDays: n('trialDays'), trialMemberLimit: n('trialMemberLimit'), trialExcludedFeatures: excluded, graceDays: n('graceDays'), orderValidityDays: n('orderValidityDays'), renewalNoticeDays: n('renewalNoticeDays'),
-              currencies: f.currencies.split(',').map((x) => x.trim().toUpperCase()).filter(Boolean), taxMode: f.taxMode, taxRateBps: Math.round(Number(f.taxRate) * 100), sellerName: f.sellerName, sellerAddress: f.sellerAddress, sellerTaxId: f.sellerTaxId, sellerStateCode: f.sellerStateCode, sellerCountry: f.sellerCountry.toUpperCase(), sacCode: f.sacCode, invoicePrefix: f.invoicePrefix.toUpperCase(), receiptPrefix: f.receiptPrefix.toUpperCase(), expiredAccess: f.expiredAccess, reason,
+              currencies: f.currencies.split(',').map((x) => x.trim().toUpperCase()).filter(Boolean), taxMode: f.taxMode, taxRateBps: Math.round(Number(f.taxRate) * 100), sellerName: f.sellerName, sellerAddress: f.sellerAddress, sellerTaxId: f.sellerTaxId, sellerStateCode: f.sellerStateCode, sellerCountry: f.sellerCountry.toUpperCase(), sacCode: f.sacCode, invoicePrefix: f.invoicePrefix.toUpperCase(), receiptPrefix: f.receiptPrefix.toUpperCase(), expiredAccess: f.expiredAccess, hrmsExpiredPolicy: f.hrmsExpiredPolicy, reason,
             }),
           );
           setOk(true);
@@ -749,6 +749,7 @@ function SettingsForm({ s, catalog, manage, onSaved }: { s: any; catalog: any[];
           <Field name="Grace period (days)" value={f.graceDays} onChange={set('graceDays')} disabled={!manage} hint="Full access after the period ends" />
           <Field name="Renewal invoice (days before)" value={f.renewalNoticeDays} onChange={set('renewalNoticeDays')} disabled={!manage} />
           <Choice name="After expiry" value={f.expiredAccess} onChange={set('expiredAccess')} disabled={!manage} options={[['READ_ONLY', 'Read-only'], ['BLOCKED', 'Blocked except billing']]} />
+          <Choice name="HRMS after expiry" value={f.hrmsExpiredPolicy} onChange={set('hrmsExpiredPolicy')} disabled={!manage} options={[['INHERIT', 'Inherit global policy'], ['READ_ONLY', 'Read-only (preserve data)'], ['RESTRICTED_SELF_SERVICE', 'Employee self-service only'], ['BLOCKED', 'Blocked except billing']]} />
         </div>
       </Panel>
       <Panel title="Offline payments">

@@ -118,7 +118,18 @@ export class ApprovalRulesService {
     const [roles, automations, teams, templates] = await Promise.all([
       this.prisma.role.findMany({ where: { OR: [{ workspaceId }, { workspaceId: null, isSystemRole: true, scope: 'WORKSPACE' }] }, select: { key: true, name: true }, orderBy: { name: 'asc' } }),
       this.prisma.automationRule.findMany({ where: { workspaceId, status: 'ACTIVE' }, select: { id: true, name: true } }),
-      ws?.organizationId ? this.prisma.team.findMany({ where: { organizationId: ws.organizationId, status: 'ACTIVE' }, select: { id: true, name: true } }) : [],
+      ws?.organizationId
+        ? this.prisma.team.findMany({
+            where: {
+              workspaceId,
+              organizationId: ws.organizationId,
+              status: 'ACTIVE',
+              OR: [{ visibility: { not: 'PRIVATE' } }, { createdBy: userId }, { members: { some: { userId } } }],
+            },
+            select: { id: true, name: true, departmentId: true },
+            orderBy: { name: 'asc' },
+          })
+        : [],
       this.prisma.task.findMany({ where: { workspaceId, deletedAt: null, recurrenceRule: { isNot: null } }, select: { id: true, title: true, taskKey: true }, take: 200 }),
     ]);
     return {
@@ -653,6 +664,76 @@ export class ApprovalRulesService {
         : await tx.approvalWorkflow.create({ data: { ...base, workspaceId: r.workspaceId, module: 'TASK', status: 'DRAFT', isActive: false, priority: (last._max.priority || 0) + 1, stages: '[]', hasDraftChanges: true, legacyRuleId: id, createdById: r.createdById } });
       if (r.isActive && !r.isArchived) await this.publishRow(tx, w, r.createdById, 'Saved through the earlier task settings.');
     }, TX);
+  }
+
+  /** Read-only readiness inventory of legacy v1 approval rules/requests & compatibility blockers (HIER-029). */
+  async inventoryLegacy(userId: string, workspaceId: string) {
+    await this.needView(userId, workspaceId);
+
+    const [
+      unconvertedWorkflows,
+      activeTaskRules,
+      mappedLegacyRules,
+      activeLegacyTaskRequests,
+      activeLegacyIdeaRequests,
+      historicalClosedLegacyRequests,
+    ] = await Promise.all([
+      this.prisma.approvalWorkflow.count({
+        where: { workspaceId, module: 'TASK', definition: { equals: Prisma.DbNull } },
+      }),
+      this.prisma.taskApprovalRule.count({
+        where: { workspaceId, isArchived: false },
+      }),
+      this.prisma.approvalWorkflow.count({
+        where: { workspaceId, legacyRuleId: { not: null } },
+      }),
+      this.prisma.approvalRequest.count({
+        where: { workspaceId, engineVersion: 1, module: { not: 'IDEA' }, status: { in: ['PENDING', 'IN_REVIEW', 'CHANGES_REQUESTED'] } },
+      }),
+      this.prisma.approvalRequest.count({
+        where: { workspaceId, engineVersion: 1, module: 'IDEA', status: { in: ['PENDING', 'IN_REVIEW', 'CHANGES_REQUESTED'] } },
+      }),
+      this.prisma.approvalRequest.count({
+        where: { workspaceId, engineVersion: 1, status: { notIn: ['PENDING', 'IN_REVIEW', 'CHANGES_REQUESTED'] } },
+      }),
+    ]);
+
+    const unconvertedTaskRules = Math.max(0, activeTaskRules - mappedLegacyRules);
+    const blockers: string[] = [];
+    if (unconvertedWorkflows > 0) {
+      blockers.push(`${unconvertedWorkflows} ApprovalWorkflow row(s) still lack v2 definition JSON.`);
+    }
+    if (unconvertedTaskRules > 0) {
+      blockers.push(`${unconvertedTaskRules} active TaskApprovalRule row(s) are not yet linked to a v2 ApprovalWorkflow.`);
+    }
+    if (activeLegacyTaskRequests > 0) {
+      blockers.push(`${activeLegacyTaskRequests} open TASK ApprovalRequest row(s) remain at engineVersion=1.`);
+    }
+    if (activeLegacyIdeaRequests > 0) {
+      blockers.push(`${activeLegacyIdeaRequests} open IDEA ApprovalRequest row(s) use v1 outside convertLegacy/adoptLegacy.`);
+    }
+    if (historicalClosedLegacyRequests > 0) {
+      blockers.push(`${historicalClosedLegacyRequests} closed historical engineVersion=1 request(s) still rely on legacy notification/query formatting during the compatibility window.`);
+    }
+
+    return {
+      workspaceId,
+      safeToRetireV1: blockers.length === 0,
+      blockers,
+      counts: {
+        unconvertedWorkflows,
+        unconvertedTaskRules,
+        activeLegacyTaskRequests,
+        activeLegacyIdeaRequests,
+        historicalClosedLegacyRequests,
+      },
+      legacyParserPaths: [
+        'ApprovalWorkerService.onApplicationBootstrap (convertLegacy + adoptLegacy)',
+        'ApprovalRulesService.convertLegacy / syncLegacyRule / legacyDefinition',
+        'ApprovalEngineService.adoptLegacy',
+        'NotificationRecipientService (engineVersion < 2 branch parsing approvalWorkflow.stages)',
+      ],
+    };
   }
 
   /** Earlier workflows and task approval rules become published rules, and open requests continue on this engine. */

@@ -81,6 +81,59 @@ function featureFor(permission: string): string | null {
   ) {
     return 'custom_fields';
   }
+  if (permission === 'hrms.directory.view' || permission === 'hrms.employees.create' || permission === 'hrms.employees.edit' || permission === 'hrms.employees.archive') {
+    return 'hrms_directory';
+  }
+  if (permission === 'hrms.employees.bulk') return 'hrms_bulk_ops';
+  if (permission === 'hrms.confidential.view' || permission === 'hrms.confidential.edit') return 'hrms_confidential';
+  if (permission === 'hrms.org.view' || permission === 'hrms.org.manage') return 'hrms_org_structure';
+  if (permission === 'hrms.documents.view' || permission === 'hrms.documents.manage' || permission === 'hrms.documents.confidential') {
+    return 'hrms_documents';
+  }
+  if (permission === 'hrms.audit.view') return 'hrms_audit';
+  if (
+    permission === 'hrms.leave.view' ||
+    permission === 'hrms.leave.apply' ||
+    permission === 'hrms.leave.approve' ||
+    permission === 'hrms.leave.manage'
+  ) {
+    return 'hrms_leave';
+  }
+  if (
+    permission === 'hrms.shifts.view' ||
+    permission === 'hrms.shifts.manage' ||
+    permission === 'hrms.workforce.request' ||
+    permission === 'hrms.workforce.approve'
+  ) {
+    return 'hrms_shifts';
+  }
+  if (permission === 'hrms.policies.view' || permission === 'hrms.policies.manage') {
+    return 'hrms_policies';
+  }
+  if (permission === 'hrms.attendance.sync') {
+    return 'hrms_attendance_sync';
+  }
+  if (
+    permission === 'hrms.payroll.view' ||
+    permission === 'hrms.compensation.view' ||
+    permission === 'hrms.compensation.manage' ||
+    permission === 'hrms.payroll.prepare' ||
+    permission === 'hrms.payroll.approve' ||
+    permission === 'hrms.payroll.settings' ||
+    permission === 'hrms.payroll.disburse'
+  ) {
+    return 'hrms_payroll';
+  }
+  if (
+    permission === 'hrms.expenses.apply' ||
+    permission === 'hrms.expenses.approve' ||
+    permission === 'hrms.loans.manage'
+  ) {
+    return 'hrms_expenses';
+  }
+  if (permission === 'hrms.payslips.self') {
+    return 'hrms_payslips';
+  }
   return null;
 }
 
@@ -170,6 +223,11 @@ export class EntitlementsService {
     const granted = new Set(terms.modules);
     (overrides.grant || []).forEach((k) => granted.add(k));
     (overrides.revoke || []).forEach((k) => granted.delete(k));
+    if (isPersonal) {
+      for (const k of [...granted]) {
+        if (k === 'hrms' || k.startsWith('hrms_')) granted.delete(k);
+      }
+    }
     const limits = { ...terms.limits };
     if (limits.seats !== null && limits.seats !== undefined) limits.seats += extraSeats;
     Object.assign(limits, overrides.limits || {});
@@ -402,6 +460,15 @@ export class EntitlementsService {
       case 'seats':
         return p.workspaceMembership.count({
           where: { workspaceId, status: { in: ['ACTIVE', 'INVITED'] } },
+        });
+      case 'hrms_employees_max':
+        return p.employee.count({
+          where: {
+            workspaceId,
+            deletedAt: null,
+            archivedAt: null,
+            status: { notIn: ['RESIGNED', 'TERMINATED', 'DEACTIVATED'] },
+          },
         });
       case 'clients_max':
         return p.client.count({ where: { workspaceId, deletedAt: null } });

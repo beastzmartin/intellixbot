@@ -146,7 +146,7 @@ export function MilestonesTab({scope, project, perms}: {scope: ConfirmedScope; p
       {canManage &&
         (form != null ? (
           <View style={styles.form}>
-            <TextInput value={form.title} onChangeText={t => setForm({...form, title: t})} placeholder="Milestone title" placeholderTextColor={tokens.textDisabled} maxLength={160} accessibilityLabel="Milestone title" style={input} />
+            <TextInput value={form.title} onChangeText={t => setForm({...form, title: t})} placeholder="Milestone title" placeholderTextColor={tokens.textMuted} maxLength={160} accessibilityLabel="Milestone title" style={input} />
             <DateField label="Target date" value={form.date} onChange={d => setForm({...form, date: d})} />
             <View style={styles.actions}>
               <Button label="Cancel" variant="ghost" size="sm" onPress={() => setForm(null)} />

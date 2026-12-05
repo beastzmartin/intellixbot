@@ -8,21 +8,12 @@
  */
 
 import React, {useCallback, useEffect, useState} from 'react';
-import {
-  AccessibilityInfo,
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  TextInput,
-  View,
-} from 'react-native';
+import {AccessibilityInfo, ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput, View, } from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import type {ApiError} from '../../../api/client';
 import type {ReauthOption} from '../../../api/responses';
+import {Modal} from '../../../design/components/Modal';
 import {Button} from '../../../design/components/Button';
 import {Text} from '../../../design/components/Text';
 import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';

@@ -101,6 +101,7 @@ const makeDetail = (over: Partial<ApprovalDetails> = {}): ApprovalDetails => ({
     comment: true,
     stageId: 'stage-1',
   },
+  submissions: [],
   ...over,
 });
 

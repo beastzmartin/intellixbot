@@ -13,6 +13,7 @@ import {createNativeStackNavigator} from '@react-navigation/native-stack';
 import React, {useState, useEffect, useSyncExternalStore} from 'react';
 import {Linking} from 'react-native';
 
+import {motion, useTheme} from '../design/theme';
 import {AccountFlowScreen} from '../features/auth/accountFlows/AccountFlowScreen';
 import {accountFlowCoordinator} from '../features/auth/accountFlows/coordinator';
 import {parseAccountLink} from '../features/auth/accountFlows/logic';
@@ -29,6 +30,7 @@ import {PhoneInputScreen} from '../features/auth/screens/PhoneInputScreen';
 import type {AuthCoordinatorState, AuthPhase} from '../features/auth/types';
 
 import type {AuthStackParamList} from './types';
+import {useReducedMotion} from './useReducedMotion';
 
 
 const Stack = createNativeStackNavigator<AuthStackParamList>();
@@ -107,15 +109,19 @@ export function AuthNavigator(): React.JSX.Element {
     };
   }, []);
 
+  const tokens = useTheme();
+  const reduced = useReducedMotion();
   const activeScreen: AuthScreen = accountFlow.flow != null && coordState.phase !== 'completing' && coordState.phase !== 'mfa-verify' ? 'AccountFlow' : screenForPhase(coordState.phase);
 
   return (
     <Stack.Navigator
       screenOptions={{
         headerShown: false,
-        animation: 'slide_from_right',
-        animationDuration: 200,
+        // Reduce Motion swaps the slide for an instant change.
+        animation: reduced ? 'none' : 'slide_from_right',
+        animationDuration: motion.base,
         gestureEnabled: false,
+        contentStyle: {backgroundColor: tokens.canvas},
       }}
     >
       {activeScreen === 'MethodPicker' && (

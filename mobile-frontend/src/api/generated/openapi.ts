@@ -1610,6 +1610,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/permissions/role-evaluation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Documented evaluation of ORG, WORKSPACE, and DEPARTMENT role templates (HIER-025) */
+        get: operations["RbacController_getRoleEvaluation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{organizationId}/roles": {
         parameters: {
             query?: never;
@@ -1956,6 +1973,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{organizationId}/lifecycle/reconcile-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview Inactive Organization / Workspace Membership Reconciliation */
+        get: operations["OrganizationsController_previewMembershipReconciliation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organizationId}/lifecycle/reconcile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply Inactive Organization / Workspace Membership Reconciliation */
+        post: operations["OrganizationsController_applyMembershipReconciliation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{organizationId}/workspaces": {
         parameters: {
             query?: never;
@@ -1974,6 +2025,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/teams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Teams Linked to Workspace (enforces PRIVATE team isolation) */
+        get: operations["TeamsController_listWorkspaceTeams"];
+        put?: never;
+        /** Create Workspace-Linked Team (optionally bound to a department) */
+        post: operations["TeamsController_createWorkspaceTeam"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{organizationId}/teams": {
         parameters: {
             query?: never;
@@ -1981,11 +2050,79 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Teams in Organization */
+        /** List Teams in Organization (optional workspaceId filter) */
         get: operations["TeamsController_listTeams"];
         put?: never;
-        /** Create Team in Organization */
+        /** Create Team in Organization (optionally workspace-linked) */
         post: operations["TeamsController_createTeam"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organizationId}/teams/scope-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Documented TEAM vs DEPARTMENT action scope matrix */
+        get: operations["TeamsController_getScopePolicy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organizationId}/teams/migration-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read-only preview of legacy org-only teams and ambiguous exceptions */
+        get: operations["TeamsController_previewLegacyMigration"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organizationId}/teams/migration-backfill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Idempotently backfill unambiguous org-only teams and explicit mappings to workspaces */
+        post: operations["TeamsController_backfillLegacyMigration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organizationId}/teams/migration-rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rollback a specific team backfill batch back to org-only unmapped teams */
+        post: operations["TeamsController_rollbackLegacyMigration"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1999,7 +2136,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Team Details */
+        /** Get Team Details (enforces PRIVATE team access) */
         get: operations["TeamsController_getTeam"];
         put?: never;
         post?: never;
@@ -2091,7 +2228,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Update Team Member Role */
+        /** Update Team Member Role (validated LEADER | MEMBER) */
         patch: operations["TeamsController_updateTeamMemberRole"];
         trace?: never;
     };
@@ -6016,6 +6153,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/notifications/{id}/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Acknowledge a notification that asks for acknowledgement */
+        post: operations["NotificationsController_acknowledge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/mutes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List items the user has muted */
+        get: operations["NotificationsController_listMutes"];
+        put?: never;
+        /** Mute optional notifications about a task, project, approval, idea or department */
+        post: operations["NotificationsController_muteResource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/mutes/{muteId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Unmute an item */
+        delete: operations["NotificationsController_unmuteResource"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/push/receipts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** App receipt: confirms a push reached this device (the only source of DELIVERED for push) */
+        post: operations["NotificationsController_pushReceipt"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/notifications/preferences": {
         parameters: {
             query?: never;
@@ -6157,6 +6363,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/notifications/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Authorize and resolve single notification preview & deep link */
+        get: operations["NotificationsController_getNotification"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/{id}/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Authorize deep-link open for a notification target */
+        post: operations["NotificationsController_openNotification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspaceId}/notifications/settings": {
         parameters: {
             query?: never;
@@ -6271,6 +6511,40 @@ export interface paths {
         get: operations["WorkspaceNotificationsController_recipientsCatalog"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/notifications/audience/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Teams, departments, roles and clients available to the audience selector */
+        get: operations["WorkspaceNotificationsController_audienceOptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/notifications/audience/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview recipients, reachable channels and exclusions for an audience */
+        post: operations["WorkspaceNotificationsController_previewAudience"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7373,6 +7647,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/approvals/legacy-inventory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inventory unconverted legacy v1 workflows, rules, requests, and parser dependencies */
+        get: operations["ApprovalRulesController_legacyInventory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspaceId}/approval-rules/executions": {
         parameters: {
             query?: never;
@@ -7797,6 +8088,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/hierarchy/consistency-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read-only consistency audit of workspace reporting and department links */
+        get: operations["HierarchyController_consistencyReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/departments/{departmentId}/structure": {
         parameters: {
             query?: never;
@@ -7838,6 +8146,57 @@ export interface paths {
         };
         get: operations["HierarchyController_project"];
         put: operations["HierarchyController_saveProject"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/automations/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Automation capabilities this person may configure here, each with availability and reasons */
+        get: operations["AutomationFoundationController_capabilities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/automations/definitions/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Validate a workflow definition against the registry, workspace and this person */
+        post: operations["AutomationFoundationController_validate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/{automationId}/definition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The workflow definition of a rule: published version (stored or converted) and draft */
+        get: operations["AutomationFoundationController_definition"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -10039,6 +10398,2027 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/hrms/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get HRMS subscription, entitlement and seat status for workspace */
+        get: operations["HrmsController_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/dashboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get HRMS Dashboard metrics, headcount breakdown and alerts */
+        get: operations["HrmsController_dashboard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/employees": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List HRMS Employee Directory with search, filters, sorting and pagination */
+        get: operations["HrmsController_listEmployees"];
+        put?: never;
+        /** Create HRMS employee record (with or without login account) */
+        post: operations["HrmsController_createEmployee"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/employees/unlinked-members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List active workspace members not yet linked to an employee record */
+        get: operations["HrmsController_unlinkedMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/employees/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export scoped HRMS employee directory as CSV */
+        get: operations["HrmsController_exportEmployees"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/employees/bulk-import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Bulk import employee records (supports dryRun validation) */
+        post: operations["HrmsController_bulkImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/employees/bulk-action": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Bulk update, transfer, archive or restore selected employees */
+        post: operations["HrmsController_bulkAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/employees/{employeeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get full HRMS employee profile with field-level permissions */
+        get: operations["HrmsController_getEmployee"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update HRMS employee profile, personal info, bank or confidential data */
+        patch: operations["HrmsController_updateEmployee"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/employees/{employeeId}/link-member": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Link an existing workspace member to this employee record without duplication */
+        post: operations["HrmsController_linkMember"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/employees/{employeeId}/unlink-member": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Unlink login account from employee while preserving HR record */
+        post: operations["HrmsController_unlinkMember"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/employees/{employeeId}/transfer-promote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record an employee transfer, promotion, or probation confirmation */
+        post: operations["HrmsController_transferOrPromote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/employees/{employeeId}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Archive or separate an employee (resigned/terminated/suspended) */
+        post: operations["HrmsController_archiveEmployee"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/employees/{employeeId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore an archived employee back to active status */
+        post: operations["HrmsController_restoreEmployee"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/org/structure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get complete organizational structure catalog (departments, branches, entities, designations, grades, teams, categories, custom fields) */
+        get: operations["HrmsController_getStructure"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/org/chart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get interactive Organization Chart (reporting hierarchy & department hierarchy) */
+        get: operations["HrmsController_getOrgChart"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/org/legal-entities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Legal Entity */
+        post: operations["HrmsController_createLegalEntity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/org/legal-entities/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Legal Entity */
+        put: operations["HrmsController_updateLegalEntity"];
+        post?: never;
+        /** Archive Legal Entity */
+        delete: operations["HrmsController_deleteLegalEntity"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/org/branches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Branch */
+        post: operations["HrmsController_createBranch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/org/branches/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Branch */
+        put: operations["HrmsController_updateBranch"];
+        post?: never;
+        /** Archive Branch */
+        delete: operations["HrmsController_deleteBranch"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/org/job-grades": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Job Grade */
+        post: operations["HrmsController_createJobGrade"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/org/job-grades/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Job Grade */
+        put: operations["HrmsController_updateJobGrade"];
+        post?: never;
+        /** Archive Job Grade */
+        delete: operations["HrmsController_deleteJobGrade"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/org/designations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Designation */
+        post: operations["HrmsController_createDesignation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/org/designations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Designation */
+        put: operations["HrmsController_updateDesignation"];
+        post?: never;
+        /** Archive Designation */
+        delete: operations["HrmsController_deleteDesignation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/org/teams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create HR Team */
+        post: operations["HrmsController_createTeam"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/org/teams/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update HR Team */
+        put: operations["HrmsController_updateTeam"];
+        post?: never;
+        /** Archive HR Team */
+        delete: operations["HrmsController_deleteTeam"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/org/categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Employee Category */
+        post: operations["HrmsController_createCategory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/org/categories/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Employee Category */
+        put: operations["HrmsController_updateCategory"];
+        post?: never;
+        /** Archive Employee Category */
+        delete: operations["HrmsController_deleteCategory"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/custom-fields": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Custom Employee Field Definition */
+        post: operations["HrmsController_createCustomField"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/custom-fields/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Custom Employee Field Definition */
+        put: operations["HrmsController_updateCustomField"];
+        post?: never;
+        /** Delete Custom Employee Field Definition */
+        delete: operations["HrmsController_deleteCustomField"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List authorized HRMS employee documents with expiry and acknowledgment tracking */
+        get: operations["HrmsController_listDocuments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/employees/{employeeId}/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload a categorized HRMS document for an employee */
+        post: operations["HrmsController_uploadDocument"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/documents/{documentId}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload a new version of an existing employee document */
+        post: operations["HrmsController_uploadDocumentVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/documents/{documentId}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Authorized audited download for an HRMS employee document */
+        get: operations["HrmsController_downloadDocument"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/documents/{documentId}/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Acknowledge an employee document */
+        post: operations["HrmsController_acknowledgeDocument"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/documents/{documentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Archive/delete an employee document */
+        delete: operations["HrmsController_deleteDocument"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/documents/send-expiry-reminders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Process and dispatch expiry reminders for expiring employee documents */
+        post: operations["HrmsController_sendExpiryReminders"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/document-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List HRMS document templates */
+        get: operations["HrmsController_listTemplates"];
+        put?: never;
+        /** Create HRMS document template */
+        post: operations["HrmsController_createTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/document-templates/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update HRMS document template */
+        put: operations["HrmsController_updateTemplate"];
+        post?: never;
+        /** Archive HRMS document template */
+        delete: operations["HrmsController_deleteTemplate"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/employees/{employeeId}/documents/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Generate an employee document from an HRMS template */
+        post: operations["HrmsController_generateFromTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get workspace HR settings, HR role presets and field/document permission policies */
+        get: operations["HrmsController_getSettings"];
+        /** Update workspace HR settings and field/document permission policies */
+        put: operations["HrmsController_updateSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/audit-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Query HRMS sensitive data access and change audit logs */
+        get: operations["HrmsController_getAuditLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/leave/dashboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Leave Dashboard KPIs, balances, team on-leave, and upcoming holidays */
+        get: operations["HrmsController_getLeaveDashboard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/leave/types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List configured leave types */
+        get: operations["HrmsController_listLeaveTypes"];
+        put?: never;
+        /** Create a custom leave type */
+        post: operations["HrmsController_createLeaveType"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/leave/types/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update a leave type configuration */
+        put: operations["HrmsController_updateLeaveType"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/leave/policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List leave policies by workspace, department, branch, designation, seniority, or employee */
+        get: operations["HrmsController_listLeavePolicies"];
+        put?: never;
+        /** Create a leave policy */
+        post: operations["HrmsController_createLeavePolicy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/leave/policies/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update a leave policy */
+        put: operations["HrmsController_updateLeavePolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/leave/blackouts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List leave blackout dates */
+        get: operations["HrmsController_listBlackoutDates"];
+        put?: never;
+        /** Create a leave blackout period */
+        post: operations["HrmsController_createBlackoutDate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/leave/blackouts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a blackout period */
+        delete: operations["HrmsController_deleteBlackoutDate"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/leave/balances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List real-time employee leave balances */
+        get: operations["HrmsController_listLeaveBalances"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/leave/ledger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List auditable leave balance ledger entries */
+        get: operations["HrmsController_listLeaveLedger"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/leave/balances/adjust": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Manually adjust an employee leave balance with ledger audit */
+        post: operations["HrmsController_adjustLeaveBalance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/leave/accruals/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run periodic leave accrual credits idempotently */
+        post: operations["HrmsController_runLeaveAccruals"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/leave/carry-forward/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run year-end carry-forward and expiry processing */
+        post: operations["HrmsController_runCarryForward"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/leave/encash": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Encash eligible unused leave days */
+        post: operations["HrmsController_encashLeave"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/leave/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List HRMS leave requests in scope */
+        get: operations["HrmsController_listHrmsLeaveRequests"];
+        put?: never;
+        /** Apply for full-day, half-day, or hourly leave routed through centralized Approval Engine */
+        post: operations["HrmsController_applyHrmsLeave"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/leave/requests/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve a leave request (reconciling centralized approval, balance ledger & attendance) */
+        post: operations["HrmsController_approveHrmsLeave"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/leave/requests/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reject a leave request and restore held leave balance */
+        post: operations["HrmsController_rejectHrmsLeave"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/leave/requests/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel a leave request and reverse hold/debit entries */
+        post: operations["HrmsController_cancelHrmsLeave"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/leave/requests/{id}/extend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Extend an existing pending or approved leave request */
+        post: operations["HrmsController_extendHrmsLeave"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/leave/calendar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get team leave availability calendar, holidays, and blackouts */
+        get: operations["HrmsController_getLeaveCalendar"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/leave/calendar.ics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export approved leaves & holidays as an RFC 5545 ICS calendar feed */
+        get: operations["HrmsController_exportLeaveCalendarIcs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/holiday-calendars": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List holiday calendars by workspace, branch, location, department, or category */
+        get: operations["HrmsController_listHolidayCalendars"];
+        put?: never;
+        /** Create a holiday calendar */
+        post: operations["HrmsController_createHolidayCalendar"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/holiday-calendars/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update a holiday calendar */
+        put: operations["HrmsController_updateHolidayCalendar"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/holiday-calendars/{id}/holidays": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add or update a holiday on a holiday calendar */
+        post: operations["HrmsController_addHoliday"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/holidays/{holidayId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a holiday */
+        delete: operations["HrmsController_deleteHoliday"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/shifts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List configured shift definitions (fixed, flexible, rotational, overnight, split) */
+        get: operations["HrmsController_listShifts"];
+        put?: never;
+        /** Create a shift definition */
+        post: operations["HrmsController_createShift"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/shifts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update a shift definition */
+        put: operations["HrmsController_updateShift"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/shifts/assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List shift assignments across employees, teams, departments, branches, and locations */
+        get: operations["HrmsController_listShiftAssignments"];
+        put?: never;
+        /** Assign a shift rule to an employee, team, department, branch, or location */
+        post: operations["HrmsController_assignShift"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/roster": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get weekly/multi-day employee shift roster integrating holidays and approved leaves */
+        get: operations["HrmsController_getWeeklyRoster"];
+        /** Upsert a single day roster entry for an employee */
+        put: operations["HrmsController_upsertRosterEntry"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/workforce-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List shift exchange, overtime, WFH/remote, regularization, and policy exception requests */
+        get: operations["HrmsController_listWorkforceRequests"];
+        put?: never;
+        /** Submit a shift exchange, overtime/comp-off, WFH/remote, regularization, or policy exception request */
+        post: operations["HrmsController_createWorkforceRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/workforce-requests/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve a workforce request and apply roster, overtime/comp-off, WFH, or regularization changes */
+        post: operations["HrmsController_approveWorkforceRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/workforce-requests/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reject a workforce request */
+        post: operations["HrmsController_rejectWorkforceRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/attendance/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get attendance records and Attendance module subscription sync status */
+        get: operations["HrmsController_getAttendanceOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/attendance/reconcile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reconcile attendance logs against shifts, approved leaves, holidays, and weekly offs */
+        post: operations["HrmsController_reconcileAttendance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/attendance/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import manual attendance records (allowed when Attendance module is not subscribed) */
+        post: operations["HrmsController_importManualAttendance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/tasks/availability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get approved employee leave windows for task assignment and scheduling workflows */
+        get: operations["HrmsController_getTaskSchedulingAvailability"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List versioned workforce policies and employee acknowledgment status */
+        get: operations["HrmsController_listWorkforcePolicies"];
+        put?: never;
+        /** Create or publish a new version of a workforce policy */
+        post: operations["HrmsController_upsertWorkforcePolicy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/policies/{groupId}/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List revision history for a workforce policy group */
+        get: operations["HrmsController_getWorkforcePolicyRevisions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/policies/{id}/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Acknowledge a workforce policy version as the signed-in employee */
+        post: operations["HrmsController_acknowledgeWorkforcePolicy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/dashboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Payroll & Compensation executive dashboard summary */
+        get: operations["HrmsPayrollController_getDashboard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get workspace payroll cycle, cut-off, LOP, and statutory verification readiness */
+        get: operations["HrmsPayrollController_getSettings"];
+        /** Update workspace payroll settings */
+        put: operations["HrmsPayrollController_updateSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/statutory-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List configurable jurisdiction statutory rule sets (PF, ESI, PT, TDS, etc.) */
+        get: operations["HrmsPayrollController_listStatutoryRules"];
+        put?: never;
+        /** Create or version a configurable statutory rule set */
+        post: operations["HrmsPayrollController_upsertStatutoryRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/statutory-rules/seed-india": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Seed configurable Indian statutory starter rule sets in DRAFT state (verification required) */
+        post: operations["HrmsPayrollController_seedIndianStatutoryRules"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/statutory-rules/{ruleId}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Authorized verification of a statutory rule set for production payroll processing */
+        post: operations["HrmsPayrollController_verifyStatutoryRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/components": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List workspace salary components */
+        get: operations["HrmsPayrollController_listComponents"];
+        put?: never;
+        /** Create or update a salary component with validated restricted formula */
+        post: operations["HrmsPayrollController_upsertComponent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/formulas/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Validate and evaluate a restricted payroll formula against sample variables */
+        post: operations["HrmsPayrollController_previewFormula"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List scoped salary structure templates */
+        get: operations["HrmsPayrollController_listTemplates"];
+        put?: never;
+        /** Create or update a scoped salary template */
+        post: operations["HrmsPayrollController_upsertTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/compensations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List employee compensation records (masked by default; audited reveal supported) */
+        get: operations["HrmsPayrollController_listCompensations"];
+        put?: never;
+        /** Assign or revise employee compensation with automatic retroactive arrears calculation */
+        post: operations["HrmsPayrollController_assignOrReviseCompensation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/employees/{employeeId}/compensation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get effective-dated employee compensation structure, revision history, and arrears */
+        get: operations["HrmsPayrollController_getEmployeeCompensation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/employees/{employeeId}/compensation-letter/pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download branded Compensation / Increment Letter PDF */
+        get: operations["HrmsPayrollController_downloadCompensationLetterPdf"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/employees/{employeeId}/salary-statement/pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download branded multi-period Salary Statement PDF */
+        get: operations["HrmsPayrollController_downloadSalaryStatementPdf"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/inputs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List authorized payroll inputs for a period (supports non-Attendance workspaces) */
+        get: operations["HrmsPayrollController_listPayrollInputs"];
+        put?: never;
+        /** Bulk upsert authorized payroll inputs (payable days, LOP, hours, overtime, bonuses) */
+        post: operations["HrmsPayrollController_bulkUpsertPayrollInputs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List payroll runs */
+        get: operations["HrmsPayrollController_listRuns"];
+        put?: never;
+        /** Create and calculate a new payroll run (Regular, Off-cycle, Full & Final, Correction) */
+        post: operations["HrmsPayrollController_createRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/runs/{runId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get payroll run detail, items, exceptions, adjustments, and bank export batches */
+        get: operations["HrmsPayrollController_getRunDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/runs/{runId}/calculate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Recalculate draft/calculated payroll run */
+        post: operations["HrmsPayrollController_calculateRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/runs/{runId}/adjustments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add an employee-level payroll adjustment with mandatory reason */
+        post: operations["HrmsPayrollController_addAdjustment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/runs/{runId}/items/{runItemId}/resolve-exception": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark a non-blocking warning exception as reviewed with resolution note */
+        post: operations["HrmsPayrollController_resolveItemException"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/runs/{runId}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Validate statutory readiness and submit payroll run for approval */
+        post: operations["HrmsPayrollController_submitRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/runs/{runId}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve a payroll run (separate HRMS_PAYROLL_APPROVE & maker-checker check) */
+        post: operations["HrmsPayrollController_approveRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/runs/{runId}/lock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Lock an approved payroll run prior to finalization */
+        post: operations["HrmsPayrollController_lockRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/runs/{runId}/finalize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Idempotently finalize a payroll run, freeze immutable snapshots, and generate payslips */
+        post: operations["HrmsPayrollController_finalizeRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/runs/{runId}/reverse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create a negating REVERSAL run for a finalized payroll run without altering immutable snapshots */
+        post: operations["HrmsPayrollController_reverseRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/runs/{runId}/publish-payslips": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publish finalized payslips to employees */
+        post: operations["HrmsPayrollController_publishPayslips"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/runs/{runId}/reports/{reportType}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get payroll register, department costs, deductions, reimbursements, or variance report (json/csv/xlsx) */
+        get: operations["HrmsPayrollController_getRunReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/runs/{runId}/bank-export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Export formula-safe Bank Transfer Advice CSV for manual bank upload (no live payment initiated) */
+        post: operations["HrmsPayrollController_exportBankTransferAdvice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/runs/{runId}/reconcile-payments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record manual bank UTR payment reconciliation against finalized payroll items */
+        post: operations["HrmsPayrollController_reconcilePayments"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/payslips": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List own published payslips (self-service) or workspace payslips (authorized payroll roles) */
+        get: operations["HrmsPayrollController_listPayslips"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/payslips/{payslipId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inspect immutable payslip snapshot and download/access history */
+        get: operations["HrmsPayrollController_getPayslipDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/payslips/{payslipId}/pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download branded Payslip PDF from immutable finalized snapshot */
+        get: operations["HrmsPayrollController_downloadPayslipPdf"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/expense-categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List expense categories and claim eligibility limits */
+        get: operations["HrmsPayrollController_listExpenseCategories"];
+        put?: never;
+        /** Create or update an expense category */
+        post: operations["HrmsPayrollController_upsertExpenseCategory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/expenses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List employee expense claims in scope */
+        get: operations["HrmsPayrollController_listExpenseClaims"];
+        put?: never;
+        /** Submit an employee expense claim (with optional receipt upload) */
+        post: operations["HrmsPayrollController_createExpenseClaim"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/expenses/{claimId}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve or reject an expense claim */
+        post: operations["HrmsPayrollController_decideExpenseClaim"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/loans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List salary advances, employee loans, and repayment schedules */
+        get: operations["HrmsPayrollController_listLoans"];
+        put?: never;
+        /** Request a salary advance or employee loan with amortization schedule preview */
+        post: operations["HrmsPayrollController_createLoanOrAdvance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/loans/{loanId}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve or reject a salary advance or employee loan */
+        post: operations["HrmsPayrollController_decideLoanOrAdvance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/benefits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List workspace benefit plans and employee enrollments */
+        get: operations["HrmsPayrollController_listBenefits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/benefits/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create or update a benefit / insurance plan */
+        post: operations["HrmsPayrollController_upsertBenefitPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/benefits/enrollments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enroll or update an employee in a benefit plan (with eligibility verification) */
+        post: operations["HrmsPayrollController_enrollEmployeeBenefit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspaceId}/people": {
         parameters: {
             query?: never;
@@ -12000,6 +14380,23 @@ export interface paths {
         put?: never;
         /** Live test provider handshake / connection */
         post: operations["PlatformNotificationsController_testConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/notifications/providers/{id}/test-push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send a real test push to the calling admin's own registered mobile devices */
+        post: operations["PlatformNotificationsController_sendTestPush"];
         delete?: never;
         options?: never;
         head?: never;
@@ -16786,6 +19183,637 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's own tracking status, active policy, disclosure and last reading */
+        get: operations["LocationIntelController_me"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/me/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's own recorded history (readings, stops, journeys, missing segments, visits) */
+        get: operations["LocationIntelController_myHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/me/points": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload buffered readings from the caller’s device (batch, idempotent per clientPointId) */
+        post: operations["LocationIntelController_ingest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/me/device-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Report why the device cannot record (permission revoked, services off, ...) */
+        post: operations["LocationIntelController_deviceStatus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/me/consent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Agree to (or withdraw from) the current tracking disclosure */
+        post: operations["LocationIntelController_consent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/me/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pause tracking (when the workspace allows it); managers see the pause */
+        post: operations["LocationIntelController_pause"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/me/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resume tracking */
+        post: operations["LocationIntelController_resume"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/me/gaps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's explanations for missing location data */
+        get: operations["LocationIntelController_myGaps"];
+        put?: never;
+        /** Explain a stretch without location data (GPS unavailable, phone off, ...) */
+        post: operations["LocationIntelController_reportGap"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/me/attendance/check-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Attendance check-in with the device location (attendance rules apply) */
+        post: operations["LocationIntelController_attendanceIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/me/attendance/check-out": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Attendance check-out with the device location */
+        post: operations["LocationIntelController_attendanceOut"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Module state, workspace settings and map provider */
+        get: operations["LocationIntelController_getConfig"];
+        /** Change workspace settings or turn the module on/off (location_intel.settings_manage) */
+        put: operations["LocationIntelController_updateConfig"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["LocationIntelController_listPolicies"];
+        put?: never;
+        post: operations["LocationIntelController_createPolicy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/policies/{policyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["LocationIntelController_updatePolicy"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/places": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["LocationIntelController_listPlaces"];
+        put?: never;
+        post: operations["LocationIntelController_createPlace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/places/{placeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["LocationIntelController_updatePlace"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Current / last-known location of people in the caller’s scope */
+        get: operations["LocationIntelController_live"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/people/{userId}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Travel history of one person in scope (access is audited) */
+        get: operations["LocationIntelController_history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/people/{userId}/erase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Erase all recorded location data of one person (settings_manage, audited) */
+        post: operations["LocationIntelController_erase"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/dashboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["LocationIntelController_dashboard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/heatmap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["LocationIntelController_heatmap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/reports/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download a location report as CSV or PDF (audited) */
+        get: operations["LocationIntelController_export"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/gaps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["LocationIntelController_listGaps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/gaps/{gapId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["LocationIntelController_reviewGap"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/geocode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Address for a point (cached; provider set by the platform) */
+        get: operations["LocationIntelController_geocode"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/map-config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Map provider for this workspace; the Google browser key only when Google is the map (never server or mobile keys) */
+        get: operations["LocationIntelController_mapConfig"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/places/google/autocomplete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Google place suggestions (server-proxied; only when Google is the workspace map) */
+        get: operations["LocationIntelController_googleAutocomplete"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/places/google/details": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Name, address and position of one Google place (server-proxied) */
+        get: operations["LocationIntelController_googleDetails"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/people/{userId}/estimated-routes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Labelled estimated road routes across missing segments (display only, never in totals) */
+        get: operations["LocationIntelController_estimatedRoutes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{taskId}/location-intelligence/visits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Tracked presence of assignees at the task site (arrival, departure, duration) */
+        get: operations["TaskLocationIntelController_visits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/location-intelligence/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["PlatformLocationIntelController_getConfig"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/location-intelligence/availability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["PlatformLocationIntelController_availability"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/location-intelligence/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["PlatformLocationIntelController_providers"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/location-intelligence/providers/test-geocoding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["PlatformLocationIntelController_testGeocoding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/location-intelligence/workspaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["PlatformLocationIntelController_workspaces"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/location-intelligence/workspaces/{workspaceId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["PlatformLocationIntelController_setWorkspace"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/location-intelligence/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["PlatformLocationIntelController_usage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/location-intelligence/providers/test-google": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["PlatformLocationIntelController_testGoogle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/location-intelligence/retention/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["PlatformLocationIntelController_runRetention"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -17260,6 +20288,11 @@ export interface components {
              * @example org-uuid-123
              */
             organizationId?: string;
+            /**
+             * @description Explicit designated workspace owner ID
+             * @example user-uuid-123
+             */
+            ownerId?: string;
             /** @example UTC */
             timezone?: string;
             /** @example en */
@@ -17563,10 +20596,24 @@ export interface components {
             /** @example #3b82f6 */
             color?: string;
             /**
-             * @example ORGANIZATION
+             * @example WORKSPACE
              * @enum {string}
              */
-            visibility?: "ORGANIZATION" | "PRIVATE";
+            visibility?: "ORGANIZATION" | "WORKSPACE" | "PRIVATE";
+            /** @description Optional owning workspace ID (null preserves legacy org-only team) */
+            workspaceId?: string;
+            /** @description Optional department ID within workspaceId */
+            departmentId?: string;
+        };
+        TeamMigrationMappingDto: Record<string, never>;
+        BackfillTeamsDto: {
+            /** @description Optional caller-supplied batch identifier for resumability */
+            batchId?: string;
+            mappings?: components["schemas"]["TeamMigrationMappingDto"][];
+        };
+        RollbackTeamMigrationDto: {
+            /** @description Migration batchId to roll back safely */
+            batchId: string;
         };
         UpdateTeamDto: {
             /** @example Platform Infrastructure */
@@ -17578,14 +20625,18 @@ export interface components {
             /** @example #6366f1 */
             color?: string;
             /**
-             * @example ORGANIZATION
+             * @example WORKSPACE
              * @enum {string}
              */
-            visibility?: "ORGANIZATION" | "PRIVATE";
+            visibility?: "ORGANIZATION" | "WORKSPACE" | "PRIVATE";
+            /** @description Link/move team to a workspace in the same organization, or null to unmap */
+            workspaceId?: Record<string, never>;
+            /** @description Optional active department inside workspaceId, or null to clear */
+            departmentId?: Record<string, never>;
         };
         AddTeamMemberDto: {
             /**
-             * @description User ID of the organization member
+             * @description User ID of the organization/workspace member
              * @example user-uuid-123
              */
             userId: string;
@@ -17594,6 +20645,13 @@ export interface components {
              * @enum {string}
              */
             role?: "LEADER" | "MEMBER";
+        };
+        UpdateTeamMemberRoleDto: {
+            /**
+             * @example LEADER
+             * @enum {string}
+             */
+            role: "LEADER" | "MEMBER";
         };
         InvitationPermissionOverrideDto: {
             permissionKey: string;
@@ -19878,6 +22936,17 @@ export interface components {
             /** @description ISO 8601 timestamp until which notification should be snoozed */
             snoozedUntil: string;
         };
+        CreateNotificationMuteDto: {
+            workspaceId: string;
+            /** @enum {string} */
+            resourceType: "TASK" | "PROJECT" | "APPROVAL" | "IDEA" | "DEPARTMENT";
+            resourceId: string;
+            /** @description ISO time the mute ends; omit to mute until turned off */
+            mutedUntil?: string;
+        };
+        PushReceiptDto: {
+            deliveryId: string;
+        };
         PreferenceItemDto: {
             /** @description Workspace ID override (null for global settings) */
             workspaceId?: Record<string, never>;
@@ -19971,6 +23040,10 @@ export interface components {
             providerType?: "WEB_PUSH" | "FCM" | "APNS";
             /** @description Push registration token or subscription endpoint */
             token: string;
+            /** @description Firebase Installation ID (FID) of this app instance */
+            installationId?: string;
+            /** @enum {string} */
+            environment?: "development" | "staging" | "production";
             endpoint?: string;
             p256dh?: string;
             authSecret?: string;
@@ -20037,6 +23110,8 @@ export interface components {
             recipientTypes?: string[];
             specificUserIds?: string[];
             specificRoleKeys?: string[];
+            /** @description Engine V2 AudienceSpec: teamIds, departmentIds, includeSubDepartments, permissionKeys, clientIds, exclude */
+            audience?: Record<string, never>;
             deliveryTiming?: string;
             delayMinutes?: number;
             /** @enum {string} */
@@ -20048,6 +23123,20 @@ export interface components {
         UpdateWorkspaceEventMatrixDto: {
             updates: components["schemas"]["WorkspaceEventMatrixItemDto"][];
         };
+        AudiencePreviewDto: {
+            eventKey?: string;
+            recipientTypes: string[];
+            specificUserIds?: string[];
+            specificRoleKeys?: string[];
+            /** @description AudienceSpec: teamIds, departmentIds, includeSubDepartments, permissionKeys, clientIds, exclude */
+            audience?: Record<string, never>;
+            channels?: string[];
+            resourceType?: string;
+            resourceId?: string;
+            departmentId?: string;
+            projectId?: string;
+            targetUserId?: string;
+        };
         RuleConditionDto: {
             field: string;
             operator: string;
@@ -20058,6 +23147,8 @@ export interface components {
             recipientTypes: string[];
             specificUserIds?: string[];
             specificRoleKeys?: string[];
+            /** @description Engine V2 AudienceSpec: teamIds, departmentIds, includeSubDepartments, permissionKeys, clientIds, exclude */
+            audience?: Record<string, never>;
             channels: string[];
             deliveryTiming?: string;
             delayMinutes?: number;
@@ -20717,6 +23808,24 @@ export interface components {
             milestones?: string[];
             clientApproverIds?: string[];
         };
+        ValidateAutomationDefinitionDto: {
+            /** @description Automation Studio workflow definition (schema v1). See docs/architecture/AUTOMATION_STUDIO_FOUNDATION.md. */
+            definition: {
+                [key: string]: unknown;
+            };
+            /**
+             * @description CONFIGURE checks shape and references; PUBLISH also requires every capability to be available now.
+             * @default CONFIGURE
+             * @enum {string}
+             */
+            mode?: "CONFIGURE" | "PUBLISH";
+            /**
+             * @description Engine the definition is meant for. LEGACY rejects variables and Studio-only capabilities.
+             * @default STUDIO_V1
+             * @enum {string}
+             */
+            engine?: "STUDIO_V1" | "LEGACY";
+        };
         TriggerConfigDto: {
             /** @description Trigger type identifier e.g. TASK_CREATED, TASK_STATUS_CHANGED */
             triggerType: string;
@@ -21221,6 +24330,764 @@ export interface components {
             /** @description Partial configuration override payload */
             settings: Record<string, never>;
         };
+        HrmsEmergencyContactDto: {
+            name: string;
+            relationship: string;
+            phone: string;
+            alternatePhone?: string;
+            email?: string;
+            address?: string;
+        };
+        HrmsQualificationDto: {
+            degree: string;
+            institution: string;
+            fieldOfStudy?: string;
+            startYear?: number;
+            endYear?: number;
+            grade?: string;
+            certificateNumber?: string;
+        };
+        HrmsPreviousEmploymentDto: {
+            company: string;
+            designation: string;
+            startDate?: string;
+            endDate?: string;
+            location?: string;
+            reasonForLeaving?: string;
+        };
+        HrmsBankDetailsDto: {
+            accountHolderName?: string;
+            bankName?: string;
+            accountNumber?: string;
+            routingOrIfsc?: string;
+            branchName?: string;
+            accountType?: string;
+            taxId?: string;
+        };
+        HrmsConfidentialInfoDto: {
+            nationalId?: string;
+            passportNumber?: string;
+            socialSecurityNumber?: string;
+            compensationCurrency?: string;
+            payFrequency?: string;
+            ctcAmount?: string;
+            backgroundCheckStatus?: string;
+            hrNotes?: string;
+        };
+        CreateHrmsEmployeeDto: {
+            /** @description Optional existing workspace member userId to link without duplication */
+            userId?: Record<string, never>;
+            fullName: string;
+            firstName?: string;
+            lastName?: string;
+            employeeCode?: string;
+            email?: string;
+            workEmail?: string;
+            personalEmail?: string;
+            phoneNumber?: string;
+            alternatePhone?: string;
+            departmentId?: Record<string, never>;
+            teamId?: Record<string, never>;
+            branchId?: Record<string, never>;
+            legalEntityId?: Record<string, never>;
+            designationId?: Record<string, never>;
+            designation?: Record<string, never>;
+            jobGradeId?: Record<string, never>;
+            categoryId?: Record<string, never>;
+            primaryManagerEmployeeId?: Record<string, never>;
+            secondaryManagerEmployeeId?: Record<string, never>;
+            reportingManagerId?: Record<string, never>;
+            /** @enum {string} */
+            employmentType?: "FULL_TIME" | "PART_TIME" | "CONTRACTUAL" | "CONTRACT" | "INTERNSHIP" | "INTERN" | "FREELANCE" | "CONSULTANT";
+            /** @enum {string} */
+            status?: "ACTIVE" | "PROBATION" | "INTERNSHIP" | "CONTRACTUAL" | "ON_LEAVE" | "SUSPENDED" | "RESIGNED" | "TERMINATED" | "DEACTIVATED";
+            /** @enum {string} */
+            workMode?: "ON_SITE" | "HYBRID" | "REMOTE";
+            workLocation?: Record<string, never>;
+            joiningDate?: Record<string, never>;
+            probationEndDate?: Record<string, never>;
+            confirmationDate?: Record<string, never>;
+            tags?: string[];
+            personalInfo?: Record<string, never>;
+            emergencyContacts?: components["schemas"]["HrmsEmergencyContactDto"][];
+            qualifications?: components["schemas"]["HrmsQualificationDto"][];
+            previousEmployment?: components["schemas"]["HrmsPreviousEmploymentDto"][];
+            bankDetails?: components["schemas"]["HrmsBankDetailsDto"];
+            confidentialInfo?: components["schemas"]["HrmsConfidentialInfoDto"];
+            customFieldValues?: Record<string, never>;
+        };
+        BulkImportEmployeesDto: {
+            /** @default false */
+            dryRun?: boolean;
+            rows: components["schemas"]["CreateHrmsEmployeeDto"][];
+        };
+        BulkEmployeeActionDto: {
+            employeeIds: string[];
+            /** @enum {string} */
+            action: "UPDATE" | "TRANSFER" | "ARCHIVE" | "RESTORE";
+            departmentId?: Record<string, never>;
+            branchId?: Record<string, never>;
+            legalEntityId?: Record<string, never>;
+            teamId?: Record<string, never>;
+            categoryId?: Record<string, never>;
+            primaryManagerEmployeeId?: Record<string, never>;
+            /** @enum {string} */
+            status?: "ACTIVE" | "PROBATION" | "INTERNSHIP" | "CONTRACTUAL" | "ON_LEAVE" | "SUSPENDED" | "RESIGNED" | "TERMINATED" | "DEACTIVATED";
+            /** @enum {string} */
+            employmentType?: "FULL_TIME" | "PART_TIME" | "CONTRACTUAL" | "CONTRACT" | "INTERNSHIP" | "INTERN" | "FREELANCE" | "CONSULTANT";
+            addTags?: string[];
+            reason?: string;
+        };
+        UpdateHrmsEmployeeDto: {
+            fullName?: string;
+            firstName?: Record<string, never>;
+            lastName?: Record<string, never>;
+            employeeCode?: string;
+            email?: Record<string, never>;
+            workEmail?: Record<string, never>;
+            personalEmail?: Record<string, never>;
+            phoneNumber?: Record<string, never>;
+            alternatePhone?: Record<string, never>;
+            departmentId?: Record<string, never>;
+            teamId?: Record<string, never>;
+            branchId?: Record<string, never>;
+            legalEntityId?: Record<string, never>;
+            designationId?: Record<string, never>;
+            designation?: Record<string, never>;
+            jobGradeId?: Record<string, never>;
+            categoryId?: Record<string, never>;
+            primaryManagerEmployeeId?: Record<string, never>;
+            secondaryManagerEmployeeId?: Record<string, never>;
+            reportingManagerId?: Record<string, never>;
+            /** @enum {string} */
+            employmentType?: "FULL_TIME" | "PART_TIME" | "CONTRACTUAL" | "CONTRACT" | "INTERNSHIP" | "INTERN" | "FREELANCE" | "CONSULTANT";
+            /** @enum {string} */
+            status?: "ACTIVE" | "PROBATION" | "INTERNSHIP" | "CONTRACTUAL" | "ON_LEAVE" | "SUSPENDED" | "RESIGNED" | "TERMINATED" | "DEACTIVATED";
+            /** @enum {string} */
+            workMode?: "ON_SITE" | "HYBRID" | "REMOTE";
+            workLocation?: Record<string, never>;
+            joiningDate?: Record<string, never>;
+            probationEndDate?: Record<string, never>;
+            confirmationDate?: Record<string, never>;
+            exitDate?: Record<string, never>;
+            exitReason?: Record<string, never>;
+            tags?: string[];
+            personalInfo?: Record<string, never>;
+            emergencyContacts?: components["schemas"]["HrmsEmergencyContactDto"][];
+            qualifications?: components["schemas"]["HrmsQualificationDto"][];
+            previousEmployment?: components["schemas"]["HrmsPreviousEmploymentDto"][];
+            bankDetails?: components["schemas"]["HrmsBankDetailsDto"];
+            confidentialInfo?: components["schemas"]["HrmsConfidentialInfoDto"];
+            customFieldValues?: Record<string, never>;
+            changeReason?: string;
+        };
+        LinkEmployeeMemberDto: {
+            userId: string;
+        };
+        TransferOrPromoteEmployeeDto: {
+            /** @enum {string} */
+            changeType: "TRANSFER" | "PROMOTION" | "PROBATION_CONFIRMED" | "STATUS_CHANGE";
+            effectiveDate?: string;
+            departmentId?: Record<string, never>;
+            teamId?: Record<string, never>;
+            branchId?: Record<string, never>;
+            legalEntityId?: Record<string, never>;
+            designationId?: Record<string, never>;
+            designation?: Record<string, never>;
+            jobGradeId?: Record<string, never>;
+            primaryManagerEmployeeId?: Record<string, never>;
+            secondaryManagerEmployeeId?: Record<string, never>;
+            /** @enum {string} */
+            status?: "ACTIVE" | "PROBATION" | "INTERNSHIP" | "CONTRACTUAL" | "ON_LEAVE" | "SUSPENDED" | "RESIGNED" | "TERMINATED" | "DEACTIVATED";
+            reason?: string;
+            notes?: string;
+        };
+        ArchiveEmployeeDto: {
+            /** @enum {string} */
+            status?: "RESIGNED" | "TERMINATED" | "SUSPENDED" | "DEACTIVATED";
+            exitDate?: string;
+            exitReason?: string;
+        };
+        UpsertLegalEntityDto: {
+            name: string;
+            code?: string;
+            registrationNumber?: string;
+            taxId?: string;
+            country?: string;
+            state?: string;
+            address?: string;
+            email?: string;
+            phone?: string;
+            isDefault?: boolean;
+            status?: string;
+        };
+        UpsertBranchDto: {
+            name: string;
+            code?: string;
+            legalEntityId?: Record<string, never>;
+            address?: string;
+            city?: string;
+            state?: string;
+            country?: string;
+            postalCode?: string;
+            timezone?: string;
+            phone?: string;
+            email?: string;
+            headEmployeeId?: Record<string, never>;
+            isHeadquarters?: boolean;
+            status?: string;
+        };
+        UpsertJobGradeDto: {
+            name: string;
+            code: string;
+            rankOrder?: number;
+            description?: string;
+            minSalary?: Record<string, never>;
+            maxSalary?: Record<string, never>;
+            currency?: string;
+            status?: string;
+        };
+        UpsertDesignationDto: {
+            name: string;
+            code?: string;
+            description?: string;
+            departmentId?: Record<string, never>;
+            jobGradeId?: Record<string, never>;
+            level?: number;
+            status?: string;
+        };
+        UpsertHrmsTeamDto: {
+            name: string;
+            code?: string;
+            description?: string;
+            departmentId?: Record<string, never>;
+            branchId?: Record<string, never>;
+            leadEmployeeId?: Record<string, never>;
+            status?: string;
+        };
+        UpsertEmployeeCategoryDto: {
+            name: string;
+            code?: string;
+            color?: string;
+            description?: string;
+            status?: string;
+        };
+        UpsertHrmsCustomFieldDto: {
+            key: string;
+            label: string;
+            /** @enum {string} */
+            fieldType: "TEXT" | "NUMBER" | "DATE" | "SELECT" | "MULTI_SELECT" | "BOOLEAN" | "URL" | "EMAIL" | "PHONE";
+            /** @enum {string} */
+            section?: "EMPLOYMENT" | "PERSONAL" | "CONFIDENTIAL" | "OTHER";
+            options?: string[];
+            isRequired?: boolean;
+            isConfidential?: boolean;
+            isFilterable?: boolean;
+            sortOrder?: number;
+            isActive?: boolean;
+        };
+        AcknowledgeDocumentDto: {
+            note?: string;
+        };
+        UpsertDocumentTemplateDto: {
+            name: string;
+            code?: string;
+            /** @enum {string} */
+            category: "OFFER_LETTER" | "APPOINTMENT_LETTER" | "CONTRACT" | "EXPERIENCE_LETTER" | "NDA" | "CERTIFICATE" | "IDENTITY" | "PAYSLIP" | "POLICY" | "OTHER";
+            description?: string;
+            bodyTemplate: string;
+            requiresAcknowledgment?: boolean;
+            defaultExpiryDays?: Record<string, never>;
+            isConfidential?: boolean;
+            status?: string;
+        };
+        GenerateDocumentFromTemplateDto: {
+            templateId: string;
+            title?: string;
+            issueDate?: string;
+            expiryDate?: string;
+            extraVariables?: Record<string, never>;
+        };
+        UpdateHrmsSettingsDto: {
+            employeeCodePrefix?: string;
+            employeeCodePadding?: number;
+            defaultProbationDays?: number;
+            documentExpiryReminderDays?: number[];
+            requireAcknowledgmentContracts?: boolean;
+            autoLinkMembersByContact?: boolean;
+            fieldPermissions?: Record<string, never>;
+            documentPermissions?: Record<string, never>;
+        };
+        UpsertLeaveTypeDto: {
+            code: string;
+            name: string;
+            category?: string;
+            description?: string;
+            isPaid?: boolean;
+            allowHalfDay?: boolean;
+            allowHourly?: boolean;
+            requiresDocument?: boolean;
+            documentRequiredAfterDays?: Record<string, never>;
+            negativeBalanceAllowed?: boolean;
+            maxNegativeBalance?: number;
+            sandwichRuleEnabled?: boolean;
+            includeHolidaysInCount?: boolean;
+            includeWeeklyOffsInCount?: boolean;
+            color?: string;
+            sortOrder?: number;
+            isActive?: boolean;
+        };
+        UpsertLeavePolicyDto: {
+            leaveTypeId: string;
+            name: string;
+            description?: string;
+            scopeType?: string;
+            departmentId?: Record<string, never>;
+            branchId?: Record<string, never>;
+            designationId?: Record<string, never>;
+            employmentType?: Record<string, never>;
+            employeeId?: Record<string, never>;
+            minTenureMonths?: Record<string, never>;
+            maxTenureMonths?: Record<string, never>;
+            priority?: number;
+            annualQuotaDays?: number;
+            accrualFrequency?: string;
+            accrualDayOfMonth?: number;
+            prorateOnJoin?: boolean;
+            probationAllowed?: boolean;
+            probationWaitDays?: number;
+            carryForwardEnabled?: boolean;
+            maxCarryForwardDays?: number;
+            carryForwardExpiryDays?: Record<string, never>;
+            encashmentEnabled?: boolean;
+            maxEncashmentDays?: number;
+            maxConsecutiveDays?: Record<string, never>;
+            noticeDaysRequired?: number;
+            allowCancellation?: boolean;
+            allowExtension?: boolean;
+            approvalWorkflowId?: Record<string, never>;
+            approvalChainConfig?: Record<string, never>;
+            isActive?: boolean;
+            effectiveFrom?: Record<string, never>;
+            effectiveTo?: Record<string, never>;
+        };
+        CreateBlackoutDateDto: {
+            name: string;
+            startDate: string;
+            endDate: string;
+            branchId?: Record<string, never>;
+            departmentId?: Record<string, never>;
+            leaveTypeIds?: string[];
+            enforcement?: string;
+            reason?: string;
+            isActive?: boolean;
+        };
+        AdjustLeaveBalanceDto: {
+            employeeId: string;
+            leaveTypeId: string;
+            year?: number;
+            deltaDays: number;
+            entryType?: string;
+            note: string;
+        };
+        RunAccrualOrCarryForwardDto: {
+            year?: number;
+            month?: number;
+            employeeId?: string;
+            fromYear?: number;
+            toYear?: number;
+        };
+        EncashLeaveDto: {
+            employeeId: string;
+            leaveTypeId: string;
+            year?: number;
+            days: number;
+            note?: string;
+        };
+        ApplyHrmsLeaveDto: {
+            employeeId?: string;
+            leaveTypeId?: string;
+            leaveType?: string;
+            startDate: string;
+            endDate: string;
+            durationMode?: string;
+            halfDaySlot?: string;
+            startTime?: string;
+            endTime?: string;
+            timezone?: string;
+            reason?: string;
+            documentIds?: string[];
+            bypassBlackoutOverride?: boolean;
+        };
+        DecideHrmsLeaveDto: {
+            comment?: string;
+        };
+        ExtendHrmsLeaveDto: {
+            newEndDate: string;
+            reason?: string;
+        };
+        UpsertHolidayCalendarDto: {
+            name: string;
+            description?: string;
+            year: number;
+            scopeType?: string;
+            branchId?: Record<string, never>;
+            workLocation?: Record<string, never>;
+            departmentId?: Record<string, never>;
+            categoryId?: Record<string, never>;
+            weeklyOffDays?: string[];
+            timezone?: string;
+            isDefault?: boolean;
+            isActive?: boolean;
+        };
+        UpsertHolidayDto: {
+            name: string;
+            date: string;
+            holidayType?: string;
+            isPaid?: boolean;
+            isOptional?: boolean;
+            recurringYearly?: boolean;
+            description?: string;
+        };
+        UpsertShiftDefinitionDto: {
+            name: string;
+            code: string;
+            shiftType?: string;
+            startTime?: string;
+            endTime?: string;
+            flexibleWindowStart?: Record<string, never>;
+            flexibleWindowEnd?: Record<string, never>;
+            splitSegments?: string[];
+            isOvernight?: boolean;
+            breakMinutes?: number;
+            graceMinutes?: number;
+            minWorkMinutes?: number;
+            overtimeThresholdMinutes?: number;
+            weeklyOffDays?: string[];
+            timezone?: string;
+            color?: string;
+            isDefault?: boolean;
+            isActive?: boolean;
+        };
+        CreateShiftAssignmentDto: {
+            shiftId: string;
+            scopeType: string;
+            employeeId?: Record<string, never>;
+            teamId?: Record<string, never>;
+            departmentId?: Record<string, never>;
+            branchId?: Record<string, never>;
+            workLocation?: Record<string, never>;
+            effectiveFrom: string;
+            effectiveTo?: Record<string, never>;
+            rotationGroup?: Record<string, never>;
+            rotationCycleDays?: Record<string, never>;
+            rotationOrder?: number;
+        };
+        UpsertRosterEntryDto: {
+            employeeId: string;
+            date: string;
+            shiftId?: Record<string, never>;
+            status?: string;
+            workMode?: string;
+            notes?: string;
+        };
+        CreateWorkforceRequestDto: {
+            employeeId?: string;
+            requestType: string;
+            title?: string;
+            targetDate?: string;
+            endDate?: string;
+            targetEmployeeId?: string;
+            requestedMinutes?: number;
+            grantCompOff?: boolean;
+            compOffDays?: number;
+            workMode?: string;
+            payload?: Record<string, never>;
+            reason?: string;
+        };
+        BulkImportHrmsAttendanceDto: {
+            rows: string[];
+        };
+        UpsertWorkforcePolicyDto: {
+            policyGroupId?: string;
+            code: string;
+            title: string;
+            category: string;
+            scopeType?: string;
+            scopeTargetId?: Record<string, never>;
+            summary?: string;
+            content: string;
+            rules?: Record<string, never>;
+            requiresAcknowledgment?: boolean;
+            allowExceptions?: boolean;
+            effectiveFrom: string;
+            effectiveTo?: Record<string, never>;
+            status?: string;
+        };
+        AcknowledgeWorkforcePolicyDto: {
+            note?: string;
+        };
+        UpdatePayrollSettingsDto: {
+            currency?: string;
+            /** @enum {string} */
+            cycleFrequency?: "MONTHLY" | "BI_WEEKLY" | "WEEKLY";
+            payPeriodStartDay?: number;
+            attendanceCutoffDay?: number;
+            payDayOfMonth?: number;
+            /** @enum {string} */
+            lopDayBasis?: "CALENDAR_DAYS" | "WORKING_DAYS" | "FIXED_30_DAYS";
+            standardWorkingDays?: number;
+            standardDailyHours?: number;
+            /** @enum {string} */
+            roundingMode?: "NEAREST_UNIT" | "TWO_DECIMALS" | "CEIL_UNIT";
+            fiscalYearStartMonth?: number;
+            jurisdiction?: string;
+            statutoryEnabled?: boolean;
+            requireStatutoryVerification?: boolean;
+            requireSeparateApprover?: boolean;
+            varianceAlertThresholdPct?: number;
+            autoPublishPayslipsOnFinalize?: boolean;
+            /** @enum {string} */
+            bankExportFormat?: "CSV_GENERIC" | "INDIA_NEFT" | "ACH_BATCH";
+            approvalWorkflowId?: Record<string, never>;
+            approvalChainConfig?: Record<string, never>;
+        };
+        UpsertStatutoryRuleSetDto: {
+            id?: string;
+            jurisdiction: string;
+            /** @enum {string} */
+            ruleType: "PF" | "ESI" | "PT" | "TDS" | "LWF" | "SOCIAL_SECURITY" | "CUSTOM_STATUTORY";
+            code: string;
+            name: string;
+            effectiveFrom: string;
+            effectiveTo?: Record<string, never>;
+            config: Record<string, never>;
+        };
+        VerifyStatutoryRuleSetDto: {
+            verificationNotes: string;
+        };
+        UpsertSalaryComponentDto: {
+            id?: string;
+            code: string;
+            name: string;
+            description?: string;
+            /** @enum {string} */
+            componentType: "EARNING" | "DEDUCTION" | "EMPLOYER_CONTRIBUTION" | "REIMBURSEMENT" | "BENEFIT";
+            subCategory?: string;
+            /** @enum {string} */
+            payNature?: "FIXED" | "VARIABLE";
+            /** @enum {string} */
+            calcMethod: "FLAT_AMOUNT" | "PERCENT_OF_CTC" | "PERCENT_OF_BASIC" | "PERCENT_OF_GROSS" | "FORMULA" | "HOURLY_RATE" | "DAILY_RATE" | "STATUTORY_RULE";
+            defaultValue?: number;
+            formulaExpression?: Record<string, never>;
+            isTaxable?: boolean;
+            isPfWageEligible?: boolean;
+            isEsiWageEligible?: boolean;
+            isPtWageEligible?: boolean;
+            isProratedOnLop?: boolean;
+            includeInCtc?: boolean;
+            includeInGross?: boolean;
+            includeInNet?: boolean;
+            showOnPayslip?: boolean;
+            payslipOrder?: number;
+            isActive?: boolean;
+        };
+        PreviewPayrollFormulaDto: {
+            formulaExpression: string;
+            sampleVariables?: Record<string, never>;
+        };
+        TemplateComponentLineDto: {
+            componentId?: string;
+            code: string;
+            name?: string;
+            componentType?: string;
+            subCategory?: string;
+            calcMethod: string;
+            value: number;
+            formulaExpression?: Record<string, never>;
+            isMandatory?: boolean;
+        };
+        UpsertSalaryTemplateDto: {
+            id?: string;
+            code: string;
+            name: string;
+            description?: string;
+            /** @enum {string} */
+            wageType?: "MONTHLY" | "HOURLY" | "DAILY";
+            currency?: string;
+            /** @enum {string} */
+            scopeType: "WORKSPACE" | "DESIGNATION" | "JOB_GRADE" | "DEPARTMENT" | "EMPLOYMENT_TYPE" | "EMPLOYEE";
+            designationId?: Record<string, never>;
+            jobGradeId?: Record<string, never>;
+            departmentId?: Record<string, never>;
+            employmentType?: Record<string, never>;
+            employeeId?: Record<string, never>;
+            priority?: number;
+            defaultAnnualCtc?: Record<string, never>;
+            components: components["schemas"]["TemplateComponentLineDto"][];
+            isActive?: boolean;
+        };
+        AssignEmployeeCompensationDto: {
+            employeeId: string;
+            templateId?: Record<string, never>;
+            /** @enum {string} */
+            wageType: "MONTHLY" | "HOURLY" | "DAILY";
+            currency?: string;
+            annualCtc: number;
+            monthlyGross?: number;
+            variableAnnualTarget?: number;
+            hourlyRate?: Record<string, never>;
+            dailyRate?: Record<string, never>;
+            overtimeHourlyMultiplier?: number;
+            /** @enum {string} */
+            taxRegime?: "NEW" | "OLD" | "CUSTOM";
+            statutoryConfig?: Record<string, never>;
+            components?: components["schemas"]["TemplateComponentLineDto"][];
+            effectiveFrom: string;
+            /** @enum {string} */
+            revisionType?: "INITIAL" | "INCREMENT" | "PROMOTION" | "MARKET_CORRECTION" | "RESTRUCTURE" | "ADJUSTMENT";
+            revisionReason: string;
+            notes?: string;
+            computeArrears?: boolean;
+            submitForApproval?: boolean;
+        };
+        PayrollInputItemDto: {
+            employeeId: string;
+            payableDays?: Record<string, never>;
+            lopDays?: Record<string, never>;
+            paidHours?: Record<string, never>;
+            overtimeHours?: Record<string, never>;
+            incentiveAmount?: number;
+            bonusAmount?: number;
+            adhocEarnings?: number;
+            adhocDeductions?: number;
+            componentOverrides?: Record<string, never>;
+            reason?: string;
+        };
+        BulkUpsertPayrollInputsDto: {
+            /** @example 2026-12 */
+            periodKey: string;
+            /** @enum {string} */
+            source?: "MANUAL" | "CSV_IMPORT";
+            items: components["schemas"]["PayrollInputItemDto"][];
+        };
+        CreatePayrollRunDto: {
+            /** @example 2026-12 */
+            periodKey: string;
+            /** @enum {string} */
+            runType?: "REGULAR" | "OFF_CYCLE" | "FULL_AND_FINAL" | "CORRECTION";
+            periodStart?: string;
+            periodEnd?: string;
+            cutoffDate?: string;
+            payDate?: string;
+            legalEntityId?: Record<string, never>;
+            branchId?: Record<string, never>;
+            departmentId?: Record<string, never>;
+            employeeIds?: string[];
+            correctsRunId?: string;
+            idempotencyKey?: string;
+            notes?: string;
+        };
+        AddPayrollAdjustmentDto: {
+            employeeId: string;
+            /** @enum {string} */
+            adjustmentType: "EARNING" | "DEDUCTION" | "REIMBURSEMENT" | "LOP_DAYS_OVERRIDE" | "TAX_OVERRIDE" | "NOTICE_PAY" | "SEVERANCE";
+            label: string;
+            amount: number;
+            isTaxable?: boolean;
+            reason: string;
+        };
+        ResolvePayrollExceptionDto: {
+            note: string;
+        };
+        PayrollRunActionDto: {
+            comment?: string;
+            idempotencyKey?: string;
+        };
+        ReversePayrollRunDto: {
+            reason: string;
+        };
+        ReconcileDisbursementLineDto: {
+            runItemId: string;
+            /** @enum {string} */
+            disbursementStatus: "PAID_RECONCILED" | "FAILED" | "HELD";
+            paymentReference?: string;
+            paidAt?: string;
+        };
+        ReconcileDisbursementsDto: {
+            items: components["schemas"]["ReconcileDisbursementLineDto"][];
+        };
+        UpsertExpenseCategoryDto: {
+            id?: string;
+            code: string;
+            name: string;
+            /** @enum {string} */
+            categoryType?: "TRAVEL" | "MEALS" | "ACCOMMODATION" | "EQUIPMENT" | "COMMUNICATION" | "MEDICAL" | "MILEAGE" | "OTHER";
+            perClaimLimit?: Record<string, never>;
+            monthlyLimit?: Record<string, never>;
+            requiresReceipt?: boolean;
+            receiptRequiredAbove?: number;
+            isTaxExempt?: boolean;
+            approvalChainConfig?: Record<string, never>;
+            isActive?: boolean;
+        };
+        CreateExpenseClaimDto: {
+            employeeId?: string;
+            categoryId: string;
+            title: string;
+            description?: string;
+            expenseDate: string;
+            amount: number;
+            /** @enum {string} */
+            payoutMode?: "PAYROLL" | "DIRECT_REIMBURSEMENT";
+        };
+        DecideExpenseOrLoanDto: {
+            /** @enum {string} */
+            decision: "APPROVED" | "REJECTED";
+            approvedAmount?: number;
+            comment?: string;
+        };
+        CreateLoanAdvanceDto: {
+            employeeId?: string;
+            /** @enum {string} */
+            loanType: "SALARY_ADVANCE" | "EMPLOYEE_LOAN";
+            title: string;
+            reason?: string;
+            principalAmount: number;
+            interestRateAnnualPct?: number;
+            /** @enum {string} */
+            interestMethod?: "ZERO" | "SIMPLE" | "REDUCING_BALANCE";
+            installmentCount: number;
+            /** @example 2026-12 */
+            repaymentStartPeriod: string;
+        };
+        UpsertBenefitPlanDto: {
+            id?: string;
+            code: string;
+            name: string;
+            /** @enum {string} */
+            benefitType?: "HEALTH_INSURANCE" | "LIFE_INSURANCE" | "ACCIDENT_INSURANCE" | "MEAL_ALLOWANCE" | "WELLNESS" | "RETIREMENT" | "EDUCATION" | "OTHER";
+            providerName?: string;
+            description?: string;
+            employerMonthlyCost?: number;
+            employeeMonthlyDeduction?: number;
+            coverageAmount?: Record<string, never>;
+            isTaxableBenefit?: boolean;
+            eligibilityRules?: Record<string, never>;
+            isActive?: boolean;
+        };
+        EnrollEmployeeBenefitDto: {
+            employeeId: string;
+            benefitPlanId: string;
+            /** @enum {string} */
+            status?: "ELIGIBLE" | "ENROLLED" | "WAIVED" | "ENDED";
+            effectiveFrom: string;
+            effectiveTo?: Record<string, never>;
+            employerMonthlyAmount?: number;
+            employeeMonthlyDeduction?: number;
+            policyMemberNumber?: string;
+            dependents?: string[];
+        };
         CheckIdentityDto: {
             email?: string;
             phoneNumber?: string;
@@ -21588,7 +25455,11 @@ export interface components {
         OpenTicketDto: Record<string, never>;
         DecisionDto: Record<string, never>;
         ReferralDto: Record<string, never>;
-        ConsentDto: Record<string, never>;
+        ConsentDto: {
+            granted: boolean;
+            disclosureVersion: number;
+            platform?: string;
+        };
         ModularChoiceDto: Record<string, never>;
         ModularCheckoutDto: Record<string, never>;
         RenewDto: Record<string, never>;
@@ -21814,6 +25685,154 @@ export interface components {
         };
         ChecklistDto: {
             workspaceId: string;
+        };
+        LocationPointDto: {
+            clientPointId: string;
+            recordedAt: string;
+            latitude: number;
+            longitude: number;
+            accuracyMeters: number;
+            altitude?: Record<string, never>;
+            speedMps?: Record<string, never>;
+            headingDeg?: Record<string, never>;
+            batteryPct?: Record<string, never>;
+            isCharging?: Record<string, never>;
+            /** @enum {string} */
+            source: "GPS" | "NETWORK" | "FUSED" | "BROWSER";
+            isMocked?: boolean;
+        };
+        IngestPointsDto: {
+            points: components["schemas"]["LocationPointDto"][];
+            deviceId?: string;
+            devicePlatform?: string;
+            appVersion?: string;
+        };
+        DeviceStatusDto: {
+            /** @enum {string} */
+            status: "OK" | "PERMISSION_DENIED" | "SERVICES_OFF" | "BACKGROUND_UNAVAILABLE" | "NO_FIX";
+            devicePlatform?: string;
+        };
+        PauseDto: {
+            reason?: string;
+        };
+        GapReportDto: {
+            fromAt: string;
+            toAt: string;
+            /** @enum {string} */
+            reason: "GPS_UNAVAILABLE" | "NO_SIGNAL" | "DEVICE_OFF" | "PERMISSION_REVOKED" | "OTHER";
+            note?: string;
+        };
+        AttendanceReadingDto: {
+            latitude: number;
+            longitude: number;
+            accuracyMeters: number;
+            recordedAt?: string;
+            /** @enum {string} */
+            source?: "GPS" | "NETWORK" | "FUSED" | "BROWSER";
+            isMocked?: boolean;
+            notes?: string;
+        };
+        WorkspaceConfigDto: {
+            enabled?: boolean;
+            movingIntervalSeconds?: number;
+            stationaryIntervalSeconds?: number;
+            staleAfterSeconds?: number;
+            maxAccuracyMeters?: number;
+            retentionDays?: number;
+            stopRadiusMeters?: number;
+            stopMinMinutes?: number;
+            allowEmployeePause?: boolean;
+            heatmapEnabled?: boolean;
+            googleMapsEnabled?: boolean;
+            estimatedRoutesEnabled?: boolean;
+            /** @enum {string} */
+            managerVisibility?: "SCOPE" | "ADMINS_ONLY";
+            disclosureText?: string;
+            expectedUpdatedAt?: string;
+        };
+        PolicyAssignmentDto: {
+            /** @enum {string} */
+            targetType: "MEMBER" | "DEPARTMENT" | "ROLE";
+            targetId: string;
+        };
+        PolicyDto: {
+            name?: string;
+            description?: Record<string, never>;
+            /** @enum {string} */
+            scheduleType?: "WORKING_HOURS" | "ATTENDANCE" | "TASK" | "CUSTOM";
+            /** @description { timezone?, windows: [{ day, start, end }] } */
+            schedule?: Record<string, never>;
+            movingIntervalSeconds?: Record<string, never>;
+            stationaryIntervalSeconds?: Record<string, never>;
+            priority?: number;
+            isActive?: boolean;
+            archived?: boolean;
+            version?: number;
+            assignments?: components["schemas"]["PolicyAssignmentDto"][];
+        };
+        PlaceDto: {
+            name?: string;
+            /** @enum {string} */
+            kind?: "OFFICE" | "BRANCH" | "WAREHOUSE" | "CLIENT_SITE" | "PROJECT_SITE" | "OTHER";
+            address?: Record<string, never>;
+            notes?: Record<string, never>;
+            /** @enum {string} */
+            shape?: "CIRCLE" | "POLYGON";
+            latitude?: number;
+            longitude?: number;
+            radiusMeters?: number;
+            /** @description [[lat, lng], ...] */
+            polygon?: string[];
+            geofenceEnabled?: boolean;
+            dwellMinutes?: Record<string, never>;
+            notifyOnEntry?: boolean;
+            notifyOnExit?: boolean;
+            notifyOnDwell?: boolean;
+            workingHours?: Record<string, never>;
+            minAccuracyMeters?: Record<string, never>;
+            projectId?: Record<string, never>;
+            clientId?: Record<string, never>;
+            googlePlaceId?: Record<string, never>;
+            archived?: boolean;
+            version?: number;
+        };
+        EraseDto: {
+            reason: string;
+        };
+        GapReviewDto: {
+            /** @enum {string} */
+            decision: "ACCEPTED" | "REJECTED";
+            note?: string;
+        };
+        PlatformAvailabilityDto: {
+            enabled?: boolean;
+            /** @enum {string} */
+            workspaceMode?: "ALL" | "SELECTED";
+            maxRetentionDays?: number;
+            minIntervalSeconds?: number;
+        };
+        PlatformProvidersDto: {
+            /** @enum {string} */
+            tileProvider?: "NONE" | "XYZ" | "GOOGLE_MAPS";
+            googleMapId?: Record<string, never>;
+            googlePlacesDailyLimit?: number;
+            googleRoutesDailyLimit?: number;
+            tileUrlTemplate?: Record<string, never>;
+            tileAttribution?: Record<string, never>;
+            /** @enum {string} */
+            geocodingProvider?: "NONE" | "NOMINATIM" | "GOOGLE_MAPS";
+            geocodingBaseUrl?: Record<string, never>;
+            /** @description Write-only; empty string removes it */
+            geocodingApiKey?: string;
+            geocodingDailyLimit?: number;
+        };
+        PlatformWorkspaceAccessDto: {
+            allowed: boolean;
+            note?: string;
+        };
+        GoogleServiceTestDto: {
+            /** @enum {string} */
+            service: "MAPS_JS" | "GEOCODING" | "PLACES" | "ROUTES";
         };
     };
     responses: never;
@@ -23957,6 +27976,23 @@ export interface operations {
             };
         };
     };
+    RbacController_getRoleEvaluation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     RbacController_listOrganizationRoles: {
         parameters: {
             query?: never;
@@ -24507,6 +28543,44 @@ export interface operations {
             };
         };
     };
+    OrganizationsController_previewMembershipReconciliation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organizationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrganizationsController_applyMembershipReconciliation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organizationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     OrganizationsController_getOrganizationWorkspaces: {
         parameters: {
             query?: never;
@@ -24549,9 +28623,55 @@ export interface operations {
             };
         };
     };
-    TeamsController_listTeams: {
+    TeamsController_listWorkspaceTeams: {
         parameters: {
             query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Workspace teams list returned. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TeamsController_createWorkspaceTeam: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTeamDto"];
+            };
+        };
+        responses: {
+            /** @description Workspace team created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TeamsController_listTeams: {
+        parameters: {
+            query: {
+                workspaceId: string;
+            };
             header?: never;
             path: {
                 organizationId: string;
@@ -24586,6 +28706,90 @@ export interface operations {
         responses: {
             /** @description Team created. */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TeamsController_getScopePolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organizationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TeamsController_previewLegacyMigration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organizationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TeamsController_backfillLegacyMigration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organizationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackfillTeamsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TeamsController_rollbackLegacyMigration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organizationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RollbackTeamMigrationDto"];
+            };
+        };
+        responses: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -24726,7 +28930,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTeamMemberRoleDto"];
+            };
+        };
         responses: {
             200: {
                 headers: {
@@ -30705,6 +34913,12 @@ export interface operations {
     NotificationsController_getNotifications: {
         parameters: {
             query?: {
+                /** @description Inbox view: all, unread, mentions, important (high, urgent or mandatory) or needs_ack */
+                view?: "all" | "unread" | "mentions" | "important" | "needs_ack";
+                /** @description Filter by source module (TASKS, PROJECTS, APPROVALS, ...) */
+                module?: string;
+                /** @description Filter by resource type (TASK, PROJECT, APPROVAL, ...) */
+                resourceType?: string;
                 /** @description Filter by category (ASSIGNMENT, MENTION, COMMENT, etc.) */
                 category?: string;
                 /** @description Filter by priority (LOW, MEDIUM, HIGH, URGENT) */
@@ -30904,6 +35118,105 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    NotificationsController_acknowledge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    NotificationsController_listMutes: {
+        parameters: {
+            query: {
+                workspaceId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    NotificationsController_muteResource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateNotificationMuteDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    NotificationsController_unmuteResource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                muteId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    NotificationsController_pushReceipt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushReceiptDto"];
+            };
+        };
+        responses: {
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -31160,6 +35473,44 @@ export interface operations {
             };
         };
     };
+    NotificationsController_getNotification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    NotificationsController_openNotification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     WorkspaceNotificationsController_getSettings: {
         parameters: {
             query?: never;
@@ -31316,6 +35667,48 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    WorkspaceNotificationsController_audienceOptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    WorkspaceNotificationsController_previewAudience: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AudiencePreviewDto"];
+            };
+        };
+        responses: {
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -33247,6 +37640,25 @@ export interface operations {
             };
         };
     };
+    ApprovalRulesController_legacyInventory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     ApprovalRulesController_executions: {
         parameters: {
             query?: never;
@@ -33800,6 +38212,25 @@ export interface operations {
             };
         };
     };
+    HierarchyController_consistencyReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     HierarchyController_department: {
         parameters: {
             query?: never;
@@ -33919,6 +38350,70 @@ export interface operations {
                 "application/json": components["schemas"]["ProjectApprovalStructureDto"];
             };
         };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationFoundationController_capabilities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Workspace UUID */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationFoundationController_validate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Workspace UUID */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ValidateAutomationDefinitionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationFoundationController_definition: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Automation Rule UUID */
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             200: {
                 headers: {
@@ -37393,6 +41888,3315 @@ export interface operations {
             };
         };
     };
+    HrmsController_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_dashboard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_listEmployees: {
+        parameters: {
+            query: {
+                search: string;
+                status: string;
+                employmentType: string;
+                departmentId: string;
+                branchId: string;
+                legalEntityId: string;
+                teamId: string;
+                categoryId: string;
+                hasLoginAccount: string;
+                tag: string;
+                includeArchived: string;
+                sortBy: string;
+                sortDir: string;
+                page: string;
+                pageSize: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_createEmployee: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateHrmsEmployeeDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_unlinkedMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_exportEmployees: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_bulkImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkImportEmployeesDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_bulkAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkEmployeeActionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_getEmployee: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_updateEmployee: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateHrmsEmployeeDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_linkMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkEmployeeMemberDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_unlinkMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_transferOrPromote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferOrPromoteEmployeeDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_archiveEmployee: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArchiveEmployeeDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_restoreEmployee: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_getStructure: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_getOrgChart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_createLegalEntity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertLegalEntityDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_updateLegalEntity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertLegalEntityDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_deleteLegalEntity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_createBranch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertBranchDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_updateBranch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertBranchDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_deleteBranch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_createJobGrade: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertJobGradeDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_updateJobGrade: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertJobGradeDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_deleteJobGrade: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_createDesignation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertDesignationDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_updateDesignation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertDesignationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_deleteDesignation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_createTeam: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertHrmsTeamDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_updateTeam: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertHrmsTeamDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_deleteTeam: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_createCategory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertEmployeeCategoryDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_updateCategory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertEmployeeCategoryDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_deleteCategory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_createCustomField: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertHrmsCustomFieldDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_updateCustomField: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertHrmsCustomFieldDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_deleteCustomField: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_listDocuments: {
+        parameters: {
+            query: {
+                employeeId: string;
+                category: string;
+                status: string;
+                pendingAcknowledgment: string;
+                expiringWithinDays: string;
+                search: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_uploadDocument: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_uploadDocumentVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                documentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_downloadDocument: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                documentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_acknowledgeDocument: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                documentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcknowledgeDocumentDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_deleteDocument: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                documentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_sendExpiryReminders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_listTemplates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_createTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertDocumentTemplateDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_updateTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertDocumentTemplateDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_deleteTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_generateFromTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateDocumentFromTemplateDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_getSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_updateSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateHrmsSettingsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_getAuditLogs: {
+        parameters: {
+            query: {
+                employeeId: string;
+                category: string;
+                action: string;
+                limit: string;
+                offset: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_getLeaveDashboard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_listLeaveTypes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_createLeaveType: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertLeaveTypeDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_updateLeaveType: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertLeaveTypeDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_listLeavePolicies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_createLeavePolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertLeavePolicyDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_updateLeavePolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertLeavePolicyDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_listBlackoutDates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_createBlackoutDate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateBlackoutDateDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_deleteBlackoutDate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_listLeaveBalances: {
+        parameters: {
+            query: {
+                employeeId: string;
+                year: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_listLeaveLedger: {
+        parameters: {
+            query: {
+                employeeId: string;
+                leaveTypeId: string;
+                year: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_adjustLeaveBalance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdjustLeaveBalanceDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_runLeaveAccruals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunAccrualOrCarryForwardDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_runCarryForward: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunAccrualOrCarryForwardDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_encashLeave: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EncashLeaveDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_listHrmsLeaveRequests: {
+        parameters: {
+            query: {
+                status: string;
+                employeeId: string;
+                departmentId: string;
+                leaveType: string;
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_applyHrmsLeave: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyHrmsLeaveDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_approveHrmsLeave: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideHrmsLeaveDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_rejectHrmsLeave: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideHrmsLeaveDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_cancelHrmsLeave: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideHrmsLeaveDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_extendHrmsLeave: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExtendHrmsLeaveDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_getLeaveCalendar: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+                departmentId: string;
+                branchId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_exportLeaveCalendarIcs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_listHolidayCalendars: {
+        parameters: {
+            query: {
+                year: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_createHolidayCalendar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertHolidayCalendarDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_updateHolidayCalendar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertHolidayCalendarDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_addHoliday: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertHolidayDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_deleteHoliday: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                holidayId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_listShifts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_createShift: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertShiftDefinitionDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_updateShift: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertShiftDefinitionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_listShiftAssignments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_assignShift: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateShiftAssignmentDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_getWeeklyRoster: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+                departmentId: string;
+                branchId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_upsertRosterEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertRosterEntryDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_listWorkforceRequests: {
+        parameters: {
+            query: {
+                requestType: string;
+                status: string;
+                employeeId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_createWorkforceRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateWorkforceRequestDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_approveWorkforceRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideHrmsLeaveDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_rejectWorkforceRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideHrmsLeaveDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_getAttendanceOverview: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+                employeeId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_reconcileAttendance: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_importManualAttendance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkImportHrmsAttendanceDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_getTaskSchedulingAvailability: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+                userIds: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_listWorkforcePolicies: {
+        parameters: {
+            query: {
+                category: string;
+                scopeType: string;
+                includeSuperseded: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_upsertWorkforcePolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertWorkforcePolicyDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_getWorkforcePolicyRevisions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_acknowledgeWorkforcePolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcknowledgeWorkforcePolicyDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_getDashboard: {
+        parameters: {
+            query: {
+                reveal: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_getSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_updateSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePayrollSettingsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_listStatutoryRules: {
+        parameters: {
+            query: {
+                jurisdiction: string;
+                ruleType: string;
+                includeSuperseded: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_upsertStatutoryRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertStatutoryRuleSetDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_seedIndianStatutoryRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_verifyStatutoryRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                ruleId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyStatutoryRuleSetDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_listComponents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_upsertComponent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertSalaryComponentDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_previewFormula: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewPayrollFormulaDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_listTemplates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_upsertTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertSalaryTemplateDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_listCompensations: {
+        parameters: {
+            query: {
+                search: string;
+                departmentId: string;
+                wageType: string;
+                reveal: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_assignOrReviseCompensation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignEmployeeCompensationDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_getEmployeeCompensation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_downloadCompensationLetterPdf: {
+        parameters: {
+            query: {
+                compensationId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_downloadSalaryStatementPdf: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_listPayrollInputs: {
+        parameters: {
+            query: {
+                periodKey: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_bulkUpsertPayrollInputs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkUpsertPayrollInputsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_listRuns: {
+        parameters: {
+            query: {
+                periodKey: string;
+                status: string;
+                runType: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_createRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePayrollRunDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_getRunDetail: {
+        parameters: {
+            query: {
+                reveal: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_calculateRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_addAdjustment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddPayrollAdjustmentDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_resolveItemException: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                runId: string;
+                runItemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolvePayrollExceptionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_submitRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PayrollRunActionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_approveRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PayrollRunActionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_lockRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_finalizeRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_reverseRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReversePayrollRunDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_publishPayslips: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_getRunReport: {
+        parameters: {
+            query: {
+                format: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+                runId: string;
+                reportType: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_exportBankTransferAdvice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_reconcilePayments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReconcileDisbursementsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_listPayslips: {
+        parameters: {
+            query: {
+                employeeId: string;
+                periodKey: string;
+                mineOnly: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_getPayslipDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                payslipId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_downloadPayslipPdf: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                payslipId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_listExpenseCategories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_upsertExpenseCategory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertExpenseCategoryDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_listExpenseClaims: {
+        parameters: {
+            query: {
+                status: string;
+                employeeId: string;
+                mineOnly: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_createExpenseClaim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateExpenseClaimDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_decideExpenseClaim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                claimId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideExpenseOrLoanDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_listLoans: {
+        parameters: {
+            query: {
+                employeeId: string;
+                status: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_createLoanOrAdvance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateLoanAdvanceDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_decideLoanOrAdvance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                loanId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideExpenseOrLoanDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_listBenefits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_upsertBenefitPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertBenefitPlanDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_enrollEmployeeBenefit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnrollEmployeeBenefitDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     PeopleController_list: {
         parameters: {
             query: {
@@ -40337,9 +48141,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                channel: string;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody: {
@@ -40360,9 +48162,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                channel: string;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody: {
@@ -40504,6 +48304,25 @@ export interface operations {
         };
     };
     PlatformNotificationsController_testConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformNotificationsController_sendTestPush: {
         parameters: {
             query?: never;
             header?: never;
@@ -47307,6 +55126,928 @@ export interface operations {
                 "application/json": components["schemas"]["ChecklistDto"];
             };
         };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_me: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_myHistory: {
+        parameters: {
+            query?: {
+                from?: string;
+                to?: string;
+                departmentId?: string;
+                userId?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_ingest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IngestPointsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_deviceStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceStatusDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_consent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsentDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_pause: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PauseDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_resume: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_myGaps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_reportGap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GapReportDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_attendanceIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttendanceReadingDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_attendanceOut: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttendanceReadingDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_getConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_updateConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceConfigDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_listPolicies: {
+        parameters: {
+            query: {
+                includeArchived: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_createPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicyDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_updatePolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                policyId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicyDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_listPlaces: {
+        parameters: {
+            query: {
+                includeArchived: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_createPlace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaceDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_updatePlace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                placeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaceDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_live: {
+        parameters: {
+            query?: {
+                departmentId?: string;
+                search?: string;
+                status?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_history: {
+        parameters: {
+            query?: {
+                from?: string;
+                to?: string;
+                departmentId?: string;
+                userId?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_erase: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EraseDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_dashboard: {
+        parameters: {
+            query?: {
+                from?: string;
+                to?: string;
+                departmentId?: string;
+                userId?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_heatmap: {
+        parameters: {
+            query?: {
+                from?: string;
+                to?: string;
+                departmentId?: string;
+                userId?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_export: {
+        parameters: {
+            query?: {
+                from?: string;
+                to?: string;
+                departmentId?: string;
+                userId?: string;
+                type?: "SUMMARY" | "VISITS" | "JOURNEYS" | "EVENTS" | "ATTENDANCE";
+                format?: "csv" | "pdf";
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_listGaps: {
+        parameters: {
+            query?: {
+                status?: string;
+                userId?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_reviewGap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                gapId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GapReviewDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_geocode: {
+        parameters: {
+            query: {
+                latitude: number;
+                longitude: number;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_mapConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_googleAutocomplete: {
+        parameters: {
+            query: {
+                input: string;
+                sessionToken?: string;
+                latitude?: number;
+                longitude?: number;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_googleDetails: {
+        parameters: {
+            query: {
+                placeId: string;
+                sessionToken?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_estimatedRoutes: {
+        parameters: {
+            query?: {
+                from?: string;
+                to?: string;
+                departmentId?: string;
+                userId?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskLocationIntelController_visits: {
+        parameters: {
+            query?: {
+                from?: string;
+                to?: string;
+                departmentId?: string;
+                userId?: string;
+            };
+            header?: never;
+            path: {
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformLocationIntelController_getConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformLocationIntelController_availability: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformAvailabilityDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformLocationIntelController_providers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformProvidersDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformLocationIntelController_testGeocoding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformLocationIntelController_workspaces: {
+        parameters: {
+            query?: {
+                search?: string;
+                take?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformLocationIntelController_setWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformWorkspaceAccessDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformLocationIntelController_usage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformLocationIntelController_testGoogle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoogleServiceTestDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformLocationIntelController_runRetention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             200: {
                 headers: {

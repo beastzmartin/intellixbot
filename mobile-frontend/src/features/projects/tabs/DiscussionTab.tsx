@@ -244,7 +244,7 @@ export function DiscussionTab({scope, project, refreshTick, onRead}: {scope: Con
         onChangeText={setText}
         onSelectionChange={e => setCursor(e.nativeEvent.selection.end)}
         placeholder={online ? 'Write to the project. Type @ to mention someone.' : 'Offline: your message will be sent later.'}
-        placeholderTextColor={tokens.textDisabled}
+        placeholderTextColor={tokens.textMuted}
         multiline
         maxLength={8000}
         accessibilityLabel="Project message"

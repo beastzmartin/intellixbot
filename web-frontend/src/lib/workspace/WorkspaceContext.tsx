@@ -30,7 +30,7 @@ import {
   isWorkspaceModuleVisible,
   WorkspaceModuleKey,
 } from './module-visibility';
-import { canOpenRoute } from './route-access';
+import { canOpenRoute, evaluateRouteAccess } from './route-access';
 
 interface WorkspaceContextType {
   workspaces: Workspace[];
@@ -65,6 +65,7 @@ interface WorkspaceContextType {
   permissionRevision: number;
   pendingInvitations: any[];
   workspaceEpoch: number;
+  hasResolvedContext: boolean;
   isLoading: boolean;
   isSwitching: boolean;
   switchError: string | null;
@@ -109,6 +110,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [permissionRevision, setPermissionRevision] = useState<number>(1);
   const [pendingInvitations, setPendingInvitations] = useState<any[]>([]);
   const [workspaceEpoch, setWorkspaceEpoch] = useState(0);
+  const [hasResolvedContext, setHasResolvedContext] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isSwitching, setIsSwitching] = useState(false);
   const [switchError, setSwitchError] = useState<string | null>(null);
@@ -136,6 +138,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     } catch { }
   };
 
+  const activeWorkspaceIdRef = useRef<string | null>(null);
+  activeWorkspaceIdRef.current = activeWorkspaceId;
+
   const loadContext = useCallback(async () => {
     if (!isAuthenticated) {
       setWorkspaces([]);
@@ -152,6 +157,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setNavigationItems([]);
       setPermissionRevision(1);
       setPendingInvitations([]);
+      setHasResolvedContext(true);
       return;
     }
 
@@ -191,6 +197,21 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         wsList.find((w) => w.status === 'ACTIVE')?.id ||
         wsList[0]?.id ||
         null;
+
+      const previousWorkspaceId = activeWorkspaceIdRef.current;
+      if (previousWorkspaceId && previousWorkspaceId !== resolvedId) {
+        abortStaleWorkspaceRequests();
+        setWorkspaceEpoch((prev) => {
+          const next = prev + 1;
+          setClientWorkspaceEpoch(next);
+          return next;
+        });
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('atmp:workspace-switched', { detail: { workspaceId: resolvedId } }),
+          );
+        }
+      }
 
       setActiveWorkspaceId(resolvedId);
       if (resolvedId) {
@@ -235,6 +256,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     } finally {
       if (seq === switchSeqRef.current) {
         setIsLoading(false);
+        setHasResolvedContext(true);
       }
     }
   }, [isAuthenticated]);
@@ -331,45 +353,30 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           );
         }
 
-        // Redirect cleanly if current page belongs to a module disabled/unavailable in the new workspace
+        // Redirect cleanly if current route is forbidden by module, personal/guest, or RBAC in the new workspace
         const nextWs = res.workspace;
-        const requiredMod = getRequiredModuleForRoute(pathname);
+        const nextIsOwner = Boolean(res.permissionMatrix?.isOwner || nextWs?.isOwner);
+        const nextPermSet = new Set(res.effectivePermissions || []);
+        const nextDecision = evaluateRouteAccess({
+          href: pathname,
+          workspaceType: nextWs?.type,
+          memberType: res.permissionMatrix?.memberType,
+          isExternalClientOnly,
+          hasPermission: (key) => nextIsOwner || nextPermSet.has(key),
+          isModuleVisible: (moduleKey) =>
+            isWorkspaceModuleVisible({
+              moduleKey: moduleKey as WorkspaceModuleKey,
+              workspaceType: nextWs?.type,
+              enabledModules:
+                nextWs?.enabledModules || res.permissionMatrix?.enabledModules || null,
+              memberModuleAccess: res.permissionMatrix?.memberModuleAccess || null,
+              isOwner: nextIsOwner,
+            }),
+        });
         if (options?.redirectTo) {
           router.push(options.redirectTo);
-        } else if (requiredMod) {
-          const allowed = isWorkspaceModuleVisible({
-            moduleKey: requiredMod,
-            workspaceType: nextWs?.type,
-            enabledModules:
-              nextWs?.enabledModules || res.permissionMatrix?.enabledModules || null,
-            memberModuleAccess: res.permissionMatrix?.memberModuleAccess || null,
-            isOwner: Boolean(res.permissionMatrix?.isOwner || nextWs?.isOwner),
-          });
-          const nextPermSet = new Set(res.effectivePermissions || []);
-          const blockedByRole =
-            nextWs?.type === 'PERSONAL' &&
-            (pathname?.startsWith('/attendance') ||
-              pathname?.startsWith('/departments') ||
-              pathname?.startsWith('/clients') ||
-              pathname?.startsWith('/people') ||
-              pathname?.startsWith('/members') ||
-              pathname?.startsWith('/approvals') ||
-              pathname?.startsWith('/automations') ||
-              pathname?.startsWith('/workload'));
-          if (
-            !allowed ||
-            blockedByRole ||
-            !canOpenRoute(pathname, (key) => nextPermSet.has(key))
-          ) {
-            router.push('/dashboard');
-          }
-        } else if (
-          nextWs?.type === 'PERSONAL' &&
-          (pathname?.startsWith('/people') ||
-            pathname?.startsWith('/members') ||
-            pathname?.startsWith('/workload'))
-        ) {
-          router.push('/dashboard');
+        } else if (!nextDecision.allowed) {
+          router.push(nextDecision.redirectTo);
         }
 
         return true;
@@ -510,6 +517,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         permissionRevision,
         pendingInvitations,
         workspaceEpoch,
+        hasResolvedContext,
         isLoading,
         isSwitching,
         switchError,

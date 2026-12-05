@@ -16,10 +16,11 @@
  */
 
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
-import {Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+import {Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {DateField} from '../../../components/DateField';
+import {Modal} from '../../../design/components/Modal';
 import {Button} from '../../../design/components/Button';
 import {Text} from '../../../design/components/Text';
 import {radius, spacing, useTheme} from '../../../design/theme';

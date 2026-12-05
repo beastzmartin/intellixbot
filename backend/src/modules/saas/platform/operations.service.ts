@@ -14,6 +14,9 @@ import { AdminContext, mfaOptional } from './platform-admin.guard';
 import { ListQuery } from './platform.dto';
 import { pageOf, paging, range } from './util';
 
+/** Loading screen styles the web app knows how to draw. */
+export const LOADER_STYLES = ['BAR', 'SPINNER', 'DOTS', 'LOGO', 'SKELETON'];
+
 const contains = (s: string) => ({ contains: s, mode: 'insensitive' as const });
 const DAY = 86_400_000;
 
@@ -599,6 +602,7 @@ export class OperationsService {
       if (key === 'billing.taxRateBps' && n > 10_000) bad('the rate cannot be above 100%.');
       if (key === 'affiliate.defaultCommissionBps' && n > 9_000) bad('the rate cannot be above 90%.');
       if (key === 'security.adminSessionHours' && (n < 1 || n > 24)) bad('choose between 1 and 24 hours.');
+      if (key === 'ui.loader.delayMs' && (n < 0 || n > 2000)) bad('choose between 0 and 2000 milliseconds.');
       if (key === 'auth.security.requireRecentAuthMinutes' && (n < 1 || n > 60)) bad('choose between 1 and 60 minutes.');
       if (key === 'auth.security.maxFailedAttempts' && (n < 3 || n > 20)) bad('choose between 3 and 20 attempts.');
       if (key === 'auth.security.lockoutMinutes' && (n < 1 || n > 1440)) bad('choose between 1 and 1440 minutes.');
@@ -614,6 +618,16 @@ export class OperationsService {
       return v;
     }
     if (typeof def === 'boolean') return typeof v === 'boolean' ? v : bad('must be on or off.');
+    if (key === 'ui.loader.style') {
+      return typeof v === 'string' && LOADER_STYLES.includes(v) ? v : bad(`choose one of ${LOADER_STYLES.join(', ')}.`);
+    }
+    if (key === 'ui.loader.color' && typeof v === 'string' && v && !/^#[0-9a-fA-F]{6}$/.test(v)) bad('enter a colour such as #4f46e5, or leave empty for the brand colour.');
+    if (key === 'ui.loader.text' && typeof v === 'string') {
+      const t = v.trim();
+      // eslint-disable-next-line no-control-regex
+      if (t.length > 60 || /[\u0000-\u001f\u007f]/.test(t)) bad('enter up to 60 plain text characters.');
+      return t;
+    }
     if (key === 'maintenance.scheduledStart' || key === 'maintenance.scheduledEnd') {
       return v === null || (typeof v === 'string' && !Number.isNaN(Date.parse(v))) ? v : bad('enter a valid date.');
     }

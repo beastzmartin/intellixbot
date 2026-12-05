@@ -22,6 +22,7 @@ jest.mock('../../../src/features/notifications/api', () => ({
   unregisterDevice: jest.fn(),
   loadUnreadByWorkspace: jest.fn(),
   actOnNotification: jest.fn(),
+  confirmPushReceipt: jest.fn(),
 }));
 jest.mock('../../../src/infrastructure/realtime/realtimeClient', () => ({realtimeClient: {subscribeEvents: () => () => undefined}}));
 
@@ -29,6 +30,7 @@ import * as api from '../../../src/features/notifications/api';
 import {
   applyLocal,
   belongsInTab,
+  canMute,
   decideTap,
   isIanaTimeZone,
   mergeNotifications,
@@ -57,7 +59,10 @@ describe('inbox tabs and merging', () => {
   it('maps every tab to a server filter', () => {
     expect(tabQuery('all', {workspaceId: 'w'})).toEqual({workspaceId: 'w'});
     expect(tabQuery('unread', {category: 'MENTION'})).toEqual({category: 'MENTION', unreadOnly: true});
-    expect(tabQuery('mentions', {category: 'ASSIGNMENT'})).toEqual({category: 'MENTION'});
+    // Engine V2: mentions are a server view (category MENTION or *.mentioned events).
+    expect(tabQuery('mentions', {category: 'ASSIGNMENT'})).toEqual({view: 'mentions'});
+    expect(tabQuery('important', {workspaceId: 'w'})).toEqual({workspaceId: 'w', view: 'important'});
+    expect(tabQuery('needs_ack', {})).toEqual({view: 'needs_ack'});
     expect(tabQuery('archived', {})).toEqual({isArchived: true});
   });
   it('merges by id (duplicates never show twice), newest first', () => {
@@ -71,6 +76,16 @@ describe('inbox tabs and merging', () => {
     expect(belongsInTab(applyLocal(n({}), 'archive', 'now'), 'all')).toBe(false);
     expect(belongsInTab(applyLocal(n({archivedAt: 'x'}), 'restore', 'now'), 'all')).toBe(true);
     expect(belongsInTab(n({category: 'COMMENT'}), 'mentions')).toBe(false);
+    expect(belongsInTab(n({category: 'COMMENT', eventKey: 'idea.user.mentioned'}), 'mentions')).toBe(true);
+    expect(belongsInTab(n({priority: 'URGENT'}), 'important')).toBe(true);
+    expect(belongsInTab(n({priority: 'LOW'}), 'important')).toBe(false);
+    expect(belongsInTab(n({requiresAck: true, acknowledgedAt: null}), 'needs_ack')).toBe(true);
+    expect(belongsInTab(n({requiresAck: true, acknowledgedAt: 'x'}), 'needs_ack')).toBe(false);
+  });
+  it('only tasks, projects, approvals, ideas and departments can be muted', () => {
+    expect(canMute(n({resourceType: 'TASK', resourceId: 't', workspaceId: 'w'}))).toBe(true);
+    expect(canMute(n({resourceType: 'SYSTEM', resourceId: 's', workspaceId: 'w'}))).toBe(false);
+    expect(canMute(n({resourceType: 'TASK', resourceId: null, workspaceId: 'w'}))).toBe(false);
   });
   it('schema drops the actor phone number', () => {
     const parsed = NotificationSchema.parse({...n({}), actor: {id: 'u', displayName: 'A', avatarUrl: null, phoneNumber: '+10000000000'}, recipientUserId: 'r'});

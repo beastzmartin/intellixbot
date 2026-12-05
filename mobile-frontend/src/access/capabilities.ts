@@ -275,6 +275,17 @@ export const CAPABILITIES = {
     notInPersonal: true,
     source: 'attendance.service.ts listAttendance() scoped by getEffectiveScope()',
   },
+  // ---------------------------------------------------------------- Location Intelligence
+  /** Own tracking status/history: any member; the module's own on/off gate is checked by the server (location-access.service.ts). */
+  'locationIntel.self': {
+    scope: 'workspace',
+    all: [],
+    any: ['location_intel.tracked', 'location_intel.live_view', 'location_intel.reports_view', 'location_intel.settings_manage'],
+    notInPersonal: true,
+    source: 'location-insights.service.ts me()',
+  },
+  /** Team live status, scoped server-side to the viewer's reporting/department scope. */
+  'locationIntel.live': {scope: 'workspace', all: ['location_intel.live_view'], notInPersonal: true, source: 'location-insights.service.ts live()'},
   'leave.view': {scope: 'workspace', all: ['leave.view'], notInPersonal: true, source: 'leave.service.ts listLeaveRequests()'},
   'leave.create': {scope: 'workspace', all: ['leave.create'], notInPersonal: true, source: 'leave.service.ts createLeaveRequest()'},
   'leave.approve': {scope: 'workspace', all: ['leave.view', 'leave.approve'], notInPersonal: true, source: 'leave.service.ts approveLeaveRequest()'},
@@ -324,6 +335,25 @@ export const CAPABILITIES = {
   'views.read': {scope: 'workspace', all: ['workspace.read'], source: 'productivity-views.service.ts listSavedViews(), getViewTasks()'},
   'views.manage': {scope: 'workspace', all: ['workspace.read', 'view.manage'], source: 'productivity-views.service.ts createSavedView(), updateSavedView(), deleteSavedView(), reorderSavedViews()'},
   'activity.feed': {scope: 'workspace', all: ['activity.view'], source: 'activity-feed.service.ts getWorkspaceActivity(), getCategoryCounts(), exportActivity()'},
+
+  // ---------------------------------------------------------------- HRMS module (organizational workspaces only)
+  'hrms.view': {scope: 'workspace', all: ['hrms.view'], notInPersonal: true, source: 'hrms-settings.service.ts getDashboard()'},
+  'hrms.directory': {scope: 'workspace', all: ['hrms.directory.view'], notInPersonal: true, source: 'hrms-employees.service.ts listDirectory(), getProfile()'},
+  'hrms.org': {scope: 'workspace', all: ['hrms.org.view'], notInPersonal: true, source: 'hrms-org.service.ts getOrgChart(), getStructureOverview()'},
+  'hrms.documents': {scope: 'workspace', all: ['hrms.documents.view'], notInPersonal: true, source: 'hrms-documents.service.ts listDocuments(), acknowledgeDocument()'},
+  'hrms.confidential': {scope: 'workspace', all: ['hrms.confidential.view'], notInPersonal: true, source: 'hrms-employees.service.ts getProfile(revealConfidential)'},
+  'hrms.settings': {scope: 'workspace', all: ['hrms.settings.manage'], notInPersonal: true, source: 'hrms-settings.service.ts updateSettings()'},
+  'hrms.leave': {scope: 'workspace', all: [], any: ['hrms.leave.view', 'leave.view'], notInPersonal: true, source: 'hrms-leave.service.ts getLeaveDashboard()'},
+  'hrms.leaveApply': {scope: 'workspace', all: [], any: ['hrms.leave.apply', 'leave.create'], notInPersonal: true, source: 'hrms-leave.service.ts applyLeave()'},
+  'hrms.leaveApprove': {scope: 'workspace', all: [], any: ['hrms.leave.approve', 'leave.approve'], notInPersonal: true, source: 'hrms-leave.service.ts decideLeave()'},
+  'hrms.shifts': {scope: 'workspace', all: [], any: ['hrms.shifts.view', 'attendance.view'], notInPersonal: true, source: 'hrms-shifts-holidays.service.ts getWeeklyRoster()'},
+  'hrms.workforceRequest': {scope: 'workspace', all: [], any: ['hrms.workforce.request', 'attendance.create'], notInPersonal: true, source: 'hrms-shifts-holidays.service.ts createWorkforceRequest()'},
+  'hrms.workforceApprove': {scope: 'workspace', all: [], any: ['hrms.workforce.approve', 'attendance.approve'], notInPersonal: true, source: 'hrms-shifts-holidays.service.ts decideWorkforceRequest()'},
+  'hrms.policies': {scope: 'workspace', all: [], any: ['hrms.policies.view', 'hrms.view'], notInPersonal: true, source: 'hrms-policies.service.ts listPolicies()'},
+  'hrms.payroll': {scope: 'workspace', all: ['hrms.payroll.view'], notInPersonal: true, source: 'hrms-payroll-runs.service.ts getDashboard()'},
+  'hrms.payslipsSelf': {scope: 'workspace', all: [], any: ['hrms.payslips.self', 'hrms.payroll.view'], notInPersonal: true, source: 'hrms-payroll-runs.service.ts listPayslips()'},
+  'hrms.expensesApply': {scope: 'workspace', all: ['hrms.expenses.apply'], notInPersonal: true, source: 'hrms-expenses-benefits.service.ts createExpenseClaim()'},
+  'hrms.expensesApprove': {scope: 'workspace', all: ['hrms.expenses.approve'], notInPersonal: true, source: 'hrms-expenses-benefits.service.ts decideExpenseClaim()'},
 } as const satisfies Record<string, Capability>;
 
 export type CapabilityId = keyof typeof CAPABILITIES;

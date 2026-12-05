@@ -22,6 +22,7 @@ export const FALLBACK_NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
   { id: 'workload', label: 'Workload', href: '/workload', icon: 'BarChart2', group: 'team', moduleGroup: 'tasks', excludeInPersonal: true, excludeForGuest: true, requiredPermissions: ['workload.view'], order: 145 },
   { id: 'reports', label: 'Reports & Analytics', href: '/reports', icon: 'BarChart3', group: 'operations', moduleGroup: 'tasks', requiredModule: 'reports', excludeForGuest: true, requiredAnyPermissions: ['reports.view', 'reports.view_own'], order: 150 },
   { id: 'automations', label: 'Automations', href: '/automations', icon: 'Zap', group: 'operations', moduleGroup: 'tasks', requiredModule: 'automation', excludeInPersonal: true, excludeForGuest: true, requiredPermissions: ['automation.read'], order: 160 },
+  { id: 'location-intelligence', label: 'Location Intelligence', href: '/location-intelligence', icon: 'MapPinned', group: 'operations', moduleGroup: 'tasks', excludeInPersonal: true, excludeForGuest: true, requiredAnyPermissions: ['location_intel.tracked', 'location_intel.live_view', 'location_intel.reports_view', 'location_intel.settings_manage'], order: 175 },
   { id: 'archive', label: 'Archive', href: '/archive', icon: 'Archive', group: 'operations', moduleGroup: 'tasks', requiredModule: 'tasks', excludeForGuest: true, requiredPermissions: ['archive.view'], order: 170 },
   { id: 'trash', label: 'Trash', href: '/trash', icon: 'Trash2', group: 'operations', moduleGroup: 'tasks', requiredModule: 'tasks', excludeForGuest: true, requiredPermissions: ['trash.view'], order: 180 },
   { id: 'integrations-all', label: 'All Integrations', href: '/integrations', icon: 'Plug', group: 'integrations', moduleGroup: 'tasks', excludeForGuest: true, order: 185 },
@@ -38,6 +39,19 @@ export const FALLBACK_NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
   { id: 'attendance-reports', label: 'HR Reports', href: '/attendance/reports', icon: 'BarChart3', group: 'attendance', moduleGroup: 'attendance', requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, requiredPermissions: ['reports.view', 'attendance.view'], order: 260 },
   { id: 'attendance-devices', label: 'Fingerprint / Devices', href: '/attendance/devices', icon: 'Fingerprint', group: 'attendance', moduleGroup: 'attendance', requiredPermissions: ['attendance.manage'], requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, order: 270 },
   { id: 'attendance-settings', label: 'Attendance Settings', href: '/attendance/settings', icon: 'SlidersHorizontal', group: 'attendance', moduleGroup: 'attendance', requiredPermissions: ['attendance.manage'], requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, order: 280 },
+  { id: 'hrms-dashboard', label: 'HRMS Dashboard', href: '/hrms', icon: 'LayoutDashboard', group: 'hrms', moduleGroup: 'hrms', requiredPermissions: ['hrms.view'], requiredModule: 'hrms', excludeInPersonal: true, excludeForGuest: true, order: 310 },
+  { id: 'hrms-directory', label: 'People Directory', href: '/hrms/directory', icon: 'Users', group: 'hrms', moduleGroup: 'hrms', requiredPermissions: ['hrms.directory.view'], requiredModule: 'hrms', excludeInPersonal: true, excludeForGuest: true, order: 320 },
+  { id: 'hrms-leave', label: 'Leave & Balances', href: '/hrms/leave', icon: 'CalendarOff', group: 'hrms', moduleGroup: 'hrms', requiredAnyPermissions: ['hrms.leave.view', 'leave.view'], requiredModule: 'hrms', excludeInPersonal: true, excludeForGuest: true, order: 324 },
+  { id: 'hrms-shifts', label: 'Shift Planner', href: '/hrms/shifts', icon: 'CalendarClock', group: 'hrms', moduleGroup: 'hrms', requiredAnyPermissions: ['hrms.shifts.view', 'hrms.attendance.sync', 'attendance.view'], requiredModule: 'hrms', excludeInPersonal: true, excludeForGuest: true, order: 326 },
+  { id: 'hrms-holidays', label: 'Holidays', href: '/hrms/holidays', icon: 'CalendarDays', group: 'hrms', moduleGroup: 'hrms', requiredAnyPermissions: ['hrms.shifts.view', 'hrms.leave.view', 'hrms.view'], requiredModule: 'hrms', excludeInPersonal: true, excludeForGuest: true, order: 328 },
+  { id: 'hrms-policies', label: 'Workforce Policies', href: '/hrms/policies', icon: 'BookOpenCheck', group: 'hrms', moduleGroup: 'hrms', requiredAnyPermissions: ['hrms.policies.view', 'hrms.view'], requiredModule: 'hrms', excludeInPersonal: true, excludeForGuest: true, order: 332 },
+  { id: 'hrms-approvals', label: 'Approval Inbox', href: '/hrms/approvals', icon: 'FileCheck2', group: 'hrms', moduleGroup: 'hrms', requiredAnyPermissions: ['hrms.leave.approve', 'hrms.workforce.approve', 'leave.approve', 'approval.read'], requiredModule: 'hrms', excludeInPersonal: true, excludeForGuest: true, order: 334 },
+  { id: 'hrms-org-chart', label: 'Organization Chart', href: '/hrms/org-chart', icon: 'Network', group: 'hrms', moduleGroup: 'hrms', requiredPermissions: ['hrms.org.view'], requiredModule: 'hrms', excludeInPersonal: true, excludeForGuest: true, order: 336 },
+  { id: 'hrms-payroll', label: 'Payroll', href: '/hrms/payroll', icon: 'Wallet', group: 'hrms', moduleGroup: 'hrms', requiredAnyPermissions: ['hrms.payroll.view', 'hrms.compensation.view', 'hrms.payroll.prepare', 'hrms.payroll.approve'], requiredModule: 'hrms', excludeInPersonal: true, excludeForGuest: true, order: 337 },
+  { id: 'hrms-expenses', label: 'Expenses & Benefits', href: '/hrms/payroll/expenses', icon: 'Receipt', group: 'hrms', moduleGroup: 'hrms', requiredAnyPermissions: ['hrms.expenses.apply', 'hrms.expenses.approve', 'hrms.loans.manage', 'hrms.payroll.view'], requiredModule: 'hrms', excludeInPersonal: true, excludeForGuest: true, order: 338 },
+  { id: 'hrms-payslips', label: 'Payslips', href: '/hrms/payroll/payslips', icon: 'FileSpreadsheet', group: 'hrms', moduleGroup: 'hrms', requiredAnyPermissions: ['hrms.payslips.self', 'hrms.payroll.view'], requiredModule: 'hrms', excludeInPersonal: true, excludeForGuest: true, order: 339 },
+  { id: 'hrms-documents', label: 'Documents', href: '/hrms/documents', icon: 'FileText', group: 'hrms', moduleGroup: 'hrms', requiredPermissions: ['hrms.documents.view'], requiredModule: 'hrms', excludeInPersonal: true, excludeForGuest: true, order: 340 },
+  { id: 'hrms-settings', label: 'HR Settings', href: '/hrms/settings', icon: 'SlidersHorizontal', group: 'hrms', moduleGroup: 'hrms', requiredAnyPermissions: ['hrms.settings.manage', 'hrms.audit.view'], requiredModule: 'hrms', excludeInPersonal: true, excludeForGuest: true, order: 350 },
 ];
 
 const GROUP_LABELS: Record<string, string> = {
@@ -51,6 +65,7 @@ const GROUP_LABELS: Record<string, string> = {
   admin: 'Administration',
   integrations: 'Integrations',
   attendance: 'Attendance & HR',
+  hrms: 'HRMS',
 };
 
 export interface NavigationFallbackParams {
@@ -119,7 +134,7 @@ export function filterFallbackNavigationGroups(
     buckets.set(gk, arr);
   }
 
-  return ['client', 'personal', 'guest', 'overview', 'work', 'team', 'operations', 'integrations', 'admin', 'attendance']
+  return ['client', 'personal', 'guest', 'overview', 'work', 'team', 'operations', 'integrations', 'admin', 'attendance', 'hrms']
     .filter((k) => (buckets.get(k) || []).length > 0)
     .map((k) => ({
       key: k,

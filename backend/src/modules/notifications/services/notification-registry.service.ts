@@ -1,7 +1,10 @@
 import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
-import { CORE_NOTIFICATION_EVENTS } from '../constants/notification-event-registry';
+import {
+  CORE_NOTIFICATION_EVENTS,
+  normalizeNotificationEventKey,
+} from '../constants/notification-event-registry';
 import { NotificationEventDescriptor } from '../constants/notification.types';
 
 @Injectable()
@@ -40,7 +43,8 @@ export class NotificationRegistryService implements OnModuleInit {
   }
 
   getDescriptor(eventKey: string): NotificationEventDescriptor | undefined {
-    return this.registry.get(eventKey);
+    const canonicalKey = normalizeNotificationEventKey(eventKey);
+    return this.registry.get(canonicalKey) || this.registry.get(eventKey);
   }
 
   listDescriptors(includeInactive = false): NotificationEventDescriptor[] {
@@ -146,15 +150,16 @@ export class NotificationRegistryService implements OnModuleInit {
   }
 
   async getEvent(eventKey: string) {
+    const canonicalKey = normalizeNotificationEventKey(eventKey) || eventKey;
     try {
       const row = await this.prisma.notificationEventDefinition.findUnique({
-        where: { eventKey },
+        where: { eventKey: canonicalKey },
       });
       if (row) return this.hydrateRow(row);
     } catch {
       // Fallback
     }
-    const ev = this.registry.get(eventKey);
+    const ev = this.registry.get(canonicalKey);
     if (!ev) return null;
     return {
       id: ev.eventKey,
@@ -179,13 +184,14 @@ export class NotificationRegistryService implements OnModuleInit {
       availableChannels?: string[];
     },
   ) {
+    const canonicalKey = normalizeNotificationEventKey(eventKey) || eventKey;
     const existing = await this.prisma.notificationEventDefinition.findUnique({
-      where: { eventKey },
+      where: { eventKey: canonicalKey },
     });
     if (!existing) return null;
 
     const updated = await this.prisma.notificationEventDefinition.update({
-      where: { eventKey },
+      where: { eventKey: canonicalKey },
       data: {
         ...(patch.isPlatformEnabled !== undefined ? { isPlatformEnabled: patch.isPlatformEnabled } : {}),
         ...(patch.isPlatformMandatory !== undefined
@@ -220,7 +226,7 @@ export class NotificationRegistryService implements OnModuleInit {
   }
 
   private hydrateRow(row: any) {
-    const desc = this.registry.get(row.eventKey);
+    const desc = this.getDescriptor(row.eventKey);
     return {
       id: row.id,
       eventKey: row.eventKey,

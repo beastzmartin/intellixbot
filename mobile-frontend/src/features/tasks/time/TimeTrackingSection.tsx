@@ -18,10 +18,12 @@
 
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Alert, Pressable, StyleSheet, Text, View} from 'react-native';
+
 import {AppState, type AppStateStatus} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery, invalidateScoped} from '../../../api/scoped';
+import {Icon} from '../../../design/components/Icon';
 import {useTheme, spacing, radius} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
 import type {ConfirmedScope} from '../../workspaces/types';
@@ -245,9 +247,11 @@ export function TimeTrackingSection({scope, taskId}: Props): React.JSX.Element {
           {(canManageOthers === 'allowed' || entry.userId === scope.accountId) && (
             <Pressable
               onPress={() => void handleDelete(entry.id)}
+              accessibilityRole="button"
+              accessibilityLabel="Delete time entry"
               style={styles.deleteBtn}
             >
-              <Text style={[styles.deleteText, {fontFamily: fontFamilies.sansRegular, color: tokens.semanticDanger}]}>✕</Text>
+              <Icon name="trash" color={tokens.semanticDanger} size={16} />
             </Pressable>
           )}
         </View>
@@ -281,6 +285,5 @@ const styles = StyleSheet.create({
   entryTime: {fontSize: 11, marginTop: 2},
   entryDesc: {fontSize: 11, marginTop: 1},
   entryDuration: {fontSize: 13, minWidth: 56, textAlign: 'right'},
-  deleteBtn: {paddingLeft: spacing.sm},
-  deleteText: {fontSize: 14},
+  deleteBtn: {width: 44, height: 44, alignItems: 'center', justifyContent: 'center'},
 });

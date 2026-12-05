@@ -39,11 +39,15 @@ import {registerApprovalSyncHandlers} from '../features/approvals/services/appro
 import {AttendanceHistoryScreen} from '../features/attendance/screens/AttendanceHistoryScreen';
 import {AttendanceHomeScreen} from '../features/attendance/screens/AttendanceHomeScreen';
 import {TeamAttendanceScreen} from '../features/attendance/screens/TeamAttendanceScreen';
+import {MyTrackingScreen} from '../features/location-intel/screens/MyTrackingScreen';
+import {TeamLocationScreen} from '../features/location-intel/screens/TeamLocationScreen';
+import {useLocationTrackingHost} from '../features/location-intel/useLocationTracking';
 import {parseAccountLink} from '../features/auth/accountFlows/logic';
 import {AutomationDetailScreen} from '../features/automations/screens/AutomationDetailScreen';
 import {AutomationExecutionsScreen} from '../features/automations/screens/AutomationExecutionsScreen';
 import {AutomationSimulateScreen} from '../features/automations/screens/AutomationSimulateScreen';
 import {AutomationsListScreen} from '../features/automations/screens/AutomationsListScreen';
+import {BillingScreen} from '../features/billing/BillingScreen';
 import {ActivityFeedScreen} from '../features/daily/screens/ActivityFeedScreen';
 import {DashboardScreen} from '../features/daily/screens/DashboardScreen';
 import {MyWorkScreen} from '../features/daily/screens/MyWorkScreen';
@@ -51,6 +55,17 @@ import {SavedViewsScreen, ViewTasksScreen} from '../features/daily/screens/Saved
 import {SearchScreen} from '../features/daily/screens/SearchScreen';
 import {DepartmentDetailScreen, PersonDetailScreen, TeamDetailScreen} from '../features/directory/screens/DetailScreens';
 import {DirectoryHomeScreen} from '../features/directory/screens/DirectoryHomeScreen';
+import {HrmsApprovalsScreen} from '../features/hrms/screens/HrmsApprovalsScreen';
+import {HrmsDirectoryScreen} from '../features/hrms/screens/HrmsDirectoryScreen';
+import {HrmsDocumentsScreen} from '../features/hrms/screens/HrmsDocumentsScreen';
+import {HrmsEmployeeProfileScreen} from '../features/hrms/screens/HrmsEmployeeProfileScreen';
+import {HrmsExpensesScreen} from '../features/hrms/screens/HrmsExpensesScreen';
+import {HrmsHomeScreen} from '../features/hrms/screens/HrmsHomeScreen';
+import {HrmsLeaveScreen} from '../features/hrms/screens/HrmsLeaveScreen';
+import {HrmsOrgChartScreen} from '../features/hrms/screens/HrmsOrgChartScreen';
+import {HrmsPayslipsScreen} from '../features/hrms/screens/HrmsPayslipsScreen';
+import {HrmsPoliciesScreen} from '../features/hrms/screens/HrmsPoliciesScreen';
+import {HrmsShiftsScreen} from '../features/hrms/screens/HrmsShiftsScreen';
 import {IdeaConvertScreen} from '../features/ideas/screens/IdeaConvertScreen';
 import {IdeaDetailScreen} from '../features/ideas/screens/IdeaDetailScreen';
 import {IdeasHomeScreen} from '../features/ideas/screens/IdeasHomeScreen';
@@ -82,13 +97,13 @@ import {TasksHomeScreen} from '../features/tasks/views/TasksHomeScreen';
 import {TaskTemplatesScreen} from '../features/tasks/views/TaskTemplatesScreen';
 import {WorkloadMemberScreen} from '../features/workload/screens/WorkloadMemberScreen';
 import {WorkloadScreen} from '../features/workload/screens/WorkloadScreen';
-import {useScope, useShellState} from '../features/workspaces';
+import {useScope, useShellState, workspaceContext} from '../features/workspaces';
 import {openAcrossWorkspaces} from '../features/workspaces/openAcrossWorkspaces';
 import {WorkspaceHeaderTitle} from '../features/workspaces/screens/WorkspaceHeaderTitle';
 import {WorkspaceHomeScreen} from '../features/workspaces/screens/WorkspaceHomeScreen';
 import {isDeepLinkInScope, parseDeepLink} from '../infrastructure/deep-linking';
 import type {DeepLinkTarget} from '../infrastructure/deep-linking';
-import {offlineSyncEngine} from '../infrastructure/offline';
+import {offlineSyncEngine, type OutboxMutationKind} from '../infrastructure/offline';
 import {getPushAdapter, type OpenedPush} from '../infrastructure/push/pushAdapter';
 import {useRealtimeLifecycle} from '../infrastructure/realtime';
 
@@ -124,8 +139,10 @@ export function useStackOptions(): NativeStackNavigationOptions {
   return {
     headerStyle: {backgroundColor: tokens.surface},
     headerTintColor: tokens.textPrimary,
-    headerTitleStyle: {fontFamily: fontFamilies.sansSemiBold, color: tokens.textPrimary},
+    headerTitleStyle: {fontFamily: fontFamilies.sansSemiBold, fontSize: 17, color: tokens.textPrimary},
+    // A hairline under the header only, never a drop shadow; back shows the arrow without the previous title.
     headerShadowVisible: false,
+    headerBackTitleVisible: false,
     contentStyle: {backgroundColor: tokens.canvas},
     animation: reduced ? 'none' : 'default',
   };
@@ -156,9 +173,22 @@ function WorkspaceTabStack(): React.JSX.Element {
       <WorkspaceStack.Screen name="Attendance" component={AttendanceHomeScreen} options={{title: 'Attendance'}} />
       <WorkspaceStack.Screen name="AttendanceHistory" component={AttendanceHistoryScreen} options={{title: 'Attendance history'}} />
       <WorkspaceStack.Screen name="TeamAttendance" component={TeamAttendanceScreen} options={{title: 'Team attendance'}} />
+      <WorkspaceStack.Screen name="MyTracking" component={MyTrackingScreen} options={{title: 'My location tracking'}} />
+      <WorkspaceStack.Screen name="TeamLocation" component={TeamLocationScreen} options={{title: 'Team locations'}} />
       <WorkspaceStack.Screen name="Leave" component={MyLeaveScreen} options={{title: 'My leave'}} />
       <WorkspaceStack.Screen name="LeaveApply" component={LeaveApplyScreen} options={{title: 'Apply for leave'}} />
       <WorkspaceStack.Screen name="LeaveApprovals" component={LeaveApprovalsScreen} options={{title: 'Leave approvals'}} />
+      <WorkspaceStack.Screen name="HrmsHome" component={HrmsHomeScreen} options={{title: 'HRMS'}} />
+      <WorkspaceStack.Screen name="HrmsDirectory" component={HrmsDirectoryScreen} options={{title: 'People directory'}} />
+      <WorkspaceStack.Screen name="HrmsEmployeeProfile" component={HrmsEmployeeProfileScreen} options={({route}) => ({title: route.params.name})} />
+      <WorkspaceStack.Screen name="HrmsOrgChart" component={HrmsOrgChartScreen} options={{title: 'Organization chart'}} />
+      <WorkspaceStack.Screen name="HrmsDocuments" component={HrmsDocumentsScreen} options={{title: 'Employee documents'}} />
+      <WorkspaceStack.Screen name="HrmsLeave" component={HrmsLeaveScreen} options={{title: 'Leave & balances'}} />
+      <WorkspaceStack.Screen name="HrmsShifts" component={HrmsShiftsScreen} options={{title: 'Shifts & schedules'}} />
+      <WorkspaceStack.Screen name="HrmsPolicies" component={HrmsPoliciesScreen} options={{title: 'Workforce policies'}} />
+      <WorkspaceStack.Screen name="HrmsApprovals" component={HrmsApprovalsScreen} options={{title: 'HRMS approvals'}} />
+      <WorkspaceStack.Screen name="HrmsPayslips" component={HrmsPayslipsScreen} options={{title: 'Payslips'}} />
+      <WorkspaceStack.Screen name="HrmsExpenses" component={HrmsExpensesScreen} options={{title: 'Expenses & loans'}} />
       <WorkspaceStack.Screen name="Reports" component={ReportsHomeScreen} options={{title: 'Reports'}} />
       <WorkspaceStack.Screen name="Inbox" component={InboxScreen} options={{title: 'Inbox'}} />
       <WorkspaceStack.Screen name="NotificationSettings" component={NotificationSettingsScreen} options={{title: 'Notification settings'}} />
@@ -225,6 +255,7 @@ export function AccountStackScreens({withWorkspaceHeader}: {withWorkspaceHeader:
       <AccountStack.Screen name="Identities" component={IdentitiesScreen} options={{title: 'Sign-in identities'}} />
       <AccountStack.Screen name="SignInMethods" component={SignInMethodsScreen} options={{title: 'Sign-in methods'}} />
       <AccountStack.Screen name="Devices" component={DevicesScreen} options={{title: 'Devices and sessions'}} />
+      <AccountStack.Screen name="Billing" component={BillingScreen} options={{title: 'Billing'}} />
       <AccountStack.Screen name="ChangePassword" component={ChangePasswordScreen} options={{title: 'Password'}} />
       <AccountStack.Screen name="Profile" component={ProfileScreen} options={{title: 'Profile'}} />
       <AccountStack.Screen name="TwoFactor" component={TwoFactorScreen} options={{title: 'Two-factor authentication'}} />
@@ -266,7 +297,7 @@ const TAB_ICON_SIZE = 22;
 function TabIcon({name, focused, color}: {name: GlyphName; focused: boolean; color: string}): React.JSX.Element {
   const tokens = useTheme();
   return (
-    <View style={[styles.tabPill, focused ? {backgroundColor: `${tokens.brandPrimary}1F`} : null]}>
+    <View style={[styles.tabPill, focused ? {backgroundColor: tokens.brandSubtle} : null]}>
       <Glyph name={name} color={color} size={TAB_ICON_SIZE} />
     </View>
   );
@@ -318,6 +349,8 @@ export function TenantNavigator(): React.JSX.Element {
   const answers = useSyncExternalStore(organizationAnswers.subscribe, organizationAnswers.get);
 
   useRealtimeLifecycle(scope);
+  // Location Intelligence: records only while the server authorises it, foreground only
+  useLocationTrackingHost(scope);
 
   // The Approvals badge is the server's own "awaiting my decision" count.
   const awaiting = useApprovalDashboard(scope).data?.metrics.awaitingMyApproval ?? 0;
@@ -327,6 +360,9 @@ export function TenantNavigator(): React.JSX.Element {
   useEffect(() => {
     notificationCenter.start();
     void pushRegistration.reconcile();
+    return () => {
+      notificationCenter.stop();
+    };
   }, [scope]);
 
   // Push taps use the same resolver as inbox taps (explicit switch for another workspace).
@@ -348,14 +384,86 @@ export function TenantNavigator(): React.JSX.Element {
     registerLocationSyncHandlers();
     registerProjectSyncHandlers();
     registerNotificationSyncHandlers();
+    offlineSyncEngine.configure({
+      executor: async () => ({outcome: 'failed', code: 'DECISION_NOT_SENT', message: 'Decisions are no longer sent from the queue. Open the request and decide again.'}),
+      revalidator: async s => {
+        if (!workspaceContext.isCurrent(s.epoch)) {
+          return false;
+        }
+        await workspaceContext.revalidate();
+        return workspaceContext.isCurrent(s.epoch);
+      },
+      canExecuteKind: (kind, currentScope) => {
+        const capMap: Partial<Record<OutboxMutationKind, CapabilityId>> = {
+          'approval.decision': 'approvals.decide',
+          'task.comment': 'tasks.comment',
+          'task.patch': 'tasks.update',
+          'checklist.toggle': 'checklist.toggle',
+          'checklist.reorder': 'checklist.edit',
+          'project.comment': 'projects.read',
+          'milestone.status': 'projects.update',
+          'location.reading': 'tasks.location',
+        };
+        const reqCap = capMap[kind];
+        if (reqCap == null) {
+          return true;
+        }
+        return evaluateCapability(reqCap, currentScope, organizationAnswers.get()) === 'allowed';
+      },
+    });
     void offlineSyncEngine.flushScope(scope);
     return offlineSyncEngine.startNetworkListener(() => scope);
   }, [scope]);
 
   useEffect(() => {
     // One router for deep links, inbox taps, search results and My Work (repo units 13–14).
+    const requiredCapabilityForTarget = (target: DeepLinkTarget): CapabilityId | null => {
+      switch (target.kind) {
+        case 'approvals_home':
+        case 'approval':
+          return 'approvals.read';
+        case 'task':
+          return 'tasks.read';
+        case 'ai_tasks':
+          return 'ai.tasks';
+        case 'ai_home':
+          return 'ai.use';
+        case 'checklist_reviews':
+          return 'checklist.reviewQueue';
+        case 'automations_home':
+        case 'automation':
+          return 'automations.read';
+        case 'ideas_home':
+        case 'idea':
+          return 'ideas.read';
+        case 'projects_home':
+        case 'project':
+          return 'projects.read';
+        case 'analytics_home':
+          return 'analytics.read';
+        case 'workload_home':
+          return 'workload.read';
+        case 'attendance_home':
+          return 'attendance.view';
+        case 'leave_home':
+          return target.tab === 'approvals' ? 'leave.approve' : 'leave.view';
+        case 'reports_home':
+        case 'report':
+          return 'reports.access';
+        case 'activity':
+          return 'activity.feed';
+        default:
+          return null;
+      }
+    };
+
     const route = (target: DeepLinkTarget): void => {
       if (!isDeepLinkInScope(target, scope.workspaceId)) {
+        return;
+      }
+      const reqCap = requiredCapabilityForTarget(target);
+      if (reqCap != null && evaluateCapability(reqCap, scope, organizationAnswers.get()) === 'denied') {
+        Alert.alert('Not available', 'You no longer have permission to open this item.');
         return;
       }
       const resolvedWorkspaceId = target.workspaceId ?? scope.workspaceId;
@@ -482,7 +590,7 @@ export function TenantNavigator(): React.JSX.Element {
       sub.remove();
       unregisterTargets();
     };
-  }, [rootNavigation, scope.workspaceId]);
+  }, [rootNavigation, scope]);
 
   const tabs = useMemo(() => {
     const state = (id: CapabilityId) => evaluateCapability(id, scope, answers);
@@ -519,7 +627,7 @@ export function TenantNavigator(): React.JSX.Element {
       {tabs.map(t => (
         <Tabs.Screen key={t.name} name={t.name} component={t.component} options={
             t.name === 'ApprovalsTab' && awaiting > 0
-              ? {title: t.title, tabBarBadge: awaiting > 99 ? '99+' : awaiting, tabBarAccessibilityLabel: `${t.title}, ${awaiting} awaiting your decision`, tabBarBadgeStyle: {backgroundColor: tokens.brandPrimary, color: tokens.textOnBrand, fontSize: 11}}
+              ? {title: t.title, tabBarBadge: awaiting > 99 ? '99+' : awaiting, tabBarAccessibilityLabel: `${t.title}, ${awaiting} awaiting your decision`, tabBarBadgeStyle: {backgroundColor: tokens.brandFill, color: tokens.textOnBrand, fontSize: 11, fontFamily: fontFamilies.sansMedium}}
               : {title: t.title, tabBarAccessibilityLabel: t.title}
           } />
       ))}

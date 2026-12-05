@@ -9,6 +9,8 @@ import { day, label, num, when } from '@/lib/admin/format';
 import { useAdminAccess, useOpenParam } from '../AdminShell';
 import { ActionDialog, Bars, Check, Choice, DataTable, Drawer, Facts, Field, LoadState, PageHeader, Panel, PlainTable, Row, Status, Tabs, adminSend, useAdmin } from '../kit';
 import { AccessRequest } from './workspace-drawer';
+import { LoaderPreview } from '@/components/loading/LoaderPreview';
+import { LOADER_STYLES } from '@/lib/site/loaderConfig';
 
 const opts = (a: string[]) => a.map((s) => [s, label(s)] as [string, string]);
 
@@ -467,7 +469,7 @@ function SettingsForm({ title, hint, sections, endpoint, permission }: { title: 
           ))}
         </div>
       </LoadState>
-      {saving && <ActionDialog title="Save changes" description={changed.map((d) => d.name).join(', ')} confirm="Save" onClose={() => setSaving(false)} onConfirm={async (reason) => { setData(await adminSend('PUT', endpoint, { reason, values: Object.fromEntries(changed.map((d) => [d.key, parse(d, form[d.key])])) })); saasApi.invalidateSiteCache(); setOk(true); }} />}
+      {saving && <ActionDialog title="Save changes" description={changed.map((d) => d.name).join(', ')} confirm="Save" onClose={() => setSaving(false)} onConfirm={async (reason) => { setData(await adminSend('PUT', endpoint, { reason, values: Object.fromEntries(changed.map((d) => [d.key, parse(d, form[d.key])])) })); saasApi.invalidateSiteCache(); window.dispatchEvent(new Event('atmp:site-settings-changed')); setOk(true); }} />}
     </>
   );
 }
@@ -532,11 +534,26 @@ export function PlatformSettingsPage() {
         permission="settings.manage"
         sections={[
           { name: 'Branding', items: [{ key: 'branding.appName', name: 'Application name' }, { key: 'branding.tagline', name: 'Tagline' }, { key: 'branding.logoUrl', name: 'Logo address' }, { key: 'branding.faviconUrl', name: 'Favicon address' }, { key: 'branding.primaryColor', name: 'Brand colour', hint: 'For example #4f46e5. Empty uses the default.' }, { key: 'branding.loginHeadline', name: 'Sign-in page headline' }, { key: 'branding.aboutText', name: 'About page text', type: 'area' }] },
+          {
+            name: 'Loading screen',
+            hint: 'Shown on every page of the app and this admin panel while a page loads.',
+            items: [
+              { key: 'ui.loader.enabled', name: 'Show a loading screen', type: 'bool' },
+              { key: 'ui.loader.style', name: 'Style', type: 'select', options: LOADER_STYLES.map((o) => [o.value, o.label] as [string, string]) },
+              { key: 'ui.loader.color', name: 'Colour', hint: 'For example #4f46e5. Empty uses the brand colour.' },
+              { key: 'ui.loader.text', name: 'Message under the loader', hint: 'Optional, up to 60 characters.' },
+              { key: 'ui.loader.delayMs', name: 'Wait before showing (ms)', type: 'number', hint: 'Fast pages finish before this and never flash a loader. 150 is a good default.' },
+              { key: 'ui.loader.showLogo', name: 'Use the logo in the Logo style', type: 'bool' },
+            ],
+          },
           { name: 'Defaults', items: [{ key: 'branding.defaultLanguage', name: 'Language' }, { key: 'branding.defaultTimezone', name: 'Timezone' }, { key: 'branding.defaultCurrency', name: 'Currency' }] },
           { name: 'Contact and legal', items: [{ key: 'branding.supportEmail', name: 'Support email' }, { key: 'branding.contactPhone', name: 'Phone' }, { key: 'branding.contactAddress', name: 'Address', type: 'area' }, { key: 'legal.privacyUrl', name: 'Privacy policy link' }, { key: 'legal.termsUrl', name: 'Terms of service link' }] },
           { name: 'Affiliate program', items: [{ key: 'affiliate.enabled', name: 'Program is open', type: 'bool' }, { key: 'affiliate.defaultCommissionBps', name: 'Default commission %', type: 'percent' }, { key: 'affiliate.holdDays', name: 'Hold before approval (days)', type: 'number' }, { key: 'affiliate.minimumPayoutMinor', name: 'Minimum payout', type: 'money' }] },
         ]}
       />
+      <Panel title="Loading screen preview" hint="What people see while a page loads. Save to apply everywhere.">
+        <LoaderPreview />
+      </Panel>
     </div>
   );
 }

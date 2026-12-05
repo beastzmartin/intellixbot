@@ -45,8 +45,12 @@ describe('Realtime & Notifications Unit Tests', () => {
           workspaceId: 'ws-123',
           aggregateType: 'TASK',
           aggregateId: 'task-456',
-          status: 'PUBLISHED',
+          status: 'PENDING',
         }),
+      });
+      expect(prisma.outboxEvent.update).toHaveBeenCalledWith({
+        where: { id: event.eventId },
+        data: expect.objectContaining({ status: 'PUBLISHED' }),
       });
 
       const txCreate = jest.fn().mockImplementation(({ data }) => Promise.resolve(data));

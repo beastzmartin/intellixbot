@@ -4,10 +4,26 @@ import {
   parseTeamAccessPolicy,
   teamAccessDecision,
 } from '../constants/team-access.constant';
-import { Injectable, ForbiddenException, NotFoundException, Logger, Optional } from '@nestjs/common';
+import {
+  Injectable,
+  ForbiddenException,
+  NotFoundException,
+  Logger,
+  Optional,
+  OnModuleInit,
+  OnModuleDestroy,
+} from '@nestjs/common';
+import { randomUUID } from 'crypto';
+import type Redis from 'ioredis';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
+import { RedisService } from '../../../core/cache/redis.service';
 import { OutboxService } from '../../events/services/outbox.service';
+import {
+  resolveLedWorkspaceTeamMemberIds,
+  resolveManagedAndMemberDepartmentIds,
+  resolvePrimaryReportSubtreeUserIds,
+} from '../../hr/hierarchy-graph.helper';
 import { EntitlementsService, WorkspaceEntitlements } from '../../saas/core/entitlements.service';
 import {
   PolicyRequirement,
@@ -19,6 +35,8 @@ import {
   PermissionScope,
   PERMISSION_SCOPE_RANK,
   OWNER_ONLY_PERMISSIONS,
+  ORG_INHERITED_WORKSPACE_CAPABILITIES,
+  ORG_INHERITED_WORKSPACE_CAPABILITY_SET,
   SystemRoleKey,
   getDefaultRolePermissionScope,
   getModuleForPermissionKey,
@@ -89,15 +107,18 @@ export interface UserWorkspaceSecurityContext {
 }
 
 @Injectable()
-export class AuthorizationService {
+export class AuthorizationService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AuthorizationService.name);
+  private readonly instanceId = randomUUID();
+  private static readonly AUTHZ_INVALIDATE_CHANNEL = 'atmp:authz:invalidate';
+  private redisSub: Redis | null = null;
   private readonly matrixCache = new Map<
     string,
-    { expiresAt: number; data: EffectivePermissionMatrix }
+    { expiresAt: number; wsVer?: number; userVer?: number; data: EffectivePermissionMatrix }
   >();
   private readonly secCtxCache = new Map<
     string,
-    { expiresAt: number; data: UserWorkspaceSecurityContext }
+    { expiresAt: number; wsVer?: number; userVer?: number; data: UserWorkspaceSecurityContext }
   >();
   private readonly SEC_CTX_TTL_MS = 15_000;
   private readonly revisionCounterMap = new Map<string, number>();
@@ -108,12 +129,94 @@ export class AuthorizationService {
     @Optional() private readonly outboxService?: OutboxService,
     @Optional() private readonly signInPolicy?: WorkspaceAuthPolicyService,
     @Optional() private readonly entitlements?: EntitlementsService,
+    @Optional() private readonly redis?: RedisService,
   ) {
     this.entitlements?.onInvalidate?.((workspaceId) => {
       for (const key of this.secCtxCache.keys()) {
         if (!workspaceId || key.startsWith(`${workspaceId}:`)) this.secCtxCache.delete(key);
       }
     });
+  }
+
+  onModuleInit() {
+    const client = this.redis?.getClient?.();
+    if (!client) return;
+    const attachSubscriber = () => {
+      if (this.redisSub || typeof client.duplicate !== 'function') return;
+      try {
+        const sub = client.duplicate();
+        sub.on?.('error', () => undefined);
+        sub.subscribe?.(AuthorizationService.AUTHZ_INVALIDATE_CHANNEL).catch?.(() => undefined);
+        sub.on?.('message', (_ch: string, payload: string) => {
+          try {
+            const parsed = JSON.parse(payload);
+            if (!parsed || parsed.instanceId === this.instanceId) return;
+            if (parsed.workspaceId) {
+              this.applyLocalInvalidation(parsed.workspaceId, parsed.userId);
+            }
+          } catch {
+            // Ignore malformed invalidation message
+          }
+        });
+        this.redisSub = sub;
+      } catch {
+        // Ignore if Redis unavailable
+      }
+    };
+    if (client.status === 'ready') {
+      attachSubscriber();
+    } else {
+      client.once?.('ready', attachSubscriber);
+    }
+  }
+
+  async onModuleDestroy() {
+    if (this.redisSub) {
+      const sub = this.redisSub;
+      this.redisSub = null;
+      await sub.quit?.().catch?.(() => undefined);
+    }
+  }
+
+  private async readRedisCacheVersions(
+    workspaceId: string,
+    userId: string,
+  ): Promise<{ wsVer: number; userVer: number } | null> {
+    if (!this.redis?.isReady?.()) return null;
+    try {
+      const raw = await this.redis
+        .getClient()
+        .mget(`authz:wsver:${workspaceId}`, `authz:uver:${workspaceId}:${userId}`);
+      return {
+        wsVer: Number(raw?.[0] || 0),
+        userVer: Number(raw?.[1] || 0),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private async bumpRedisAuthzVersion(workspaceId: string, userId?: string): Promise<void> {
+    if (!this.redis?.isReady?.()) return;
+    try {
+      const client = this.redis.getClient();
+      if (userId) {
+        await client.incr(`authz:uver:${workspaceId}:${userId}`);
+      } else {
+        await client.incr(`authz:wsver:${workspaceId}`);
+      }
+      await client.publish(
+        AuthorizationService.AUTHZ_INVALIDATE_CHANNEL,
+        JSON.stringify({
+          instanceId: this.instanceId,
+          workspaceId,
+          userId: userId || null,
+          at: Date.now(),
+        }),
+      );
+    } catch {
+      // Non-blocking when Redis is down; local caches already evicted
+    }
   }
 
   /** Platform availability and subscription entitlement for one permission. */
@@ -229,11 +332,7 @@ export class AuthorizationService {
     return !Number.isNaN(exp.getTime()) && exp <= new Date();
   }
 
-  /**
-   * Invalidates cached permission matrices for a workspace (or specific user in workspace).
-   * Ensures role and override updates take effect immediately without logout/re-login.
-   */
-  invalidatePermissionCache(workspaceId: string, userId?: string, emitRealtime = true): void {
+  private applyLocalInvalidation(workspaceId: string, userId?: string): void {
     if (userId) {
       this.matrixCache.delete(`${workspaceId}:${userId}`);
       this.secCtxCache.delete(`${workspaceId}:${userId}`);
@@ -255,6 +354,15 @@ export class AuthorizationService {
         }
       }
     }
+  }
+
+  /**
+   * Invalidates cached permission matrices for a workspace (or specific user in workspace).
+   * Ensures role and override updates take effect immediately across caches without logout/re-login.
+   */
+  invalidatePermissionCache(workspaceId: string, userId?: string, emitRealtime = true): void {
+    this.applyLocalInvalidation(workspaceId, userId);
+    void this.bumpRedisAuthzVersion(workspaceId, userId);
 
     if (emitRealtime && this.outboxService) {
       void this.invalidateAndNotify(workspaceId, userId, undefined, 'PERMISSIONS_UPDATED', false);
@@ -262,8 +370,34 @@ export class AuthorizationService {
   }
 
   /**
-   * Invalidates cached permissions, increments DB revision, and broadcasts a realtime
-   * permission invalidation event to affected users so active sessions refresh seamlessly.
+   * Invalidates cached permissions for all non-deleted workspaces belonging to an organization.
+   */
+  async invalidateOrganizationCache(
+    organizationId: string,
+    userId?: string,
+    actorId?: string,
+    reason = 'ORG_MEMBERSHIP_CHANGED',
+    emitRealtime = true,
+  ): Promise<void> {
+    const workspaces = await (this.prisma.workspace as any)
+      ?.findMany?.({
+        where: { organizationId, deletedAt: null },
+        select: { id: true },
+      })
+      ?.catch?.(() => []);
+    for (const ws of workspaces || []) {
+      if (emitRealtime) {
+        await this.invalidateAndNotify(ws.id, userId, actorId, reason, true);
+      } else {
+        this.applyLocalInvalidation(ws.id, userId);
+        await this.bumpRedisAuthzVersion(ws.id, userId);
+      }
+    }
+  }
+
+  /**
+   * Invalidates cached permissions, increments DB & distributed revisions, and broadcasts
+   * a realtime permission invalidation event so active sessions refresh seamlessly.
    */
   async invalidateAndNotify(
     workspaceId: string,
@@ -273,7 +407,8 @@ export class AuthorizationService {
     clearCache = true,
   ): Promise<number> {
     if (clearCache) {
-      this.invalidatePermissionCache(workspaceId, userId, false);
+      this.applyLocalInvalidation(workspaceId, userId);
+      await this.bumpRedisAuthzVersion(workspaceId, userId);
     }
 
     const revKey = userId ? `${workspaceId}:${userId}` : workspaceId;
@@ -404,7 +539,7 @@ export class AuthorizationService {
         include: {
           workspaceSettings: { select: { enabledModules: true, accessPolicy: true } },
           members: {
-            where: { userId: actorId, status: 'ACTIVE' },
+            where: { userId: actorId },
             include: {
               role: {
                 include: {
@@ -474,12 +609,56 @@ export class AuthorizationService {
 
       if (!(await this.planAllows(workspaceId, permission, actorId))) return false;
 
+      const org =
+        workspace.organizationId && typeof (this.prisma.organization as any)?.findUnique === 'function'
+          ? await this.prisma.organization
+              .findUnique({
+                where: { id: workspace.organizationId },
+                include: {
+                  members: {
+                    where: { userId: actorId },
+                    include: {
+                      role: {
+                        include: {
+                          permissions: {
+                            include: { permission: true },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              })
+              .catch(() => null)
+          : null;
+
+      if (org && (org.deletedAt || ['SUSPENDED', 'DELETED'].includes(org.status))) {
+        return false;
+      }
+
       const membership = workspace.members?.[0];
-      if (membership && this.isMembershipExpired(membership)) {
-        (this.prisma.workspaceMembership as any)
-          ?.update?.({ where: { id: membership.id }, data: { status: 'EXPIRED' } })
-          ?.catch?.(() => null);
-        this.invalidatePermissionCache(workspaceId, actorId);
+      if (membership && workspace.ownerId !== actorId) {
+        if (membership.status && membership.status !== 'ACTIVE') {
+          return false;
+        }
+        if (this.isMembershipExpired(membership)) {
+          (this.prisma.workspaceMembership as any)
+            ?.update?.({ where: { id: membership.id }, data: { status: 'EXPIRED' } })
+            ?.catch?.(() => null);
+          this.invalidatePermissionCache(workspaceId, actorId);
+          return false;
+        }
+      }
+
+      // If this user has an inactive (SUSPENDED/REMOVED) org membership in this workspace's org, fail closed
+      const orgMemberRaw = org?.members?.[0];
+      if (
+        org &&
+        org.ownerId !== actorId &&
+        workspace.ownerId !== actorId &&
+        orgMemberRaw &&
+        orgMemberRaw.status !== 'ACTIVE'
+      ) {
         return false;
       }
 
@@ -498,6 +677,11 @@ export class AuthorizationService {
       // Supreme workspace ownership
       if (workspace.ownerId === actorId) {
         return this.isModuleAllowedForActor(permission, workspace, membership, true);
+      }
+
+      // Owner-only workspace permissions never inherit or delegate beyond workspace.ownerId
+      if (OWNER_ONLY_PERMISSIONS.includes(permission as PermissionKey)) {
+        return false;
       }
 
       if (!this.isModuleAllowedForActor(permission, workspace, membership, false)) {
@@ -544,34 +728,29 @@ export class AuthorizationService {
         if (hasPerm) return true;
       }
 
-      // If workspace belongs to an organization, check if actor is Organization Owner/Admin
-      if (workspace.organizationId) {
-        const org = await this.prisma.organization.findUnique({
-          where: { id: workspace.organizationId },
-          include: {
-            members: {
-              where: { userId: actorId, status: 'ACTIVE' },
-              include: {
-                role: {
-                  include: {
-                    permissions: {
-                      include: { permission: true },
-                    },
-                  },
-                },
-              },
-            },
-          },
-        });
-
-        if (org && org.ownerId === actorId) {
+      // Organization inheritance for active org-linked non-PRIVATE workspaces:
+      // non-member org owners/admins receive only explicitly documented org-management capabilities.
+      if (
+        org &&
+        !org.deletedAt &&
+        org.status === 'ACTIVE' &&
+        (workspace.type || '').toUpperCase() !== 'PERSONAL' &&
+        ORG_INHERITED_WORKSPACE_CAPABILITY_SET.has(permission) &&
+        (Boolean(membership) || workspace.visibility !== 'PRIVATE')
+      ) {
+        if (org.ownerId === actorId) {
           return true;
         }
 
-        const orgMember = org?.members?.[0];
-        if (orgMember && (decision !== false || isFullAccessRole(orgMember.role.key))) {
-          const hasOrgPerm = orgMember.role.permissions.some(
-            (rp: any) => rp.permission.key === permission && rp.granted !== false,
+        if (
+          orgMemberRaw?.status === 'ACTIVE' &&
+          (decision !== false || isFullAccessRole(orgMemberRaw.role?.key))
+        ) {
+          const hasOrgPerm = orgMemberRaw.role?.permissions?.some(
+            (rp: any) =>
+              rp.permission?.key === permission &&
+              rp.granted !== false &&
+              rp.scope !== PermissionScope.NO_ACCESS,
           );
           if (hasOrgPerm) return true;
         }
@@ -602,7 +781,11 @@ export class AuthorizationService {
 
       if (
         !organization ||
-        (organization.status === 'ARCHIVED' && permission !== PermissionKey.ORGANIZATION_RESTORE)
+        organization.deletedAt ||
+        ['DELETED', 'SUSPENDED'].includes(organization.status) ||
+        (organization.status === 'ARCHIVED' &&
+          permission !== PermissionKey.ORGANIZATION_RESTORE &&
+          permission !== PermissionKey.ORGANIZATION_DELETE)
       ) {
         return false;
       }
@@ -612,11 +795,18 @@ export class AuthorizationService {
         return true;
       }
 
+      if (OWNER_ONLY_PERMISSIONS.includes(permission as PermissionKey)) {
+        return false;
+      }
+
       // Check active organization membership
       const orgMember = organization.members?.[0];
       if (orgMember) {
         return orgMember.role.permissions.some(
-          (rp: any) => rp.permission.key === permission && rp.granted !== false,
+          (rp: any) =>
+            rp.permission.key === permission &&
+            rp.granted !== false &&
+            rp.scope !== PermissionScope.NO_ACCESS,
         );
       }
 
@@ -719,8 +909,13 @@ export class AuthorizationService {
     workspaceId: string,
   ): Promise<EffectivePermissionMatrix> {
     const cacheKey = `${workspaceId}:${actorId}`;
+    const redisVers = await this.readRedisCacheVersions(workspaceId, actorId);
     const cached = this.matrixCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now()) {
+    if (
+      cached &&
+      cached.expiresAt > Date.now() &&
+      (!redisVers || (cached.wsVer === redisVers.wsVer && cached.userVer === redisVers.userVer))
+    ) {
       return cached.data;
     }
 
@@ -731,7 +926,7 @@ export class AuthorizationService {
         include: {
           workspaceSettings: { select: { enabledModules: true, accessPolicy: true } },
           members: {
-            where: { userId: actorId, status: 'ACTIVE' },
+            where: { userId: actorId },
             include: {
               role: {
                 include: {
@@ -798,6 +993,37 @@ export class AuthorizationService {
       return { isOwner: false, workspaceStatus: 'FORBIDDEN', workspaceType: 'PERSONAL', role: null, permissions: {} };
     }
 
+    const org =
+      workspace.organizationId && typeof (this.prisma.organization as any)?.findUnique === 'function'
+        ? await this.prisma.organization
+            .findUnique({
+              where: { id: workspace.organizationId },
+              include: {
+                members: {
+                  where: { userId: actorId },
+                  include: {
+                    role: {
+                      include: {
+                        permissions: { include: { permission: true } },
+                      },
+                    },
+                  },
+                },
+              },
+            })
+            .catch(() => null)
+        : null;
+
+    if (org && (org.deletedAt || ['SUSPENDED', 'DELETED'].includes(org.status))) {
+      return {
+        isOwner: false,
+        workspaceStatus: 'SUSPENDED',
+        workspaceType: workspace.type || 'TEAM',
+        role: null,
+        permissions: {},
+      };
+    }
+
     const enabledModules = this.resolveWorkspaceEnabledModules(workspace);
     const permissions: Record<string, EffectivePermissionEntry> = {};
 
@@ -827,12 +1053,17 @@ export class AuthorizationService {
           : { id: 'system_owner', key: SystemRoleKey.OWNER, name: 'Workspace Owner', isSystemRole: true },
         permissions,
       };
-      this.matrixCache.set(cacheKey, { expiresAt: Date.now() + 15_000, data: ownerMatrix });
+      this.matrixCache.set(cacheKey, {
+        expiresAt: Date.now() + 15_000,
+        wsVer: redisVers?.wsVer,
+        userVer: redisVers?.userVer,
+        data: ownerMatrix,
+      });
       return ownerMatrix;
     }
 
     const membership = workspace.members?.[0];
-    if (membership && this.isMembershipExpired(membership)) {
+    if (membership && (membership.status && membership.status !== 'ACTIVE' || this.isMembershipExpired(membership))) {
       return {
         isOwner: false,
         workspaceStatus: workspace.status,
@@ -844,10 +1075,22 @@ export class AuthorizationService {
         permissions: {},
       };
     }
+    const orgMemberRaw = org?.members?.[0];
+    if (org && org.ownerId !== actorId && orgMemberRaw && orgMemberRaw.status !== 'ACTIVE') {
+      return {
+        isOwner: false,
+        workspaceStatus: workspace.status,
+        workspaceType: workspace.type || 'TEAM',
+        enabledModules,
+        role: null,
+        permissions: {},
+      };
+    }
+
     if (membership?.role) {
       for (const rp of membership.role.permissions as any[]) {
         const key = rp.permission?.key;
-        if (!key) continue;
+        if (!key || OWNER_ONLY_PERMISSIONS.includes(key as PermissionKey)) continue;
         const granted = rp.granted !== false && rp.scope !== PermissionScope.NO_ACCESS;
         const scope =
           (rp.scope as PermissionScope) ||
@@ -875,28 +1118,16 @@ export class AuthorizationService {
       }
     }
 
-    // Organization inheritance for org-linked workspaces
-    if (workspace.organizationId) {
-      const org = await this.prisma.organization
-        .findUnique({
-          where: { id: workspace.organizationId },
-          include: {
-            members: {
-              where: { userId: actorId, status: 'ACTIVE' },
-              include: {
-                role: {
-                  include: {
-                    permissions: { include: { permission: true } },
-                  },
-                },
-              },
-            },
-          },
-        })
-        .catch(() => null);
-
-      if (org?.ownerId === actorId) {
-        for (const key of Object.values(PermissionKey)) {
+    // Organization inheritance for active org-linked non-PRIVATE workspaces (explicit capability set only)
+    if (
+      org &&
+      !org.deletedAt &&
+      org.status === 'ACTIVE' &&
+      (workspace.type || '').toUpperCase() !== 'PERSONAL' &&
+      (Boolean(membership) || workspace.visibility !== 'PRIVATE')
+    ) {
+      if (org.ownerId === actorId) {
+        for (const key of ORG_INHERITED_WORKSPACE_CAPABILITIES) {
           if (!permissions[key]) {
             permissions[key] = {
               granted: true,
@@ -905,15 +1136,21 @@ export class AuthorizationService {
             };
           }
         }
-      } else if (org?.members?.[0]?.role) {
-        const fullOrgRole = isFullAccessRole(org.members[0].role.key);
-        for (const rp of org.members[0].role.permissions as any[]) {
+      } else if (orgMemberRaw?.status === 'ACTIVE' && orgMemberRaw.role) {
+        const fullOrgRole = isFullAccessRole(orgMemberRaw.role.key);
+        for (const rp of orgMemberRaw.role.permissions as any[]) {
           const key = rp.permission?.key;
+          if (!key || !ORG_INHERITED_WORKSPACE_CAPABILITY_SET.has(key) || OWNER_ONLY_PERMISSIONS.includes(key as PermissionKey)) {
+            continue;
+          }
           if (!fullOrgRole && this.teamDecision(workspace, membership, key) === false) continue;
-          if (key && rp.granted !== false && !permissions[key]) {
+          const granted = rp.granted !== false && rp.scope !== PermissionScope.NO_ACCESS;
+          if (granted && !permissions[key]) {
             permissions[key] = {
               granted: true,
-              scope: PermissionScope.ALL,
+              scope:
+                (rp.scope as PermissionScope) ||
+                getDefaultRolePermissionScope(orgMemberRaw.role.key, key),
               source: 'ORG_INHERITED',
             };
           }
@@ -983,7 +1220,12 @@ export class AuthorizationService {
       permissions,
     };
 
-    this.matrixCache.set(cacheKey, { expiresAt: Date.now() + 15_000, data: result });
+    this.matrixCache.set(cacheKey, {
+      expiresAt: Date.now() + 15_000,
+      wsVer: redisVers?.wsVer,
+      userVer: redisVers?.userVer,
+      data: result,
+    });
     return result;
   }
 
@@ -1026,12 +1268,16 @@ export class AuthorizationService {
         },
       });
 
-      if (org) {
+      if (org && !org.deletedAt && !['DELETED', 'SUSPENDED'].includes(org.status)) {
         if (org.ownerId === actorId) {
           return Object.values(PermissionKey);
         }
         org.members[0]?.role.permissions.forEach((rp: any) => {
-          if (rp.granted !== false) {
+          if (
+            rp.granted !== false &&
+            rp.scope !== PermissionScope.NO_ACCESS &&
+            !OWNER_ONLY_PERMISSIONS.includes(rp.permission.key as PermissionKey)
+          ) {
             permissions.add(rp.permission.key);
           }
         });
@@ -1283,8 +1529,13 @@ export class AuthorizationService {
     workspaceId: string,
   ): Promise<UserWorkspaceSecurityContext> {
     const revKey = `${workspaceId}:${actorId}`;
+    const redisVers = await this.readRedisCacheVersions(workspaceId, actorId);
     const cachedCtx = this.secCtxCache.get(revKey);
-    if (cachedCtx && cachedCtx.expiresAt > Date.now()) {
+    if (
+      cachedCtx &&
+      cachedCtx.expiresAt > Date.now() &&
+      (!redisVers || (cachedCtx.wsVer === redisVers.wsVer && cachedCtx.userVer === redisVers.userVer))
+    ) {
       return cachedCtx.data;
     }
 
@@ -1474,14 +1725,20 @@ export class AuthorizationService {
       }
     }
 
-    const departmentSet = new Set<string>();
+    const [deptHierarchy, reportSubtree, ledTeam] = await Promise.all([
+      resolveManagedAndMemberDepartmentIds(this.prisma, workspaceId, actorId, this.devStore).catch(() => null),
+      resolvePrimaryReportSubtreeUserIds(this.prisma, workspaceId, actorId, this.devStore).catch(() => null),
+      resolveLedWorkspaceTeamMemberIds(this.prisma, workspaceId, actorId, this.devStore).catch(() => null),
+    ]);
+
+    const departmentSet = new Set<string>(deptHierarchy?.memberDepartmentIds || []);
     if (employeeRow?.departmentId) departmentSet.add(employeeRow.departmentId);
     if (membershipRow?.departmentId) departmentSet.add(membershipRow.departmentId);
     for (const dm of deptMemberships || []) {
       if (dm?.departmentId) departmentSet.add(dm.departmentId);
     }
 
-    const managedDeptSet = new Set<string>();
+    const managedDeptSet = new Set<string>(deptHierarchy?.managedDepartmentIds || []);
     for (const d of managedDepts || []) {
       if (d?.id) managedDeptSet.add(d.id);
     }
@@ -1490,6 +1747,14 @@ export class AuthorizationService {
       if (dm?.departmentId && ['HEAD', 'MANAGER', 'LEAD'].includes(dr)) {
         managedDeptSet.add(dm.departmentId);
       }
+    }
+
+    const teamScopeSet = new Set<string>([
+      ...(reportSubtree?.allSubtreeUserIds || []),
+      ...(ledTeam?.memberUserIds || []),
+    ]);
+    for (const r of directReports || []) {
+      if (r?.userId) teamScopeSet.add(r.userId);
     }
 
     const effectivePermissions: string[] = [];
@@ -1527,9 +1792,7 @@ export class AuthorizationService {
       designation: employeeRow?.designation || membershipRow?.designation || null,
       departmentIds: Array.from(departmentSet),
       managedDepartmentIds: Array.from(managedDeptSet),
-      managedTeamScope: Array.from(
-        new Set((directReports || []).map((r: any) => r?.userId).filter(Boolean)),
-      ),
+      managedTeamScope: Array.from(teamScopeSet),
       projectAccess: (projectMemberships || []).map((pm: any) => ({
         projectId: pm.projectId,
         projectName: pm.project?.name,
@@ -1556,7 +1819,12 @@ export class AuthorizationService {
         permissionRevision,
       },
     };
-    this.secCtxCache.set(revKey, { expiresAt: Date.now() + this.SEC_CTX_TTL_MS, data: resolved });
+    this.secCtxCache.set(revKey, {
+      expiresAt: Date.now() + this.SEC_CTX_TTL_MS,
+      wsVer: redisVers?.wsVer,
+      userVer: redisVers?.userVer,
+      data: resolved,
+    });
     if (this.secCtxCache.size > 1000) {
       const oldest = this.secCtxCache.keys().next().value;
       if (oldest) this.secCtxCache.delete(oldest);

@@ -47,13 +47,16 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Helper to construct and persist an event within a transaction or directly.
+   * Helper to construct and durably persist an event within a transaction or standalone.
+   * Standalone events are persisted as PENDING first and transition to PUBLISHED only after
+   * registered handlers succeed, ensuring handler failures remain retryable with bounded backoff.
    */
   async recordEvent(
-    event: Omit<DomainEvent, 'eventId' | 'occurredAt' | 'eventVersion'> & {
+    event: Omit<DomainEvent, 'eventId' | 'occurredAt' | 'eventVersion' | 'resourceVersion'> & {
       eventId?: string;
       occurredAt?: string;
       eventVersion?: number;
+      resourceVersion?: number;
     },
     prismaTx?: Prisma.TransactionClient,
   ): Promise<DomainEvent> {
@@ -73,14 +76,7 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
       data: event.data,
     };
 
-    let immediateDispatched = false;
-    if (!prismaTx) {
-      immediateDispatched = true;
-      this.dispatchToHandlers(fullEvent).catch((err) => {
-        this.logger.warn(`Immediate dispatch failed for ${fullEvent.eventId}: ${err.message}`);
-      });
-    }
-
+    let persisted = false;
     try {
       await client.outboxEvent.create({
         data: {
@@ -93,18 +89,72 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
           aggregateId: fullEvent.resourceId,
           aggregateVersion: fullEvent.resourceVersion,
           payload: JSON.stringify(fullEvent),
-          status: immediateDispatched ? 'PUBLISHED' : 'PENDING',
-          processedAt: immediateDispatched ? new Date() : null,
+          status: 'PENDING',
+          processedAt: null,
           availableAt: new Date(),
         },
       });
+      persisted = true;
     } catch (err: any) {
       // Inside a transaction the change and its event belong together
       if (prismaTx) throw err;
-      this.logger.warn(`Failed to persist outbox event: ${err.message}`);
+      this.logger.warn(`Failed to persist outbox event ${fullEvent.eventId}: ${err.message}`);
+    }
+
+    if (!prismaTx) {
+      await this.dispatchStandaloneNow(fullEvent, persisted);
     }
 
     return fullEvent;
+  }
+
+  private async dispatchStandaloneNow(fullEvent: DomainEvent, persisted: boolean): Promise<void> {
+    const completedIndices = new Set<number>();
+    if (persisted && typeof this.prisma.outboxEvent?.updateMany === 'function') {
+      const claim = await this.prisma.outboxEvent
+        .updateMany({
+          where: { id: fullEvent.eventId, status: 'PENDING' },
+          data: { status: 'PROCESSING', attempts: { increment: 1 } },
+        })
+        .catch(() => ({ count: 1 }));
+      if (claim.count === 0) {
+        // Already claimed by background poller worker
+        return;
+      }
+    }
+
+    try {
+      await this.dispatchToHandlers(fullEvent, completedIndices);
+      if (persisted && typeof this.prisma.outboxEvent?.update === 'function') {
+        await this.prisma.outboxEvent
+          .update({
+            where: { id: fullEvent.eventId },
+            data: { status: 'PUBLISHED', processedAt: new Date(), lastErrorCode: null },
+          })
+          .catch(() => null);
+      }
+    } catch (err: any) {
+      this.logger.warn(
+        `Immediate dispatch failed for outbox event ${fullEvent.eventId} (${fullEvent.eventType}): ${err?.message}`,
+      );
+      if (persisted && typeof this.prisma.outboxEvent?.update === 'function') {
+        const retryAt = new Date(Date.now() + 4000);
+        await this.prisma.outboxEvent
+          .update({
+            where: { id: fullEvent.eventId },
+            data: {
+              status: 'FAILED',
+              availableAt: retryAt,
+              lastErrorCode: String(err?.message || 'DISPATCH_ERROR').slice(0, 200),
+              payload: JSON.stringify({
+                ...fullEvent,
+                __completedHandlerIndices: Array.from(completedIndices),
+              }),
+            },
+          })
+          .catch(() => null);
+      }
+    }
   }
 
   /**
@@ -131,12 +181,16 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
 
     try {
       const now = new Date();
-      // Events a stopped server left half-way
+      // Events a stopped server left half-way (recover stale PROCESSING rows older than 2 minutes)
       if (now.getTime() - this.lastRecovery > 60_000 && typeof this.prisma.outboxEvent.updateMany === 'function') {
         this.lastRecovery = now.getTime();
         await this.prisma.outboxEvent.updateMany({
-          where: { status: 'PROCESSING', updatedAt: { lt: new Date(now.getTime() - 300_000) } },
-          data: { status: 'FAILED' },
+          where: { status: 'PROCESSING', updatedAt: { lt: new Date(now.getTime() - 120_000) }, attempts: { lt: 5 } },
+          data: { status: 'FAILED', lastErrorCode: 'STALE_WORKER_LOCK' },
+        });
+        await this.prisma.outboxEvent.updateMany({
+          where: { status: 'PROCESSING', updatedAt: { lt: new Date(now.getTime() - 120_000) }, attempts: { gte: 5 } },
+          data: { status: 'DEAD_LETTER', lastErrorCode: 'MAX_ATTEMPTS_EXCEEDED' },
         });
       }
       const events = await this.prisma.outboxEvent.findMany({
@@ -151,40 +205,63 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
 
       if (events.length === 0) return 0;
 
+      let processedCount = 0;
       for (const record of events) {
+        const parsedEnvelope = JSON.parse(record.payload);
+        const completedIndices = new Set<number>(
+          Array.isArray(parsedEnvelope.__completedHandlerIndices) ? parsedEnvelope.__completedHandlerIndices : [],
+        );
         try {
-          // Mark PROCESSING
-          await this.prisma.outboxEvent.update({
-            where: { id: record.id },
-            data: { status: 'PROCESSING', attempts: { increment: 1 } },
-          });
+          // Atomic claim across multiple competing workers
+          if (typeof this.prisma.outboxEvent.updateMany === 'function') {
+            const claim = await this.prisma.outboxEvent.updateMany({
+              where: {
+                id: record.id,
+                status: { in: ['PENDING', 'FAILED'] },
+                attempts: { lt: 5 },
+              },
+              data: { status: 'PROCESSING', attempts: { increment: 1 } },
+            });
+            if (claim.count === 0) continue;
+          } else {
+            await this.prisma.outboxEvent.update({
+              where: { id: record.id },
+              data: { status: 'PROCESSING', attempts: { increment: 1 } },
+            });
+          }
 
-          const domainEvent: DomainEvent = JSON.parse(record.payload);
-          await this.dispatchToHandlers(domainEvent);
+          const { __completedHandlerIndices: _skip, ...domainEvent } = parsedEnvelope;
+          await this.dispatchToHandlers(domainEvent as DomainEvent, completedIndices);
 
           // Mark PUBLISHED
           await this.prisma.outboxEvent.update({
             where: { id: record.id },
-            data: { status: 'PUBLISHED', processedAt: new Date() },
+            data: { status: 'PUBLISHED', processedAt: new Date(), lastErrorCode: null },
           });
+          processedCount++;
         } catch (err: any) {
-          const nextAttempt = record.attempts + 1;
-          const delaySeconds = Math.pow(2, nextAttempt) * 2; // exponential backoff: 4s, 8s, 16s...
+          const nextAttempt = (record.attempts || 0) + 1;
+          const delaySeconds = Math.min(300, Math.pow(2, nextAttempt) * 2); // bounded exponential backoff: 4s..300s
           const retryTime = new Date(Date.now() + delaySeconds * 1000);
+          const { __completedHandlerIndices: _old, ...cleanEnvelope } = parsedEnvelope;
 
           await this.prisma.outboxEvent.update({
             where: { id: record.id },
             data: {
               status: nextAttempt >= 5 ? 'DEAD_LETTER' : 'FAILED',
               availableAt: retryTime,
-              lastErrorCode: err.message || 'DISPATCH_ERROR',
+              lastErrorCode: String(err?.message || 'DISPATCH_ERROR').slice(0, 200),
+              payload: JSON.stringify({
+                ...cleanEnvelope,
+                __completedHandlerIndices: Array.from(completedIndices),
+              }),
             },
           });
           this.logger.error(`Error processing outbox event ${record.id}: ${err.message}`);
         }
       }
 
-      return events.length;
+      return processedCount;
     } catch (err: any) {
       if (!this.devModeLogged) {
         this.logger.warn(`Outbox poller database unavailable (running in dev fallback mode): ${err.message}`);
@@ -197,10 +274,10 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Internal dispatcher calling registered handlers.
+   * Internal dispatcher calling registered handlers, skipping already-completed handler indices on partial-failure retry.
    */
-  private async dispatchToHandlers(event: DomainEvent) {
-    if (event.eventId) {
+  private async dispatchToHandlers(event: DomainEvent, completedIndices?: Set<number>) {
+    if (event.eventId && (!completedIndices || completedIndices.size === 0)) {
       if (this.dispatchedEventIds.has(event.eventId)) return;
       this.dispatchedEventIds.add(event.eventId);
       if (this.dispatchedEventIds.size > 1000) {
@@ -214,11 +291,13 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
     const allHandlers = [...specificHandlers, ...wildcardHandlers];
 
     try {
-      for (const handler of allHandlers) {
-        await handler(event);
+      for (let idx = 0; idx < allHandlers.length; idx++) {
+        if (completedIndices?.has(idx)) continue;
+        await allHandlers[idx](event);
+        completedIndices?.add(idx);
       }
     } catch (err) {
-      // A retry has to reach the handlers again
+      // A retry has to reach the remaining failed handlers again
       if (event.eventId) this.dispatchedEventIds.delete(event.eventId);
       throw err;
     }

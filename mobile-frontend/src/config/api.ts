@@ -100,6 +100,8 @@ export const API_PATHS = {
   NOTIFICATIONS_CONSENTS: '/notifications/consents',
   NOTIFICATIONS_PUSH_STATUS: '/notifications/push-status',
   NOTIFICATIONS_DEVICES: '/notifications/devices',
+  NOTIFICATIONS_MUTES: '/notifications/mutes',
+  NOTIFICATIONS_PUSH_RECEIPTS: '/notifications/push/receipts',
   PUSH_SUBSCRIPTIONS: '/push/subscriptions',
   ME_ANNOUNCEMENTS: '/me/announcements',
   ME_ANNOUNCEMENTS_PREFERENCES: '/me/announcements/preferences',
@@ -212,6 +214,13 @@ export const apiPaths = {
   automationSimulate: (): string => '/automations/simulate',
   automationExecutions: (automationId: string): string =>
     `/automations/${enc(automationId)}/executions`,
+  // Automation Studio foundation (Part 1): shared capability contract and definitions
+  workspaceAutomationCapabilities: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/automations/capabilities`,
+  workspaceAutomationDefinitionValidate: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/automations/definitions/validate`,
+  automationDefinition: (automationId: string): string =>
+    `/automations/${enc(automationId)}/definition`,
 
   // Part 8 — Ideas & Idea AI
   workspaceIdeas: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/ideas`,
@@ -294,6 +303,8 @@ export const apiPaths = {
   workspaceAiUsage: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/ai/usage`,
   workspaceAiBilling: (workspaceId: string): string =>
     `/workspaces/${enc(workspaceId)}/ai/billing`,
+  workspaceBilling: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/billing`,
+  workspaceModularBilling: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/billing/modular`,
   workspaceTasksAiContext: (workspaceId: string): string =>
     `/workspaces/${enc(workspaceId)}/tasks/ai/context`,
   workspaceTasksAiTranscribe: (workspaceId: string): string =>
@@ -329,6 +340,10 @@ export const apiPaths = {
 
   // Part 9 — Workload
   workspaceWorkload: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/workload`,
+
+  // Location Intelligence (location-intel.controller.ts)
+  locationIntel: (workspaceId: string, sub: string): string =>
+    `/workspaces/${enc(workspaceId)}/location-intelligence/${sub}`,
 
   // Part 9 — Attendance & leave (hr.controller.ts)
   workspaceAttendance: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/attendance`,
@@ -555,7 +570,8 @@ export const apiPaths = {
   departmentMemberRole: (departmentId: string, userId: string): string => `/departments/${enc(departmentId)}/members/${enc(userId)}/role`,
   departmentRead: (departmentId: string, what: 'tasks' | 'reports' | 'activity' | 'structure'): string => `/departments/${enc(departmentId)}/${what}`,
   // ---- Repo unit 13
-  notificationAction: (id: string, action: 'read' | 'unread' | 'archive' | 'restore' | 'snooze'): string => `/notifications/${enc(id)}/${action}`,
+  notificationAction: (id: string, action: 'read' | 'unread' | 'archive' | 'restore' | 'snooze' | 'acknowledge' | 'open'): string => `/notifications/${enc(id)}/${action}`,
+  notificationMute: (id: string): string => `/notifications/mutes/${enc(id)}`,
   notificationDevice: (id: string): string => `/notifications/devices/${enc(id)}`,
   pushSubscription: (id: string): string => `/push/subscriptions/${enc(id)}`,
   announcementDismiss: (id: string): string => `/me/announcements/${enc(id)}/dismiss`,
@@ -577,4 +593,37 @@ export const apiPaths = {
   workspaceActivityPart: (w: string, part: 'counts' | 'export'): string => `/workspaces/${enc(w)}/activity/${part}`,
   workspaceActivityItem: (w: string, activityId: string): string => `/workspaces/${enc(w)}/activity/${enc(activityId)}`,
   workspaceInsights: (w: string): string => `/workspaces/${enc(w)}/analytics/insights`,
+  // ---- HRMS module
+  workspaceHrmsStatus: (w: string): string => `/workspaces/${enc(w)}/hrms/status`,
+  workspaceHrmsDashboard: (w: string): string => `/workspaces/${enc(w)}/hrms/dashboard`,
+  workspaceHrmsEmployees: (w: string): string => `/workspaces/${enc(w)}/hrms/employees`,
+  workspaceHrmsEmployee: (w: string, employeeId: string): string => `/workspaces/${enc(w)}/hrms/employees/${enc(employeeId)}`,
+  workspaceHrmsOrgChart: (w: string): string => `/workspaces/${enc(w)}/hrms/org/chart`,
+  workspaceHrmsDocuments: (w: string): string => `/workspaces/${enc(w)}/hrms/documents`,
+  workspaceHrmsDocumentAcknowledge: (w: string, documentId: string): string => `/workspaces/${enc(w)}/hrms/documents/${enc(documentId)}/acknowledge`,
+  workspaceHrmsLeaveDashboard: (w: string): string => `/workspaces/${enc(w)}/hrms/leave/dashboard`,
+  workspaceHrmsLeaveRequests: (w: string): string => `/workspaces/${enc(w)}/hrms/leave/requests`,
+  workspaceHrmsLeaveDecision: (w: string, id: string, action: 'approve' | 'reject' | 'cancel'): string =>
+    `/workspaces/${enc(w)}/hrms/leave/requests/${enc(id)}/${action}`,
+  workspaceHrmsRoster: (w: string): string => `/workspaces/${enc(w)}/hrms/roster`,
+  workspaceHrmsWorkforceRequests: (w: string): string => `/workspaces/${enc(w)}/hrms/workforce-requests`,
+  workspaceHrmsWorkforceDecision: (w: string, id: string, action: 'approve' | 'reject'): string =>
+    `/workspaces/${enc(w)}/hrms/workforce-requests/${enc(id)}/${action}`,
+  workspaceHrmsHolidays: (w: string): string => `/workspaces/${enc(w)}/hrms/holiday-calendars`,
+  workspaceHrmsPolicies: (w: string): string => `/workspaces/${enc(w)}/hrms/policies`,
+  workspaceHrmsPolicyAcknowledge: (w: string, policyId: string): string =>
+    `/workspaces/${enc(w)}/hrms/policies/${enc(policyId)}/acknowledge`,
+  workspaceHrmsPayrollDashboard: (w: string): string => `/workspaces/${enc(w)}/hrms/payroll/dashboard`,
+  workspaceHrmsPayslips: (w: string): string => `/workspaces/${enc(w)}/hrms/payroll/payslips`,
+  workspaceHrmsPayslip: (w: string, payslipId: string): string =>
+    `/workspaces/${enc(w)}/hrms/payroll/payslips/${enc(payslipId)}`,
+  workspaceHrmsPayslipPdf: (w: string, payslipId: string): string =>
+    `/workspaces/${enc(w)}/hrms/payroll/payslips/${enc(payslipId)}/pdf`,
+  workspaceHrmsExpenseCategories: (w: string): string =>
+    `/workspaces/${enc(w)}/hrms/payroll/expense-categories`,
+  workspaceHrmsExpenses: (w: string): string => `/workspaces/${enc(w)}/hrms/payroll/expenses`,
+  workspaceHrmsExpenseDecide: (w: string, claimId: string): string =>
+    `/workspaces/${enc(w)}/hrms/payroll/expenses/${enc(claimId)}/decide`,
+  workspaceHrmsLoans: (w: string): string => `/workspaces/${enc(w)}/hrms/payroll/loans`,
+  workspaceHrmsBenefits: (w: string): string => `/workspaces/${enc(w)}/hrms/payroll/benefits`,
 } as const;

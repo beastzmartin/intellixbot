@@ -194,12 +194,16 @@ export class NotificationProviderService implements OnModuleInit {
         dailyLimit: 50000,
         configJson: JSON.stringify({
           providerType: 'FCM',
+          credentialMode: 'SERVICE_ACCOUNT',
+          environment: 'production',
           projectId: '',
           serviceAccountEmail: '',
+          androidChannelId: 'general',
+          defaultTtlSeconds: 86400,
           apnsTeamId: '',
           apnsKeyId: '',
           apnsBundleId: '',
-          note: 'Mobile push stays disabled until mobile app build and FCM/APNs credentials are configured.',
+          note: 'Mobile push stays disabled until the Firebase project credentials are configured and app builds register devices.',
         }),
       },
     ];
@@ -237,8 +241,10 @@ export class NotificationProviderService implements OnModuleInit {
     if (row.providerType === 'FCM' || row.providerType === 'APNS') {
       const missing: string[] = [];
       if (!String(cfg.projectId || '').trim()) missing.push('projectId');
-      if (!String(cfg.serviceAccountEmail || '').trim()) missing.push('serviceAccountEmail');
-      if (!String(creds.privateKeyPem || '').trim()) missing.push('privateKeyPem');
+      if (cfg.credentialMode !== 'ADC_METADATA') {
+        if (!String(cfg.serviceAccountEmail || '').trim()) missing.push('serviceAccountEmail');
+        if (!String(creds.privateKeyPem || '').trim()) missing.push('privateKeyPem');
+      }
       return { isConfigured: missing.length === 0, missingFields: missing };
     }
     return { isConfigured: false, missingFields: ['providerType'] };
@@ -439,9 +445,57 @@ export class NotificationProviderService implements OnModuleInit {
       }
     }
 
+    if (row.providerType === 'FCM') {
+      if (mergedConfig.credentialMode && !['SERVICE_ACCOUNT', 'ADC_METADATA'].includes(mergedConfig.credentialMode)) {
+        throw new BadRequestException({ code: 'INVALID_CREDENTIAL_MODE', message: 'Credential mode must be SERVICE_ACCOUNT or ADC_METADATA.' });
+      }
+      if (mergedConfig.environment && !['development', 'staging', 'production'].includes(mergedConfig.environment)) {
+        throw new BadRequestException({ code: 'INVALID_ENVIRONMENT', message: 'Environment must be development, staging or production.' });
+      }
+      if (mergedConfig.projectId !== undefined) {
+        const pid = String(mergedConfig.projectId || '').trim();
+        if (pid && !/^[a-z][a-z0-9-]{4,61}[a-z0-9]$/.test(pid)) {
+          throw new BadRequestException({ code: 'INVALID_PROJECT_ID', message: 'That does not look like a Firebase project ID.' });
+        }
+        mergedConfig.projectId = pid;
+      }
+      if (mergedConfig.defaultTtlSeconds !== undefined) {
+        mergedConfig.defaultTtlSeconds = Math.max(0, Math.min(2_419_200, Number(mergedConfig.defaultTtlSeconds) || 86400));
+      }
+      if (mergedConfig.androidChannelId !== undefined) {
+        const ch = String(mergedConfig.androidChannelId || '').trim();
+        mergedConfig.androidChannelId = /^[A-Za-z0-9_.-]{1,64}$/.test(ch) ? ch : 'general';
+      }
+    }
+
     const existingCreds = this.open(row.key, row.credentialsEncrypted);
     const updatedCreds = { ...existingCreds };
     let credentialsChanged = Boolean(input.rotateCredentials);
+
+    // A pasted Firebase service account key file is split into its parts; the
+    // file itself is never stored and the private key never leaves the server.
+    if (row.providerType === 'FCM' && typeof input.credentials?.serviceAccountJson === 'string' && input.credentials.serviceAccountJson.trim()) {
+      const parsed = parseFirebaseServiceAccount(input.credentials.serviceAccountJson);
+      if (mergedConfig.projectId && mergedConfig.projectId !== parsed.projectId) {
+        throw new BadRequestException({
+          code: 'SERVICE_ACCOUNT_PROJECT_MISMATCH',
+          message: `The key belongs to project ${parsed.projectId}, but the provider is set to ${mergedConfig.projectId}.`,
+        });
+      }
+      mergedConfig.projectId = parsed.projectId;
+      mergedConfig.serviceAccountEmail = parsed.clientEmail;
+      mergedConfig.credentialMode = 'SERVICE_ACCOUNT';
+      updatedCreds.privateKeyPem = parsed.privateKeyPem;
+      credentialsChanged = true;
+      delete (input.credentials as Record<string, unknown>).serviceAccountJson;
+    }
+    if (row.providerType === 'FCM' && typeof input.credentials?.privateKeyPem === 'string' && input.credentials.privateKeyPem.trim()) {
+      if (!/-----BEGIN (RSA )?PRIVATE KEY-----/.test(input.credentials.privateKeyPem)) {
+        throw new BadRequestException({ code: 'INVALID_PRIVATE_KEY', message: 'The private key must be a PEM private key.' });
+      }
+      // Keys copied out of a JSON file often keep literal backslash-n sequences.
+      input.credentials.privateKeyPem = input.credentials.privateKeyPem.replace(/\\n/g, '\n');
+    }
 
     if (input.credentials) {
       for (const [k, v] of Object.entries(input.credentials)) {
@@ -722,7 +776,42 @@ export class NotificationProviderService implements OnModuleInit {
       }
     }
 
-    if (row.providerType === 'WEB_PUSH_VAPID' || row.providerType === 'FCM' || row.providerType === 'APNS') {
+    if (row.providerType === 'FCM') {
+      const runtime = await this.getActiveMobilePushRuntimeConfig();
+      const comp = this.computeProviderCompleteness(row, this.safeJson<Record<string, any>>(row.configJson, {}), this.open(row.key, row.credentialsEncrypted));
+      const activeDeviceTokens = await this.prisma.notificationDeviceToken.count({
+        where: { status: 'ACTIVE', platform: { in: ['ANDROID', 'IOS'] } },
+      });
+      if (!comp.isConfigured) {
+        return { ok: false, message: `Provider missing credentials: ${comp.missingFields.join(', ')}.`, activeDeviceTokens };
+      }
+      const res = await this.pushTransport.verifyFcmCredentials(runtime);
+      await this.prisma.notificationProvider.update({
+        where: { id: row.id },
+        data: {
+          lastTestedAt: now,
+          lastTestStatus: res.ok ? 'SUCCESS' : 'FAILED',
+          status: res.ok ? (row.isEnabled ? 'CONNECTED' : 'CONFIGURED') : 'FAILED',
+          lastConnectedAt: res.ok ? now : row.lastConnectedAt,
+          lastError: res.ok ? null : sanitizeIntegrationError(res.message, [runtime.privateKeyPem]),
+          lastFailureAt: res.ok ? row.lastFailureAt : now,
+        },
+      });
+      await this.audit.record({
+        scope: 'PLATFORM',
+        actorUserId: actor.userId,
+        actorLabel: actor.label,
+        action: 'PROVIDER_CONNECTION_TESTED',
+        targetType: 'notification_provider',
+        targetId: row.key,
+        after: { ok: res.ok, latencyMs: res.latencyMs },
+        reason: 'Verified Firebase Cloud Messaging credentials',
+        ipAddress: actor.ipAddress,
+      });
+      return { ok: res.ok, message: res.message, latencyMs: res.latencyMs, activeDeviceTokens };
+    }
+
+    if (row.providerType === 'WEB_PUSH_VAPID' || row.providerType === 'APNS') {
       const cfg = this.safeJson<Record<string, any>>(row.configJson, {});
       const creds = this.open(row.key, row.credentialsEncrypted);
       const comp = this.computeProviderCompleteness(row, cfg, creds);
@@ -1242,6 +1331,76 @@ export class NotificationProviderService implements OnModuleInit {
     return res;
   }
 
+  /**
+   * Sends a real test notification to the calling admin's own registered
+   * mobile devices. Nobody else is ever targeted.
+   */
+  async sendTestPush(keyOrId: string, actor: ProviderActor) {
+    const row = await this.prisma.notificationProvider.findFirst({ where: { OR: [{ key: keyOrId }, { id: keyOrId }] } });
+    if (!row) throw new NotFoundException({ code: 'PROVIDER_NOT_FOUND', message: 'Provider not found.' });
+    if (row.providerType !== 'FCM') {
+      throw new BadRequestException({ code: 'TEST_PUSH_UNSUPPORTED', message: 'Test pushes are available for Firebase Cloud Messaging only.' });
+    }
+    if (!actor.userId) throw new BadRequestException({ code: 'ACTOR_REQUIRED', message: 'Sign in to send a test push.' });
+    const runtime = await this.getActiveMobilePushRuntimeConfig();
+    if (!runtime.isConfigured) {
+      throw new BadRequestException({ code: 'PROVIDER_NOT_CONFIGURED', message: 'Save the Firebase credentials first.' });
+    }
+    const devices = await this.prisma.notificationDeviceToken.findMany({
+      where: { userId: actor.userId, status: 'ACTIVE', platform: { in: ['ANDROID', 'IOS'] } },
+      take: 10,
+    });
+    if (devices.length === 0) {
+      return {
+        ok: false,
+        message: 'You have no registered mobile devices. Sign in on the mobile app and turn on notifications, then try again.',
+        results: [],
+      };
+    }
+    const results: Array<{ deviceId: string; platform: string; deviceName: string | null; ok: boolean; status: string; message?: string }> = [];
+    for (const d of devices) {
+      const r = await this.pushTransport.sendMobilePush(runtime, d.token, {
+        title: 'Test notification',
+        body: 'Push notifications are working on this device.',
+        priority: 'HIGH',
+        ttlSeconds: 300,
+        collapseKey: 'provider-test',
+        androidChannelId: runtime.androidChannelId,
+        data: { kind: 'PROVIDER_TEST' },
+      });
+      if (r.status === 'EXPIRED') {
+        await this.prisma.notificationDeviceToken.update({ where: { id: d.id }, data: { status: 'EXPIRED' } });
+      }
+      results.push({
+        deviceId: d.id,
+        platform: d.platform,
+        deviceName: d.deviceName,
+        ok: r.success,
+        status: r.status,
+        message: r.success ? 'Accepted by Firebase' : r.errorMessage,
+      });
+    }
+    await this.audit.record({
+      scope: 'PLATFORM',
+      actorUserId: actor.userId,
+      actorLabel: actor.label,
+      action: 'PROVIDER_TEST_PUSH_SENT',
+      targetType: 'notification_provider',
+      targetId: row.key,
+      after: { devices: results.length, accepted: results.filter((r) => r.ok).length },
+      reason: 'Sent a test push to the admin\'s own devices',
+      ipAddress: actor.ipAddress,
+    });
+    const accepted = results.filter((r) => r.ok).length;
+    return {
+      ok: accepted > 0,
+      message: accepted
+        ? `Firebase accepted the test for ${accepted} of ${results.length} device(s). Check the device to confirm it arrived.`
+        : 'Firebase did not accept the test for any device.',
+      results,
+    };
+  }
+
   async getProviderHealthSummary() {
     const providers = await this.listProviders();
     const recentFailures = await this.prisma.notificationDelivery.findMany({
@@ -1297,9 +1456,13 @@ export class NotificationProviderService implements OnModuleInit {
     isEnabled: boolean;
     isConfigured: boolean;
     providerType: 'FCM' | 'APNS';
+    credentialMode: 'SERVICE_ACCOUNT' | 'ADC_METADATA';
+    environment: string;
     projectId: string;
     serviceAccountEmail: string;
     privateKeyPem: string;
+    androidChannelId: string;
+    defaultTtlSeconds: number;
     apnsTeamId: string;
     apnsKeyId: string;
     apnsBundleId: string;
@@ -1314,15 +1477,20 @@ export class NotificationProviderService implements OnModuleInit {
     const serviceAccountEmail = String(cfg.serviceAccountEmail || '').trim();
     const privateKeyPem = String(creds.privateKeyPem || '').trim();
     const pType: 'FCM' | 'APNS' = cfg.providerType === 'APNS' ? 'APNS' : 'FCM';
+    const credentialMode: 'SERVICE_ACCOUNT' | 'ADC_METADATA' = cfg.credentialMode === 'ADC_METADATA' ? 'ADC_METADATA' : 'SERVICE_ACCOUNT';
     return {
       providerId: row?.id,
       providerKey: row?.key || 'MOBILE_PUSH_FCM',
       isEnabled: Boolean(row?.isEnabled),
-      isConfigured: Boolean(projectId && serviceAccountEmail && privateKeyPem),
+      isConfigured: Boolean(projectId && (credentialMode === 'ADC_METADATA' || (serviceAccountEmail && privateKeyPem))),
       providerType: pType,
+      credentialMode,
+      environment: String(cfg.environment || 'production'),
       projectId,
       serviceAccountEmail,
       privateKeyPem,
+      androidChannelId: String(cfg.androidChannelId || 'general'),
+      defaultTtlSeconds: Number(cfg.defaultTtlSeconds || 86400),
       apnsTeamId: String(cfg.apnsTeamId || '').trim(),
       apnsKeyId: String(cfg.apnsKeyId || '').trim(),
       apnsBundleId: String(cfg.apnsBundleId || '').trim(),
@@ -1354,4 +1522,33 @@ export class NotificationProviderService implements OnModuleInit {
       await this.recordProviderAttemptTelemetry(row, success, errorMessage);
     }
   }
+}
+
+/**
+ * Parses a Firebase service account key file (JSON) into the three fields the
+ * FCM HTTP v1 OAuth flow needs. Throws a 400 with a plain message on bad input.
+ */
+export function parseFirebaseServiceAccount(raw: string): { projectId: string; clientEmail: string; privateKeyPem: string } {
+  let obj: any;
+  try {
+    obj = JSON.parse(raw);
+  } catch {
+    throw new BadRequestException({ code: 'INVALID_SERVICE_ACCOUNT', message: 'The service account key is not valid JSON.' });
+  }
+  if (!obj || obj.type !== 'service_account') {
+    throw new BadRequestException({ code: 'INVALID_SERVICE_ACCOUNT', message: 'This is not a service account key file.' });
+  }
+  const projectId = String(obj.project_id || '').trim();
+  const clientEmail = String(obj.client_email || '').trim();
+  const privateKeyPem = String(obj.private_key || '').trim();
+  if (!projectId || !clientEmail || !/-----BEGIN (RSA )?PRIVATE KEY-----/.test(privateKeyPem)) {
+    throw new BadRequestException({
+      code: 'INVALID_SERVICE_ACCOUNT',
+      message: 'The key file must contain project_id, client_email and private_key.',
+    });
+  }
+  if (!/^[^@\s]+@[^@\s]+\.iam\.gserviceaccount\.com$/.test(clientEmail)) {
+    throw new BadRequestException({ code: 'INVALID_SERVICE_ACCOUNT', message: 'client_email is not a Google service account address.' });
+  }
+  return { projectId, clientEmail, privateKeyPem };
 }

@@ -11,7 +11,11 @@ import { Server, Socket } from 'socket.io';
 import { Logger, Optional } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
-import { SubscriptionService } from '../services/subscription.service';
+import {
+  SubscriptionService,
+  parseSocketChannel,
+  toWorkspaceQualifiedRoom,
+} from '../services/subscription.service';
 import { PresenceService, PresenceUser } from '../services/presence.service';
 import { OutboxService } from '../../events/services/outbox.service';
 import { DomainEvent } from '../../events/interfaces/domain-event.interface';
@@ -29,6 +33,7 @@ interface AuthenticatedSocket extends Socket {
       avatarUrl?: string | null;
       sessionId: string;
     };
+    channelRooms?: Record<string, string>;
   };
 }
 
@@ -155,18 +160,20 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
           .findUnique({ where: { id: user.sessionId }, include: { user: true } })
           .catch(() => null)) ||
         (isLocalDevEnvironment() ? SessionService.getDevSession(user.sessionId) : null);
-      if (!session || session.revokedAt || new Date() > session.expiresAt) {
+      if (!session || session.revokedAt || new Date() > session.expiresAt || session.user.status !== 'ACTIVE') {
         client.disconnect(true);
         return { error: 'UNAUTHORIZED' };
       }
-      await requestAuthContext.run({ user: session.user, session }, async () => {
-        const [scope, id] = String(data.channel || '').split(':');
-        if (scope === 'workspace' && id) await this.signInPolicy?.assertSatisfied(user.id, id);
-        await this.subscriptionService.authorizeSubscription(user.id, data.channel);
+      const sub = await requestAuthContext.run({ user: session.user, session }, async () => {
+        const result = await this.subscriptionService.authorizeSubscriptionDetailed(user.id, data.channel);
+        if (result.workspaceId) await this.signInPolicy?.assertSatisfied(user.id, result.workspaceId);
+        return result;
       });
-      client.join(data.channel);
-      this.logger.debug(`User ${user.id} subscribed to ${data.channel}`);
-      return { success: true, channel: data.channel };
+      client.join(sub.roomName);
+      client.data.channelRooms = client.data.channelRooms || {};
+      client.data.channelRooms[data.channel] = sub.roomName;
+      this.logger.debug(`User ${user.id} subscribed to ${sub.roomName} (requested=${data.channel})`);
+      return { success: true, channel: data.channel, room: sub.roomName };
     } catch (err: any) {
       this.logger.warn(`User ${user.id} subscription denied to ${data.channel}: ${err.message}`);
       return { error: 'SUBSCRIPTION_DENIED', message: err.message };
@@ -178,8 +185,34 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     @ConnectedSocket() client: AuthenticatedSocket,
     @MessageBody() data: { channel: string },
   ) {
-    client.leave(data.channel);
+    const mapped = client.data?.channelRooms?.[data.channel];
+    if (mapped) {
+      client.leave(mapped);
+      delete client.data.channelRooms![data.channel];
+    }
+    const parsed = parseSocketChannel(data.channel);
+    if (parsed && ['project', 'task', 'department'].includes(parsed.scope)) {
+      const suffix = `:${parsed.scope}:${parsed.id}`;
+      for (const r of Array.from(client.rooms || [])) {
+        if (r === data.channel || r.endsWith(suffix)) {
+          client.leave(r);
+        }
+      }
+    } else {
+      client.leave(data.channel);
+    }
     return { success: true, channel: data.channel };
+  }
+
+  private resolveSubscribedTaskRoom(client: AuthenticatedSocket, taskId: string): string | null {
+    const mapped = client.data?.channelRooms?.[`task:${taskId}`];
+    if (mapped && client.rooms?.has(mapped)) return mapped;
+    for (const r of Array.from(client.rooms || [])) {
+      if (r.startsWith('ws:') && r.endsWith(`:task:${taskId}`)) {
+        return r;
+      }
+    }
+    return null;
   }
 
   @SubscribeMessage('viewing:start')
@@ -188,7 +221,9 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     @MessageBody() data: { taskId: string },
   ) {
     const user = client.data?.user;
-    if (!user || !data.taskId || !client.rooms?.has(`task:${data.taskId}`)) return;
+    if (!user || !data.taskId) return;
+    const room = this.resolveSubscribedTaskRoom(client, data.taskId);
+    if (!room) return;
 
     const presenceUser: PresenceUser = {
       id: user.id,
@@ -197,7 +232,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     };
 
     const viewers = this.presenceService.setTaskViewer(data.taskId, presenceUser);
-    this.server.to(`task:${data.taskId}`).emit('task.viewers.changed', {
+    this.server.to(room).emit('task.viewers.changed', {
       taskId: data.taskId,
       viewers,
     });
@@ -209,10 +244,12 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     @MessageBody() data: { taskId: string },
   ) {
     const user = client.data?.user;
-    if (!user || !data.taskId || !client.rooms?.has(`task:${data.taskId}`)) return;
+    if (!user || !data.taskId) return;
+    const room = this.resolveSubscribedTaskRoom(client, data.taskId);
+    if (!room) return;
 
     const viewers = this.presenceService.removeTaskViewer(data.taskId, user.id);
-    this.server.to(`task:${data.taskId}`).emit('task.viewers.changed', {
+    this.server.to(room).emit('task.viewers.changed', {
       taskId: data.taskId,
       viewers,
     });
@@ -224,7 +261,9 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     @MessageBody() data: { taskId: string },
   ) {
     const user = client.data?.user;
-    if (!user || !data.taskId || !client.rooms?.has(`task:${data.taskId}`)) return;
+    if (!user || !data.taskId) return;
+    const room = this.resolveSubscribedTaskRoom(client, data.taskId);
+    if (!room) return;
 
     const presenceUser: PresenceUser = {
       id: user.id,
@@ -233,7 +272,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     };
 
     const typingUsers = this.presenceService.setTyping(data.taskId, presenceUser);
-    this.server.to(`task:${data.taskId}`).emit('comment.typing.changed', {
+    this.server.to(room).emit('comment.typing.changed', {
       taskId: data.taskId,
       typingUsers,
     });
@@ -245,10 +284,12 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     @MessageBody() data: { taskId: string },
   ) {
     const user = client.data?.user;
-    if (!user || !data.taskId || !client.rooms?.has(`task:${data.taskId}`)) return;
+    if (!user || !data.taskId) return;
+    const room = this.resolveSubscribedTaskRoom(client, data.taskId);
+    if (!room) return;
 
     const typingUsers = this.presenceService.clearTyping(data.taskId, user.id);
-    this.server.to(`task:${data.taskId}`).emit('comment.typing.changed', {
+    this.server.to(room).emit('comment.typing.changed', {
       taskId: data.taskId,
       typingUsers,
     });
@@ -302,13 +343,21 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       this.server.to(`workspace:${event.workspaceId}`).emit(event.eventType, workspaceEnvelope);
     }
 
-    // 2. Resource-specific channels (pre-authorized via SubscriptionService)
-    if (event.resourceType === 'task' && event.resourceId) {
-      this.server.to(`task:${event.resourceId}`).emit(event.eventType, event);
-    } else if (event.resourceType === 'project' && event.resourceId) {
-      this.server.to(`project:${event.resourceId}`).emit(event.eventType, event);
-    } else if (event.resourceType === 'department' && event.resourceId) {
-      this.server.to(`department:${event.resourceId}`).emit(event.eventType, event);
+    // 2. Resource-specific channels are strictly workspace-qualified (never bare legacy rooms)
+    if (event.workspaceId && event.resourceId) {
+      if (event.resourceType === 'task') {
+        this.server
+          .to(toWorkspaceQualifiedRoom(event.workspaceId, 'task', event.resourceId))
+          .emit(event.eventType, event);
+      } else if (event.resourceType === 'project') {
+        this.server
+          .to(toWorkspaceQualifiedRoom(event.workspaceId, 'project', event.resourceId))
+          .emit(event.eventType, event);
+      } else if (event.resourceType === 'department') {
+        this.server
+          .to(toWorkspaceQualifiedRoom(event.workspaceId, 'department', event.resourceId))
+          .emit(event.eventType, event);
+      }
     }
 
     // 3. Direct user notification / revocation channel
@@ -317,20 +366,30 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       this.server.to(`user:${targetUserId}`).emit(event.eventType, event);
     }
 
-    // 4. Revoke active socket room subscriptions automatically when permissions/membership change or revoke
-    if (
-      event.eventType === 'permissions.changed' &&
-      targetUserId &&
+    // 4. Revoke or reauthorize active socket room subscriptions automatically on lifecycle/permission changes
+    if (event.eventType === 'permissions.changed' && event.workspaceId) {
+      const reason = String(event.data?.reason || 'PERMISSIONS_UPDATED');
+      const fullRevoke = [
+        'MEMBERSHIP_REVOKED',
+        'MEMBERSHIP_SUSPENDED',
+        'GUEST_EXPIRED',
+        'ORG_SUSPENDED',
+        'ORG_REMOVED',
+      ].includes(reason);
+
+      if (targetUserId && fullRevoke) {
+        void this.revokeUserWorkspaceSubscriptions(targetUserId, event.workspaceId, reason);
+      } else if (targetUserId) {
+        void this.reauthorizeUserWorkspaceSubscriptions(targetUserId, event.workspaceId, reason);
+      } else {
+        void this.reauthorizeWorkspaceRoomSubscribers(event.workspaceId, reason);
+      }
+    } else if (
+      ['project.member.removed', 'project.member.updated'].includes(event.eventType) &&
       event.workspaceId &&
-      ['MEMBERSHIP_REVOKED', 'MEMBERSHIP_SUSPENDED', 'ROLE_REVOKED', 'GUEST_EXPIRED'].includes(
-        String(event.data?.reason || ''),
-      )
+      targetUserId
     ) {
-      void this.revokeUserWorkspaceSubscriptions(
-        targetUserId,
-        event.workspaceId,
-        String(event.data?.reason || 'MEMBERSHIP_REVOKED'),
-      );
+      void this.reauthorizeUserWorkspaceSubscriptions(targetUserId, event.workspaceId, 'PROJECT_ACCESS_REVOKED');
     }
   }
 
@@ -345,6 +404,14 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     });
   }
 
+  private clearSocketTaskPresence(userId: string, room: string) {
+    const parsed = parseSocketChannel(room);
+    if (parsed?.scope === 'task') {
+      this.presenceService.removeTaskViewer(parsed.id, userId);
+      this.presenceService.clearTyping(parsed.id, userId);
+    }
+  }
+
   async revokeUserWorkspaceSubscriptions(
     userId: string,
     workspaceId: string,
@@ -352,22 +419,74 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   ) {
     if (!this.server) return;
     const sockets = await this.server.in(`user:${userId}`).fetchSockets().catch(() => []);
+    const wsPrefix = `workspace:${workspaceId}`;
+    const scopedPrefix = `ws:${workspaceId}:`;
     for (const sock of sockets) {
+      const evicted: string[] = [];
       for (const room of Array.from(sock.rooms || [])) {
-        if (
-          room === `workspace:${workspaceId}` ||
-          room.startsWith('project:') ||
-          room.startsWith('task:') ||
-          room.startsWith('department:')
-        ) {
+        if (room === wsPrefix || room.startsWith(scopedPrefix)) {
           sock.leave(room);
+          evicted.push(room);
+          this.clearSocketTaskPresence(userId, room);
         }
       }
       sock.emit('permissions.revoked', {
         workspaceId,
         reason,
+        revokedRooms: evicted,
         revokedAt: new Date().toISOString(),
       });
+    }
+  }
+
+  /**
+   * Re-checks every subscribed room for this user inside `workspaceId` and evicts ONLY rooms
+   * they are no longer authorized to access (leaving other rooms and other workspaces intact).
+   */
+  async reauthorizeUserWorkspaceSubscriptions(
+    userId: string,
+    workspaceId: string,
+    reason = 'PERMISSIONS_UPDATED',
+  ) {
+    if (!this.server) return;
+    const sockets = await this.server.in(`user:${userId}`).fetchSockets().catch(() => []);
+    const wsPrefix = `workspace:${workspaceId}`;
+    const scopedPrefix = `ws:${workspaceId}:`;
+    for (const sock of sockets) {
+      const evicted: string[] = [];
+      for (const room of Array.from(sock.rooms || [])) {
+        if (room !== wsPrefix && !room.startsWith(scopedPrefix)) continue;
+        const stillOk = await this.subscriptionService
+          .authorizeSubscriptionDetailed(userId, room)
+          .then(() => true)
+          .catch(() => false);
+        if (!stillOk) {
+          sock.leave(room);
+          evicted.push(room);
+          this.clearSocketTaskPresence(userId, room);
+        }
+      }
+      if (evicted.length > 0) {
+        sock.emit('permissions.revoked', {
+          workspaceId,
+          reason,
+          revokedRooms: evicted,
+          revokedAt: new Date().toISOString(),
+        });
+      }
+    }
+  }
+
+  private async reauthorizeWorkspaceRoomSubscribers(workspaceId: string, reason = 'PERMISSIONS_UPDATED') {
+    if (!this.server) return;
+    const sockets = await this.server.in(`workspace:${workspaceId}`).fetchSockets().catch(() => []);
+    const seenUsers = new Set<string>();
+    for (const sock of sockets) {
+      const uid = sock.data?.user?.id;
+      if (uid && !seenUsers.has(uid)) {
+        seenUsers.add(uid);
+        await this.reauthorizeUserWorkspaceSubscriptions(uid, workspaceId, reason);
+      }
     }
   }
 }

@@ -58,10 +58,17 @@ export class RbacSeedService implements OnModuleInit {
         return scope === 'WORKSPACE' ? 'Project Collaborator' : 'Organization Collaborator';
       }
       const prefix = scope === 'ORGANIZATION' ? 'Organization' : 'Workspace';
-      if (['DEPARTMENT_HEAD', 'PROJECT_MANAGER', 'HR_MANAGER'].includes(roleKey)) {
-        return { DEPARTMENT_HEAD: 'Department Head', PROJECT_MANAGER: 'Project Manager', HR_MANAGER: 'HR Manager' }[
-          roleKey as 'HR_MANAGER'
-        ];
+      const specialNames: Partial<Record<SystemRoleKey, string>> = {
+        [SystemRoleKey.DEPARTMENT_HEAD]: 'Department Head',
+        [SystemRoleKey.PROJECT_MANAGER]: 'Project Manager',
+        [SystemRoleKey.HR_ADMIN]: 'HR Admin',
+        [SystemRoleKey.HR_MANAGER]: 'HR Manager',
+        [SystemRoleKey.HR_EXECUTIVE]: 'HR Executive',
+        [SystemRoleKey.PAYROLL_MANAGER]: 'Payroll Manager',
+        [SystemRoleKey.REPORTING_MANAGER]: 'Reporting Manager',
+      };
+      if (specialNames[roleKey]) {
+        return specialNames[roleKey]!;
       }
       return `${prefix} ${roleKey.charAt(0) + roleKey.slice(1).toLowerCase()}`;
     };

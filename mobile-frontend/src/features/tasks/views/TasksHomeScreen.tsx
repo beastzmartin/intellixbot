@@ -7,13 +7,15 @@
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
-import {Pressable, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+import {Pressable, ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {SyncNotice} from '../../../components/SyncNotice';
+import {Chip} from '../../../design/components/Chip';
+import {ScreenState} from '../../../design/components/ScreenState';
+import {SearchField} from '../../../design/components/SearchField';
 import {Text} from '../../../design/components/Text';
-import {radius, spacing, useTheme} from '../../../design/theme';
-import {fontFamilies} from '../../../design/typography';
+import {floatingShadow, sizes, spacing, useTheme} from '../../../design/theme';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import type {TasksStackParamList} from '../../../navigation/types';
 import {useScope} from '../../workspaces';
@@ -142,12 +144,10 @@ function Workspace({scope, initial}: {scope: ConfirmedScope; initial: ViewPrefs}
     return (
       <View style={[styles.flex, {backgroundColor: tokens.canvas}]}>
         <View style={[styles.otherBar, {backgroundColor: tokens.surface, borderBottomColor: tokens.hairline}]}>
-          <Pressable onPress={() => setOther(null)} accessibilityRole="button" accessibilityLabel="Back to tasks" style={styles.back}>
-            <Text variant="labelMd" color="brand">
-              Back
-            </Text>
-          </Pressable>
-          <Text variant="headingSm">{OTHER_TITLES[other]}</Text>
+          <IconButton icon="arrow-left" label="Back to tasks" color={tokens.textPrimary} onPress={() => setOther(null)} />
+          <Text variant="headingSm" accessibilityRole="header">
+            {OTHER_TITLES[other]}
+          </Text>
         </View>
         {other === 'inbox' && <InboxView scope={scope} />}
         {other === 'archive' && <ArchiveView scope={scope} />}
@@ -174,17 +174,20 @@ function Workspace({scope, initial}: {scope: ConfirmedScope; initial: ViewPrefs}
         <View style={styles.toolbar}>
           <View style={styles.summary} accessibilityLiveRegion="polite">
             {summary != null && (
-              <Text variant="caption" color="secondary" numberOfLines={1}>
-                {summary.open} open
+              <View style={styles.summaryRow} accessible accessibilityLabel={`${summary.open} open, ${summary.overdue} overdue, ${summary.completed} completed`}>
+                <Text variant="labelSm" style={styles.num}>
+                  {summary.open}
+                  <Text variant="labelSm" color="secondary"> open</Text>
+                </Text>
                 {summary.overdue > 0 && (
-                  <Text variant="caption" color="danger">
-                    {'   '}
+                  <Text variant="labelSm" color="danger" style={styles.num}>
                     {summary.overdue} overdue
                   </Text>
                 )}
-                {'   '}
-                {summary.completed} completed
-              </Text>
+                <Text variant="labelSm" color="secondary" style={styles.num}>
+                  {summary.completed} completed
+                </Text>
+              </View>
             )}
           </View>
           <IconButton
@@ -202,27 +205,12 @@ function Workspace({scope, initial}: {scope: ConfirmedScope; initial: ViewPrefs}
           <IconButton icon="more" label="More task options" onPress={() => setSheet('menu')} />
         </View>
         {searching && (
-          <TextInput
-            autoFocus
-            value={searchText}
-            onChangeText={setSearchText}
-            placeholder="Search title, ID or label"
-            placeholderTextColor={tokens.textMuted}
-            accessibilityLabel="Search tasks"
-            returnKeyType="search"
-            autoCorrect={false}
-            style={[styles.search, {color: tokens.textPrimary, backgroundColor: tokens.surfaceElevated}]}
-          />
+          <SearchField autoFocus value={searchText} onChangeText={setSearchText} placeholder="Search title, ID or label" accessibilityLabel="Search tasks" style={styles.search} />
         )}
         {chips.length > 0 && (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
             {chips.map(c => (
-              <Pressable key={c.key} onPress={() => update({filters: c.next})} accessibilityRole="button" accessibilityLabel={`Remove filter ${c.label}`} style={styles.chipHit}>
-                <View style={[styles.chip, {borderColor: tokens.borderDefault}]}>
-                  <Text variant="caption">{c.label}</Text>
-                  <Icon name="close" color={tokens.textMuted} size={12} />
-                </View>
-              </Pressable>
+              <Chip key={c.key} label={c.label} onRemove={() => update({filters: c.next})} />
             ))}
           </ScrollView>
         )}
@@ -231,11 +219,7 @@ function Workspace({scope, initial}: {scope: ConfirmedScope; initial: ViewPrefs}
       {!online && <SyncNotice stale offline syncedAt={null} />}
 
       {!canRead ? (
-        <View style={styles.denied}>
-          <Text variant="bodyMd" color="secondary">
-            You don’t have permission to view tasks in this workspace.
-          </Text>
-        </View>
+        <ScreenState kind="denied" message="You don’t have permission to view tasks in this workspace." />
       ) : layout === 'list' ? (
         <TaskListView
           scope={scope}
@@ -263,7 +247,7 @@ function Workspace({scope, initial}: {scope: ConfirmedScope; initial: ViewPrefs}
       {actions.notice != null && <Toast message={actions.notice.message} actionLabel={actions.notice.actionLabel} onAction={actions.notice.onAction} />}
 
       {canCreate && !selection.active && actions.notice == null && (
-        <Pressable onPress={() => setCreating(true)} accessibilityRole="button" accessibilityLabel="New task" style={({pressed}) => [styles.fab, {backgroundColor: pressed ? tokens.brandPrimaryPressed : tokens.brandPrimary}]}>
+        <Pressable onPress={() => setCreating(true)} accessibilityRole="button" accessibilityLabel="New task" style={({pressed}) => [styles.fab, floatingShadow(tokens), {backgroundColor: pressed ? tokens.brandFillPressed : tokens.brandFill}]}>
           <Icon name="plus" color={tokens.textOnBrand} size={22} />
         </Pressable>
       )}
@@ -286,14 +270,14 @@ function Workspace({scope, initial}: {scope: ConfirmedScope; initial: ViewPrefs}
 
       {sheet === 'menu' && (
         <Sheet title="Tasks" onClose={() => setSheet(null)}>
-          {canAiTasks && <SheetRow label="Create with AI or voice" onPress={go(() => navigation.navigate('AiTaskCreator'))} />}
-          {canBulk && layout === 'list' && <SheetRow label="Select several tasks" onPress={go(() => selection.start())} />}
-          {canInbox && <SheetRow label="Inbox" onPress={go(() => setOther('inbox'))} />}
-          {canViews && <SheetRow label="Saved views" onPress={go(() => navigation.navigate('SavedViews'))} />}
-          {canTemplates && <SheetRow label="Templates" onPress={go(() => navigation.navigate('TaskTemplates'))} />}
-          {canReviewQueue && <SheetRow label="Checklist reviews" onPress={go(() => navigation.navigate('ChecklistReview'))} />}
-          {canArchive && <SheetRow label="Archive" onPress={go(() => setOther('archive'))} />}
-          {canTrash && <SheetRow label="Trash" onPress={go(() => setOther('trash'))} />}
+          {canAiTasks && <SheetRow icon="mic" label="Create with AI or voice" onPress={go(() => navigation.navigate('AiTaskCreator'))} />}
+          {canBulk && layout === 'list' && <SheetRow icon="check" label="Select several tasks" onPress={go(() => selection.start())} />}
+          {canInbox && <SheetRow icon="inbox" label="Inbox" onPress={go(() => setOther('inbox'))} />}
+          {canViews && <SheetRow icon="filter" label="Saved views" onPress={go(() => navigation.navigate('SavedViews'))} />}
+          {canTemplates && <SheetRow icon="list" label="Templates" onPress={go(() => navigation.navigate('TaskTemplates'))} />}
+          {canReviewQueue && <SheetRow icon="check" label="Checklist reviews" onPress={go(() => navigation.navigate('ChecklistReview'))} />}
+          {canArchive && <SheetRow icon="folder" label="Archive" onPress={go(() => setOther('archive'))} />}
+          {canTrash && <SheetRow icon="trash" label="Trash" onPress={go(() => setOther('trash'))} />}
           <SheetRow label="Refresh" onPress={go(list.refresh)} />
         </Sheet>
       )}
@@ -323,12 +307,10 @@ const styles = StyleSheet.create({
   tab: {minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.sm, marginRight: spacing.sm, borderBottomWidth: 2, flexShrink: 1},
   toolbar: {flexDirection: 'row', alignItems: 'center', paddingLeft: spacing.base, paddingRight: spacing.xs},
   summary: {flex: 1},
-  search: {marginHorizontal: spacing.base, marginBottom: spacing.sm, minHeight: 44, borderRadius: radius.md, paddingHorizontal: spacing.md, fontFamily: fontFamilies.sansRegular, fontSize: 15},
+  summaryRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.md},
+  num: {fontVariant: ['tabular-nums']},
+  search: {marginHorizontal: spacing.base, marginBottom: spacing.sm},
   chips: {paddingHorizontal: spacing.base, gap: spacing.sm},
-  chipHit: {minHeight: 44, justifyContent: 'center'},
-  chip: {flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.sm, minHeight: 28},
-  denied: {flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl},
-  otherBar: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth},
-  back: {minHeight: 44, minWidth: 64, alignItems: 'center', justifyContent: 'center'},
-  fab: {position: 'absolute', right: spacing.base, bottom: spacing.base, width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', elevation: 3, shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 6, shadowOffset: {width: 0, height: 3}},
+  otherBar: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.xs, minHeight: 52, borderBottomWidth: StyleSheet.hairlineWidth},
+  fab: {position: 'absolute', right: spacing.base, bottom: spacing.base, width: sizes.fab, height: sizes.fab, borderRadius: sizes.fab / 2, alignItems: 'center', justifyContent: 'center'},
 });

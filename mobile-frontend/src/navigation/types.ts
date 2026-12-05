@@ -81,6 +81,8 @@ export type WorkspaceStackParamList = {
   Attendance: undefined;
   AttendanceHistory: undefined;
   TeamAttendance: undefined;
+  MyTracking: undefined;
+  TeamLocation: undefined;
   Leave: undefined;
   LeaveApply: undefined;
   LeaveApprovals: undefined;
@@ -94,6 +96,18 @@ export type WorkspaceStackParamList = {
   MyWork: undefined;
   Dashboard: undefined;
   ActivityFeed: undefined;
+  // HRMS module
+  HrmsHome: undefined;
+  HrmsDirectory: undefined;
+  HrmsEmployeeProfile: {workspaceId: string; employeeId: string; name: string};
+  HrmsOrgChart: undefined;
+  HrmsDocuments: undefined;
+  HrmsLeave: undefined;
+  HrmsShifts: undefined;
+  HrmsPolicies: undefined;
+  HrmsApprovals: undefined;
+  HrmsPayslips: undefined;
+  HrmsExpenses: undefined;
 };
 
 export type DirectoryStackParamList = {
@@ -121,6 +135,7 @@ export type AccountStackParamList = {
   Identities: undefined;
   SignInMethods: undefined;
   Devices: undefined;
+  Billing: undefined;
 };
 
 export type TenantTabParamList = {

@@ -15,6 +15,7 @@ import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagg
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { RolesService } from '../services/roles.service';
+import { ROLE_TEMPLATE_EVALUATION } from '../../hr/hierarchy-graph.helper';
 import { CreateRoleDto } from '../dto/create-role.dto';
 import { UpdateRoleDto } from '../dto/update-role.dto';
 import {
@@ -36,6 +37,12 @@ export class RbacController {
   @ApiResponse({ status: 200, description: 'Permission catalog retrieved.' })
   async listPermissions() {
     return this.rolesService.listPermissions();
+  }
+
+  @Get('permissions/role-evaluation')
+  @ApiOperation({ summary: 'Documented evaluation of ORG, WORKSPACE, and DEPARTMENT role templates (HIER-025)' })
+  async getRoleEvaluation() {
+    return ROLE_TEMPLATE_EVALUATION;
   }
 
   // --- Organization Roles ---

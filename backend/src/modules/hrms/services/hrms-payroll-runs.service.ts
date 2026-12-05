@@ -1,0 +1,2310 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  NotFoundException,
+  Optional,
+  forwardRef,
+} from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import * as crypto from 'crypto';
+
+const Decimal = Prisma.Decimal;
+import { PrismaService } from '../../../core/database/prisma.service';
+import { SecretBoxService } from '../../auth/services/secret-box.service';
+import { ApprovalEngineService } from '../../approvals/services/approval-engine.service';
+import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
+import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import { generateSanitizedCsv, generateSanitizedExcel } from '../../reports/services/report-export.helper';
+import {
+  D,
+  EmployeeStatutoryConfig,
+  calculatePayrollItem,
+  computeRunVariance,
+  computeSnapshotHash,
+  maskCurrency,
+  roundMoney,
+  toMoneyString,
+} from '../domain/payroll-calculator';
+import {
+  AddPayrollAdjustmentDto,
+  BulkUpsertPayrollInputsDto,
+  CreatePayrollRunDto,
+  PayrollRunActionDto,
+  ReconcileDisbursementsDto,
+  ResolvePayrollExceptionDto,
+  ReversePayrollRunDto,
+} from '../dto/hrms-payroll.dto';
+import { HrmsAccessService } from './hrms-access.service';
+import { HrmsAuditService } from './hrms-audit.service';
+import { HrmsCompensationService } from './hrms-compensation.service';
+import { HrmsStatutoryService } from './hrms-statutory.service';
+
+@Injectable()
+export class HrmsPayrollRunsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly access: HrmsAccessService,
+    private readonly audit: HrmsAuditService,
+    private readonly secretBox: SecretBoxService,
+    private readonly statutory: HrmsStatutoryService,
+    private readonly compensation: HrmsCompensationService,
+    @Optional()
+    @Inject(forwardRef(() => ApprovalEngineService))
+    private readonly approvalEngine?: ApprovalEngineService,
+    @Optional() private readonly notifications?: NotificationEngineService,
+  ) {}
+
+  private sealPayroll(workspaceId: string, kind: 'run_item' | 'payslip', id: string, value: unknown): string {
+    return this.secretBox.seal(JSON.stringify(value), `hrms:${workspaceId}:payroll:${kind}:${id}`);
+  }
+
+  openPayrollJson<T>(workspaceId: string, kind: 'run_item' | 'payslip', id: string, sealed?: string | null): T | null {
+    if (!sealed) return null;
+    try {
+      return JSON.parse(this.secretBox.open(sealed, `hrms:${workspaceId}:payroll:${kind}:${id}`)) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  private openBankDetails(workspaceId: string, employeeId: string, sealed?: string | null): Record<string, any> | null {
+    if (!sealed) return null;
+    try {
+      return JSON.parse(this.secretBox.open(sealed, `hrms:${workspaceId}:${employeeId}:bank`)) as Record<string, any>;
+    } catch {
+      return null;
+    }
+  }
+
+  private parsePeriodRange(periodKey: string, startOverride?: string, endOverride?: string) {
+    const match = /^(\d{4})-(\d{2})$/.exec(periodKey.trim());
+    if (!match) {
+      throw new BadRequestException({ code: 'INVALID_PERIOD_KEY', message: 'periodKey must follow YYYY-MM format (e.g. 2026-12).' });
+    }
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    if (month < 1 || month > 12) {
+      throw new BadRequestException({ code: 'INVALID_PERIOD_KEY', message: 'Month in periodKey must be between 01 and 12.' });
+    }
+    const periodStart = startOverride ? new Date(startOverride) : new Date(Date.UTC(year, month - 1, 1));
+    const periodEnd = endOverride ? new Date(endOverride) : new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
+    const calendarDays = Math.max(1, Math.round((periodEnd.getTime() - periodStart.getTime()) / 86_400_000) + 1);
+    return { year, month, periodStart, periodEnd, calendarDays };
+  }
+
+  // ============================================================================
+  // Payroll Dashboard
+  // ============================================================================
+
+  async getDashboard(actorId: string, workspaceId: string, reveal?: string) {
+    const auth = await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [
+        PermissionKey.HRMS_PAYROLL_VIEW,
+        PermissionKey.HRMS_PAYROLL_PREPARE,
+        PermissionKey.HRMS_PAYROLL_APPROVE,
+        PermissionKey.HRMS_COMPENSATION_VIEW,
+      ],
+      { feature: 'hrms_payroll' },
+    );
+
+    const showFigures = reveal === 'true';
+    const [settings, rules, recentRuns, pendingExpenses, activeLoans, activeCompCount, totalActiveEmployees, pendingArrears] =
+      await Promise.all([
+        this.statutory.ensureSettings(workspaceId),
+        this.prisma.hrmsStatutoryRuleSet.findMany({ where: { workspaceId, status: { in: ['DRAFT', 'VERIFIED'] } } }),
+        this.prisma.hrmsPayrollRun.findMany({
+          where: { workspaceId },
+          orderBy: [{ periodKey: 'desc' }, { createdAt: 'desc' }],
+          take: 6,
+        }),
+        this.prisma.hrmsExpenseClaim.count({ where: { workspaceId, status: { in: ['PENDING_APPROVAL', 'APPROVED'] }, payrollRunId: null } }),
+        this.prisma.hrmsLoanAdvance.findMany({ where: { workspaceId, status: 'ACTIVE' }, select: { outstandingBalance: true } }),
+        this.prisma.hrmsEmployeeCompensation.count({ where: { workspaceId, status: 'ACTIVE' } }),
+        this.prisma.employee.count({ where: { workspaceId, deletedAt: null, archivedAt: null, status: { in: ['ACTIVE', 'PROBATION', 'CONTRACTUAL', 'INTERNSHIP'] } } }),
+        this.prisma.hrmsPayrollArrear.aggregate({ where: { workspaceId, status: 'PENDING_PAYOUT' }, _sum: { netArrearAmount: true }, _count: true }),
+      ]);
+
+    const readiness = this.statutory.evaluateStatutoryReadiness(settings, rules, new Date());
+    const latestRun = recentRuns[0] || null;
+    const curr = settings.currency || 'INR';
+
+    let departmentBreakdown: Array<{ departmentId: string | null; departmentName: string; employeeCount: number; totalGross: string; totalNet: string; totalCtc: string }> = [];
+    if (latestRun) {
+      const items = await this.prisma.hrmsPayrollRunItem.findMany({
+        where: { payrollRunId: latestRun.id },
+        include: { employee: { include: { department: { select: { id: true, name: true } } } } },
+      });
+      const deptMap = new Map<string, { id: string | null; name: string; count: number; gross: Prisma.Decimal; net: Prisma.Decimal; ctc: Prisma.Decimal }>();
+      for (const it of items) {
+        const dId = it.departmentId || it.employee.department?.id || null;
+        const dName = it.employee.department?.name || 'Unassigned';
+        const key = dId || '__none__';
+        const entry = deptMap.get(key) || { id: dId, name: dName, count: 0, gross: D(0), net: D(0), ctc: D(0) };
+        entry.count += 1;
+        entry.gross = entry.gross.plus(D(it.grossPay));
+        entry.net = entry.net.plus(D(it.netPay));
+        entry.ctc = entry.ctc.plus(D(it.ctcForPeriod));
+        deptMap.set(key, entry);
+      }
+      departmentBreakdown = Array.from(deptMap.values())
+        .sort((a, b) => b.ctc.comparedTo(a.ctc))
+        .map((d) => ({
+          departmentId: d.id,
+          departmentName: d.name,
+          employeeCount: d.count,
+          totalGross: showFigures ? toMoneyString(d.gross) : maskCurrency(curr),
+          totalNet: showFigures ? toMoneyString(d.net) : maskCurrency(curr),
+          totalCtc: showFigures ? toMoneyString(d.ctc) : maskCurrency(curr),
+        }));
+    }
+
+    const totalLoanOutstanding = activeLoans.reduce((acc, l) => acc.plus(D(l.outstandingBalance)), D(0));
+
+    return {
+      masked: !showFigures,
+      currency: curr,
+      attendanceModuleSubscribed: auth.state.features.attendanceModuleSubscribed,
+      statutoryReadiness: readiness,
+      settings: {
+        cycleFrequency: settings.cycleFrequency,
+        attendanceCutoffDay: settings.attendanceCutoffDay,
+        payDayOfMonth: settings.payDayOfMonth,
+        jurisdiction: settings.jurisdiction,
+        requireSeparateApprover: settings.requireSeparateApprover,
+        requireStatutoryVerification: settings.requireStatutoryVerification,
+      },
+      kpis: {
+        activeEmployees: totalActiveEmployees,
+        configuredCompensations: activeCompCount,
+        missingCompensationCount: Math.max(0, totalActiveEmployees - activeCompCount),
+        pendingExpenseClaims: pendingExpenses,
+        activeLoansCount: activeLoans.length,
+        totalLoanOutstanding: showFigures ? toMoneyString(totalLoanOutstanding) : maskCurrency(curr),
+        pendingArrearsCount: pendingArrears._count,
+        pendingArrearsTotal: showFigures ? toMoneyString(pendingArrears._sum.netArrearAmount || 0) : maskCurrency(curr),
+      },
+      latestRun: latestRun
+        ? {
+            id: latestRun.id,
+            runNumber: latestRun.runNumber,
+            runType: latestRun.runType,
+            periodKey: latestRun.periodKey,
+            status: latestRun.status,
+            employeeCount: latestRun.employeeCount,
+            exceptionCount: latestRun.exceptionCount,
+            totalGross: showFigures ? toMoneyString(latestRun.totalGross) : maskCurrency(curr),
+            totalDeductions: showFigures ? toMoneyString(latestRun.totalDeductions) : maskCurrency(curr),
+            totalStatutoryEmployee: showFigures ? toMoneyString(latestRun.totalStatutoryEmployee) : maskCurrency(curr),
+            totalStatutoryEmployer: showFigures ? toMoneyString(latestRun.totalStatutoryEmployer) : maskCurrency(curr),
+            totalReimbursements: showFigures ? toMoneyString(latestRun.totalReimbursements) : maskCurrency(curr),
+            totalLoanRecovery: showFigures ? toMoneyString(latestRun.totalLoanRecovery) : maskCurrency(curr),
+            totalArrears: showFigures ? toMoneyString(latestRun.totalArrears) : maskCurrency(curr),
+            totalNetPay: showFigures ? toMoneyString(latestRun.totalNetPay) : maskCurrency(curr),
+            totalCtcCost: showFigures ? toMoneyString(latestRun.totalCtcCost) : maskCurrency(curr),
+            finalizedAt: latestRun.finalizedAt,
+            snapshotHash: latestRun.snapshotHash,
+          }
+        : null,
+      departmentBreakdown,
+      recentRuns: recentRuns.map((r) => ({
+        id: r.id,
+        runNumber: r.runNumber,
+        runType: r.runType,
+        periodKey: r.periodKey,
+        status: r.status,
+        employeeCount: r.employeeCount,
+        exceptionCount: r.exceptionCount,
+        totalNetPay: showFigures ? toMoneyString(r.totalNetPay) : maskCurrency(curr),
+        totalGross: showFigures ? toMoneyString(r.totalGross) : maskCurrency(curr),
+        finalizedAt: r.finalizedAt,
+      })),
+    };
+  }
+
+  // ============================================================================
+  // Authorized Payroll Inputs (Supports Workspaces Without Attendance Module)
+  // ============================================================================
+
+  async listPayrollInputs(actorId: string, workspaceId: string, periodKey: string) {
+    const auth = await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_VIEW, PermissionKey.HRMS_PAYROLL_PREPARE],
+      { feature: 'hrms_payroll' },
+    );
+    const inputs = await this.prisma.hrmsPayrollInput.findMany({
+      where: { workspaceId, periodKey },
+      include: { employee: { select: { id: true, employeeCode: true, fullName: true, status: true } } },
+      orderBy: { employee: { fullName: 'asc' } },
+    });
+    return {
+      periodKey,
+      attendanceModuleSubscribed: auth.state.features.attendanceModuleSubscribed,
+      items: inputs.map((i) => ({
+        ...i,
+        payableDays: i.payableDays ? i.payableDays.toString() : null,
+        lopDays: i.lopDays ? i.lopDays.toString() : null,
+        paidHours: i.paidHours ? i.paidHours.toString() : null,
+        overtimeHours: i.overtimeHours ? i.overtimeHours.toString() : null,
+        incentiveAmount: toMoneyString(i.incentiveAmount),
+        bonusAmount: toMoneyString(i.bonusAmount),
+        adhocEarnings: toMoneyString(i.adhocEarnings),
+        adhocDeductions: toMoneyString(i.adhocDeductions),
+      })),
+    };
+  }
+
+  async bulkUpsertPayrollInputs(actorId: string, workspaceId: string, dto: BulkUpsertPayrollInputsDto) {
+    await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_PREPARE],
+      { write: true, feature: 'hrms_payroll' },
+    );
+    this.parsePeriodRange(dto.periodKey);
+
+    const saved = await this.prisma.$transaction(async (tx) => {
+      const results = [];
+      for (const item of dto.items) {
+        const emp = await tx.employee.findFirst({ where: { id: item.employeeId, workspaceId, deletedAt: null }, select: { id: true } });
+        if (!emp) continue;
+        const row = await tx.hrmsPayrollInput.upsert({
+          where: { workspaceId_employeeId_periodKey: { workspaceId, employeeId: item.employeeId, periodKey: dto.periodKey } },
+          create: {
+            workspaceId,
+            employeeId: item.employeeId,
+            periodKey: dto.periodKey,
+            payableDays: item.payableDays !== null && item.payableDays !== undefined ? D(item.payableDays) : null,
+            lopDays: item.lopDays !== null && item.lopDays !== undefined ? D(item.lopDays) : null,
+            paidHours: item.paidHours !== null && item.paidHours !== undefined ? D(item.paidHours) : null,
+            overtimeHours: item.overtimeHours !== null && item.overtimeHours !== undefined ? D(item.overtimeHours) : null,
+            incentiveAmount: D(item.incentiveAmount ?? 0),
+            bonusAmount: D(item.bonusAmount ?? 0),
+            adhocEarnings: D(item.adhocEarnings ?? 0),
+            adhocDeductions: D(item.adhocDeductions ?? 0),
+            componentOverrides: (item.componentOverrides ?? undefined) as Prisma.InputJsonValue | undefined,
+            source: dto.source || 'MANUAL',
+            reason: item.reason?.trim() || null,
+            enteredById: actorId,
+          },
+          update: {
+            ...(item.payableDays !== undefined ? { payableDays: item.payableDays !== null ? D(item.payableDays) : null } : {}),
+            ...(item.lopDays !== undefined ? { lopDays: item.lopDays !== null ? D(item.lopDays) : null } : {}),
+            ...(item.paidHours !== undefined ? { paidHours: item.paidHours !== null ? D(item.paidHours) : null } : {}),
+            ...(item.overtimeHours !== undefined ? { overtimeHours: item.overtimeHours !== null ? D(item.overtimeHours) : null } : {}),
+            ...(item.incentiveAmount !== undefined ? { incentiveAmount: D(item.incentiveAmount) } : {}),
+            ...(item.bonusAmount !== undefined ? { bonusAmount: D(item.bonusAmount) } : {}),
+            ...(item.adhocEarnings !== undefined ? { adhocEarnings: D(item.adhocEarnings) } : {}),
+            ...(item.adhocDeductions !== undefined ? { adhocDeductions: D(item.adhocDeductions) } : {}),
+            ...(item.componentOverrides !== undefined
+              ? { componentOverrides: item.componentOverrides as Prisma.InputJsonValue }
+              : {}),
+            source: dto.source || 'MANUAL',
+            reason: item.reason?.trim() || undefined,
+            enteredById: actorId,
+          },
+        });
+        results.push(row);
+      }
+      return results;
+    });
+
+    await this.audit.log({
+      workspaceId,
+      actorId,
+      category: 'PAYROLL',
+      action: 'PAYROLL_INPUTS_UPSERTED',
+      resourceType: 'HrmsPayrollInput',
+      summary: `Saved ${saved.length} authorized payroll input rows for ${dto.periodKey}`,
+    });
+
+    return { savedCount: saved.length, periodKey: dto.periodKey };
+  }
+
+  // ============================================================================
+  // Payroll Runs: Create, Calculate, Adjust, Exception Review, Approve, Lock, Finalize, Reverse
+  // ============================================================================
+
+  async listRuns(actorId: string, workspaceId: string, filters?: { periodKey?: string; status?: string; runType?: string }) {
+    await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [
+        PermissionKey.HRMS_PAYROLL_VIEW,
+        PermissionKey.HRMS_PAYROLL_PREPARE,
+        PermissionKey.HRMS_PAYROLL_APPROVE,
+        PermissionKey.HRMS_PAYROLL_DISBURSE,
+      ],
+      { feature: 'hrms_payroll' },
+    );
+
+    const rows = await this.prisma.hrmsPayrollRun.findMany({
+      where: {
+        workspaceId,
+        ...(filters?.periodKey ? { periodKey: filters.periodKey } : {}),
+        ...(filters?.status && filters.status !== 'ALL' ? { status: filters.status } : {}),
+        ...(filters?.runType && filters.runType !== 'ALL' ? { runType: filters.runType } : {}),
+      },
+      orderBy: [{ periodKey: 'desc' }, { createdAt: 'desc' }],
+      take: 100,
+    });
+
+    return rows.map((r) => this.serializeRunSummary(r));
+  }
+
+  private serializeRunSummary(r: any) {
+    return {
+      ...r,
+      totalGross: toMoneyString(r.totalGross),
+      totalEarnings: toMoneyString(r.totalEarnings),
+      totalDeductions: toMoneyString(r.totalDeductions),
+      totalStatutoryEmployee: toMoneyString(r.totalStatutoryEmployee),
+      totalStatutoryEmployer: toMoneyString(r.totalStatutoryEmployer),
+      totalReimbursements: toMoneyString(r.totalReimbursements),
+      totalLoanRecovery: toMoneyString(r.totalLoanRecovery),
+      totalArrears: toMoneyString(r.totalArrears),
+      totalNetPay: toMoneyString(r.totalNetPay),
+      totalCtcCost: toMoneyString(r.totalCtcCost),
+    };
+  }
+
+  async getRunDetail(actorId: string, workspaceId: string, runId: string, reveal?: string) {
+    await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [
+        PermissionKey.HRMS_PAYROLL_VIEW,
+        PermissionKey.HRMS_PAYROLL_PREPARE,
+        PermissionKey.HRMS_PAYROLL_APPROVE,
+        PermissionKey.HRMS_PAYROLL_DISBURSE,
+      ],
+      { feature: 'hrms_payroll' },
+    );
+
+    const run = await this.prisma.hrmsPayrollRun.findFirst({
+      where: { id: runId, workspaceId },
+      include: {
+        items: {
+          include: {
+            employee: {
+              select: {
+                id: true,
+                employeeCode: true,
+                fullName: true,
+                status: true,
+                exitDate: true,
+                department: { select: { id: true, name: true } },
+                branch: { select: { id: true, name: true } },
+              },
+            },
+            adjustments: { orderBy: { createdAt: 'asc' } },
+            payslip: { select: { id: true, payslipNumber: true, isPublished: true, snapshotHash: true } },
+          },
+          orderBy: { employee: { fullName: 'asc' } },
+        },
+        bankExportBatches: { orderBy: { createdAt: 'desc' } },
+      },
+    });
+    if (!run) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
+
+    const showBreakdown = reveal === 'true';
+
+    return {
+      ...this.serializeRunSummary(run),
+      items: run.items.map((it) => ({
+        ...it,
+        calendarDays: it.calendarDays.toString(),
+        workingDays: it.workingDays.toString(),
+        payableDays: it.payableDays.toString(),
+        lopDays: it.lopDays.toString(),
+        paidLeaveDays: it.paidLeaveDays.toString(),
+        paidHours: it.paidHours.toString(),
+        overtimeHours: it.overtimeHours.toString(),
+        basicPay: toMoneyString(it.basicPay),
+        grossPay: toMoneyString(it.grossPay),
+        totalEarnings: toMoneyString(it.totalEarnings),
+        pfEmployee: toMoneyString(it.pfEmployee),
+        pfEmployer: toMoneyString(it.pfEmployer),
+        esiEmployee: toMoneyString(it.esiEmployee),
+        esiEmployer: toMoneyString(it.esiEmployer),
+        ptDeduction: toMoneyString(it.ptDeduction),
+        tdsDeduction: toMoneyString(it.tdsDeduction),
+        otherDeductions: toMoneyString(it.otherDeductions),
+        loanRecovery: toMoneyString(it.loanRecovery),
+        reimbursements: toMoneyString(it.reimbursements),
+        arrearsAmount: toMoneyString(it.arrearsAmount),
+        leaveEncashmentAmount: toMoneyString(it.leaveEncashmentAmount),
+        totalDeductions: toMoneyString(it.totalDeductions),
+        employerContributions: toMoneyString(it.employerContributions),
+        netPay: toMoneyString(it.netPay),
+        ctcForPeriod: toMoneyString(it.ctcForPeriod),
+        breakdown: showBreakdown ? this.openPayrollJson(workspaceId, 'run_item', it.id, it.breakdownEncrypted) : null,
+        breakdownEncrypted: undefined,
+        adjustments: it.adjustments.map((a) => ({ ...a, amount: toMoneyString(a.amount) })),
+      })),
+      bankExportBatches: run.bankExportBatches.map((b) => ({
+        ...b,
+        totalAmount: toMoneyString(b.totalAmount),
+      })),
+    };
+  }
+
+  async createRun(actorId: string, workspaceId: string, dto: CreatePayrollRunDto) {
+    await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_PREPARE],
+      { write: true, feature: 'hrms_payroll' },
+    );
+
+    const runType = dto.runType || 'REGULAR';
+    const { periodStart, periodEnd } = this.parsePeriodRange(dto.periodKey, dto.periodStart, dto.periodEnd);
+    const settings = await this.statutory.ensureSettings(workspaceId);
+
+    const run = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`hrms_payroll_run:${workspaceId}:${dto.periodKey}:${dto.legalEntityId || 'ALL'}`}))`;
+
+      if (dto.idempotencyKey) {
+        const existingByKey = await tx.hrmsPayrollRun.findUnique({
+          where: { workspaceId_idempotencyKey: { workspaceId, idempotencyKey: dto.idempotencyKey } },
+        });
+        if (existingByKey) return existingByKey;
+      }
+
+      if (runType === 'REGULAR') {
+        const duplicate = await tx.hrmsPayrollRun.findFirst({
+          where: {
+            workspaceId,
+            periodKey: dto.periodKey,
+            runType: 'REGULAR',
+            legalEntityId: dto.legalEntityId || null,
+            branchId: dto.branchId || null,
+            departmentId: dto.departmentId || null,
+            status: { notIn: ['CANCELLED', 'REVERSED'] },
+            reversedByRunId: null,
+          },
+        });
+        if (duplicate) {
+          throw new ConflictException({
+            code: 'DUPLICATE_PAYROLL_RUN',
+            message: `An active REGULAR payroll run (${duplicate.runNumber}, status ${duplicate.status}) already exists for ${dto.periodKey}.`,
+            existingRunId: duplicate.id,
+          });
+        }
+      }
+
+      const seqCount = await tx.hrmsPayrollRun.count({ where: { workspaceId, periodKey: dto.periodKey } });
+      const prefix = runType === 'REGULAR' ? 'PR' : runType === 'OFF_CYCLE' ? 'OC' : runType === 'FULL_AND_FINAL' ? 'FNF' : 'COR';
+      const runNumber = `${prefix}-${dto.periodKey.replace('-', '')}-${String(seqCount + 1).padStart(2, '0')}`;
+
+      return tx.hrmsPayrollRun.create({
+        data: {
+          workspaceId,
+          runNumber,
+          runType,
+          periodKey: dto.periodKey,
+          periodStart,
+          periodEnd,
+          cutoffDate: dto.cutoffDate ? new Date(dto.cutoffDate) : null,
+          payDate: dto.payDate ? new Date(dto.payDate) : null,
+          legalEntityId: dto.legalEntityId || null,
+          branchId: dto.branchId || null,
+          departmentId: dto.departmentId || null,
+          currency: settings.currency || 'INR',
+          status: 'DRAFT',
+          correctsRunId: dto.correctsRunId || null,
+          idempotencyKey: dto.idempotencyKey || null,
+          preparedById: actorId,
+          notes: dto.notes?.trim() || null,
+        },
+      });
+    });
+
+    await this.audit.log({
+      workspaceId,
+      actorId,
+      category: 'PAYROLL',
+      action: 'PAYROLL_RUN_CREATED',
+      resourceType: 'HrmsPayrollRun',
+      resourceId: run.id,
+      summary: `Created ${run.runType} payroll run ${run.runNumber} for ${run.periodKey}`,
+    });
+
+    // Automatically run initial calculation so draft immediately populates items & exceptions
+    return this.calculateRun(actorId, workspaceId, run.id, { employeeIds: dto.employeeIds });
+  }
+
+  /**
+   * Idempotent decimal payroll calculation across all eligible employees for the run.
+   * Refuses execution if run is LOCKED or FINALIZED (immutable).
+   */
+  async calculateRun(
+    actorId: string,
+    workspaceId: string,
+    runId: string,
+    options?: { employeeIds?: string[] },
+  ) {
+    const auth = await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_PREPARE],
+      { write: true, feature: 'hrms_payroll' },
+    );
+
+    const run = await this.prisma.hrmsPayrollRun.findFirst({ where: { id: runId, workspaceId } });
+    if (!run) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
+    if (['LOCKED', 'FINALIZED', 'REVERSED', 'CANCELLED'].includes(run.status)) {
+      throw new ConflictException({
+        code: 'PAYROLL_RUN_IMMUTABLE',
+        message: `Payroll run ${run.runNumber} is ${run.status} and cannot be recalculated.`,
+      });
+    }
+
+    const { year, month, periodStart, periodEnd, calendarDays } = this.parsePeriodRange(
+      run.periodKey,
+      run.periodStart.toISOString(),
+      run.periodEnd.toISOString(),
+    );
+
+    const statResolved = await this.statutory.resolveEffectiveStatutoryRules(workspaceId, periodEnd, false);
+    const settings = statResolved.settings;
+
+    const statusFilter =
+      run.runType === 'FULL_AND_FINAL'
+        ? ['RESIGNED', 'TERMINATED']
+        : ['ACTIVE', 'PROBATION', 'CONTRACTUAL', 'INTERNSHIP', 'ON_LEAVE'];
+
+    const employees = await this.prisma.employee.findMany({
+      where: {
+        workspaceId,
+        deletedAt: null,
+        archivedAt: null,
+        status: { in: statusFilter },
+        ...(run.legalEntityId ? { legalEntityId: run.legalEntityId } : {}),
+        ...(run.branchId ? { branchId: run.branchId } : {}),
+        ...(run.departmentId ? { departmentId: run.departmentId } : {}),
+        ...(options?.employeeIds && options.employeeIds.length > 0 ? { id: { in: options.employeeIds } } : {}),
+      },
+      include: {
+        branch: { select: { id: true, name: true, state: true } },
+        compensations: {
+          where: { status: 'ACTIVE', effectiveFrom: { lte: periodEnd } },
+          orderBy: { version: 'desc' },
+          take: 1,
+        },
+        leaveBalances: {
+          where: { year },
+          include: { leaveType: { select: { code: true, isPaid: true } } },
+        },
+      },
+      orderBy: { fullName: 'asc' },
+    });
+
+    const empIds = employees.map((e) => e.id);
+
+    const [
+      attendanceRecords,
+      leaveRequests,
+      overtimeRequests,
+      payrollInputs,
+      approvedExpenses,
+      dueLoanRepayments,
+      activeLoans,
+      pendingArrears,
+      benefitEnrollments,
+      existingItems,
+      existingAdjustments,
+      prevFinalizedRun,
+    ] = await Promise.all([
+      this.prisma.attendanceRecord.findMany({
+        where: { workspaceId, employeeId: { in: empIds }, date: { gte: periodStart, lte: periodEnd } },
+      }),
+      this.prisma.leaveRequest.findMany({
+        where: {
+          workspaceId,
+          employeeId: { in: empIds },
+          status: 'APPROVED',
+          startDate: { lte: periodEnd },
+          endDate: { gte: periodStart },
+        },
+        include: { leaveTypeConfig: { select: { isPaid: true } } },
+      }),
+      this.prisma.hrmsWorkforceRequest.findMany({
+        where: {
+          workspaceId,
+          employeeId: { in: empIds },
+          requestType: 'OVERTIME',
+          status: 'APPROVED',
+          grantCompOff: false,
+          targetDate: { gte: periodStart, lte: periodEnd },
+        },
+      }),
+      this.prisma.hrmsPayrollInput.findMany({ where: { workspaceId, periodKey: run.periodKey, employeeId: { in: empIds } } }),
+      this.prisma.hrmsExpenseClaim.findMany({
+        where: { workspaceId, employeeId: { in: empIds }, status: 'APPROVED', payoutMode: 'PAYROLL', payrollRunId: null },
+      }),
+      this.prisma.hrmsLoanRepayment.findMany({
+        where: { workspaceId, employeeId: { in: empIds }, periodKey: run.periodKey, status: 'SCHEDULED', loan: { status: 'ACTIVE' } },
+      }),
+      run.runType === 'FULL_AND_FINAL'
+        ? this.prisma.hrmsLoanAdvance.findMany({ where: { workspaceId, employeeId: { in: empIds }, status: 'ACTIVE' } })
+        : Promise.resolve([]),
+      this.prisma.hrmsPayrollArrear.findMany({
+        where: { workspaceId, employeeId: { in: empIds }, status: 'PENDING_PAYOUT' },
+      }),
+      this.prisma.hrmsEmployeeBenefitEnrollment.findMany({
+        where: { workspaceId, employeeId: { in: empIds }, status: 'ENROLLED', effectiveFrom: { lte: periodEnd } },
+      }),
+      this.prisma.hrmsPayrollRunItem.findMany({ where: { payrollRunId: run.id } }),
+      this.prisma.hrmsPayrollAdjustment.findMany({ where: { payrollRunId: run.id } }),
+      this.prisma.hrmsPayrollRun.findFirst({
+        where: {
+          workspaceId,
+          runType: 'REGULAR',
+          status: 'FINALIZED',
+          reversedByRunId: null,
+          periodKey: { lt: run.periodKey },
+        },
+        orderBy: { periodKey: 'desc' },
+        include: {
+          items: { include: { employee: { select: { employeeCode: true, fullName: true } } } },
+        },
+      }),
+    ]);
+
+    // YTD taxable & TDS from earlier finalized runs in current fiscal year
+    const fyStartMonth = settings.fiscalYearStartMonth || 4;
+    const fyStartYear = month >= fyStartMonth ? year : year - 1;
+    const fyStartPeriod = `${fyStartYear}-${String(fyStartMonth).padStart(2, '0')}`;
+    const ytdPriorItems = await this.prisma.hrmsPayrollRunItem.findMany({
+      where: {
+        workspaceId,
+        employeeId: { in: empIds },
+        payrollRun: {
+          status: 'FINALIZED',
+          reversedByRunId: null,
+          periodKey: { gte: fyStartPeriod, lt: run.periodKey },
+        },
+      },
+      select: { employeeId: true, grossPay: true, tdsDeduction: true },
+    });
+
+    const ytdMap = new Map<string, { taxable: Prisma.Decimal; tds: Prisma.Decimal }>();
+    for (const y of ytdPriorItems) {
+      const cur = ytdMap.get(y.employeeId) || { taxable: D(0), tds: D(0) };
+      cur.taxable = cur.taxable.plus(D(y.grossPay));
+      cur.tds = cur.tds.plus(D(y.tdsDeduction));
+      ytdMap.set(y.employeeId, cur);
+    }
+
+    const inputByEmp = new Map(payrollInputs.map((i) => [i.employeeId, i]));
+    const existingItemByEmp = new Map(existingItems.map((i) => [i.employeeId, i]));
+
+    const calculatedRun = await this.prisma.$transaction(async (tx) => {
+      let totalGross = D(0);
+      let totalEarnings = D(0);
+      let totalDeductions = D(0);
+      let totalStatutoryEmp = D(0);
+      let totalStatutoryEr = D(0);
+      let totalReimbursements = D(0);
+      let totalLoanRecovery = D(0);
+      let totalArrears = D(0);
+      let totalNetPay = D(0);
+      let totalCtcCost = D(0);
+      let exceptionCount = 0;
+
+      const allExceptions: Array<{ employeeId: string; employeeCode: string; fullName: string; severity: string; code: string; message: string }> = [];
+      const currentForVariance: Array<{ employeeId: string; employeeCode: string; fullName: string; grossPay: Prisma.Decimal; netPay: Prisma.Decimal; totalDeductions: Prisma.Decimal }> = [];
+
+      for (const emp of employees) {
+        const comp = emp.compensations[0] || null;
+        const empInput = inputByEmp.get(emp.id) || null;
+        const empAtt = attendanceRecords.filter((a) => a.employeeId === emp.id);
+        const empLeaves = leaveRequests.filter((l) => l.employeeId === emp.id);
+        const empOt = overtimeRequests.filter((o) => o.employeeId === emp.id);
+        const empExp = approvedExpenses.filter((e) => e.employeeId === emp.id);
+        const empRepayments = dueLoanRepayments.filter((r) => r.employeeId === emp.id);
+        const empArrears = pendingArrears.filter((a) => a.employeeId === emp.id);
+        const empBenefits = benefitEnrollments.filter((b) => b.employeeId === emp.id);
+        const empAdj = existingAdjustments.filter((a) => a.employeeId === emp.id);
+
+        const itemExceptions: Array<{ code: string; severity: 'ERROR' | 'WARNING'; message: string }> = [];
+
+        if (!comp) {
+          itemExceptions.push({
+            code: 'MISSING_COMPENSATION',
+            severity: 'ERROR',
+            message: `No active compensation structure configured for ${emp.employeeCode} (${emp.fullName}).`,
+          });
+        }
+        if (!emp.bankDetailsEncrypted) {
+          itemExceptions.push({
+            code: 'MISSING_BANK_DETAILS',
+            severity: 'WARNING',
+            message: 'Employee bank details are missing; bank transfer advice export will exclude this employee until added.',
+          });
+        }
+        if (settings.statutoryEnabled && settings.requireStatutoryVerification && !statResolved.readiness.ready) {
+          itemExceptions.push({
+            code: 'STATUTORY_UNVERIFIED',
+            severity: 'WARNING',
+            message: 'Statutory rule sets are not yet verified for production processing.',
+          });
+        }
+
+        // Attendance, Leave & Mid-month proration resolution
+        let lopDays = D(0);
+        let paidLeaveDays = D(0);
+        let paidHours = D(0);
+        let overtimeHours = D(0);
+        let attendanceSource = auth.state.features.attendanceModuleSubscribed ? 'ATTENDANCE_MODULE' : 'AUTHORIZED_INPUT';
+
+        // Mid-month joiner / leaver proration
+        let activeDaysInPeriod = calendarDays;
+        if (emp.joiningDate && emp.joiningDate > periodStart && emp.joiningDate <= periodEnd) {
+          const missedBeforeJoin = Math.max(0, Math.floor((emp.joiningDate.getTime() - periodStart.getTime()) / 86_400_000));
+          activeDaysInPeriod = Math.max(0, activeDaysInPeriod - missedBeforeJoin);
+          itemExceptions.push({
+            code: 'MID_MONTH_JOINER',
+            severity: 'WARNING',
+            message: `Joined mid-period on ${emp.joiningDate.toISOString().slice(0, 10)}; prorated to ${activeDaysInPeriod} days.`,
+          });
+        }
+        if (emp.exitDate && emp.exitDate >= periodStart && emp.exitDate < periodEnd) {
+          const missedAfterExit = Math.max(0, Math.floor((periodEnd.getTime() - emp.exitDate.getTime()) / 86_400_000));
+          activeDaysInPeriod = Math.max(0, activeDaysInPeriod - missedAfterExit);
+          itemExceptions.push({
+            code: 'MID_MONTH_EXIT',
+            severity: 'WARNING',
+            message: `Exited mid-period on ${emp.exitDate.toISOString().slice(0, 10)}; prorated to ${activeDaysInPeriod} days.`,
+          });
+        }
+
+        for (const lr of empLeaves) {
+          const isPaid = lr.leaveTypeConfig ? lr.leaveTypeConfig.isPaid : lr.leaveType !== 'UNPAID';
+          if (isPaid) paidLeaveDays = paidLeaveDays.plus(D(lr.totalDays));
+          else lopDays = lopDays.plus(D(lr.totalDays));
+        }
+
+        let attWorkMins = 0;
+        let attOtMins = 0;
+        for (const a of empAtt) {
+          attWorkMins += a.workMinutes || 0;
+          attOtMins += a.overtimeMinutes || 0;
+          if (a.status === 'ABSENT') lopDays = lopDays.plus(D(1));
+          else if (a.status === 'HALF_DAY') lopDays = lopDays.plus(D('0.5'));
+        }
+        for (const ot of empOt) {
+          attOtMins += ot.requestedMinutes || 0;
+        }
+        paidHours = D(attWorkMins).dividedBy(60).toDecimalPlaces(2);
+        overtimeHours = D(attOtMins).dividedBy(60).toDecimalPlaces(2);
+
+        let payableDays = Decimal.max(D(activeDaysInPeriod).minus(lopDays), D(0));
+
+        // Overlay authorized payroll inputs (required when Attendance module is unsubscribed or for manual overrides)
+        if (empInput) {
+          attendanceSource = empAtt.length > 0 ? 'HYBRID' : 'AUTHORIZED_INPUT';
+          if (empInput.lopDays !== null && empInput.lopDays !== undefined) {
+            lopDays = D(empInput.lopDays);
+            payableDays = Decimal.max(D(activeDaysInPeriod).minus(lopDays), D(0));
+          }
+          if (empInput.payableDays !== null && empInput.payableDays !== undefined) {
+            payableDays = D(empInput.payableDays);
+            lopDays = Decimal.max(D(activeDaysInPeriod).minus(payableDays), D(0));
+          }
+          if (empInput.paidHours !== null && empInput.paidHours !== undefined) {
+            paidHours = D(empInput.paidHours);
+          }
+          if (empInput.overtimeHours !== null && empInput.overtimeHours !== undefined) {
+            overtimeHours = D(empInput.overtimeHours);
+          }
+        }
+
+        // LOP_DAYS_OVERRIDE adjustments
+        for (const adj of empAdj) {
+          if (adj.adjustmentType === 'LOP_DAYS_OVERRIDE') {
+            lopDays = Decimal.max(D(adj.amount), D(0));
+            payableDays = Decimal.max(D(activeDaysInPeriod).minus(lopDays), D(0));
+          }
+        }
+
+        if (payableDays.isZero() && comp?.wageType === 'MONTHLY') {
+          itemExceptions.push({
+            code: 'ZERO_PAYABLE_DAYS',
+            severity: 'WARNING',
+            message: 'Payable days resolved to 0 for this period.',
+          });
+        }
+
+        const reimbursementsAmt = empExp.reduce((acc, e) => acc.plus(D(e.approvedAmount ?? e.amount)), D(0));
+        const arrearsAmt = empArrears.reduce((acc, a) => acc.plus(D(a.netArrearAmount)), D(0));
+        const loanRecoveryAmt =
+          run.runType === 'FULL_AND_FINAL'
+            ? activeLoans.filter((l) => l.employeeId === emp.id).reduce((acc, l) => acc.plus(D(l.outstandingBalance)), D(0))
+            : empRepayments.reduce((acc, r) => acc.plus(D(r.scheduledAmount)), D(0));
+        const benefitErCost = empBenefits.reduce((acc, b) => acc.plus(D(b.employerMonthlyAmount)), D(0));
+        const benefitEmpDed = empBenefits.reduce((acc, b) => acc.plus(D(b.employeeMonthlyDeduction)), D(0));
+
+        // Full-and-Final leave encashment from paid leave balances
+        let leaveEncashmentAmt = D(0);
+        if (run.runType === 'FULL_AND_FINAL' && comp) {
+          const encashableDays = emp.leaveBalances
+            .filter((b) => b.leaveType?.isPaid)
+            .reduce((acc, b) => {
+              const available = Math.max(0, (b.allocated + b.accrued + b.carriedForward + b.adjusted) - (b.used + b.encashed + b.expired));
+              return acc + available;
+            }, 0);
+          if (encashableDays > 0) {
+            const perDay = D(comp.monthlyGross).dividedBy(D(settings.standardWorkingDays || 26));
+            leaveEncashmentAmt = roundMoney(perDay.times(D(encashableDays)), (settings.roundingMode as any) || 'NEAREST_UNIT');
+          }
+        }
+
+        const components = comp
+          ? this.compensation.openCompensationComponents(workspaceId, emp.id, comp.componentsEncrypted)
+          : [];
+        const empStat = ((comp?.statutoryConfig as EmployeeStatutoryConfig | null) || {}) as EmployeeStatutoryConfig;
+        const ytd = ytdMap.get(emp.id) || { taxable: D(0), tds: D(0) };
+
+        const calc = comp
+          ? calculatePayrollItem({
+              wageType: (comp.wageType as any) || 'MONTHLY',
+              annualCtc: comp.annualCtc,
+              monthlyGrossTarget: comp.monthlyGross,
+              hourlyRate: comp.hourlyRate,
+              dailyRate: comp.dailyRate,
+              overtimeHourlyMultiplier: comp.overtimeHourlyMultiplier,
+              lopDayBasis: (settings.lopDayBasis as any) || 'CALENDAR_DAYS',
+              roundingMode: (settings.roundingMode as any) || 'NEAREST_UNIT',
+              calendarDays,
+              workingDays: settings.standardWorkingDays,
+              payableDays,
+              lopDays,
+              paidHours: paidHours.greaterThan(0)
+                ? paidHours
+                : comp.wageType === 'HOURLY'
+                  ? D(0)
+                  : payableDays.times(D(settings.standardDailyHours)),
+              overtimeHours,
+              standardDailyHours: settings.standardDailyHours,
+              components,
+              incentiveAmount: empInput?.incentiveAmount || 0,
+              bonusAmount: empInput?.bonusAmount || 0,
+              adhocEarnings: empInput?.adhocEarnings || 0,
+              adhocDeductions: empInput?.adhocDeductions || 0,
+              reimbursements: reimbursementsAmt,
+              arrearsAmount: arrearsAmt,
+              leaveEncashmentAmount: leaveEncashmentAmt,
+              loanRecovery: loanRecoveryAmt,
+              benefitEmployerCost: benefitErCost,
+              benefitEmployeeDeduction: benefitEmpDed,
+              adjustments: empAdj.map((a) => ({
+                adjustmentType: a.adjustmentType,
+                label: a.label,
+                amount: a.amount,
+                isTaxable: a.isTaxable,
+              })),
+              statutoryEnabled: settings.statutoryEnabled,
+              calendarMonth: month,
+              branchState: emp.branch?.state || null,
+              empStatutory: { ...empStat, taxRegime: (comp.taxRegime as any) || empStat.taxRegime || 'NEW' },
+              pfRule: (statResolved.rules.pf?.config as any) || null,
+              esiRule: (statResolved.rules.esi?.config as any) || null,
+              ptRule: (statResolved.rules.pt?.config as any) || null,
+              tdsRule: (statResolved.rules.tds?.config as any) || null,
+              ytdTaxableBeforePeriod: ytd.taxable,
+              ytdTdsBeforePeriod: ytd.tds,
+            })
+          : null;
+
+        if (calc && calc.netPay.isNegative()) {
+          itemExceptions.push({
+            code: 'NEGATIVE_NET_PAY',
+            severity: 'ERROR',
+            message: `Net pay is negative (${toMoneyString(calc.netPay)}). Review deductions or loan recovery before finalizing.`,
+          });
+        }
+
+        const itemId = existingItemByEmp.get(emp.id)?.id || crypto.randomUUID();
+        const breakdownPayload = {
+          earnings: calc?.earningsLines || [],
+          deductions: calc?.deductionLines || [],
+          employerContributions: calc?.employerLines || [],
+          reimbursements: calc?.reimbursementLines || [],
+          taxSummary: calc?.taxSummary || null,
+          reconciliationDiff: calc ? toMoneyString(calc.reconciliationDiff) : '0.00',
+          consumedExpenseClaimIds: empExp.map((e) => e.id),
+          consumedLoanRepaymentIds: empRepayments.map((r) => r.id),
+          consumedArrearIds: empArrears.map((a) => a.id),
+        };
+        const sealedBreakdown = this.sealPayroll(workspaceId, 'run_item', itemId, breakdownPayload);
+
+        const itemData = {
+          departmentId: emp.departmentId,
+          branchId: emp.branchId,
+          designationId: emp.designationId,
+          compensationId: comp?.id || null,
+          wageType: comp?.wageType || 'MONTHLY',
+          calendarDays: D(calendarDays),
+          workingDays: D(settings.standardWorkingDays),
+          payableDays,
+          lopDays,
+          paidLeaveDays,
+          paidHours,
+          overtimeHours,
+          attendanceSource,
+          basicPay: calc?.basicPay || D(0),
+          grossPay: calc?.grossPay || D(0),
+          totalEarnings: calc?.totalEarnings || D(0),
+          pfEmployee: calc?.pfEmployee || D(0),
+          pfEmployer: calc?.pfEmployer || D(0),
+          esiEmployee: calc?.esiEmployee || D(0),
+          esiEmployer: calc?.esiEmployer || D(0),
+          ptDeduction: calc?.ptDeduction || D(0),
+          tdsDeduction: calc?.tdsDeduction || D(0),
+          otherDeductions: calc?.otherDeductions || D(0),
+          loanRecovery: calc?.loanRecovery || D(0),
+          reimbursements: calc?.reimbursements || D(0),
+          arrearsAmount: calc?.arrearsAmount || D(0),
+          leaveEncashmentAmount: calc?.leaveEncashmentAmount || D(0),
+          totalDeductions: calc?.totalDeductions || D(0),
+          employerContributions: calc?.employerContributions || D(0),
+          netPay: calc?.netPay || D(0),
+          ctcForPeriod: calc?.ctcForPeriod || D(0),
+          breakdownEncrypted: sealedBreakdown,
+          exceptions: itemExceptions as unknown as Prisma.InputJsonValue,
+        };
+
+        if (existingItemByEmp.has(emp.id)) {
+          await tx.hrmsPayrollRunItem.update({ where: { id: itemId }, data: itemData });
+        } else {
+          await tx.hrmsPayrollRunItem.create({
+            data: { id: itemId, workspaceId, payrollRunId: run.id, employeeId: emp.id, ...itemData },
+          });
+        }
+
+        if (calc) {
+          totalGross = totalGross.plus(calc.grossPay);
+          totalEarnings = totalEarnings.plus(calc.totalEarnings);
+          totalDeductions = totalDeductions.plus(calc.totalDeductions);
+          totalStatutoryEmp = totalStatutoryEmp.plus(calc.pfEmployee).plus(calc.esiEmployee).plus(calc.ptDeduction).plus(calc.tdsDeduction);
+          totalStatutoryEr = totalStatutoryEr.plus(calc.pfEmployer).plus(calc.esiEmployer);
+          totalReimbursements = totalReimbursements.plus(calc.reimbursements);
+          totalLoanRecovery = totalLoanRecovery.plus(calc.loanRecovery);
+          totalArrears = totalArrears.plus(calc.arrearsAmount);
+          totalNetPay = totalNetPay.plus(calc.netPay);
+          totalCtcCost = totalCtcCost.plus(calc.ctcForPeriod);
+          currentForVariance.push({
+            employeeId: emp.id,
+            employeeCode: emp.employeeCode,
+            fullName: emp.fullName,
+            grossPay: calc.grossPay,
+            netPay: calc.netPay,
+            totalDeductions: calc.totalDeductions,
+          });
+        }
+
+        for (const ex of itemExceptions) {
+          exceptionCount++;
+          allExceptions.push({
+            employeeId: emp.id,
+            employeeCode: emp.employeeCode,
+            fullName: emp.fullName,
+            ...ex,
+          });
+        }
+      }
+
+      const varianceSummary = prevFinalizedRun
+        ? computeRunVariance(
+            currentForVariance,
+            prevFinalizedRun.items.map((p) => ({
+              employeeId: p.employeeId,
+              employeeCode: p.employee.employeeCode,
+              fullName: p.employee.fullName,
+              grossPay: p.grossPay,
+              netPay: p.netPay,
+              totalDeductions: p.totalDeductions,
+            })),
+            Number(settings.varianceAlertThresholdPct || 15),
+          )
+        : null;
+
+      return tx.hrmsPayrollRun.update({
+        where: { id: run.id },
+        data: {
+          status: 'CALCULATED',
+          employeeCount: employees.length,
+          exceptionCount,
+          totalGross: roundMoney(totalGross, 'TWO_DECIMALS'),
+          totalEarnings: roundMoney(totalEarnings, 'TWO_DECIMALS'),
+          totalDeductions: roundMoney(totalDeductions, 'TWO_DECIMALS'),
+          totalStatutoryEmployee: roundMoney(totalStatutoryEmp, 'TWO_DECIMALS'),
+          totalStatutoryEmployer: roundMoney(totalStatutoryEr, 'TWO_DECIMALS'),
+          totalReimbursements: roundMoney(totalReimbursements, 'TWO_DECIMALS'),
+          totalLoanRecovery: roundMoney(totalLoanRecovery, 'TWO_DECIMALS'),
+          totalArrears: roundMoney(totalArrears, 'TWO_DECIMALS'),
+          totalNetPay: roundMoney(totalNetPay, 'TWO_DECIMALS'),
+          totalCtcCost: roundMoney(totalCtcCost, 'TWO_DECIMALS'),
+          statutorySnapshot: statResolved.snapshot as unknown as Prisma.InputJsonValue,
+          exceptionsSummary: allExceptions as unknown as Prisma.InputJsonValue,
+          varianceSummary: (varianceSummary ?? undefined) as unknown as Prisma.InputJsonValue | undefined,
+          calculatedAt: new Date(),
+        },
+      });
+    });
+
+    await this.audit.log({
+      workspaceId,
+      actorId,
+      category: 'PAYROLL',
+      action: 'PAYROLL_RUN_CALCULATED',
+      resourceType: 'HrmsPayrollRun',
+      resourceId: run.id,
+      summary: `Calculated payroll run ${calculatedRun.runNumber} (${calculatedRun.employeeCount} employees, ${calculatedRun.exceptionCount} exceptions)`,
+    });
+
+    return this.getRunDetail(actorId, workspaceId, run.id, 'true');
+  }
+
+  async addAdjustment(actorId: string, workspaceId: string, runId: string, dto: AddPayrollAdjustmentDto) {
+    await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_PREPARE],
+      { write: true, feature: 'hrms_payroll' },
+    );
+    const run = await this.prisma.hrmsPayrollRun.findFirst({ where: { id: runId, workspaceId } });
+    if (!run) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
+    if (['LOCKED', 'FINALIZED', 'REVERSED', 'CANCELLED'].includes(run.status)) {
+      throw new ConflictException({ code: 'PAYROLL_RUN_IMMUTABLE', message: `Cannot add adjustments to a ${run.status} payroll run.` });
+    }
+    const item = await this.prisma.hrmsPayrollRunItem.findUnique({
+      where: { payrollRunId_employeeId: { payrollRunId: run.id, employeeId: dto.employeeId } },
+    });
+    if (!item) throw new NotFoundException({ code: 'PAYROLL_ITEM_NOT_FOUND', message: 'Employee is not part of this payroll run.' });
+
+    const adj = await this.prisma.hrmsPayrollAdjustment.create({
+      data: {
+        workspaceId,
+        payrollRunId: run.id,
+        runItemId: item.id,
+        employeeId: dto.employeeId,
+        adjustmentType: dto.adjustmentType,
+        label: dto.label.trim(),
+        amount: roundMoney(D(dto.amount), 'TWO_DECIMALS'),
+        isTaxable: dto.isTaxable ?? true,
+        reason: dto.reason.trim(),
+        createdById: actorId,
+      },
+    });
+
+    await this.audit.log({
+      workspaceId,
+      actorId,
+      employeeId: dto.employeeId,
+      category: 'PAYROLL',
+      action: 'PAYROLL_ADJUSTMENT_ADDED',
+      resourceType: 'HrmsPayrollAdjustment',
+      resourceId: adj.id,
+      summary: `Added ${adj.adjustmentType} adjustment (${toMoneyString(adj.amount)}) on run ${run.runNumber}: ${adj.reason}`,
+    });
+
+    return this.calculateRun(actorId, workspaceId, run.id);
+  }
+
+  async resolveItemException(actorId: string, workspaceId: string, runId: string, runItemId: string, dto: ResolvePayrollExceptionDto) {
+    await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_PREPARE],
+      { write: true, feature: 'hrms_payroll' },
+    );
+    const item = await this.prisma.hrmsPayrollRunItem.findFirst({
+      where: { id: runItemId, payrollRunId: runId, workspaceId },
+      include: { payrollRun: true },
+    });
+    if (!item) throw new NotFoundException({ code: 'PAYROLL_ITEM_NOT_FOUND', message: 'Payroll item not found.' });
+    if (['LOCKED', 'FINALIZED'].includes(item.payrollRun.status)) {
+      throw new ConflictException({ code: 'PAYROLL_RUN_IMMUTABLE', message: 'Finalized or locked payroll run cannot be modified.' });
+    }
+    const exList = (item.exceptions as Array<{ severity: string; code: string; message: string }> | null) || [];
+    const hardErrors = exList.filter((e) => e.severity === 'ERROR');
+    if (hardErrors.length > 0) {
+      throw new BadRequestException({
+        code: 'HARD_EXCEPTION_MUST_BE_FIXED',
+        message: `Resolve hard payroll error(s) first: ${hardErrors.map((e) => e.code).join(', ')}`,
+      });
+    }
+
+    return this.prisma.hrmsPayrollRunItem.update({
+      where: { id: item.id },
+      data: { exceptionResolved: true, exceptionResolutionNote: dto.note.trim() },
+    });
+  }
+
+  async submitForApproval(actorId: string, workspaceId: string, runId: string, dto?: PayrollRunActionDto) {
+    await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_PREPARE],
+      { write: true, feature: 'hrms_payroll' },
+    );
+    const run = await this.prisma.hrmsPayrollRun.findFirst({
+      where: { id: runId, workspaceId },
+      include: { items: true },
+    });
+    if (!run) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
+    if (!['DRAFT', 'CALCULATED'].includes(run.status)) {
+      throw new ConflictException({ code: 'INVALID_RUN_TRANSITION', message: `Cannot submit payroll run in status ${run.status}.` });
+    }
+    if (run.items.length === 0) {
+      throw new BadRequestException({ code: 'EMPTY_PAYROLL_RUN', message: 'Cannot submit an empty payroll run.' });
+    }
+
+    // Strict statutory verification gate before production approval/finalization
+    await this.statutory.resolveEffectiveStatutoryRules(workspaceId, run.periodEnd, true);
+
+    // Block submission if any hard ERROR exceptions remain
+    const hardErrors = run.items.flatMap((it) =>
+      (((it.exceptions as Array<{ severity: string; code: string }> | null) || []).filter((e) => e.severity === 'ERROR')),
+    );
+    if (hardErrors.length > 0) {
+      throw new BadRequestException({
+        code: 'UNRESOLVED_PAYROLL_ERRORS',
+        message: `${hardErrors.length} blocking payroll error(s) must be fixed before submitting for approval.`,
+        errors: hardErrors,
+      });
+    }
+
+    let approvalRequestId: string | null = run.approvalRequestId;
+    if (this.approvalEngine) {
+      try {
+        const req = await this.approvalEngine.submit(actorId, {
+          workspaceId,
+          checkpoint: 'STATUS',
+          checkpointKey: `payroll_run:${run.id}`,
+          module: 'HRMS',
+          entityType: 'HRMS_PAYROLL_RUN',
+          entityId: run.id,
+          departmentId: run.departmentId || null,
+          title: `Payroll Run ${run.runNumber} (${run.periodKey}) — ${run.employeeCount} employees`,
+          remarks: dto?.comment || run.notes || null,
+          idempotencyKey: `hrms_payroll_submit:${run.id}`,
+          pendingChange: {
+            type: 'HRMS_WORKFORCE',
+            entityType: 'HRMS_PAYROLL_RUN',
+            entityId: run.id,
+          },
+          skipReadiness: true,
+        });
+        approvalRequestId = req?.id || null;
+      } catch {
+        // Direct payroll approval route remains active
+      }
+    }
+
+    const updated = await this.prisma.hrmsPayrollRun.update({
+      where: { id: run.id },
+      data: {
+        status: 'PENDING_APPROVAL',
+        submittedAt: new Date(),
+        approvalRequestId,
+      },
+    });
+
+    await this.audit.log({
+      workspaceId,
+      actorId,
+      category: 'PAYROLL',
+      action: 'PAYROLL_RUN_SUBMITTED',
+      resourceType: 'HrmsPayrollRun',
+      resourceId: run.id,
+      summary: `Submitted payroll run ${run.runNumber} (${run.periodKey}) for approval`,
+    });
+
+    return this.serializeRunSummary(updated);
+  }
+
+  /**
+   * Authorized approval step enforcing separate HRMS_PAYROLL_APPROVE permission and maker-checker SoD.
+   */
+  async approveRun(actorId: string, workspaceId: string, runId: string, dto?: PayrollRunActionDto) {
+    const auth = await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_APPROVE],
+      { write: true, feature: 'hrms_payroll' },
+    );
+    const [run, settings] = await Promise.all([
+      this.prisma.hrmsPayrollRun.findFirst({ where: { id: runId, workspaceId } }),
+      this.statutory.ensureSettings(workspaceId),
+    ]);
+    if (!run) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
+    if (run.status === 'APPROVED') return this.serializeRunSummary(run);
+    if (!['CALCULATED', 'PENDING_APPROVAL'].includes(run.status)) {
+      throw new ConflictException({ code: 'INVALID_RUN_TRANSITION', message: `Cannot approve payroll run in status ${run.status}.` });
+    }
+    if (settings.requireSeparateApprover && run.preparedById === actorId && !auth.isOwner) {
+      throw new ForbiddenException({
+        code: 'PAYROLL_MAKER_CHECKER_VIOLATION',
+        message: 'Separation of duties requires a different authorized approver than the payroll preparer.',
+      });
+    }
+
+    await this.statutory.resolveEffectiveStatutoryRules(workspaceId, run.periodEnd, true);
+
+    const updated = await this.prisma.hrmsPayrollRun.update({
+      where: { id: run.id },
+      data: {
+        status: 'APPROVED',
+        approvedById: actorId,
+        approvedAt: new Date(),
+        notes: dto?.comment ? `${run.notes ? `${run.notes}\n` : ''}Approval note: ${dto.comment}` : run.notes,
+      },
+    });
+
+    await this.audit.log({
+      workspaceId,
+      actorId,
+      category: 'PAYROLL',
+      action: 'PAYROLL_RUN_APPROVED',
+      resourceType: 'HrmsPayrollRun',
+      resourceId: run.id,
+      summary: `Approved payroll run ${run.runNumber} (${run.periodKey})`,
+    });
+
+    return this.serializeRunSummary(updated);
+  }
+
+  async reconcileApprovalOutcome(
+    runId: string,
+    outcome: 'APPROVED' | 'REJECTED' | 'CANCELLED',
+    actorId: string | null,
+    comment?: string | null,
+  ) {
+    const run = await this.prisma.hrmsPayrollRun.findUnique({ where: { id: runId } });
+    if (!run || run.status !== 'PENDING_APPROVAL') return run;
+
+    if (outcome === 'APPROVED') {
+      const settings = await this.statutory.ensureSettings(run.workspaceId);
+      if (settings.requireSeparateApprover && actorId && run.preparedById === actorId) {
+        // Check if workspace owner
+        const ws = await this.prisma.workspace.findUnique({ where: { id: run.workspaceId }, select: { ownerId: true } });
+        if (ws?.ownerId !== actorId) {
+          throw new ForbiddenException({
+            code: 'PAYROLL_MAKER_CHECKER_VIOLATION',
+            message: 'Payroll preparer cannot self-approve payroll run.',
+          });
+        }
+      }
+      return this.prisma.hrmsPayrollRun.update({
+        where: { id: run.id },
+        data: { status: 'APPROVED', approvedById: actorId, approvedAt: new Date() },
+      });
+    }
+
+    return this.prisma.hrmsPayrollRun.update({
+      where: { id: run.id },
+      data: {
+        status: outcome === 'CANCELLED' ? 'CANCELLED' : 'CALCULATED',
+        notes: comment ? `${run.notes ? `${run.notes}\n` : ''}Review returned: ${comment}` : run.notes,
+      },
+    });
+  }
+
+  async lockRun(actorId: string, workspaceId: string, runId: string) {
+    await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_APPROVE],
+      { write: true, feature: 'hrms_payroll' },
+    );
+    const run = await this.prisma.hrmsPayrollRun.findFirst({ where: { id: runId, workspaceId } });
+    if (!run) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
+    if (run.status === 'LOCKED') return this.serializeRunSummary(run);
+    if (run.status !== 'APPROVED') {
+      throw new ConflictException({ code: 'RUN_NOT_APPROVED', message: 'Payroll run must be APPROVED before locking.' });
+    }
+    const updated = await this.prisma.hrmsPayrollRun.update({
+      where: { id: run.id },
+      data: { status: 'LOCKED', lockedById: actorId, lockedAt: new Date() },
+    });
+    await this.audit.log({
+      workspaceId,
+      actorId,
+      category: 'PAYROLL',
+      action: 'PAYROLL_RUN_LOCKED',
+      resourceType: 'HrmsPayrollRun',
+      resourceId: run.id,
+      summary: `Locked payroll run ${run.runNumber} for finalization`,
+    });
+    return this.serializeRunSummary(updated);
+  }
+
+  /**
+   * Idempotent finalization: locks all items as immutable, generates AES-256-GCM encrypted & SHA-256 signed payslip snapshots,
+   * marks consumed loan repayments DEDUCTED, expense claims REIMBURSED, and arrears APPLIED atomically in one transaction.
+   */
+  async finalizeRun(actorId: string, workspaceId: string, runId: string) {
+    await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_APPROVE],
+      { write: true, feature: 'hrms_payroll' },
+    );
+
+    const finalized = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`hrms_payroll_finalize:${runId}`}))`;
+
+      const run = await tx.hrmsPayrollRun.findFirst({
+        where: { id: runId, workspaceId },
+        include: {
+          items: {
+            include: {
+              employee: {
+                include: {
+                  department: { select: { name: true } },
+                  branch: { select: { name: true, city: true, state: true } },
+                  designationRef: { select: { name: true } },
+                  legalEntity: { select: { name: true, registrationNumber: true, taxId: true, address: true } },
+                },
+              },
+            },
+          },
+        },
+      });
+      if (!run) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
+      if (run.status === 'FINALIZED') return run; // Idempotent replay
+      if (!['APPROVED', 'LOCKED'].includes(run.status)) {
+        throw new ConflictException({
+          code: 'INVALID_RUN_TRANSITION',
+          message: `Payroll run must be APPROVED or LOCKED before finalization (current: ${run.status}).`,
+        });
+      }
+
+      // Enforce verified statutory rules before finalization
+      await this.statutory.resolveEffectiveStatutoryRules(workspaceId, run.periodEnd, true);
+
+      const [settings, workspace, wsSettings] = await Promise.all([
+        this.statutory.ensureSettings(workspaceId),
+        tx.workspace.findUnique({ where: { id: workspaceId }, select: { name: true, logoUrl: true } }),
+        tx.workspaceSettings.findUnique({ where: { workspaceId }, select: { customBranding: true } }),
+      ]);
+
+      let customBranding: Record<string, any> = {};
+      try {
+        if (wsSettings?.customBranding) customBranding = JSON.parse(wsSettings.customBranding);
+      } catch {
+        customBranding = {};
+      }
+
+      const itemHashes: Array<{ itemId: string; employeeId: string; netPay: string; hash: string }> = [];
+
+      for (const item of run.items) {
+        const breakdown = this.openPayrollJson<any>(workspaceId, 'run_item', item.id, item.breakdownEncrypted) || {};
+        const bank = this.openBankDetails(workspaceId, item.employeeId, item.employee.bankDetailsEncrypted);
+        const maskedAccount = bank?.accountNumber
+          ? `••••${String(bank.accountNumber).slice(-4)}`
+          : null;
+
+        const payslipId = crypto.randomUUID();
+        const payslipNumber = `PS-${run.periodKey.replace('-', '')}-${item.employee.employeeCode}`;
+
+        const snapshotPayload = {
+          payslipNumber,
+          runNumber: run.runNumber,
+          runType: run.runType,
+          periodKey: run.periodKey,
+          periodStart: run.periodStart.toISOString(),
+          periodEnd: run.periodEnd.toISOString(),
+          payDate: run.payDate?.toISOString() || new Date().toISOString(),
+          currency: run.currency,
+          branding: {
+            workspaceName: workspace?.name || 'Workspace',
+            logoUrl: workspace?.logoUrl || customBranding.logoUrl || null,
+            accentColor: customBranding.accentColor || '#18181b',
+            footerText: customBranding.footerText || 'System-generated confidential payslip.',
+            legalEntityName: item.employee.legalEntity?.name || workspace?.name || 'Workspace',
+            legalEntityAddress: item.employee.legalEntity?.address || null,
+            legalEntityTaxId: item.employee.legalEntity?.taxId || null,
+          },
+          employee: {
+            id: item.employee.id,
+            employeeCode: item.employee.employeeCode,
+            fullName: item.employee.fullName,
+            designation: item.employee.designationRef?.name || item.employee.designation || null,
+            department: item.employee.department?.name || null,
+            branch: item.employee.branch?.name || null,
+            joiningDate: item.employee.joiningDate?.toISOString() || null,
+            bankName: bank?.bankName || null,
+            maskedAccountNumber: maskedAccount,
+          },
+          attendance: {
+            calendarDays: item.calendarDays.toString(),
+            payableDays: item.payableDays.toString(),
+            lopDays: item.lopDays.toString(),
+            paidLeaveDays: item.paidLeaveDays.toString(),
+            overtimeHours: item.overtimeHours.toString(),
+          },
+          totals: {
+            basicPay: toMoneyString(item.basicPay),
+            grossPay: toMoneyString(item.grossPay),
+            totalEarnings: toMoneyString(item.totalEarnings),
+            pfEmployee: toMoneyString(item.pfEmployee),
+            pfEmployer: toMoneyString(item.pfEmployer),
+            esiEmployee: toMoneyString(item.esiEmployee),
+            esiEmployer: toMoneyString(item.esiEmployer),
+            ptDeduction: toMoneyString(item.ptDeduction),
+            tdsDeduction: toMoneyString(item.tdsDeduction),
+            otherDeductions: toMoneyString(item.otherDeductions),
+            loanRecovery: toMoneyString(item.loanRecovery),
+            reimbursements: toMoneyString(item.reimbursements),
+            arrearsAmount: toMoneyString(item.arrearsAmount),
+            leaveEncashmentAmount: toMoneyString(item.leaveEncashmentAmount),
+            totalDeductions: toMoneyString(item.totalDeductions),
+            employerContributions: toMoneyString(item.employerContributions),
+            netPay: toMoneyString(item.netPay),
+            ctcForPeriod: toMoneyString(item.ctcForPeriod),
+          },
+          earnings: breakdown.earnings || [],
+          deductions: breakdown.deductions || [],
+          employerContributions: breakdown.employerContributions || [],
+          reimbursements: breakdown.reimbursements || [],
+          taxSummary: breakdown.taxSummary || null,
+        };
+
+        const pHash = computeSnapshotHash(snapshotPayload);
+        const sealedSnap = this.sealPayroll(workspaceId, 'payslip', payslipId, snapshotPayload);
+
+        await tx.hrmsPayrollRunItem.update({
+          where: { id: item.id },
+          data: { isImmutable: true },
+        });
+
+        await tx.hrmsPayslip.upsert({
+          where: { runItemId: item.id },
+          create: {
+            id: payslipId,
+            workspaceId,
+            payrollRunId: run.id,
+            runItemId: item.id,
+            employeeId: item.employeeId,
+            payslipNumber,
+            periodKey: run.periodKey,
+            periodStart: run.periodStart,
+            periodEnd: run.periodEnd,
+            payDate: run.payDate,
+            currency: run.currency,
+            grossPay: item.grossPay,
+            totalDeductions: item.totalDeductions,
+            netPay: item.netPay,
+            snapshotEncrypted: sealedSnap,
+            snapshotHash: pHash,
+            isPublished: settings.autoPublishPayslipsOnFinalize,
+            publishedAt: settings.autoPublishPayslipsOnFinalize ? new Date() : null,
+            publishedById: settings.autoPublishPayslipsOnFinalize ? actorId : null,
+          },
+          update: {},
+        });
+
+        // Mark consumed expense claims as REIMBURSED
+        const expIds: string[] = Array.isArray(breakdown.consumedExpenseClaimIds) ? breakdown.consumedExpenseClaimIds : [];
+        if (expIds.length > 0) {
+          await tx.hrmsExpenseClaim.updateMany({
+            where: { id: { in: expIds }, workspaceId, status: 'APPROVED', payrollRunId: null },
+            data: { status: 'REIMBURSED', payrollRunId: run.id, reimbursedAt: new Date() },
+          });
+        }
+
+        // Mark consumed arrears as APPLIED
+        const arrIds: string[] = Array.isArray(breakdown.consumedArrearIds) ? breakdown.consumedArrearIds : [];
+        if (arrIds.length > 0) {
+          await tx.hrmsPayrollArrear.updateMany({
+            where: { id: { in: arrIds }, workspaceId, status: 'PENDING_PAYOUT' },
+            data: { status: 'APPLIED', appliedPayrollRunId: run.id },
+          });
+        }
+
+        // Settle consumed loan repayments & decrement outstanding loan balance
+        const repIds: string[] = Array.isArray(breakdown.consumedLoanRepaymentIds) ? breakdown.consumedLoanRepaymentIds : [];
+        if (repIds.length > 0) {
+          const reps = await tx.hrmsLoanRepayment.findMany({
+            where: { id: { in: repIds }, workspaceId, status: 'SCHEDULED' },
+          });
+          for (const rep of reps) {
+            await tx.hrmsLoanRepayment.update({
+              where: { id: rep.id },
+              data: {
+                status: 'DEDUCTED',
+                deductedAmount: rep.scheduledAmount,
+                payrollRunId: run.id,
+                deductedAt: new Date(),
+              },
+            });
+            const loan = await tx.hrmsLoanAdvance.findUnique({ where: { id: rep.loanId } });
+            if (loan) {
+              const newRecovered = D(loan.recoveredAmount).plus(D(rep.scheduledAmount)).toDecimalPlaces(2);
+              const newOutstanding = Decimal.max(D(loan.outstandingBalance).minus(D(rep.scheduledAmount)), D(0)).toDecimalPlaces(2);
+              await tx.hrmsLoanAdvance.update({
+                where: { id: loan.id },
+                data: {
+                  recoveredAmount: newRecovered,
+                  outstandingBalance: newOutstanding,
+                  status: newOutstanding.isZero() ? 'CLOSED' : loan.status,
+                },
+              });
+            }
+          }
+        }
+
+        itemHashes.push({ itemId: item.id, employeeId: item.employeeId, netPay: toMoneyString(item.netPay), hash: pHash });
+      }
+
+      const runHash = computeSnapshotHash({ runId: run.id, runNumber: run.runNumber, periodKey: run.periodKey, itemHashes });
+
+      return tx.hrmsPayrollRun.update({
+        where: { id: run.id },
+        data: {
+          status: 'FINALIZED',
+          lockedById: run.lockedById || actorId,
+          lockedAt: run.lockedAt || new Date(),
+          finalizedById: actorId,
+          finalizedAt: new Date(),
+          snapshotHash: runHash,
+        },
+      });
+    });
+
+    await this.audit.log({
+      workspaceId,
+      actorId,
+      category: 'PAYROLL',
+      action: 'PAYROLL_RUN_FINALIZED',
+      resourceType: 'HrmsPayrollRun',
+      resourceId: finalized.id,
+      summary: `Finalized immutable payroll run ${finalized.runNumber} (${finalized.employeeCount} employees, hash=${finalized.snapshotHash?.slice(0, 12)})`,
+    });
+
+    return this.serializeRunSummary(finalized);
+  }
+
+  /**
+   * Reverses a FINALIZED payroll run by creating a negating REVERSAL run without altering the original immutable snapshot.
+   * Restores deducted loan balances, re-opens linked expense claims, and re-opens arrears.
+   */
+  async reverseRun(actorId: string, workspaceId: string, runId: string, dto: ReversePayrollRunDto) {
+    await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_APPROVE],
+      { write: true, feature: 'hrms_payroll' },
+    );
+
+    const reversal = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`hrms_payroll_reverse:${runId}`}))`;
+
+      const original = await tx.hrmsPayrollRun.findFirst({
+        where: { id: runId, workspaceId },
+        include: { items: true },
+      });
+      if (!original) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
+      if (original.status !== 'FINALIZED') {
+        throw new ConflictException({ code: 'ONLY_FINALIZED_CAN_REVERSE', message: 'Only FINALIZED payroll runs can be reversed.' });
+      }
+      if (original.reversedByRunId) {
+        throw new ConflictException({ code: 'ALREADY_REVERSED', message: 'This payroll run has already been reversed.' });
+      }
+
+      const revNumber = `REV-${original.runNumber}`;
+      const revRun = await tx.hrmsPayrollRun.create({
+        data: {
+          workspaceId,
+          runNumber: revNumber,
+          runType: 'REVERSAL',
+          periodKey: original.periodKey,
+          periodStart: original.periodStart,
+          periodEnd: original.periodEnd,
+          legalEntityId: original.legalEntityId,
+          branchId: original.branchId,
+          departmentId: original.departmentId,
+          currency: original.currency,
+          status: 'FINALIZED',
+          employeeCount: original.employeeCount,
+          totalGross: D(original.totalGross).negated(),
+          totalEarnings: D(original.totalEarnings).negated(),
+          totalDeductions: D(original.totalDeductions).negated(),
+          totalStatutoryEmployee: D(original.totalStatutoryEmployee).negated(),
+          totalStatutoryEmployer: D(original.totalStatutoryEmployer).negated(),
+          totalReimbursements: D(original.totalReimbursements).negated(),
+          totalLoanRecovery: D(original.totalLoanRecovery).negated(),
+          totalArrears: D(original.totalArrears).negated(),
+          totalNetPay: D(original.totalNetPay).negated(),
+          totalCtcCost: D(original.totalCtcCost).negated(),
+          reversesRunId: original.id,
+          preparedById: actorId,
+          approvedById: actorId,
+          approvedAt: new Date(),
+          finalizedById: actorId,
+          finalizedAt: new Date(),
+          snapshotHash: computeSnapshotHash({ reversesRunId: original.id, originalHash: original.snapshotHash, reason: dto.reason }),
+          notes: `Reversal of ${original.runNumber}: ${dto.reason.trim()}`,
+        },
+      });
+
+      for (const item of original.items) {
+        const revItemId = crypto.randomUUID();
+        await tx.hrmsPayrollRunItem.create({
+          data: {
+            id: revItemId,
+            workspaceId,
+            payrollRunId: revRun.id,
+            employeeId: item.employeeId,
+            departmentId: item.departmentId,
+            branchId: item.branchId,
+            designationId: item.designationId,
+            compensationId: item.compensationId,
+            wageType: item.wageType,
+            calendarDays: item.calendarDays,
+            workingDays: item.workingDays,
+            payableDays: item.payableDays,
+            lopDays: item.lopDays,
+            attendanceSource: 'REVERSAL',
+            basicPay: D(item.basicPay).negated(),
+            grossPay: D(item.grossPay).negated(),
+            totalEarnings: D(item.totalEarnings).negated(),
+            pfEmployee: D(item.pfEmployee).negated(),
+            pfEmployer: D(item.pfEmployer).negated(),
+            esiEmployee: D(item.esiEmployee).negated(),
+            esiEmployer: D(item.esiEmployer).negated(),
+            ptDeduction: D(item.ptDeduction).negated(),
+            tdsDeduction: D(item.tdsDeduction).negated(),
+            otherDeductions: D(item.otherDeductions).negated(),
+            loanRecovery: D(item.loanRecovery).negated(),
+            reimbursements: D(item.reimbursements).negated(),
+            arrearsAmount: D(item.arrearsAmount).negated(),
+            leaveEncashmentAmount: D(item.leaveEncashmentAmount).negated(),
+            totalDeductions: D(item.totalDeductions).negated(),
+            employerContributions: D(item.employerContributions).negated(),
+            netPay: D(item.netPay).negated(),
+            ctcForPeriod: D(item.ctcForPeriod).negated(),
+            breakdownEncrypted: this.sealPayroll(workspaceId, 'run_item', revItemId, { reversedItemId: item.id, reason: dto.reason }),
+            isImmutable: true,
+          },
+        });
+      }
+
+      // Restore linked expense claims, arrears, and loan repayments
+      await tx.hrmsExpenseClaim.updateMany({
+        where: { workspaceId, payrollRunId: original.id, status: 'REIMBURSED' },
+        data: { status: 'APPROVED', payrollRunId: null, reimbursedAt: null },
+      });
+
+      await tx.hrmsPayrollArrear.updateMany({
+        where: { workspaceId, appliedPayrollRunId: original.id, status: 'APPLIED' },
+        data: { status: 'PENDING_PAYOUT', appliedPayrollRunId: null },
+      });
+
+      const deductedReps = await tx.hrmsLoanRepayment.findMany({
+        where: { workspaceId, payrollRunId: original.id, status: 'DEDUCTED' },
+      });
+      for (const rep of deductedReps) {
+        await tx.hrmsLoanRepayment.update({
+          where: { id: rep.id },
+          data: { status: 'SCHEDULED', deductedAmount: D(0), payrollRunId: null, deductedAt: null },
+        });
+        const loan = await tx.hrmsLoanAdvance.findUnique({ where: { id: rep.loanId } });
+        if (loan) {
+          await tx.hrmsLoanAdvance.update({
+            where: { id: loan.id },
+            data: {
+              recoveredAmount: Decimal.max(D(loan.recoveredAmount).minus(D(rep.deductedAmount)), D(0)),
+              outstandingBalance: D(loan.outstandingBalance).plus(D(rep.deductedAmount)),
+              status: 'ACTIVE',
+            },
+          });
+        }
+      }
+
+      // Link original run to reversal without modifying original's items/payslips/totals
+      await tx.hrmsPayrollRun.update({
+        where: { id: original.id },
+        data: { status: 'REVERSED', reversedByRunId: revRun.id },
+      });
+
+      return revRun;
+    });
+
+    await this.audit.log({
+      workspaceId,
+      actorId,
+      category: 'PAYROLL',
+      action: 'PAYROLL_RUN_REVERSED',
+      resourceType: 'HrmsPayrollRun',
+      resourceId: reversal.id,
+      summary: `Created reversal run ${reversal.runNumber} for original run ${runId}: ${dto.reason}`,
+    });
+
+    return this.serializeRunSummary(reversal);
+  }
+
+  async publishRunPayslips(actorId: string, workspaceId: string, runId: string) {
+    await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_PREPARE, PermissionKey.HRMS_PAYROLL_APPROVE],
+      { write: true, feature: 'hrms_payroll' },
+    );
+    const run = await this.prisma.hrmsPayrollRun.findFirst({ where: { id: runId, workspaceId } });
+    if (!run) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
+    if (run.status !== 'FINALIZED') {
+      throw new ConflictException({ code: 'RUN_NOT_FINALIZED', message: 'Payslips can only be published for FINALIZED runs.' });
+    }
+
+    const updated = await this.prisma.hrmsPayslip.updateMany({
+      where: { workspaceId, payrollRunId: run.id, isPublished: false },
+      data: { isPublished: true, publishedAt: new Date(), publishedById: actorId },
+    });
+
+    const payslips = await this.prisma.hrmsPayslip.findMany({
+      where: { workspaceId, payrollRunId: run.id },
+      include: { employee: { select: { userId: true, fullName: true } } },
+    });
+    if (this.notifications) {
+      for (const p of payslips) {
+        if (!p.employee.userId) continue;
+        await this.notifications
+          .dispatch({
+            eventKey: 'hrms.payslip.published',
+            workspaceId,
+            actorId,
+            targetUserId: p.employee.userId,
+            variables: {
+              user_name: p.employee.fullName,
+              period_key: p.periodKey,
+              payslip_number: p.payslipNumber,
+            },
+          } as any)
+          .catch(() => undefined);
+      }
+    }
+
+    await this.audit.log({
+      workspaceId,
+      actorId,
+      category: 'PAYROLL',
+      action: 'PAYSLIPS_PUBLISHED',
+      resourceType: 'HrmsPayrollRun',
+      resourceId: run.id,
+      summary: `Published ${updated.count} payslips for payroll run ${run.runNumber}`,
+    });
+
+    return { publishedCount: updated.count, runId: run.id };
+  }
+
+  // ============================================================================
+  // Payslips Listing & Access History (Strict Self-Service vs Payroll Admin Isolation)
+  // ============================================================================
+
+  async listPayslips(
+    actorId: string,
+    workspaceId: string,
+    filters?: { employeeId?: string; periodKey?: string; mineOnly?: string },
+  ) {
+    const auth = await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_VIEW, PermissionKey.HRMS_PAYSLIPS_SELF_VIEW],
+      { feature: 'hrms_payslips', allowSelfServiceWhenRestricted: true },
+    );
+
+    const selfOnly = filters?.mineOnly === 'true' || auth.matchedPermission === PermissionKey.HRMS_PAYSLIPS_SELF_VIEW;
+    const me = selfOnly ? await this.access.resolveActorEmployee(actorId, workspaceId) : null;
+    if (selfOnly && !me) return { selfOnly: true, items: [] };
+
+    const rows = await this.prisma.hrmsPayslip.findMany({
+      where: {
+        workspaceId,
+        ...(selfOnly && me ? { employeeId: me.id, isPublished: true } : {}),
+        ...(!selfOnly && filters?.employeeId ? { employeeId: filters.employeeId } : {}),
+        ...(filters?.periodKey ? { periodKey: filters.periodKey } : {}),
+      },
+      include: {
+        employee: { select: { id: true, employeeCode: true, fullName: true, department: { select: { name: true } } } },
+        payrollRun: { select: { runNumber: true, runType: true, status: true } },
+        _count: { select: { accessLogs: true } },
+      },
+      orderBy: [{ periodKey: 'desc' }, { createdAt: 'desc' }],
+      take: 200,
+    });
+
+    return {
+      selfOnly,
+      items: rows.map((p) => ({
+        id: p.id,
+        payslipNumber: p.payslipNumber,
+        payrollRunId: p.payrollRunId,
+        runNumber: p.payrollRun.runNumber,
+        runType: p.payrollRun.runType,
+        periodKey: p.periodKey,
+        periodStart: p.periodStart,
+        periodEnd: p.periodEnd,
+        payDate: p.payDate,
+        currency: p.currency,
+        grossPay: toMoneyString(p.grossPay),
+        totalDeductions: toMoneyString(p.totalDeductions),
+        netPay: toMoneyString(p.netPay),
+        snapshotHash: p.snapshotHash,
+        isPublished: p.isPublished,
+        publishedAt: p.publishedAt,
+        employee: p.employee,
+        accessCount: p._count.accessLogs,
+      })),
+    };
+  }
+
+  async getPayslipDetail(
+    actorId: string,
+    workspaceId: string,
+    payslipId: string,
+    reqMeta?: { ipAddress?: string | null; userAgent?: string | null },
+  ) {
+    const auth = await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_VIEW, PermissionKey.HRMS_PAYSLIPS_SELF_VIEW],
+      { feature: 'hrms_payslips', allowSelfServiceWhenRestricted: true },
+    );
+
+    const payslip = await this.prisma.hrmsPayslip.findFirst({
+      where: { id: payslipId, workspaceId },
+      include: { employee: { select: { id: true, userId: true, employeeCode: true, fullName: true } } },
+    });
+    if (!payslip) throw new NotFoundException({ code: 'PAYSLIP_NOT_FOUND', message: 'Payslip not found.' });
+
+    const isSelf = Boolean(payslip.employee.userId && payslip.employee.userId === actorId);
+    const hasPayrollView = auth.matchedPermission === PermissionKey.HRMS_PAYROLL_VIEW;
+    if (!hasPayrollView && (!isSelf || !payslip.isPublished)) {
+      throw new ForbiddenException({
+        code: 'PAYSLIP_ACCESS_DENIED',
+        message: 'You are only authorized to view your own published payslips.',
+      });
+    }
+
+    const snapshot = this.openPayrollJson<any>(workspaceId, 'payslip', payslip.id, payslip.snapshotEncrypted);
+    const verifiedHash = snapshot ? computeSnapshotHash(snapshot) === payslip.snapshotHash : false;
+
+    await this.prisma.hrmsPayslipAccessLog.create({
+      data: {
+        workspaceId,
+        payslipId: payslip.id,
+        employeeId: payslip.employeeId,
+        actorId,
+        action: 'VIEW_PAYSLIP',
+        ipAddress: reqMeta?.ipAddress || null,
+        userAgent: reqMeta?.userAgent || null,
+      },
+    });
+
+    const accessHistory = await this.prisma.hrmsPayslipAccessLog.findMany({
+      where: { workspaceId, payslipId: payslip.id },
+      orderBy: { createdAt: 'desc' },
+      take: 25,
+    });
+
+    return {
+      id: payslip.id,
+      payslipNumber: payslip.payslipNumber,
+      periodKey: payslip.periodKey,
+      isPublished: payslip.isPublished,
+      publishedAt: payslip.publishedAt,
+      snapshotHash: payslip.snapshotHash,
+      integrityVerified: verifiedHash,
+      snapshot,
+      accessHistory,
+    };
+  }
+
+  // ============================================================================
+  // Reports, Bank Transfer Advice CSV & Manual UTR Reconciliation
+  // ============================================================================
+
+  async getRunReport(
+    actorId: string,
+    workspaceId: string,
+    runId: string,
+    reportType: 'register' | 'department-costs' | 'deductions' | 'reimbursements' | 'variance',
+    format: 'json' | 'csv' | 'xlsx' = 'json',
+  ) {
+    await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_VIEW, PermissionKey.HRMS_PAYROLL_APPROVE, PermissionKey.HRMS_PAYROLL_DISBURSE],
+      { feature: 'hrms_payroll' },
+    );
+
+    const run = await this.prisma.hrmsPayrollRun.findFirst({
+      where: { id: runId, workspaceId },
+      include: {
+        workspace: { select: { name: true } },
+        items: {
+          include: {
+            employee: {
+              select: {
+                id: true,
+                employeeCode: true,
+                fullName: true,
+                department: { select: { id: true, name: true } },
+                branch: { select: { id: true, name: true } },
+              },
+            },
+          },
+          orderBy: { employee: { employeeCode: 'asc' } },
+        },
+      },
+    });
+    if (!run) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
+
+    let headers: Array<{ key: string; label: string }> = [];
+    let rows: Record<string, any>[] = [];
+
+    if (reportType === 'register') {
+      headers = [
+        { key: 'employeeCode', label: 'Employee Code' },
+        { key: 'fullName', label: 'Employee Name' },
+        { key: 'department', label: 'Department' },
+        { key: 'payableDays', label: 'Payable Days' },
+        { key: 'lopDays', label: 'LOP Days' },
+        { key: 'basicPay', label: 'Basic' },
+        { key: 'grossPay', label: 'Gross Pay' },
+        { key: 'arrears', label: 'Arrears' },
+        { key: 'pfEmployee', label: 'PF (Emp)' },
+        { key: 'esiEmployee', label: 'ESI (Emp)' },
+        { key: 'pt', label: 'Prof. Tax' },
+        { key: 'tds', label: 'TDS' },
+        { key: 'loanRecovery', label: 'Loan Recovery' },
+        { key: 'reimbursements', label: 'Reimbursements' },
+        { key: 'totalDeductions', label: 'Total Deductions' },
+        { key: 'netPay', label: 'Net Pay' },
+        { key: 'employerCtc', label: 'Employer Cost (CTC)' },
+      ];
+      rows = run.items.map((it) => ({
+        employeeCode: it.employee.employeeCode,
+        fullName: it.employee.fullName,
+        department: it.employee.department?.name || 'Unassigned',
+        payableDays: it.payableDays.toString(),
+        lopDays: it.lopDays.toString(),
+        basicPay: toMoneyString(it.basicPay),
+        grossPay: toMoneyString(it.grossPay),
+        arrears: toMoneyString(it.arrearsAmount),
+        pfEmployee: toMoneyString(it.pfEmployee),
+        esiEmployee: toMoneyString(it.esiEmployee),
+        pt: toMoneyString(it.ptDeduction),
+        tds: toMoneyString(it.tdsDeduction),
+        loanRecovery: toMoneyString(it.loanRecovery),
+        reimbursements: toMoneyString(it.reimbursements),
+        totalDeductions: toMoneyString(it.totalDeductions),
+        netPay: toMoneyString(it.netPay),
+        employerCtc: toMoneyString(it.ctcForPeriod),
+      }));
+    } else if (reportType === 'department-costs') {
+      headers = [
+        { key: 'department', label: 'Department' },
+        { key: 'headcount', label: 'Headcount' },
+        { key: 'totalGross', label: 'Gross Salary' },
+        { key: 'employerContributions', label: 'Employer Contributions' },
+        { key: 'reimbursements', label: 'Reimbursements' },
+        { key: 'totalNet', label: 'Net Pay' },
+        { key: 'totalCtc', label: 'Total Salary Cost' },
+      ];
+      const map = new Map<string, { dept: string; count: number; gross: Prisma.Decimal; er: Prisma.Decimal; reimb: Prisma.Decimal; net: Prisma.Decimal; ctc: Prisma.Decimal }>();
+      for (const it of run.items) {
+        const dept = it.employee.department?.name || 'Unassigned';
+        const cur = map.get(dept) || { dept, count: 0, gross: D(0), er: D(0), reimb: D(0), net: D(0), ctc: D(0) };
+        cur.count++;
+        cur.gross = cur.gross.plus(D(it.grossPay));
+        cur.er = cur.er.plus(D(it.employerContributions));
+        cur.reimb = cur.reimb.plus(D(it.reimbursements));
+        cur.net = cur.net.plus(D(it.netPay));
+        cur.ctc = cur.ctc.plus(D(it.ctcForPeriod));
+        map.set(dept, cur);
+      }
+      rows = Array.from(map.values()).map((d) => ({
+        department: d.dept,
+        headcount: d.count,
+        totalGross: toMoneyString(d.gross),
+        employerContributions: toMoneyString(d.er),
+        reimbursements: toMoneyString(d.reimb),
+        totalNet: toMoneyString(d.net),
+        totalCtc: toMoneyString(d.ctc),
+      }));
+    } else if (reportType === 'deductions') {
+      headers = [
+        { key: 'employeeCode', label: 'Employee Code' },
+        { key: 'fullName', label: 'Employee' },
+        { key: 'pfEmployee', label: 'PF (Emp)' },
+        { key: 'pfEmployer', label: 'PF (Employer)' },
+        { key: 'esiEmployee', label: 'ESI (Emp)' },
+        { key: 'esiEmployer', label: 'ESI (Employer)' },
+        { key: 'pt', label: 'Professional Tax' },
+        { key: 'tds', label: 'Income Tax (TDS)' },
+        { key: 'loanRecovery', label: 'Loan Recovery' },
+        { key: 'otherDeductions', label: 'Other Deductions' },
+      ];
+      rows = run.items.map((it) => ({
+        employeeCode: it.employee.employeeCode,
+        fullName: it.employee.fullName,
+        pfEmployee: toMoneyString(it.pfEmployee),
+        pfEmployer: toMoneyString(it.pfEmployer),
+        esiEmployee: toMoneyString(it.esiEmployee),
+        esiEmployer: toMoneyString(it.esiEmployer),
+        pt: toMoneyString(it.ptDeduction),
+        tds: toMoneyString(it.tdsDeduction),
+        loanRecovery: toMoneyString(it.loanRecovery),
+        otherDeductions: toMoneyString(it.otherDeductions),
+      }));
+    } else if (reportType === 'reimbursements') {
+      headers = [
+        { key: 'employeeCode', label: 'Employee Code' },
+        { key: 'fullName', label: 'Employee' },
+        { key: 'reimbursements', label: 'Reimbursements' },
+        { key: 'arrears', label: 'Arrears' },
+        { key: 'leaveEncashment', label: 'Leave Encashment' },
+      ];
+      rows = run.items
+        .filter((it) => D(it.reimbursements).greaterThan(0) || D(it.arrearsAmount).greaterThan(0) || D(it.leaveEncashmentAmount).greaterThan(0))
+        .map((it) => ({
+          employeeCode: it.employee.employeeCode,
+          fullName: it.employee.fullName,
+          reimbursements: toMoneyString(it.reimbursements),
+          arrears: toMoneyString(it.arrearsAmount),
+          leaveEncashment: toMoneyString(it.leaveEncashmentAmount),
+        }));
+    } else {
+      return {
+        reportType: 'variance',
+        runNumber: run.runNumber,
+        periodKey: run.periodKey,
+        variance: run.varianceSummary || null,
+      };
+    }
+
+    if (format === 'csv') {
+      const buf = generateSanitizedCsv(headers, rows, {
+        reportName: `Payroll ${reportType} — ${run.runNumber}`,
+        reportType: reportType.toUpperCase(),
+        workspaceName: run.workspace.name,
+        dateRangeLabel: run.periodKey,
+        appliedFiltersSummary: `Run ${run.runNumber} (${run.status})`,
+        generatedAt: new Date().toISOString(),
+        generatedBy: actorId,
+        totalRows: rows.length,
+      });
+      return { filename: `${run.runNumber}-${reportType}.csv`, contentType: 'text/csv; charset=utf-8', buffer: buf };
+    }
+
+    if (format === 'xlsx') {
+      const buf = await generateSanitizedExcel(reportType, headers, rows, {
+        reportName: `Payroll ${reportType} — ${run.runNumber}`,
+        reportType: reportType.toUpperCase(),
+        workspaceName: run.workspace.name,
+        dateRangeLabel: run.periodKey,
+        appliedFiltersSummary: `Run ${run.runNumber} (${run.status})`,
+        generatedAt: new Date().toISOString(),
+        generatedBy: actorId,
+        totalRows: rows.length,
+      });
+      return {
+        filename: `${run.runNumber}-${reportType}.xlsx`,
+        contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        buffer: buf,
+      };
+    }
+
+    return { reportType, runNumber: run.runNumber, periodKey: run.periodKey, headers, rows };
+  }
+
+  /**
+   * Generates a formula-safe Bank Transfer Advice CSV file for a FINALIZED run.
+   * Does NOT initiate live bank transfers — strictly exports payment advice for authorized manual bank upload & UTR reconciliation.
+   */
+  async exportBankTransferAdvice(actorId: string, workspaceId: string, runId: string) {
+    await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_DISBURSE],
+      { write: true, feature: 'hrms_payroll' },
+    );
+
+    const [run, settings] = await Promise.all([
+      this.prisma.hrmsPayrollRun.findFirst({
+        where: { id: runId, workspaceId },
+        include: {
+          workspace: { select: { name: true } },
+          items: {
+            include: {
+              employee: { select: { id: true, employeeCode: true, fullName: true, bankDetailsEncrypted: true } },
+            },
+          },
+        },
+      }),
+      this.statutory.ensureSettings(workspaceId),
+    ]);
+    if (!run) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
+    if (run.status !== 'FINALIZED') {
+      throw new ConflictException({ code: 'RUN_NOT_FINALIZED', message: 'Bank transfer advice can only be exported for FINALIZED payroll runs.' });
+    }
+
+    const headers = [
+      { key: 'employeeCode', label: 'Employee Code' },
+      { key: 'beneficiaryName', label: 'Beneficiary Name' },
+      { key: 'bankName', label: 'Bank Name' },
+      { key: 'accountNumber', label: 'Account Number' },
+      { key: 'ifscOrRouting', label: 'IFSC / Routing Code' },
+      { key: 'currency', label: 'Currency' },
+      { key: 'netPay', label: 'Net Transfer Amount' },
+      { key: 'narration', label: 'Payment Narration' },
+    ];
+
+    const rows: Record<string, any>[] = [];
+    let totalAmount = D(0);
+    const exportedItemIds: string[] = [];
+
+    for (const item of run.items) {
+      if (D(item.netPay).lessThanOrEqualTo(0)) continue;
+      const bank = this.openBankDetails(workspaceId, item.employeeId, item.employee.bankDetailsEncrypted);
+      if (!bank?.accountNumber) continue;
+      rows.push({
+        employeeCode: item.employee.employeeCode,
+        beneficiaryName: bank.accountHolderName || item.employee.fullName,
+        bankName: bank.bankName || '',
+        accountNumber: bank.accountNumber,
+        ifscOrRouting: bank.ifscCode || bank.routingNumber || bank.swiftCode || '',
+        currency: run.currency,
+        netPay: toMoneyString(item.netPay),
+        narration: `Salary ${run.periodKey} ${run.runNumber}`,
+      });
+      totalAmount = totalAmount.plus(D(item.netPay));
+      exportedItemIds.push(item.id);
+    }
+
+    const buffer = generateSanitizedCsv(headers, rows, {
+      reportName: `Bank Transfer Advice (Manual Upload Only) — ${run.runNumber}`,
+      reportType: 'BANK_ADVICE',
+      workspaceName: run.workspace.name,
+      dateRangeLabel: run.periodKey,
+      appliedFiltersSummary: `Format: ${settings.bankExportFormat} | Eligible rows: ${rows.length}`,
+      generatedAt: new Date().toISOString(),
+      generatedBy: actorId,
+      totalRows: rows.length,
+    });
+
+    const checksum = crypto.createHash('sha256').update(buffer).digest('hex');
+    const batchNumber = `BNK-${run.runNumber}-${String(Date.now()).slice(-4)}`;
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.hrmsBankExportBatch.create({
+        data: {
+          workspaceId,
+          payrollRunId: run.id,
+          batchNumber,
+          format: settings.bankExportFormat || 'CSV_GENERIC',
+          recordCount: rows.length,
+          totalAmount: roundMoney(totalAmount, 'TWO_DECIMALS'),
+          fileChecksum: checksum,
+          exportedById: actorId,
+          notes: 'Bank transfer advice CSV generated for manual bank portal upload. No live payment initiated.',
+        },
+      });
+      if (exportedItemIds.length > 0) {
+        await tx.hrmsPayrollRunItem.updateMany({
+          where: { id: { in: exportedItemIds }, disbursementStatus: 'PENDING' },
+          data: { disbursementStatus: 'EXPORTED' },
+        });
+      }
+    });
+
+    await this.audit.log({
+      workspaceId,
+      actorId,
+      category: 'BANK',
+      action: 'BANK_TRANSFER_ADVICE_EXPORTED',
+      resourceType: 'HrmsBankExportBatch',
+      resourceId: run.id,
+      summary: `Exported bank transfer advice ${batchNumber} (${rows.length} employees, total ${toMoneyString(totalAmount)})`,
+      metadata: { checksum, batchNumber },
+    });
+
+    return {
+      filename: `${batchNumber}.csv`,
+      contentType: 'text/csv; charset=utf-8',
+      buffer,
+      batchNumber,
+      recordCount: rows.length,
+      totalAmount: toMoneyString(totalAmount),
+    };
+  }
+
+  /**
+   * Records manual bank UTR / payment reconciliation against finalized run items without altering finalized calculation amounts.
+   */
+  async reconcileDisbursements(actorId: string, workspaceId: string, runId: string, dto: ReconcileDisbursementsDto) {
+    await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_DISBURSE],
+      { write: true, feature: 'hrms_payroll' },
+    );
+
+    const run = await this.prisma.hrmsPayrollRun.findFirst({ where: { id: runId, workspaceId } });
+    if (!run) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
+    if (run.status !== 'FINALIZED') {
+      throw new ConflictException({ code: 'RUN_NOT_FINALIZED', message: 'Payment reconciliation is only allowed for FINALIZED runs.' });
+    }
+
+    let updatedCount = 0;
+    await this.prisma.$transaction(async (tx) => {
+      for (const line of dto.items) {
+        const res = await tx.hrmsPayrollRunItem.updateMany({
+          where: { id: line.runItemId, payrollRunId: run.id, workspaceId },
+          data: {
+            disbursementStatus: line.disbursementStatus,
+            paymentReference: line.paymentReference?.trim() || null,
+            paidAt: line.disbursementStatus === 'PAID_RECONCILED' ? (line.paidAt ? new Date(line.paidAt) : new Date()) : null,
+            reconciledById: actorId,
+          },
+        });
+        updatedCount += res.count;
+      }
+
+      const reconciledTotal = await tx.hrmsPayrollRunItem.count({
+        where: { payrollRunId: run.id, disbursementStatus: 'PAID_RECONCILED' },
+      });
+      await tx.hrmsBankExportBatch.updateMany({
+        where: { payrollRunId: run.id },
+        data: {
+          reconciledCount: reconciledTotal,
+          status: reconciledTotal >= run.employeeCount ? 'RECONCILED' : reconciledTotal > 0 ? 'PARTIALLY_RECONCILED' : 'GENERATED',
+        },
+      });
+    });
+
+    await this.audit.log({
+      workspaceId,
+      actorId,
+      category: 'BANK',
+      action: 'PAYROLL_DISBURSEMENTS_RECONCILED',
+      resourceType: 'HrmsPayrollRun',
+      resourceId: run.id,
+      summary: `Reconciled manual payment status for ${updatedCount} items on payroll run ${run.runNumber}`,
+    });
+
+    return { updatedCount, runId: run.id };
+  }
+}

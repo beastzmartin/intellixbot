@@ -60,6 +60,11 @@ export class HierarchyController {
   chart(@CurrentUser('id') u: string, @Param('workspaceId') ws: string) {
     return this.hierarchy.chart(u, ws);
   }
+  @Get('workspaces/:workspaceId/hierarchy/consistency-report')
+  @ApiOperation({ summary: 'Read-only consistency audit of workspace reporting and department links' })
+  consistencyReport(@CurrentUser('id') u: string, @Param('workspaceId') ws: string) {
+    return this.hierarchy.getConsistencyReport(u, ws);
+  }
   @Get('departments/:departmentId/structure')
   department(@CurrentUser('id') u: string, @Param('departmentId') id: string) {
     return this.hierarchy.getDepartment(u, id);

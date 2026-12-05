@@ -226,7 +226,7 @@ export function ChecklistItemPanel({
       {mode === 'edit' && (
         <View style={styles.form}>
           <TextInput value={title} onChangeText={setTitle} maxLength={255} accessibilityLabel="Item title" style={input} />
-          <TextInput value={instructions} onChangeText={setInstructions} maxLength={2000} multiline placeholder="Instructions" placeholderTextColor={tokens.textDisabled} accessibilityLabel="Instructions" style={[...input, styles.multi]} />
+          <TextInput value={instructions} onChangeText={setInstructions} maxLength={2000} multiline placeholder="Instructions" placeholderTextColor={tokens.textMuted} accessibilityLabel="Instructions" style={[...input, styles.multi]} />
           {canConfigure && (
             <>
               <View style={styles.switchRow}>
@@ -245,10 +245,10 @@ export function ChecklistItemPanel({
 
       {mode === 'proof' && (
         <View style={styles.form}>
-          <TextInput value={comment} onChangeText={setComment} multiline maxLength={2000} placeholder="Comment" placeholderTextColor={tokens.textDisabled} accessibilityLabel="Proof comment" style={[...input, styles.multi]} />
+          <TextInput value={comment} onChangeText={setComment} multiline maxLength={2000} placeholder="Comment" placeholderTextColor={tokens.textMuted} accessibilityLabel="Proof comment" style={[...input, styles.multi]} />
           {canFiles && (
             <View style={styles.actions}>
-              <TextInput value={assetId} onChangeText={setAssetId} autoCapitalize="none" autoCorrect={false} placeholder="Stored file id (optional)" placeholderTextColor={tokens.textDisabled} accessibilityLabel="Stored file id" style={[...input, styles.flex]} />
+              <TextInput value={assetId} onChangeText={setAssetId} autoCapitalize="none" autoCorrect={false} placeholder="Stored file id (optional)" placeholderTextColor={tokens.textMuted} accessibilityLabel="Stored file id" style={[...input, styles.flex]} />
               <Button label="Add file" variant="secondary" size="sm" onPress={() => void addFile()} />
             </View>
           )}
@@ -285,7 +285,7 @@ export function ChecklistItemPanel({
 
       {canReview && pendingReview && (
         <View style={styles.form}>
-          <TextInput value={reviewNote} onChangeText={setReviewNote} maxLength={500} placeholder="Note (required to request changes)" placeholderTextColor={tokens.textDisabled} accessibilityLabel="Review note" style={input} />
+          <TextInput value={reviewNote} onChangeText={setReviewNote} maxLength={500} placeholder="Note (required to request changes)" placeholderTextColor={tokens.textMuted} accessibilityLabel="Review note" style={input} />
           <View style={styles.actions}>
             <Button label="Approve" size="sm" loading={busy === 'APPROVE'} disabled={!online || busy != null} onPress={() => review('APPROVE')} />
             <Button label="Request changes" size="sm" variant="secondary" loading={busy === 'REQUEST_CHANGES'} disabled={!online || busy != null} onPress={() => review('REQUEST_CHANGES')} />

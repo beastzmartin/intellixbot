@@ -17,10 +17,14 @@
 
 import {Platform} from 'react-native';
 
-import {getPushAdapter, type PushPermission} from '../../infrastructure/push/pushAdapter';
+import {getPushAdapter, type OpenedPush, type PushPermission, type PushToken} from '../../infrastructure/push/pushAdapter';
 import {sessionManager} from '../../session';
 
-import {loadPushStatus, registerDevice, unregisterDevice} from './api';
+import {confirmPushReceipt, loadPushStatus, registerDevice, unregisterDevice} from './api';
+import {notificationCenter} from './notificationCenter';
+
+/** Remembers receipts already posted so a repeated event posts once. */
+const RECEIPT_MEMORY = 200;
 
 export type PushState =
   | {kind: 'unavailable'}
@@ -37,6 +41,8 @@ class PushRegistrationImpl {
   private listeners = new Set<Listener>();
   private deviceId: string | null = null;
   private stopRefresh: (() => void) | null = null;
+  private stopMessages: (() => void) | null = null;
+  private readonly receipted: string[] = [];
   private running: Promise<void> | null = null;
 
   constructor() {
@@ -101,15 +107,42 @@ class PushRegistrationImpl {
     if (this.stopRefresh == null) {
       this.stopRefresh = adapter.onTokenRefresh(next => void this.rotate(next));
     }
+    if (this.stopMessages == null) {
+      const onArrived = (p: OpenedPush): void => {
+        void this.receipt(p);
+        notificationCenter.scheduleRefresh(0);
+      };
+      const stops = [adapter.onNotificationOpened(onArrived), adapter.onForegroundMessage?.(onArrived) ?? (() => undefined)];
+      void adapter.getInitialNotification().then(p => p != null && void this.receipt(p));
+      this.stopMessages = () => stops.forEach(stop => stop());
+    }
   }
 
-  private async register(token: {token: string; provider: 'FCM' | 'APNS'}): Promise<void> {
+  /**
+   * Confirms to the server that a push reached this device. This is the only
+   * signal that marks a push "delivered"; Firebase acceptance alone never does.
+   */
+  async receipt(p: Pick<OpenedPush, 'deliveryId'>): Promise<void> {
+    const id = p.deliveryId;
+    if (id == null || this.receipted.includes(id)) {
+      return;
+    }
+    this.receipted.push(id);
+    if (this.receipted.length > RECEIPT_MEMORY) {
+      this.receipted.shift();
+    }
+    await confirmPushReceipt(id).catch(() => undefined);
+  }
+
+  private async register(token: PushToken): Promise<void> {
     const r = await registerDevice({
       platform: Platform.OS === 'ios' ? 'IOS' : 'ANDROID',
       providerType: token.provider,
       token: token.token,
       deviceName: Platform.OS === 'ios' ? 'iPhone / iPad' : 'Android device',
       osVersion: String(Platform.Version),
+      environment: typeof __DEV__ !== 'undefined' && __DEV__ ? 'development' : 'production',
+      ...(token.installationId != null ? {installationId: token.installationId} : {}),
     });
     if (!r.ok) {
       this.set({kind: 'error', message: r.isNetworkError ? 'Offline: push will be registered when you’re back online.' : r.problem.detail ?? 'Registration failed.'});
@@ -119,7 +152,7 @@ class PushRegistrationImpl {
     this.set({kind: 'registered', deviceId: r.data.id});
   }
 
-  private async rotate(token: {token: string; provider: 'FCM' | 'APNS'}): Promise<void> {
+  private async rotate(token: PushToken): Promise<void> {
     const old = this.deviceId;
     await this.register(token);
     if (old != null && this.deviceId != null && old !== this.deviceId) {
@@ -132,6 +165,8 @@ class PushRegistrationImpl {
     this.deviceId = null;
     this.stopRefresh?.();
     this.stopRefresh = null;
+    this.stopMessages?.();
+    this.stopMessages = null;
     this.set({kind: getPushAdapter().isAvailable() ? 'needs-permission' : 'unavailable'});
     if (id != null) {
       await unregisterDevice(id).catch(() => undefined);

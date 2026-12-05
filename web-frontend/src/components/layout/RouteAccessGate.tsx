@@ -6,28 +6,63 @@ import { usePathname } from 'next/navigation';
 import { Lock } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Skeleton } from '@/components/ui/Skeleton';
-import { canOpenRoute, getRoutePermission } from '@/lib/workspace/route-access';
+import { evaluateRouteAccess, getRoutePermission } from '@/lib/workspace/route-access';
+import { getRequiredModuleForRoute, WorkspaceModuleKey } from '@/lib/workspace/module-visibility';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 
 export function RouteAccessGate({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { activeWorkspace, hasPermission, isLoading } = useWorkspace();
+  const {
+    activeWorkspace,
+    activePermissionMatrix,
+    isExternalClientOnly,
+    hasPermission,
+    isModuleEnabled,
+    hasResolvedContext,
+    isLoading,
+    isSwitching,
+  } = useWorkspace();
   const rule = getRoutePermission(pathname);
+  const requiredModule = getRequiredModuleForRoute(pathname);
+  const isProtectedTenantRoute = Boolean(
+    rule || requiredModule || pathname?.startsWith('/client-portal'),
+  );
 
-  if (!rule || (!activeWorkspace && !isLoading)) return <>{children}</>;
-  // The page is not mounted until the answer is known, so it never asks the server for denied data
-  if (!activeWorkspace) return <Skeleton className="h-40 rounded-2xl" />;
-  if (canOpenRoute(pathname, hasPermission)) return <>{children}</>;
+  // Hold rendering protected tenant routes until the active workspace context settles
+  if (
+    isProtectedTenantRoute &&
+    (!hasResolvedContext || isLoading || isSwitching || (!activeWorkspace && !isExternalClientOnly))
+  ) {
+    return <Skeleton className="h-40 rounded-2xl" />;
+  }
+
+  const decision = evaluateRouteAccess({
+    href: pathname,
+    workspaceType: activeWorkspace?.type,
+    memberType: activePermissionMatrix?.memberType,
+    isExternalClientOnly,
+    hasPermission,
+    isModuleVisible: (moduleKey) => isModuleEnabled(moduleKey as WorkspaceModuleKey),
+  });
+
+  if (decision.allowed) return <>{children}</>;
+
+  const description =
+    decision.reason === 'module_disabled'
+      ? `This module is disabled for ${activeWorkspace?.name || 'the active workspace'}.`
+      : decision.reason === 'personal_excluded'
+        ? `${decision.section} is only available in team or organization workspaces.`
+        : decision.reason === 'external_client_blocked' || decision.reason === 'client_only'
+          ? 'This page is outside your portal scope.'
+          : `An owner or administrator of ${activeWorkspace?.name || 'this workspace'} decides who can open this page. Ask them if you need it.`;
 
   return (
     <div className="mx-auto max-w-md py-20 text-center">
       <Lock className="mx-auto h-8 w-8 text-muted-foreground" aria-hidden />
-      <h1 className="mt-4 text-lg font-bold">You don&apos;t have access to {rule.section}</h1>
-      <p className="mt-2 text-sm text-muted-foreground">
-        An owner or administrator of {activeWorkspace.name} decides who can open this page. Ask them if you need it.
-      </p>
-      <Link href="/dashboard" className="mt-6 inline-block">
-        <Button>Go to dashboard</Button>
+      <h1 className="mt-4 text-lg font-bold">You don&apos;t have access to {decision.section}</h1>
+      <p className="mt-2 text-sm text-muted-foreground">{description}</p>
+      <Link href={decision.redirectTo} className="mt-6 inline-block">
+        <Button>{decision.redirectTo === '/client-portal' ? 'Go to client portal' : 'Go to dashboard'}</Button>
       </Link>
     </div>
   );

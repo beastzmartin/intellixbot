@@ -6,6 +6,7 @@ import {
   Delete,
   Param,
   Body,
+  Query,
   UseGuards,
   HttpCode,
   HttpStatus,
@@ -14,7 +15,14 @@ import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagg
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { TeamsService } from '../services/teams.service';
-import { CreateTeamDto, UpdateTeamDto, AddTeamMemberDto } from '../dto/team.dto';
+import {
+  CreateTeamDto,
+  UpdateTeamDto,
+  AddTeamMemberDto,
+  UpdateTeamMemberRoleDto,
+  BackfillTeamsDto,
+  RollbackTeamMigrationDto,
+} from '../dto/team.dto';
 
 @ApiTags('Teams')
 @Controller()
@@ -23,9 +31,31 @@ import { CreateTeamDto, UpdateTeamDto, AddTeamMemberDto } from '../dto/team.dto'
 export class TeamsController {
   constructor(private readonly teamsService: TeamsService) {}
 
+  @Post('workspaces/:workspaceId/teams')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Create Workspace-Linked Team (optionally bound to a department)' })
+  @ApiResponse({ status: 201, description: 'Workspace team created.' })
+  async createWorkspaceTeam(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: CreateTeamDto,
+  ) {
+    return this.teamsService.createWorkspaceTeam(userId, workspaceId, dto);
+  }
+
+  @Get('workspaces/:workspaceId/teams')
+  @ApiOperation({ summary: 'List Teams Linked to Workspace (enforces PRIVATE team isolation)' })
+  @ApiResponse({ status: 200, description: 'Workspace teams list returned.' })
+  async listWorkspaceTeams(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+  ) {
+    return this.teamsService.listWorkspaceTeams(userId, workspaceId);
+  }
+
   @Post('organizations/:organizationId/teams')
   @HttpCode(HttpStatus.CREATED)
-  @ApiOperation({ summary: 'Create Team in Organization' })
+  @ApiOperation({ summary: 'Create Team in Organization (optionally workspace-linked)' })
   @ApiResponse({ status: 201, description: 'Team created.' })
   async createTeam(
     @CurrentUser('id') userId: string,
@@ -36,17 +66,58 @@ export class TeamsController {
   }
 
   @Get('organizations/:organizationId/teams')
-  @ApiOperation({ summary: 'List Teams in Organization' })
+  @ApiOperation({ summary: 'List Teams in Organization (optional workspaceId filter)' })
   @ApiResponse({ status: 200, description: 'Teams list returned.' })
   async listTeams(
     @CurrentUser('id') userId: string,
     @Param('organizationId') organizationId: string,
+    @Query('workspaceId') workspaceId?: string,
   ) {
-    return this.teamsService.listTeams(userId, organizationId);
+    return this.teamsService.listTeams(userId, organizationId, workspaceId);
+  }
+
+  @Get('organizations/:organizationId/teams/scope-policy')
+  @ApiOperation({ summary: 'Documented TEAM vs DEPARTMENT action scope matrix' })
+  async getScopePolicy(
+    @CurrentUser('id') userId: string,
+    @Param('organizationId') organizationId: string,
+  ) {
+    return this.teamsService.getScopePolicySummary(userId, organizationId);
+  }
+
+  @Get('organizations/:organizationId/teams/migration-preview')
+  @ApiOperation({ summary: 'Read-only preview of legacy org-only teams and ambiguous exceptions' })
+  async previewLegacyMigration(
+    @CurrentUser('id') userId: string,
+    @Param('organizationId') organizationId: string,
+  ) {
+    return this.teamsService.previewLegacyTeamMigration(userId, organizationId);
+  }
+
+  @Post('organizations/:organizationId/teams/migration-backfill')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Idempotently backfill unambiguous org-only teams and explicit mappings to workspaces' })
+  async backfillLegacyMigration(
+    @CurrentUser('id') userId: string,
+    @Param('organizationId') organizationId: string,
+    @Body() dto: BackfillTeamsDto,
+  ) {
+    return this.teamsService.backfillLegacyTeams(userId, organizationId, dto);
+  }
+
+  @Post('organizations/:organizationId/teams/migration-rollback')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Rollback a specific team backfill batch back to org-only unmapped teams' })
+  async rollbackLegacyMigration(
+    @CurrentUser('id') userId: string,
+    @Param('organizationId') organizationId: string,
+    @Body() dto: RollbackTeamMigrationDto,
+  ) {
+    return this.teamsService.rollbackLegacyTeamMigration(userId, organizationId, dto);
   }
 
   @Get('teams/:teamId')
-  @ApiOperation({ summary: 'Get Team Details' })
+  @ApiOperation({ summary: 'Get Team Details (enforces PRIVATE team access)' })
   async getTeam(@CurrentUser('id') userId: string, @Param('teamId') teamId: string) {
     return this.teamsService.getTeam(userId, teamId);
   }
@@ -98,13 +169,13 @@ export class TeamsController {
   }
 
   @Patch('teams/:teamId/members/:memberId/role')
-  @ApiOperation({ summary: 'Update Team Member Role' })
+  @ApiOperation({ summary: 'Update Team Member Role (validated LEADER | MEMBER)' })
   async updateTeamMemberRole(
     @CurrentUser('id') userId: string,
     @Param('teamId') teamId: string,
     @Param('memberId') memberId: string,
-    @Body('role') role: string,
+    @Body() dto: UpdateTeamMemberRoleDto,
   ) {
-    return this.teamsService.updateTeamMemberRole(userId, teamId, memberId, role);
+    return this.teamsService.updateTeamMemberRole(userId, teamId, memberId, dto.role);
   }
 }

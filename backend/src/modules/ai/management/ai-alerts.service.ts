@@ -57,7 +57,7 @@ export class AiAlertsService {
       await this.metering.notifyBilling(
         workspaceId,
         eventKey,
-        { action_url: '/settings?tab=ai-billing', ...vars },
+        { action_url: '/billing?tab=ai', ...vars },
         dedupe,
         fallback,
       );

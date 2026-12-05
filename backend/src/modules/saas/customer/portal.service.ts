@@ -9,6 +9,7 @@ import { EntitlementsService } from '../core/entitlements.service';
 import { PlatformSettingsService } from '../core/platform-settings.service';
 import { SubscriptionsService } from '../core/subscriptions.service';
 import { CustomerDto } from '../platform/platform.dto';
+import { assertBillingAction, billingRights } from '../core/billing-rights';
 
 interface Choice {
   planId: string;
@@ -51,6 +52,7 @@ export class PortalService {
     const now = Date.now();
     return {
       canManage: await this.authz.can(userId, PermissionKey.BILLING_MANAGE, { workspaceId }),
+      permissions: await billingRights(this.authz, userId, workspaceId),
       paymentsAvailable: Boolean(gateway),
       personal: e?.isPersonal || false,
       subscription: sub && {
@@ -82,42 +84,42 @@ export class PortalService {
   }
 
   async quote(userId: string, workspaceId: string, d: Choice) {
-    await this.manage(userId, workspaceId);
+    await assertBillingAction(this.authz, userId, workspaceId, 'subscription');
     return this.billing.quote(workspaceId, d);
   }
   async checkout(userId: string, workspaceId: string, d: Choice, key?: string) {
-    await this.manage(userId, workspaceId);
+    await assertBillingAction(this.authz, userId, workspaceId, 'subscription');
     return this.billing.checkout(userId, workspaceId, await this.billing.quote(workspaceId, d), key);
   }
   async seatQuote(userId: string, workspaceId: string, seats: number) {
-    await this.manage(userId, workspaceId);
+    await assertBillingAction(this.authz, userId, workspaceId, 'seats');
     return this.billing.quoteSeats(workspaceId, seats);
   }
   async seatCheckout(userId: string, workspaceId: string, seats: number, key?: string) {
-    await this.manage(userId, workspaceId);
+    await assertBillingAction(this.authz, userId, workspaceId, 'seats');
     return this.billing.checkout(userId, workspaceId, await this.billing.quoteSeats(workspaceId, seats), key);
   }
   async reduceSeats(userId: string, workspaceId: string, seats: number) {
-    await this.manage(userId, workspaceId);
+    await assertBillingAction(this.authz, userId, workspaceId, 'seats');
     await this.billing.removeSeats(userId, workspaceId, seats);
     return this.overview(userId, workspaceId);
   }
   async recharge(userId: string, workspaceId: string, amountMinor: number, key?: string) {
-    await this.manage(userId, workspaceId);
+    await assertBillingAction(this.authz, userId, workspaceId, 'payments');
     return this.billing.checkout(userId, workspaceId, await this.billing.quoteWallet(workspaceId, amountMinor), key);
   }
   async change(userId: string, workspaceId: string, d: Choice) {
-    await this.manage(userId, workspaceId);
+    await assertBillingAction(this.authz, userId, workspaceId, 'subscription');
     await this.billing.scheduleChange(userId, workspaceId, d.planId, d.cycle, d.seats || 0);
     return this.overview(userId, workspaceId);
   }
   async trial(userId: string, workspaceId: string, planId: string, coupon?: string) {
-    await this.manage(userId, workspaceId);
+    await assertBillingAction(this.authz, userId, workspaceId, 'subscription');
     await this.billing.startTrial(userId, workspaceId, planId, coupon);
     return this.overview(userId, workspaceId);
   }
   async cancel(userId: string, workspaceId: string, reason?: string, undo = false) {
-    await this.manage(userId, workspaceId);
+    await assertBillingAction(this.authz, userId, workspaceId, 'subscription');
     await this.billing.cancel(userId, workspaceId, reason, undo);
     return this.overview(userId, workspaceId);
   }
@@ -127,7 +129,7 @@ export class PortalService {
   }
 
   async updateDetails(userId: string, workspaceId: string, d: CustomerDto) {
-    await this.manage(userId, workspaceId);
+    await assertBillingAction(this.authz, userId, workspaceId, 'details');
     const sub = await this.subscriptions.ensure(workspaceId);
     if (!sub?.customerId) throw new NotFoundException('Billing details are not available for this workspace.');
     const { address, ...rest } = d;
@@ -142,7 +144,7 @@ export class PortalService {
   }
 
   async invoicePdf(userId: string, workspaceId: string, id: string) {
-    await this.view(userId, workspaceId);
+    await assertBillingAction(this.authz, userId, workspaceId, 'invoices');
     const i = await this.prisma.workspaceInvoice.findFirst({ where: { id, workspaceId } });
     if (!i) throw new NotFoundException('Invoice not found.');
     const money = (n: number) => `${i.currency} ${(n / 100).toFixed(2)}`;
@@ -237,6 +239,14 @@ export class PortalService {
       registrationEnabled: s['saas.registrationEnabled'],
       phoneOnlyRegistration: s['saas.phoneOnlyRegistration'],
       affiliateEnabled: s['affiliate.enabled'],
+      loader: {
+        enabled: s['ui.loader.enabled'],
+        style: s['ui.loader.style'],
+        color: s['ui.loader.color'] || s['branding.primaryColor'] || '',
+        text: s['ui.loader.text'],
+        delayMs: s['ui.loader.delayMs'],
+        showLogo: s['ui.loader.showLogo'],
+      },
       maintenance: {
         mode: s['maintenance.mode'],
         message: s['maintenance.message'],

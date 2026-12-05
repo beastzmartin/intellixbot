@@ -19,6 +19,7 @@ import { NotificationsService } from '../../notifications/services/notifications
 import { ProjectAccessService } from '../../projects/services/project-access.service';
 import { ProjectProgressService } from '../../projects/services/project-progress.service';
 import { TaskCompletionEngineService } from '../../tasks/services/task-completion-engine.service';
+import { isTaskEligibleForReadScope, resolveTaskReadContext } from '../../tasks/services/task-read-policy.helper';
 import {
   CreateChecklistDto,
   CreateChecklistItemDto,
@@ -2387,12 +2388,34 @@ export class ChecklistsService {
     },
   ) {
     await this.authz.assertPermission(userId, PermissionKey.TASK_READ, { workspaceId });
-    const policy = await this.getEffectiveChecklistPolicy({ workspaceId });
+    const [policy, readCtx] = await Promise.all([
+      this.getEffectiveChecklistPolicy({ workspaceId }),
+      resolveTaskReadContext(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        workspaceId,
+      ),
+    ]);
+
+    if (readCtx.readScope === 'NO_ACCESS' || (query?.projectId && readCtx.accessibleProjectSet && !readCtx.accessibleProjectSet.has(query.projectId))) {
+      return {
+        showPage: policy.checklistShowPage,
+        policy: {
+          autoCompleteMode: policy.checklistAutoCompleteTask,
+          blockCompletionWhileOpen: policy.checklistBlockCompletionOpen,
+          requireApprovalEachItem: policy.checklistRequireApprovalItem,
+          requireProof: policy.checklistRequireProof,
+          allowedProofTypes: policy.checklistAllowedProofTypes,
+          allowSelfApproval: policy.checklistAllowSelfApproval,
+        },
+        items: [],
+      };
+    }
 
     let items: any[] = [];
     let dbOffline = false;
     try {
-      items = await this.prisma.checklistItem.findMany({
+      const rawItems = await this.prisma.checklistItem.findMany({
         where: {
           isArchived: false,
           checklist: {
@@ -2402,6 +2425,14 @@ export class ChecklistsService {
               isArchived: false,
               ...(query?.projectId ? { projectId: query.projectId } : {}),
               ...(query?.departmentId ? { departmentId: query.departmentId } : {}),
+              ...(readCtx.accessibleProjectSet
+                ? {
+                    OR: [
+                      { projectId: null },
+                      { projectId: { in: Array.from(readCtx.accessibleProjectSet) } },
+                    ],
+                  }
+                : {}),
             },
           },
           ...(query?.status && query.status !== 'ALL' ? { approvalStatus: query.status } : {}),
@@ -2419,6 +2450,26 @@ export class ChecklistsService {
                   priority: true,
                   dueDate: true,
                   projectId: true,
+                  parentTaskId: true,
+                  createdBy: true,
+                  ownerId: true,
+                  departmentId: true,
+                  deletedAt: true,
+                  assignments: { select: { userId: true } },
+                  watchers: { select: { userId: true } },
+                  departments: { select: { departmentId: true } },
+                  parentTask: {
+                    select: {
+                      id: true,
+                      projectId: true,
+                      createdBy: true,
+                      ownerId: true,
+                      departmentId: true,
+                      assignments: { select: { userId: true } },
+                      watchers: { select: { userId: true } },
+                      departments: { select: { departmentId: true } },
+                    },
+                  },
                   project: { select: { id: true, name: true, color: true } },
                   department: { select: { id: true, name: true, color: true } },
                 },
@@ -2435,8 +2486,19 @@ export class ChecklistsService {
           },
         },
         orderBy: [{ updatedAt: 'desc' }],
-        take: 150,
+        take: 400,
       });
+      items = rawItems
+        .filter((item: any) =>
+          isTaskEligibleForReadScope({
+            task: item.checklist?.task,
+            userId,
+            readScope: readCtx.readScope,
+            myDeptSet: readCtx.myDeptSet,
+            accessibleProjectSet: readCtx.accessibleProjectSet,
+          }),
+        )
+        .slice(0, 150);
     } catch (err: any) {
       if (this.devStore?.isDatabaseConnectionError(err)) {
         dbOffline = true;
@@ -2450,6 +2512,17 @@ export class ChecklistsService {
         if (task.workspaceId !== workspaceId || task.deletedAt || task.isArchived) continue;
         if (query?.projectId && task.projectId !== query.projectId) continue;
         if (query?.departmentId && task.departmentId !== query.departmentId) continue;
+        if (
+          !isTaskEligibleForReadScope({
+            task: { ...task, watchers: this.devStore.taskWatchers.get(task.id) || [] },
+            userId,
+            readScope: readCtx.readScope,
+            myDeptSet: readCtx.myDeptSet,
+            accessibleProjectSet: readCtx.accessibleProjectSet,
+          })
+        ) {
+          continue;
+        }
         for (const cl of task.checklists || []) {
           for (const item of cl.items || []) {
             if (item.isArchived) continue;

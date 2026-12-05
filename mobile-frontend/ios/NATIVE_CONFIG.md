@@ -181,3 +181,11 @@ Do **not** add `NSLocationAlwaysAndWhenInUseUsageDescription` or the `location` 
 | `openSettings()` | `UIApplication.openSettingsURLString`. |
 
 Stop updates as soon as one fix is delivered. There is no `startMonitoringSignificantLocationChanges`, no region monitoring and no background task.
+
+## Background location for Location Intelligence (PROPOSED — DEC-192, not approved)
+
+Today the app records only in the foreground and reports `BACKGROUND_UNAVAILABLE` when it leaves it. Background recording would need `NSLocationAlwaysAndWhenInUseUsageDescription`, the `location` background mode, `allowsBackgroundLocationUpdates = true` with `showsBackgroundLocationIndicator = true` (visible blue indicator), significant-change / distance-filtered updates for battery, and the same `startUpdates` / `stopUpdates` / `onLocation` contract as Android writing into the same buffer key. Not implemented; nothing requests Always permission.
+
+## Google Maps in the app (`react-native-maps`, PROPOSED — not approved)
+
+Option A: Apple Maps (react-native-maps default provider on iOS) — no Google key, but then Google-sourced data (Places, Routes) must not be drawn on it (Google Maps Platform terms); only recorded readings and our own places would be shown. Option B: Google provider on iOS (`react-native-maps` + Google Maps iOS SDK via CocoaPods) with the integration's **iOS API key** (`iosApiKey`) restricted to the bundle identifier and "Maps SDK for iOS", provided at build time (`GMSServices.provideAPIKey` in AppDelegate from an xcconfig filled by CI secrets), never committed or fetched at runtime. The integration's `IOS_SDK` service must be enabled. Both options need owner approval.

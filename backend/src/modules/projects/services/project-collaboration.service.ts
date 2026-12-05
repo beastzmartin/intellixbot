@@ -10,6 +10,7 @@ import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuditService } from '../../audit/audit.service';
 import { OutboxService } from '../../events/services/outbox.service';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { ProjectAccessService, ProjectRoleType } from './project-access.service';
 import { ProjectProgressService } from './project-progress.service';
 import {
@@ -56,6 +57,7 @@ export class ProjectCollaborationService {
     private readonly audit: AuditService,
     @Optional() private readonly outboxService?: OutboxService,
     @Optional() private readonly devStore?: DevFallbackStore,
+    @Optional() private readonly authz?: AuthorizationService,
   ) {}
 
   async logProjectActivity(params: {
@@ -444,10 +446,12 @@ export class ProjectCollaborationService {
         projectId,
         projectName: project.name,
         targetUserId,
+        affectedUserId: targetUserId,
         previousRole: member.role,
         newRole: dto.role,
       },
     });
+    await this.authz?.invalidateAndNotify?.(project.workspaceId, targetUserId, userId, 'PROJECT_ACCESS_REVOKED', true);
 
     return updated;
   }
@@ -537,6 +541,17 @@ export class ProjectCollaborationService {
       entityId: targetUserId,
       previousValue: member.role,
     });
+
+    await this.outboxService?.recordEvent?.({
+      eventType: 'project.member.removed',
+      workspaceId: project.workspaceId,
+      actorId: userId,
+      resourceType: 'project',
+      resourceId: projectId,
+      resourceVersion: 1,
+      data: { projectId, targetUserId, affectedUserId: targetUserId },
+    });
+    await this.authz?.invalidateAndNotify?.(project.workspaceId, targetUserId, userId, 'PROJECT_ACCESS_REVOKED', true);
 
     return { success: true };
   }
@@ -661,9 +676,14 @@ export class ProjectCollaborationService {
     if (!member) {
       throw new NotFoundException({ code: 'PROJECT_MEMBER_NOT_FOUND', message: 'Project member not found.' });
     }
+    const sanitized = await this.access.assertCustomPermissionsWithinWorkspaceCeiling(
+      project.workspaceId,
+      targetUserId,
+      dto.permissions || {},
+    );
     const updated = await this.prisma.projectMember.update({
       where: { id: member.id },
-      data: { customPermissions: JSON.stringify(dto.permissions || {}) },
+      data: { customPermissions: JSON.stringify(sanitized) },
     });
     await this.logProjectActivity({
       workspaceId: project.workspaceId,
@@ -673,6 +693,7 @@ export class ProjectCollaborationService {
       entityType: 'member',
       entityId: targetUserId,
     });
+    await this.authz?.invalidateAndNotify?.(project.workspaceId, targetUserId, userId, 'PROJECT_ACCESS_REVOKED', true);
     return updated;
   }
 
@@ -700,6 +721,7 @@ export class ProjectCollaborationService {
       entityId: departmentId,
       previousValue: link.department.name,
     });
+    await this.authz?.invalidateAndNotify?.(project.workspaceId, undefined, userId, 'PROJECT_ACCESS_REVOKED', true);
 
     return { success: true };
   }

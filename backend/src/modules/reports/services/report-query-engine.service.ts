@@ -21,6 +21,11 @@ import { getZonedParts } from '../../../common/utils/timezone-date.util';
 import { ReportFilterQueryDto } from '../dto/report.dto';
 import { ReportColumnHeader } from './report-export.helper';
 import { ReportScopeService } from '../center/report-scope.service';
+import {
+  resolveLedWorkspaceTeamMemberIds,
+  resolveManagedAndMemberDepartmentIds,
+  resolvePrimaryReportSubtreeUserIds,
+} from '../../hr/hierarchy-graph.helper';
 import { limits as reportLimits } from '../center/report-limits';
 import { resolvePeriod } from '../center/report-period';
 import { sumTime } from '../center/report-time';
@@ -150,37 +155,64 @@ export class ReportQueryEngineService {
     let userProjectIds: string[] = [];
 
     if (!isUnscopedAll) {
-      const [deptRows, projRows] = await Promise.all([
-        this.db.departmentMember
-          ?.findMany?.({
-            where: { userId, department: { workspaceId } },
-            select: { departmentId: true },
-          })
-          .catch(() => []),
+      const [deptScope, projRows, reportSubtree, ledTeam] = await Promise.all([
+        resolveManagedAndMemberDepartmentIds(this.db, workspaceId, userId, this.devStore).catch(() => ({
+          memberDepartmentIds: [] as string[],
+          managedDepartmentIds: [] as string[],
+          visibleDepartmentIds: [] as string[],
+          truncated: false,
+        })),
         this.db.projectMember
           ?.findMany?.({
             where: { userId, workspaceId },
             select: { projectId: true },
           })
           .catch(() => []),
+        scope === PermissionScope.DEPARTMENT || scope === PermissionScope.TEAM
+          ? resolvePrimaryReportSubtreeUserIds(this.db, workspaceId, userId, this.devStore).catch(() => ({
+            allSubtreeUserIds: [] as string[],
+          }))
+          : Promise.resolve({ allSubtreeUserIds: [] as string[] }),
+        scope === PermissionScope.DEPARTMENT || scope === PermissionScope.TEAM
+          ? resolveLedWorkspaceTeamMemberIds(this.db, workspaceId, userId, this.devStore).catch(() => ({
+              memberUserIds: [] as string[],
+            }))
+          : Promise.resolve({ memberUserIds: [] as string[] }),
       ]);
 
-      userDepartmentIds = (deptRows || []).map((d: any) => d.departmentId).filter(Boolean);
+      userDepartmentIds = deptScope.visibleDepartmentIds;
       userProjectIds = (projRows || []).map((p: any) => p.projectId).filter(Boolean);
 
-      if (
-        (scope === PermissionScope.DEPARTMENT || scope === PermissionScope.TEAM) &&
-        userDepartmentIds.length > 0
-      ) {
-        const mates = await this.db.departmentMember
-          ?.findMany?.({
-            where: { departmentId: { in: userDepartmentIds }, department: { workspaceId } },
-            select: { userId: true },
-          })
-          .catch(() => []);
-        const set = new Set<string>([userId]);
-        for (const m of mates || []) {
-          if (m.userId) set.add(m.userId);
+      if (scope === PermissionScope.DEPARTMENT || scope === PermissionScope.TEAM) {
+        const set = new Set<string>([
+          userId,
+          ...(reportSubtree.allSubtreeUserIds || []),
+          ...(ledTeam.memberUserIds || []),
+        ]);
+        if (userDepartmentIds.length > 0) {
+          const [mates, empMates, memMates] = await Promise.all([
+            this.db.departmentMember
+              ?.findMany?.({
+                where: { departmentId: { in: userDepartmentIds }, department: { workspaceId, deletedAt: null } },
+                select: { userId: true },
+              })
+              .catch(() => []),
+            this.db.employee
+              ?.findMany?.({
+                where: { workspaceId, deletedAt: null, departmentId: { in: userDepartmentIds }, userId: { not: null } },
+                select: { userId: true },
+              })
+              .catch(() => []),
+            this.db.workspaceMembership
+              ?.findMany?.({
+                where: { workspaceId, status: 'ACTIVE', departmentId: { in: userDepartmentIds } },
+                select: { userId: true },
+              })
+              .catch(() => []),
+          ]);
+          for (const m of [...(mates || []), ...(empMates || []), ...(memMates || [])]) {
+            if (m?.userId) set.add(m.userId);
+          }
         }
         teamUserIds = Array.from(set);
       }
@@ -1112,9 +1144,9 @@ export class ReportQueryEngineService {
       const assigneeList: Array<{ id: string; label: string }> =
         (t.assignments || []).length > 0
           ? (t.assignments || []).map((a: any) => ({
-              id: a.userId || a.user?.id || a.user?.displayName || 'member',
-              label: a.user?.displayName || 'Member',
-            }))
+            id: a.userId || a.user?.id || a.user?.displayName || 'member',
+            label: a.user?.displayName || 'Member',
+          }))
           : [{ id: '__unassigned__', label: 'Unassigned' }];
       const assigneeNames =
         (t.assignments || []).map((a: any) => a.user?.displayName || 'Member').join(', ') ||
@@ -1373,11 +1405,11 @@ export class ReportQueryEngineService {
               task: { deletedAt: null },
               ...(dateWindow.startDate || dateWindow.endDate
                 ? {
-                    startedAt: {
-                      ...(dateWindow.startDate ? { gte: dateWindow.startDate } : {}),
-                      ...(dateWindow.endDate ? { lt: dateWindow.endDate } : {}),
-                    },
-                  }
+                  startedAt: {
+                    ...(dateWindow.startDate ? { gte: dateWindow.startDate } : {}),
+                    ...(dateWindow.endDate ? { lt: dateWindow.endDate } : {}),
+                  },
+                }
                 : {}),
             },
             select: {
@@ -2449,8 +2481,8 @@ export class ReportQueryEngineService {
     const avgTurnaroundHours =
       resolvedRows.length > 0
         ? Math.round(
-            (resolvedRows.reduce((s, r) => s + (r.turnaroundHours ?? 0), 0) / resolvedRows.length) * 10,
-          ) / 10
+          (resolvedRows.reduce((s, r) => s + (r.turnaroundHours ?? 0), 0) / resolvedRows.length) * 10,
+        ) / 10
         : null;
 
     const paginated = this.sortAndPaginate(

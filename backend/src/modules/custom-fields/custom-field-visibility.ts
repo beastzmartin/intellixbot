@@ -4,6 +4,7 @@ import { SystemRoleKey } from '../rbac/constants/permissions.constant';
 /** Who is looking: decides which fields, values and history entries may be shown. */
 export interface FieldViewer {
   isOwner: boolean;
+  hasMembership: boolean;
   roleKey: string | null;
   /** Guests and project collaborators see only fields shared with clients. */
   outside: boolean;
@@ -28,9 +29,10 @@ export async function fieldViewer(
   });
   const m = ws?.members[0];
   const roleKey = m?.role?.key || null;
-  const isOwner = ws?.ownerId === userId || roleKey === SystemRoleKey.OWNER;
+  const isOwner = ws?.ownerId === userId;
   return {
     isOwner,
+    hasMembership: Boolean(m),
     roleKey,
     outside: !isOwner && Boolean(m) && (OUTSIDE.includes(roleKey || '') || OUTSIDE.includes(m?.memberType || '')),
   };
@@ -47,6 +49,7 @@ const keys = (raw: string | null | undefined): string[] => {
 
 export function mayView(v: FieldViewer, f: { visibility: string; viewRoleKeys: string | null }): boolean {
   if (v.isOwner) return true;
+  if (!v.hasMembership) return false;
   if (v.outside) return f.visibility === 'CLIENT_SHARED';
   const allowed = keys(f.viewRoleKeys);
   return allowed.length === 0 || (Boolean(v.roleKey) && allowed.includes(v.roleKey as string));
@@ -58,6 +61,7 @@ export function mayEdit(
 ): boolean {
   if (!mayView(v, f)) return false;
   if (v.isOwner) return true;
+  if (!v.hasMembership) return false;
   const allowed = keys(f.editRoleKeys);
   return allowed.length === 0 || (Boolean(v.roleKey) && allowed.includes(v.roleKey as string));
 }

@@ -1,9 +1,15 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
+import { NotificationUsageService } from './notification-usage.service';
+
+export const MAX_ACTIVE_DEVICES = 20;
 
 @Injectable()
 export class NotificationDeviceService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly usage?: NotificationUsageService,
+  ) {}
 
   async registerDevice(
     userId: string,
@@ -19,10 +25,35 @@ export class NotificationDeviceService {
       osVersion?: string;
       appVersion?: string;
       sessionId?: string;
+      installationId?: string;
+      environment?: string;
     },
   ) {
-    const providerType =
-      dto.providerType || (dto.platform === 'WEB' ? 'WEB_PUSH' : dto.platform === 'IOS' ? 'APNS' : 'FCM');
+    // Android and iOS app instances register FCM tokens (the Firebase SDK
+    // returns one on both). APNS is only kept for older clients that say so.
+    const providerType = dto.providerType || (dto.platform === 'WEB' ? 'WEB_PUSH' : 'FCM');
+    if (dto.platform === 'WEB' && providerType !== 'WEB_PUSH') {
+      throw new BadRequestException({ code: 'INVALID_PROVIDER', message: 'Browser registrations must use Web Push.' });
+    }
+    if (dto.platform !== 'WEB' && providerType === 'WEB_PUSH') {
+      throw new BadRequestException({ code: 'INVALID_PROVIDER', message: 'App registrations must use FCM.' });
+    }
+    if (dto.platform === 'WEB') {
+      if (!dto.endpoint || !dto.p256dh || !dto.authSecret) {
+        throw new BadRequestException({ code: 'INVALID_SUBSCRIPTION', message: 'A browser subscription needs its endpoint and keys.' });
+      }
+      let endpoint: URL;
+      try {
+        endpoint = new URL(dto.endpoint);
+      } catch {
+        throw new BadRequestException({ code: 'INVALID_SUBSCRIPTION', message: 'The push endpoint is not a valid URL.' });
+      }
+      if (endpoint.protocol !== 'https:') {
+        throw new BadRequestException({ code: 'INVALID_SUBSCRIPTION', message: 'The push endpoint must use HTTPS.' });
+      }
+    }
+    const installationId = dto.installationId?.trim() || null;
+    const environment = ['development', 'staging', 'production'].includes(String(dto.environment)) ? String(dto.environment) : 'production';
 
     const device = await this.prisma.notificationDeviceToken.upsert({
       where: { token: dto.token },
@@ -38,6 +69,8 @@ export class NotificationDeviceService {
         deviceModel: dto.deviceModel || null,
         osVersion: dto.osVersion || null,
         appVersion: dto.appVersion || null,
+        installationId,
+        environment,
         status: 'ACTIVE',
         lastSeenAt: new Date(),
       },
@@ -54,9 +87,21 @@ export class NotificationDeviceService {
         deviceModel: dto.deviceModel || null,
         osVersion: dto.osVersion || null,
         appVersion: dto.appVersion || null,
+        installationId,
+        environment,
         status: 'ACTIVE',
       },
     });
+
+    // One app instance keeps one active registration: when the token rotates,
+    // the previous token of the same installation stops being targeted.
+    if (installationId) {
+      await this.prisma.notificationDeviceToken.updateMany({
+        where: { installationId, platform: dto.platform, status: 'ACTIVE', id: { not: device.id } },
+        data: { status: 'REVOKED' },
+      });
+    }
+    await this.enforceDeviceCap(userId);
 
     if (dto.platform === 'WEB' && dto.endpoint && dto.p256dh && dto.authSecret) {
       await this.prisma.pushSubscription.upsert({
@@ -95,6 +140,45 @@ export class NotificationDeviceService {
     };
   }
 
+  /** Keeps the newest MAX_ACTIVE_DEVICES active registrations per person. */
+  private async enforceDeviceCap(userId: string) {
+    const active = await this.prisma.notificationDeviceToken.findMany({
+      where: { userId, status: 'ACTIVE' },
+      orderBy: { lastSeenAt: 'desc' },
+      select: { id: true },
+    });
+    const overflow = active.slice(MAX_ACTIVE_DEVICES).map((d) => d.id);
+    if (overflow.length) {
+      await this.prisma.notificationDeviceToken.updateMany({ where: { id: { in: overflow } }, data: { status: 'EXPIRED' } });
+    }
+  }
+
+  /**
+   * App receipt: the app reports that a push reached it. This is the only
+   * thing that moves a push delivery to DELIVERED, and only for the
+   * recipient's own deliveries.
+   */
+  async confirmPushReceipt(userId: string, deliveryId: string) {
+    const delivery = await this.prisma.notificationDelivery.findFirst({
+      where: { id: deliveryId, userId, channel: { in: ['MOBILE_PUSH', 'WEB_PUSH'] } },
+      select: { id: true, status: true, workspaceId: true, channel: true },
+    });
+    if (!delivery) {
+      throw new NotFoundException({ code: 'DELIVERY_NOT_FOUND', message: 'Delivery not found.' });
+    }
+    if (!['ACCEPTED', 'SENT'].includes(delivery.status)) {
+      return { confirmed: delivery.status === 'DELIVERED' || delivery.status === 'READ', status: delivery.status };
+    }
+    const updated = await this.prisma.notificationDelivery.updateMany({
+      where: { id: delivery.id, status: { in: ['ACCEPTED', 'SENT'] } },
+      data: { status: 'DELIVERED', deliveredAt: new Date() },
+    });
+    if (updated.count > 0) {
+      await this.usage?.recordOutcomeCounter(delivery.workspaceId, delivery.channel, 'DELIVERED').catch(() => null);
+    }
+    return { confirmed: true, status: 'DELIVERED' };
+  }
+
   async listUserDevices(userId: string) {
     return this.prisma.notificationDeviceToken.findMany({
       where: { userId, status: { not: 'REVOKED' } },
@@ -107,6 +191,7 @@ export class NotificationDeviceService {
         deviceModel: true,
         osVersion: true,
         appVersion: true,
+        environment: true,
         status: true,
         lastSeenAt: true,
         createdAt: true,

@@ -285,7 +285,7 @@ export function StructureTab({
     <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
       {naming != null && (
         <View style={styles.actions}>
-          <TextInput value={naming.text} onChangeText={t => setNaming({...naming, text: t})} autoFocus maxLength={80} placeholder="Name" placeholderTextColor={tokens.textDisabled} accessibilityLabel="Name" style={[...input, styles.flex]} />
+          <TextInput value={naming.text} onChangeText={t => setNaming({...naming, text: t})} autoFocus maxLength={80} placeholder="Name" placeholderTextColor={tokens.textMuted} accessibilityLabel="Name" style={[...input, styles.flex]} />
           <Button label="Save" size="sm" loading={busy === 'name'} disabled={!online || naming.text.trim() === ''} onPress={submitName} />
           <Button label="Cancel" variant="ghost" size="sm" onPress={() => setNaming(null)} />
         </View>

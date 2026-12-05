@@ -390,10 +390,27 @@ export class AttendanceService {
 
   async approveAttendance(actorId: string, workspaceId: string, recordId: string) {
     await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_APPROVE, { workspaceId });
+    const scope =
+      typeof (this.authz as any).getEffectiveScope === 'function'
+        ? await this.authz.getEffectiveScope(actorId, PermissionKey.ATTENDANCE_APPROVE, { workspaceId })
+        : PermissionScope.NO_ACCESS;
+    const visibleUserIds = await this.employeesService.getVisibleUserIdsForScope(
+      actorId,
+      workspaceId,
+      scope,
+    );
+
     const record = await this.prisma.attendanceRecord.findFirst({
       where: { id: recordId, workspaceId },
     });
     if (!record) throw new NotFoundException('Attendance record not found.');
+
+    if (visibleUserIds !== null && (!record.userId || !visibleUserIds.includes(record.userId))) {
+      throw new ForbiddenException({
+        code: 'ATTENDANCE_APPROVE_FORBIDDEN',
+        message: 'You cannot approve attendance outside your authorized reporting or department scope.',
+      });
+    }
 
     const updated = await this.prisma.attendanceRecord.update({
       where: { id: recordId },

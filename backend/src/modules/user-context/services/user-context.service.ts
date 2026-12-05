@@ -203,9 +203,9 @@ export class UserContextService {
         orderBy: [{ name: 'asc' }],
       });
 
-      // 4. Accessible workspaces (enforce private Personal isolation and filter out expired temporary guests)
+      // 4. Accessible workspaces (enforce private Personal isolation, org suspension isolation, and expired temporary guests)
       const now = new Date();
-      const rawWorkspaces = await this.prisma.workspace.findMany({
+      const rawWorkspacesAll = await this.prisma.workspace.findMany({
         where: {
           OR: [
             { ownerId: userId, ...(workspaceSystem ? {} : { type: { not: 'PERSONAL' } }) },
@@ -220,11 +220,19 @@ export class UserContextService {
               },
             },
           ],
+          AND: [
+            {
+              OR: [
+                { organizationId: null },
+                { organization: { status: { in: ['ACTIVE', 'ARCHIVED'] }, deletedAt: null } },
+              ],
+            },
+          ],
           status: { in: ['ACTIVE', 'ARCHIVED', 'SUSPENDED'] },
           deletedAt: null,
         },
         include: {
-          organization: { select: { id: true, name: true, slug: true } },
+          organization: { select: { id: true, name: true, slug: true, ownerId: true, status: true } },
           workspaceSettings: { select: { enabledModules: true } },
           subscription: { select: { planCode: true, planName: true, status: true, memberLimit: true } },
           members: {
@@ -235,6 +243,31 @@ export class UserContextService {
         },
         orderBy: [{ updatedAt: 'desc' }],
       });
+
+      const wsOrgIds = Array.from(
+        new Set(rawWorkspacesAll.map((w: any) => w.organizationId).filter(Boolean) as string[]),
+      );
+      const inactiveOrgSet = new Set<string>();
+      if (wsOrgIds.length > 0 && typeof (this.prisma as any).organizationMembership?.findMany === 'function') {
+        const orgMems: Array<{ organizationId: string; status: string }> = await (
+          this.prisma as any
+        ).organizationMembership
+          .findMany({
+            where: { organizationId: { in: wsOrgIds }, userId },
+            select: { organizationId: true, status: true },
+          })
+          .catch(() => []);
+        for (const om of orgMems || []) {
+          if (om.status !== 'ACTIVE') inactiveOrgSet.add(om.organizationId);
+        }
+      }
+      const rawWorkspaces = rawWorkspacesAll.filter(
+        (w: any) =>
+          !w.organizationId ||
+          w.ownerId === userId ||
+          w.organization?.ownerId === userId ||
+          !inactiveOrgSet.has(w.organizationId),
+      );
 
       const userStates: any[] =
         typeof (this.prisma as any).userWorkspaceState?.findMany === 'function'
@@ -683,7 +716,7 @@ export class UserContextService {
       workspace = await this.prisma.workspace.findUnique({
         where: { id: workspaceId },
         include: {
-          organization: { select: { id: true, name: true, slug: true } },
+          organization: { select: { id: true, name: true, slug: true, ownerId: true, status: true, deletedAt: true } },
           workspaceSettings: { select: { enabledModules: true } },
           members: {
             where: { userId },
@@ -729,6 +762,36 @@ export class UserContextService {
         code: 'WORKSPACE_SUSPENDED',
         message: 'This workspace is suspended. Contact support to restore access. Your data is kept.',
       });
+    }
+
+    if (
+      workspace.organization &&
+      (workspace.organization.deletedAt || ['SUSPENDED', 'DELETED'].includes(workspace.organization.status))
+    ) {
+      throw new ForbiddenException({
+        code: 'ORGANIZATION_SUSPENDED',
+        message: 'This organization is suspended. Access to its workspaces is unavailable.',
+      });
+    }
+
+    if (
+      workspace.organizationId &&
+      workspace.ownerId !== userId &&
+      workspace.organization?.ownerId !== userId &&
+      typeof (this.prisma as any).organizationMembership?.findUnique === 'function'
+    ) {
+      const orgMem = await (this.prisma as any).organizationMembership
+        .findUnique({
+          where: { organizationId_userId: { organizationId: workspace.organizationId, userId } },
+          select: { status: true },
+        })
+        .catch(() => null);
+      if (orgMem && orgMem.status !== 'ACTIVE') {
+        throw new ForbiddenException({
+          code: 'ORG_MEMBERSHIP_INACTIVE',
+          message: 'Your organization membership is suspended or removed.',
+        });
+      }
     }
 
     if (workspace.type === 'PERSONAL' && workspace.ownerId !== userId) {

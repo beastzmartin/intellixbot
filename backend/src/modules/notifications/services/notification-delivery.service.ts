@@ -14,11 +14,13 @@ import { SecretBoxService } from '../../auth/services/secret-box.service';
 import { maskSecret } from '../../integrations/integration-crypto.util';
 import { OutboxService } from '../../events/services/outbox.service';
 import { NotificationProviderService } from './notification-provider.service';
-import { PushTransportService } from './push-transport.service';
+import { MobilePushMessage, PushTransportService } from './push-transport.service';
 import { NotificationUsageService } from './notification-usage.service';
 import { NotificationPolicyService } from './notification-policy.service';
 import { NotificationAuditService } from './notification-audit.service';
 import { NotificationEscalationService } from './notification-escalation.service';
+import { NotificationRecipientService } from './notification-recipient.service';
+import { normalizeNotificationEventKey } from '../constants/notification-event-registry';
 import { NotificationChannelType, NotificationDispatchContext } from '../constants/notification.types';
 
 export interface EnqueueDeliveryInput {
@@ -65,6 +67,7 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
     private readonly audit: NotificationAuditService,
     private readonly escalation: NotificationEscalationService,
     @Optional() @Inject(PlatformSettingsService) private readonly platformSettings?: PlatformSettingsService,
+    @Optional() private readonly recipients?: NotificationRecipientService,
   ) {}
 
   registerDeferredDispatcher(fn: (ctx: NotificationDispatchContext, scheduleMeta?: any) => Promise<any>) {
@@ -118,10 +121,26 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
   }
 
   async enqueueDelivery(input: EnqueueDeliveryInput) {
+    const canonicalEventKey = normalizeNotificationEventKey(input.eventKey) || input.eventKey;
     const existing = await this.prisma.notificationDelivery.findUnique({
       where: { idempotencyKey: input.idempotencyKey },
     });
     if (existing) return existing;
+
+    // Cross-alias delivery deduplication by (logical event, recipient, channel)
+    if (input.eventId && input.userId && !input.isFailover) {
+      const dupByEventRecipientChannel = await this.prisma.notificationDelivery
+        .findFirst({
+          where: {
+            eventId: input.eventId,
+            userId: input.userId,
+            channel: input.channel,
+            status: { notIn: ['CANCELLED', 'SUPPRESSED'] },
+          },
+        })
+        .catch(() => null);
+      if (dupByEventRecipientChannel) return dupByEventRecipientChannel;
+    }
 
     const now = new Date();
     const isFuture = input.scheduledFor && input.scheduledFor.getTime() > now.getTime() + 1000;
@@ -134,7 +153,7 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
           notificationId: input.notificationId || null,
           workspaceId: input.workspaceId || null,
           userId: input.userId || null,
-          eventKey: input.eventKey,
+          eventKey: canonicalEventKey,
           eventId: input.eventId || null,
           correlationId: input.correlationId || null,
           idempotencyKey: input.idempotencyKey,
@@ -248,6 +267,52 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
 
     const payload = JSON.parse(row.payloadJson || '{}');
     const started = Date.now();
+
+    // Final authorization re-check before scheduled, delayed, retried, or queued channel delivery
+    let isPrivateResource = Boolean(payload.isPrivateResource);
+    if (this.recipients && row.userId && String(row.resourceType || '').toUpperCase() !== 'SYSTEM') {
+      const authCheck = await this.recipients.canUserAccessNotificationTarget({
+        userId: row.userId,
+        workspaceId: row.workspaceId,
+        resourceType: row.resourceType || 'WORKSPACE',
+        resourceId: row.resourceId || row.workspaceId || row.id,
+        projectId: payload.projectId || null,
+        eventKey: row.eventKey,
+        allowExternalBypass: Boolean(payload.allowExternalBypass),
+      });
+      if (!authCheck.allowed) {
+        await this.markDeliveryTerminal(
+          row,
+          'SUPPRESSED',
+          'AUTHZ',
+          authCheck.reason || 'ACCESS_REVOKED_BEFORE_DELIVERY',
+          'Recipient no longer has access to the workspace or target resource.',
+        );
+        return;
+      }
+      isPrivateResource = isPrivateResource || authCheck.isPrivateResource;
+    }
+
+    // Engine V2: a person's mute of this task/project/discussion skips optional notifications.
+    if (row.userId && row.workspaceId && row.resourceType && row.resourceId && !payload.isMandatory) {
+      const muted = await this.prisma.notificationMute
+        .findFirst({
+          where: {
+            userId: row.userId,
+            workspaceId: row.workspaceId,
+            resourceType: String(row.resourceType).toUpperCase(),
+            resourceId: row.resourceId,
+            OR: [{ mutedUntil: null }, { mutedUntil: { gt: now } }],
+          },
+          select: { id: true },
+        })
+        .catch(() => null);
+      if (muted) {
+        await this.markDeliveryTerminal(row, 'SUPPRESSED', 'PREFERENCE', 'RESOURCE_MUTED', 'The recipient muted this item.');
+        return;
+      }
+    }
+
     const sysSettings = await this.policy.getSystemSettings();
 
     // Check emergency kill switch before transmitting
@@ -338,6 +403,7 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
                 escalationId: row.escalationId || null,
                 sourceModule: payload.module || null,
                 isMandatory: Boolean(payload.isMandatory),
+                requiresAck: Boolean(payload.requiresAck),
                 priority: row.priority,
                 metadata: JSON.stringify({
                   deepLink: payload.deepLink,
@@ -555,12 +621,29 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
 
       let anyOk = false;
       let lastErr = '';
+      const pushTitle = isPrivateResource
+        ? payload.minimalTitle || 'New private activity'
+        : payload.title || row.subject || 'Notification';
+      const pushBody = isPrivateResource
+        ? payload.minimalBody || 'Open the app to view this update.'
+        : payload.body || '';
       for (const t of tokens) {
         if (!t.endpoint || !t.p256dh || !t.authSecret) continue;
         const r = await this.pushTransport.sendWebPush(
           { subject: cfg.subject, publicKey: cfg.publicKey, privateKey: cfg.privateKey },
           { endpoint: t.endpoint, p256dh: t.p256dh, auth: t.authSecret },
-          { title: payload.title || row.subject || 'Notification', body: payload.body || '', deepLink: payload.deepLink },
+          {
+            title: pushTitle,
+            body: pushBody,
+            deepLink: payload.deepLink,
+            data: {
+              deliveryId: row.id,
+              notificationId: row.notificationId || undefined,
+              workspaceId: row.workspaceId || undefined,
+              resourceType: row.resourceType || undefined,
+              resourceId: row.resourceId || undefined,
+            },
+          },
         );
         if (r.success) anyOk = true;
         else {
@@ -576,7 +659,7 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
           where: { id: row.id },
           data: { providerId: cfg.providerId || null, providerKey: cfg.providerKey, status: 'SENT', sentAt: now, lockedBy: null, lockedAt: null },
         });
-        await this.usage.recordOutcomeCounter(row.workspaceId, 'WEB_PUSH', 'DELIVERED');
+        // The push service accepted the message; device delivery is only confirmed by an app receipt.
       } else {
         await this.scheduleRetryOrFail(row, {
           errorCategory: 'NETWORK',
@@ -594,54 +677,95 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       const cfg = await this.providers.getActiveMobilePushRuntimeConfig();
       if (!cfg.isEnabled || !cfg.isConfigured) {
         await this.markDeliveryTerminal(row, 'SUPPRESSED', 'CONFIG', 'MOBILE_PUSH_DISABLED',
-          'Mobile Push provider is disabled until FCM/APNs credentials are configured.');
+          'Mobile Push provider is disabled until Firebase credentials are configured.');
         return;
       }
 
-      const tokens = row.userId
+      const allTokens = row.userId
         ? await this.prisma.notificationDeviceToken.findMany({
             where: { userId: row.userId, platform: { in: ['ANDROID', 'IOS'] }, status: 'ACTIVE' },
+            orderBy: { lastSeenAt: 'desc' },
+            take: 20,
           })
         : [];
+      // Raw APNs device tokens cannot be sent through FCM; only FCM registration tokens are used.
+      const tokens = allTokens.filter((t) => t.providerType !== 'APNS');
       if (tokens.length === 0) {
-        await this.markDeliveryTerminal(row, 'SUPPRESSED', 'RECIPIENT_INVALID', 'NO_MOBILE_DEVICE_TOKENS',
-          'Recipient has no registered mobile push device tokens.');
+        await this.markDeliveryTerminal(row, 'SUPPRESSED', 'RECIPIENT_INVALID',
+          allTokens.length ? 'APNS_DIRECT_NOT_SUPPORTED' : 'NO_MOBILE_DEVICE_TOKENS',
+          allTokens.length
+            ? 'Recipient devices registered raw APNs tokens; iOS devices must register an FCM token.'
+            : 'Recipient has no registered mobile push device tokens.');
         return;
       }
 
-      let anyOk = false;
+      const message = buildMobilePushMessage(row, payload, isPrivateResource, cfg);
+      let accepted = 0;
+      let retryableFailures = 0;
       let lastErr = '';
+      let lastCode = '';
+      let lastCategory = '';
+      let lastMessageId: string | undefined;
       for (const t of tokens) {
-        const r = await this.pushTransport.sendMobilePush(cfg, t.token, {
-          title: payload.title || row.subject || 'Notification',
-          body: payload.body || '',
-          deepLink: payload.deepLink,
-        });
-        if (r.success) anyOk = true;
-        else {
-          lastErr = r.errorMessage || 'Mobile push error';
-          if (r.status === 'EXPIRED') {
-            await this.prisma.notificationDeviceToken.update({ where: { id: t.id }, data: { status: 'EXPIRED' } });
-          }
+        const r = await this.pushTransport.sendMobilePush(cfg, t.token, message);
+        if (r.success) {
+          accepted++;
+          lastMessageId = r.providerMessageId || lastMessageId;
+          continue;
+        }
+        lastErr = r.errorMessage || 'Mobile push error';
+        lastCode = r.errorCode || 'MOBILE_PUSH_FAILED';
+        lastCategory = r.errorCategory || 'NETWORK';
+        if (r.status === 'EXPIRED') {
+          await this.prisma.notificationDeviceToken.update({ where: { id: t.id }, data: { status: 'EXPIRED' } });
+        } else if (r.retryable) {
+          retryableFailures++;
         }
       }
 
-      if (anyOk) {
+      await this.recordAttempt(
+        row,
+        accepted > 0 ? 'ACCEPTED' : retryableFailures > 0 ? 'RETRYING' : 'FAILED',
+        cfg.providerKey,
+        lastMessageId || null,
+        accepted > 0 ? '200' : lastCode,
+        accepted > 0 ? null : lastCategory,
+        accepted > 0 ? `${accepted}/${tokens.length} app instance(s) accepted` : lastErr,
+        Date.now() - started,
+        cfg.providerId,
+        row.retryCount + 1,
+      );
+
+      if (accepted > 0) {
+        // FCM accepted the message. DELIVERED is only set from an authenticated app receipt.
         await this.prisma.notificationDelivery.update({
           where: { id: row.id },
-          data: { providerId: cfg.providerId || null, providerKey: cfg.providerKey, status: 'SENT', sentAt: now, lockedBy: null, lockedAt: null },
+          data: {
+            providerId: cfg.providerId || null,
+            providerKey: cfg.providerKey,
+            providerMessageId: lastMessageId || null,
+            status: 'ACCEPTED',
+            sentAt: now,
+            lockedBy: null,
+            lockedAt: null,
+          },
         });
-        await this.usage.recordOutcomeCounter(row.workspaceId, 'MOBILE_PUSH', 'DELIVERED');
-      } else {
+      } else if (retryableFailures > 0) {
         await this.scheduleRetryOrFail(row, {
-          errorCategory: 'NETWORK',
-          errorCode: 'MOBILE_PUSH_FAILED',
-          errorMessage: lastErr || 'All mobile device tokens failed.',
+          errorCategory: lastCategory || 'NETWORK',
+          errorCode: lastCode || 'MOBILE_PUSH_FAILED',
+          errorMessage: lastErr || 'All mobile app instances failed.',
           baseBackoffSec: sysSettings.retryBaseBackoffSeconds,
           durationMs: Date.now() - started,
+          skipAttemptInsert: true,
           payload,
         });
+      } else {
+        await this.markDeliveryTerminal(row, 'FAILED', lastCategory || 'PROVIDER_REJECTED', lastCode || 'MOBILE_PUSH_FAILED',
+          lastErr || 'Firebase rejected the message for every app instance.');
+        await this.maybeTriggerFailover(row, payload);
       }
+      return;
     }
   }
 
@@ -835,6 +959,14 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       }
 
       // 2. Due deferred schedules (QUIET_HOURS_DEFERRED, RULE_DELAYED, DIGEST_*)
+      // Recover any stale schedule locks left by a crashed worker before scanning
+      await this.prisma.notificationSchedule
+        .updateMany({
+          where: { status: 'PROCESSING', lockedAt: { lt: staleLock } },
+          data: { status: 'PENDING', lockedBy: null, lockedAt: null },
+        })
+        .catch(() => null);
+
       let processedSchedules = 0;
       const dueSchedules = await this.prisma.notificationSchedule.findMany({
         where: {
@@ -928,14 +1060,65 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
   private async processDigestSchedule(schedule: any) {
     if (!schedule.userId) return;
     const payload = JSON.parse(schedule.payloadJson || '{}');
-    const items = Array.isArray(payload.items) ? payload.items : [];
-    if (items.length === 0) return;
+    const rawItems = Array.isArray(payload.items) ? payload.items : [];
+    if (rawItems.length === 0) return;
+
+    if (this.recipients && schedule.workspaceId) {
+      const wsCheck = await this.recipients.canUserAccessNotificationTarget({
+        userId: schedule.userId,
+        workspaceId: schedule.workspaceId,
+        resourceType: 'WORKSPACE',
+        resourceId: schedule.workspaceId,
+        eventKey: 'system.digest_summary',
+      });
+      if (!wsCheck.allowed) {
+        await this.prisma.notificationSchedule
+          .update({
+            where: { id: schedule.id },
+            data: { status: 'CANCELLED', lockedBy: null, lockedAt: null },
+          })
+          .catch(() => null);
+        return;
+      }
+    }
+
+    const items: any[] = [];
+    for (const it of rawItems) {
+      if (this.recipients && (it.resourceId || it.projectId) && schedule.workspaceId) {
+        const itemAccess = await this.recipients.canUserAccessNotificationTarget({
+          userId: schedule.userId,
+          workspaceId: schedule.workspaceId,
+          resourceType: it.resourceType || 'WORKSPACE',
+          resourceId: it.resourceId || schedule.workspaceId,
+          projectId: it.projectId || null,
+          eventKey: it.eventKey || null,
+        });
+        if (!itemAccess.allowed) continue;
+        if (itemAccess.isPrivateResource) {
+          items.push({
+            ...it,
+            body: 'Open the app to view details.',
+          });
+          continue;
+        }
+      }
+      items.push(it);
+    }
+    if (items.length === 0) {
+      await this.prisma.notificationSchedule
+        .update({
+          where: { id: schedule.id },
+          data: { status: 'CANCELLED', lockedBy: null, lockedAt: null },
+        })
+        .catch(() => null);
+      return;
+    }
 
     const user = await this.prisma.user.findUnique({
       where: { id: schedule.userId },
-      select: { email: true, displayName: true },
+      select: { email: true, displayName: true, status: true, deletedAt: true },
     });
-    if (!user?.email) return;
+    if (!user?.email || user.deletedAt || user.status !== 'ACTIVE') return;
 
     const ws = schedule.workspaceId
       ? await this.prisma.workspace.findUnique({ where: { id: schedule.workspaceId }, select: { name: true } })
@@ -1294,6 +1477,59 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
         where: { createdAt: { lt: cutoff }, isMandatory: false },
       }),
     ]);
+    // Firebase treats registrations inactive for ~2 months as stale; stop targeting them.
+    const staleBefore = new Date(Date.now() - STALE_DEVICE_DAYS * 86_400_000);
+    await this.prisma.notificationDeviceToken
+      .updateMany({ where: { status: 'ACTIVE', lastSeenAt: { lt: staleBefore } }, data: { status: 'EXPIRED' } })
+      .catch(() => null);
     return { deletedDeliveries: dRes.count, deletedNotifications: nRes.count };
   }
+}
+
+const PUSH_PRIORITY_HIGH = new Set(['HIGH', 'URGENT']);
+export const STALE_DEVICE_DAYS = 60;
+
+/**
+ * Builds the privacy-safe FCM message for one delivery row. Exported for tests.
+ * - Private resources get a generic title/body; the app fetches the real
+ *   content over the authenticated API using the ids in `data`.
+ * - `data` carries routing ids only (never message text).
+ * - Related updates collapse per resource; TTL follows the notification expiry.
+ */
+export function buildMobilePushMessage(
+  row: { id: string; notificationId?: string | null; workspaceId?: string | null; resourceType?: string | null; resourceId?: string | null; eventKey: string; priority?: string | null; subject?: string | null },
+  payload: Record<string, any>,
+  isPrivateResource: boolean,
+  cfg: { androidChannelId?: string; defaultTtlSeconds?: number },
+): MobilePushMessage {
+  const title = isPrivateResource ? payload.minimalTitle || 'New activity' : payload.title || row.subject || 'Notification';
+  const body = isPrivateResource ? payload.minimalBody || 'Open the app to view this update.' : payload.body || '';
+  let ttlSeconds = cfg.defaultTtlSeconds ?? 86_400;
+  if (payload.expiresAt) {
+    const left = Math.floor((new Date(payload.expiresAt).getTime() - Date.now()) / 1000);
+    if (Number.isFinite(left)) ttlSeconds = Math.max(0, Math.min(ttlSeconds, left));
+  }
+  const priority = String(row.priority || payload.priority || 'MEDIUM').toUpperCase();
+  const resKey = row.resourceType && row.resourceId ? `${row.resourceType}:${row.resourceId}` : row.eventKey;
+  return {
+    title: String(title).slice(0, 120),
+    body: String(body).slice(0, 240),
+    deepLink: payload.deepLink,
+    priority: PUSH_PRIORITY_HIGH.has(priority) ? 'HIGH' : 'NORMAL',
+    ttlSeconds,
+    collapseKey: crypto.createHash('sha256').update(resKey).digest('hex').slice(0, 32),
+    threadId: row.workspaceId || undefined,
+    androidChannelId: PUSH_PRIORITY_HIGH.has(priority) ? 'important' : cfg.androidChannelId || 'general',
+    sound: payload.soundEnabled === false ? null : 'default',
+    badge: typeof payload.badgeCount === 'number' ? payload.badgeCount : null,
+    actionCategory: payload.actionCategory || undefined,
+    data: {
+      deliveryId: row.id,
+      notificationId: row.notificationId || undefined,
+      workspaceId: row.workspaceId || undefined,
+      resourceType: row.resourceType || undefined,
+      resourceId: row.resourceId || undefined,
+      eventKey: row.eventKey,
+    },
+  };
 }

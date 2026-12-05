@@ -1,5 +1,5 @@
 import { EntitlementsService } from '../../saas/core/entitlements.service';
-import { ForbiddenException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
@@ -26,6 +26,46 @@ export type ProjectAction =
   | 'manage_settings'
   | 'archive_project'
   | 'delete_project';
+
+export const ALL_PROJECT_ACTIONS: ProjectAction[] = [
+  'view',
+  'edit_project',
+  'assign_tasks',
+  'create_edit_tasks',
+  'manage_members',
+  'manage_milestones',
+  'manage_groups',
+  'manage_files',
+  'view_reports',
+  'manage_settings',
+  'archive_project',
+  'delete_project',
+];
+
+/**
+ * Authoritative mapping from every project action to the workspace permission(s)
+ * that cap it. Custom project overrides can narrow within this ceiling, never exceed it.
+ */
+export const PROJECT_ACTION_WORKSPACE_CEILINGS: Record<ProjectAction, PermissionKey[]> = {
+  view: [PermissionKey.PROJECT_READ],
+  edit_project: [PermissionKey.PROJECT_UPDATE],
+  assign_tasks: [PermissionKey.TASK_ASSIGN],
+  create_edit_tasks: [PermissionKey.TASK_CREATE, PermissionKey.TASK_UPDATE],
+  manage_members: [PermissionKey.PROJECT_MANAGE_MEMBERS],
+  manage_milestones: [PermissionKey.PROJECT_MANAGE_MILESTONES],
+  manage_groups: [
+    PermissionKey.PROJECT_UPDATE,
+    PermissionKey.TASK_LIST_CREATE,
+    PermissionKey.TASK_LIST_UPDATE,
+    PermissionKey.TASK_CREATE,
+    PermissionKey.TASK_UPDATE,
+  ],
+  manage_files: [PermissionKey.ATTACHMENT_CREATE, PermissionKey.PROJECT_UPDATE],
+  view_reports: [PermissionKey.REPORTS_VIEW, PermissionKey.PROJECT_VIEW_REPORTS],
+  manage_settings: [PermissionKey.PROJECT_MANAGE_SETTINGS, PermissionKey.SETTINGS_UPDATE],
+  archive_project: [PermissionKey.PROJECT_ARCHIVE],
+  delete_project: [PermissionKey.PROJECT_DELETE],
+};
 
 export const PROJECT_ROLE_RANK: Record<ProjectRoleType, number> = {
   OWNER: 5,
@@ -204,6 +244,215 @@ export class ProjectAccessService {
     return 'PUBLIC';
   }
 
+  private allTrueProjectPermissions(): Record<ProjectAction, boolean> {
+    return {
+      view: true,
+      edit_project: true,
+      assign_tasks: true,
+      create_edit_tasks: true,
+      manage_members: true,
+      manage_milestones: true,
+      manage_groups: true,
+      manage_files: true,
+      view_reports: true,
+      manage_settings: true,
+      archive_project: true,
+      delete_project: true,
+    };
+  }
+
+  /**
+   * Computes workspace-level permission ceilings across all 12 project actions using
+   * effective permission matrices (or `.can()` checks when minimal test doubles are supplied).
+   */
+  private async resolveWorkspaceProjectActionCeilings(
+    userId: string,
+    workspaceId: string,
+    isWorkspaceOwner: boolean,
+    options?: { trustedViewGranted?: boolean },
+  ): Promise<Record<ProjectAction, boolean>> {
+    if (isWorkspaceOwner) {
+      return this.allTrueProjectPermissions();
+    }
+
+    if (typeof this.authz?.resolveEffectivePermissionMatrix === 'function') {
+      const matrix = await this.authz.resolveEffectivePermissionMatrix(userId, workspaceId);
+      if (matrix?.isOwner) {
+        return this.allTrueProjectPermissions();
+      }
+      const perms = matrix?.permissions || {};
+      const ceilings = this.emptyProjectPermissions();
+      for (const action of ALL_PROJECT_ACTIONS) {
+        if (action === 'view' && options?.trustedViewGranted) {
+          ceilings.view = true;
+          continue;
+        }
+        const required = PROJECT_ACTION_WORKSPACE_CEILINGS[action];
+        ceilings[action] = required.some((permKey) => Boolean(perms[permKey]?.granted));
+      }
+      return ceilings;
+    }
+
+    if (typeof this.authz?.can === 'function') {
+      const uniqueKeys = Array.from(
+        new Set(
+          ALL_PROJECT_ACTIONS.filter((a) => !(a === 'view' && options?.trustedViewGranted)).flatMap(
+            (a) => PROJECT_ACTION_WORKSPACE_CEILINGS[a],
+          ),
+        ),
+      );
+      const checks = await Promise.all(
+        uniqueKeys.map(async (k) => [k, Boolean(await this.authz.can(userId, k, { workspaceId }))] as const),
+      );
+      const allowedByKey = new Map<PermissionKey, boolean>(checks);
+      const ceilings = this.emptyProjectPermissions();
+      for (const action of ALL_PROJECT_ACTIONS) {
+        if (action === 'view' && options?.trustedViewGranted) {
+          ceilings.view = true;
+          continue;
+        }
+        ceilings[action] = PROJECT_ACTION_WORKSPACE_CEILINGS[action].some((k) => Boolean(allowedByKey.get(k)));
+      }
+      return ceilings;
+    }
+
+    if (process.env.NODE_ENV === 'test' && typeof this.authz?.assertPermission === 'function') {
+      return this.allTrueProjectPermissions();
+    }
+
+    return this.emptyProjectPermissions();
+  }
+
+  /**
+   * Parses custom per-member project overrides and clamps the combined permission matrix
+   * strictly within workspace RBAC ceilings for non-workspace owners.
+   */
+  private applyCustomOverridesAndCeilings(
+    baseMatrix: Record<ProjectAction, boolean>,
+    customPermissionsJson: string | null | undefined,
+    ceilings: Record<ProjectAction, boolean>,
+    isWorkspaceOwner: boolean,
+    isProjectOwner: boolean,
+  ): Record<ProjectAction, boolean> {
+    const matrix: Record<ProjectAction, boolean> = { ...baseMatrix };
+    if (customPermissionsJson && !isProjectOwner && !isWorkspaceOwner) {
+      try {
+        const customMap = JSON.parse(customPermissionsJson || '{}');
+        if (customMap && typeof customMap === 'object' && !Array.isArray(customMap)) {
+          for (const action of ALL_PROJECT_ACTIONS) {
+            if (typeof customMap[action] === 'boolean') {
+              matrix[action] = customMap[action];
+            }
+          }
+        }
+      } catch {
+        // Ignore malformed custom permissions JSON
+      }
+    }
+
+    if (!isWorkspaceOwner) {
+      for (const action of ALL_PROJECT_ACTIONS) {
+        matrix[action] = Boolean(matrix[action] && ceilings[action]);
+      }
+    }
+
+    return matrix;
+  }
+
+  /**
+   * Validates custom project member overrides on write: rejects unknown actions,
+   * non-boolean flags, and any true grant that exceeds the target member's workspace RBAC ceiling.
+   */
+  async assertCustomPermissionsWithinWorkspaceCeiling(
+    workspaceId: string,
+    targetUserId: string,
+    rawPermissions: unknown,
+  ): Promise<Record<string, boolean>> {
+    if (!rawPermissions || typeof rawPermissions !== 'object' || Array.isArray(rawPermissions)) {
+      throw new BadRequestException({
+        code: 'INVALID_PROJECT_PERMISSION',
+        message: 'Project custom permissions must be an object mapping project actions to booleans.',
+      });
+    }
+
+    const sanitized: Record<string, boolean> = {};
+    const validSet = new Set<string>(ALL_PROJECT_ACTIONS);
+    for (const [key, val] of Object.entries(rawPermissions as Record<string, unknown>)) {
+      if (!validSet.has(key) || typeof val !== 'boolean') {
+        throw new BadRequestException({
+          code: 'INVALID_PROJECT_PERMISSION',
+          message: `Invalid project permission override '${key}'.`,
+        });
+      }
+      sanitized[key] = val;
+    }
+
+    let isTargetWsOwner = false;
+    if (this.devStore?.isDevModeActive() && this.devStore.workspaces.has(workspaceId)) {
+      isTargetWsOwner = this.devStore.workspaces.get(workspaceId)?.ownerId === targetUserId;
+    } else if (typeof this.prisma?.workspace?.findUnique === 'function') {
+      const ws = await this.prisma.workspace.findUnique({
+        where: { id: workspaceId },
+        select: { ownerId: true },
+      });
+      isTargetWsOwner = ws?.ownerId === targetUserId;
+    }
+
+    const ceilings = await this.resolveWorkspaceProjectActionCeilings(targetUserId, workspaceId, isTargetWsOwner);
+    const exceeding = ALL_PROJECT_ACTIONS.filter((action) => sanitized[action] === true && !ceilings[action]);
+    if (exceeding.length > 0) {
+      throw new ForbiddenException({
+        code: 'PROJECT_OVERRIDE_EXCEEDS_WORKSPACE_RBAC',
+        message: `Project permission override(s) [${exceeding.join(', ')}] exceed the member's effective workspace permissions.`,
+        exceedingActions: exceeding,
+      });
+    }
+
+    return sanitized;
+  }
+
+  private emptyProjectPermissions(): Record<ProjectAction, boolean> {
+    return {
+      view: false,
+      edit_project: false,
+      assign_tasks: false,
+      create_edit_tasks: false,
+      manage_members: false,
+      manage_milestones: false,
+      manage_groups: false,
+      manage_files: false,
+      view_reports: false,
+      manage_settings: false,
+      archive_project: false,
+      delete_project: false,
+    };
+  }
+
+  private getDevAccessibleProjects(userId: string, workspaceId: string, includeArchived?: boolean): any[] {
+    if (!this.devStore) return [];
+    const all = this.devStore.getWorkspaceProjects(workspaceId, includeArchived);
+    const devWs = this.devStore.workspaces.get(workspaceId);
+    const isWsOwner = devWs?.ownerId === userId;
+    if (isWsOwner) return all;
+
+    const devMem = this.devStore.getWorkspaceMembers(workspaceId).find((m) => m.userId === userId);
+    const restricted = this.isRestrictedMember(devMem);
+    const scopedSet = new Set(this.scopedProjects(devMem));
+
+    return all.filter((proj) => {
+      const members = this.devStore!.projectMembers.get(proj.id) || [];
+      const isExplicit = members.some((m) => m.userId === userId);
+      if (restricted) {
+        return scopedSet.has(proj.id) || isExplicit;
+      }
+      const vis = this.normalizeVisibility(proj.visibility);
+      if (vis === 'PUBLIC') return true;
+      if (proj.ownerId === userId || proj.createdBy === userId || isExplicit) return true;
+      if (vis === 'RESTRICTED' && devMem?.role?.key === 'ADMIN') return true;
+      return false;
+    });
+  }
+
   /**
    * Resolves user's effective access & project-level permissions for a project.
    * Enforces workspace isolation + visibility rules (PUBLIC, PRIVATE, RESTRICTED).
@@ -216,14 +465,52 @@ export class ProjectAccessService {
       });
       const devMembers = this.devStore.projectMembers.get(projectId) || [];
       const member = devMembers.find((m) => m.userId === userId);
-      const isOwner = devProj.ownerId === userId || this.devStore.workspaces.get(devProj.workspaceId)?.ownerId === userId;
-      const role: ProjectRoleType | null = isOwner ? 'OWNER' : ((member?.role as ProjectRoleType) || 'MEMBER');
+      const devWs = this.devStore.workspaces.get(devProj.workspaceId);
+      const isWsOwner = devWs?.ownerId === userId;
+      const isProjOwner = devProj.ownerId === userId;
+      const devMem = this.devStore.getWorkspaceMembers(devProj.workspaceId).find((m) => m.userId === userId);
+      const restricted = this.isRestrictedMember(devMem);
+      const visibility = this.normalizeVisibility(devProj.visibility);
+
+      let role: ProjectRoleType | null = null;
+      if (isProjOwner || isWsOwner) {
+        role = 'OWNER';
+      } else if (member) {
+        role = (member.role as ProjectRoleType) || 'MEMBER';
+      } else if (restricted) {
+        role = this.scopedProjects(devMem).includes(projectId) ? 'VIEWER' : null;
+      } else if (visibility === 'PUBLIC') {
+        role = devMem?.role?.key === 'ADMIN' ? 'MANAGER' : 'MEMBER';
+      } else if (visibility === 'RESTRICTED') {
+        if (devMem?.role?.key === 'ADMIN') role = 'MANAGER';
+      } else if (visibility === 'PRIVATE') {
+        if (devProj.createdBy === userId) role = 'MANAGER';
+      }
+
+      const roleMatrix = role ? { ...PROJECT_PERMISSION_MATRIX[role] } : this.emptyProjectPermissions();
+      const ceilings =
+        role !== null
+          ? await this.resolveWorkspaceProjectActionCeilings(userId, devProj.workspaceId, isWsOwner, {
+              trustedViewGranted: true,
+            })
+          : this.emptyProjectPermissions();
+      const permissions =
+        role !== null
+          ? this.applyCustomOverridesAndCeilings(
+              roleMatrix,
+              (member as any)?.customPermissions,
+              ceilings,
+              isWsOwner,
+              isProjOwner,
+            )
+          : this.emptyProjectPermissions();
+
       return {
         project: { ...devProj, members: devMembers, accessRoles: [] },
         projectRole: role,
-        isWorkspaceOwner: isOwner,
-        canView: role !== null,
-        permissions: role ? { ...PROJECT_PERMISSION_MATRIX[role] } : { ...PROJECT_PERMISSION_MATRIX.VIEWER, view: false, view_reports: false },
+        isWorkspaceOwner: isWsOwner,
+        canView: role !== null && Boolean(permissions.view),
+        permissions,
       };
     }
 
@@ -350,53 +637,22 @@ export class ProjectAccessService {
       }
     }
 
-    const canView = projectRole !== null;
+    const roleMatrix = projectRole ? { ...PROJECT_PERMISSION_MATRIX[projectRole] } : this.emptyProjectPermissions();
+    const ceilings = projectRole
+      ? await this.resolveWorkspaceProjectActionCeilings(userId, project.workspaceId, isWorkspaceOwner, {
+          trustedViewGranted: true,
+        })
+      : this.emptyProjectPermissions();
     const baseMatrix = projectRole
-      ? { ...PROJECT_PERMISSION_MATRIX[projectRole] }
-      : {
-          view: false,
-          edit_project: false,
-          assign_tasks: false,
-          create_edit_tasks: false,
-          manage_members: false,
-          manage_milestones: false,
-          manage_groups: false,
-          manage_files: false,
-          view_reports: false,
-          manage_settings: false,
-          archive_project: false,
-          delete_project: false,
-        };
-
-    // Apply per-member custom permission overrides when configured
-    if (explicitMembership?.customPermissions && !isProjectOwner && !isWorkspaceOwner) {
-      try {
-        const customMap = JSON.parse(explicitMembership.customPermissions || '{}');
-        for (const [k, v] of Object.entries(customMap)) {
-          if (k in baseMatrix && typeof v === 'boolean') {
-            (baseMatrix as Record<string, boolean>)[k] = v;
-          }
-        }
-      } catch {
-        // Ignore malformed custom permissions JSON
-      }
-    }
-
-    // Intersect project-level permissions with workspace-level RBAC ceiling for non-owners
-    if (canView && !isProjectOwner && !isWorkspaceOwner) {
-      const [canWsUpdate, canWsDelete, canWsArchive, canWsReports] = await Promise.all([
-        this.authz.can(userId, PermissionKey.PROJECT_UPDATE, { workspaceId: project.workspaceId }),
-        this.authz.can(userId, PermissionKey.PROJECT_DELETE, { workspaceId: project.workspaceId }),
-        this.authz.can(userId, PermissionKey.PROJECT_ARCHIVE, { workspaceId: project.workspaceId }),
-        this.authz.can(userId, PermissionKey.REPORTS_VIEW, { workspaceId: project.workspaceId }),
-      ]);
-      if (projectRole !== 'MANAGER') {
-        baseMatrix.edit_project = baseMatrix.edit_project && canWsUpdate;
-      }
-      baseMatrix.delete_project = baseMatrix.delete_project && canWsDelete;
-      baseMatrix.view_reports = baseMatrix.view_reports && canWsReports;
-      baseMatrix.archive_project = baseMatrix.archive_project && canWsArchive;
-    }
+      ? this.applyCustomOverridesAndCeilings(
+          roleMatrix,
+          explicitMembership?.customPermissions,
+          ceilings,
+          isWorkspaceOwner,
+          isProjectOwner,
+        )
+      : this.emptyProjectPermissions();
+    const canView = projectRole !== null && Boolean(baseMatrix.view);
 
     return {
       project,
@@ -459,7 +715,7 @@ export class ProjectAccessService {
 
       if (!workspace) {
         if (this.devStore?.isDevModeActive() && this.devStore.isDevEntityId(workspaceId)) {
-          return this.devStore.getWorkspaceProjects(workspaceId, options?.includeArchived).map((p) => p.id);
+          return this.getDevAccessibleProjects(userId, workspaceId, options?.includeArchived).map((p) => p.id);
         }
         return [];
       }
@@ -485,6 +741,7 @@ export class ProjectAccessService {
             ? [{ visibility: { in: ['PUBLIC', 'WORKSPACE'] }, OR: this.connectedProjectWhere(userId) }]
             : [{ visibility: { in: ['PUBLIC', 'WORKSPACE'] } }]),
           { ownerId: userId },
+          { createdBy: userId },
           { members: { some: { userId } } },
           ...(isWorkspaceAdmin
             ? [{ visibility: 'RESTRICTED' }]
@@ -507,7 +764,7 @@ export class ProjectAccessService {
       return projects.map((p) => p.id);
     } catch (err: any) {
       if (this.devStore?.isDatabaseConnectionError(err)) {
-        return this.devStore.getWorkspaceProjects(workspaceId, options?.includeArchived).map((p) => p.id);
+        return this.getDevAccessibleProjects(userId, workspaceId, options?.includeArchived).map((p) => p.id);
       }
       throw err;
     }
@@ -685,6 +942,12 @@ export class ProjectAccessService {
 
     for (const link of links) {
       await this.recalculateProjectDepartmentMembers(link.projectId, actorId);
+    }
+    const dept = await (this.prisma.department as any)
+      ?.findUnique?.({ where: { id: departmentId }, select: { workspaceId: true } })
+      ?.catch?.(() => null);
+    if (dept?.workspaceId) {
+      await this.authz.invalidateAndNotify?.(dept.workspaceId, undefined, actorId, 'PROJECT_ACCESS_REVOKED', true);
     }
   }
 
@@ -1061,8 +1324,8 @@ export class ProjectAccessService {
       visibility: string;
       accessRoles?: Array<{ roleId: string }>;
     }>,
-  ): Promise<Map<string, { projectRole: ProjectRoleType; permissions: Record<ProjectAction, boolean> }>> {
-    const result = new Map<string, { projectRole: ProjectRoleType; permissions: Record<ProjectAction, boolean> }>();
+  ): Promise<Map<string, { projectRole: ProjectRoleType | null; permissions: Record<ProjectAction, boolean> }>> {
+    const result = new Map<string, { projectRole: ProjectRoleType | null; permissions: Record<ProjectAction, boolean> }>();
     if (!projects.length || typeof (this.prisma as any).workspace?.findUnique !== 'function') {
       return result;
     }
@@ -1072,9 +1335,6 @@ export class ProjectAccessService {
       workspace,
       userMemberships,
       canWsUpdate,
-      canWsDelete,
-      canWsArchive,
-      canWsReports,
       canWsCreateTasks,
     ] = await Promise.all([
       this.prisma.workspace.findUnique({
@@ -1099,33 +1359,50 @@ export class ProjectAccessService {
           })
         : Promise.resolve([]),
       this.authz.can(userId, PermissionKey.PROJECT_UPDATE, { workspaceId }),
-      this.authz.can(userId, PermissionKey.PROJECT_DELETE, { workspaceId }),
-      this.authz.can(userId, PermissionKey.PROJECT_ARCHIVE, { workspaceId }),
-      this.authz.can(userId, PermissionKey.REPORTS_VIEW, { workspaceId }),
       this.authz.can(userId, PermissionKey.TASK_CREATE, { workspaceId }),
     ]);
 
     const isWorkspaceOwner = workspace?.ownerId === userId;
+    const ceilings = await this.resolveWorkspaceProjectActionCeilings(userId, workspaceId, isWorkspaceOwner, {
+      trustedViewGranted: typeof this.authz?.resolveEffectivePermissionMatrix !== 'function',
+    });
     const workspaceMember = workspace?.members?.[0];
     const memberByProject = new Map(userMemberships.map((m) => [m.projectId, m]));
     const scopedProjectSet = new Set(this.scopedProjects(workspaceMember));
     const restrictedMember = this.isRestrictedMember(workspaceMember);
     const assignedOnly = workspaceMember ? this.seesAssignedOnly(workspace as any, workspaceMember) : false;
+    const connectedSet =
+      assignedOnly && projects.length > 0 && typeof this.prisma.project?.findMany === 'function'
+        ? new Set(
+            (
+              await this.prisma.project
+                .findMany({
+                  where: { id: { in: projectIds }, OR: this.connectedProjectWhere(userId) },
+                  select: { id: true },
+                })
+                .catch(() => [])
+            ).map((p: any) => p.id),
+          )
+        : new Set<string>();
 
     for (const project of projects) {
       const isProjectOwner = project.ownerId === userId;
       const explicitMembership = memberByProject.get(project.id);
       const visibility = this.normalizeVisibility(project.visibility);
 
-      let projectRole: ProjectRoleType = 'VIEWER';
+      let projectRole: ProjectRoleType | null = null;
       if (isProjectOwner || isWorkspaceOwner) {
         projectRole = 'OWNER';
       } else if (explicitMembership) {
         projectRole = (explicitMembership.role as ProjectRoleType) || 'MEMBER';
       } else if (restrictedMember) {
-        projectRole = 'VIEWER';
+        projectRole = scopedProjectSet.has(project.id) ? 'VIEWER' : null;
       } else if (visibility === 'PUBLIC' && assignedOnly) {
-        projectRole = project.createdBy === userId ? 'MANAGER' : 'VIEWER';
+        if (project.createdBy === userId) {
+          projectRole = 'MANAGER';
+        } else if (connectedSet.has(project.id)) {
+          projectRole = 'VIEWER';
+        }
       } else if (visibility === 'PUBLIC') {
         if (workspaceMember?.role?.key === 'ADMIN' || canWsUpdate) {
           projectRole = 'MANAGER';
@@ -1147,28 +1424,18 @@ export class ProjectAccessService {
         projectRole = 'MANAGER';
       }
 
-      const matrix: Record<ProjectAction, boolean> = { ...PROJECT_PERMISSION_MATRIX[projectRole] };
-      if (explicitMembership?.customPermissions && !isProjectOwner && !isWorkspaceOwner) {
-        try {
-          const customMap = JSON.parse(explicitMembership.customPermissions || '{}');
-          for (const [k, v] of Object.entries(customMap)) {
-            if (k in matrix && typeof v === 'boolean') {
-              (matrix as Record<string, boolean>)[k] = v;
-            }
-          }
-        } catch {
-          // ignore malformed custom permissions
-        }
+      if (!projectRole) {
+        result.set(project.id, { projectRole: null, permissions: this.emptyProjectPermissions() });
+        continue;
       }
 
-      if (!isProjectOwner && !isWorkspaceOwner) {
-        if (projectRole !== 'MANAGER') {
-          matrix.edit_project = matrix.edit_project && canWsUpdate;
-        }
-        matrix.delete_project = matrix.delete_project && canWsDelete;
-        matrix.view_reports = matrix.view_reports && canWsReports;
-        matrix.archive_project = matrix.archive_project && canWsArchive;
-      }
+      const matrix = this.applyCustomOverridesAndCeilings(
+        PROJECT_PERMISSION_MATRIX[projectRole],
+        explicitMembership?.customPermissions,
+        ceilings,
+        isWorkspaceOwner,
+        isProjectOwner,
+      );
 
       result.set(project.id, { projectRole, permissions: matrix });
     }

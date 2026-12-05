@@ -301,7 +301,7 @@ export function CommentsTab({scope, taskId, projectId, typingNames}: Props): Rea
             onSelectionChange={e => setCursor(e.nativeEvent.selection.end)}
             onBlur={stopTyping}
             placeholder={online ? 'Write a comment. Type @ to mention someone.' : 'Offline: your comment will be sent later.'}
-            placeholderTextColor={tokens.textDisabled}
+            placeholderTextColor={tokens.textMuted}
             multiline
             maxLength={10000}
             accessibilityLabel="Comment"

@@ -3,7 +3,13 @@ import { SubscriptionsService } from '../../saas/core/subscriptions.service';
 import { EntitlementsService } from '../../saas/core/entitlements.service';
 import { PlatformStorageService } from '../../integrations/platform-storage.service';
 import { OutboxService } from '../../events/services/outbox.service';
+import { ApprovalEngineService } from '../../approvals/services/approval-engine.service';
 import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, Optional, ServiceUnavailableException, forwardRef } from '@nestjs/common';
+import {
+  cleanupWorkspaceOperationalStateTx,
+  finalizeLifecyclePostCommit,
+  findPendingApprovalSeatIds,
+} from './membership-lifecycle.helper';
 import { HierarchyService } from '../../approvals/hierarchy/hierarchy.service';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AccountNoticeService, NoticeKind } from '../../auth/services/account-notice.service';
@@ -41,6 +47,7 @@ export class WorkspacesService {
   @Optional() @Inject(PlatformSettingsService) private readonly platformSettings?: PlatformSettingsService;
   @Optional() @Inject(PlatformStorageService) private readonly platformStorage?: PlatformStorageService;
   @Optional() @Inject(OutboxService) private readonly outboxService?: OutboxService;
+  @Optional() @Inject(ApprovalEngineService) private readonly approvalEngine?: ApprovalEngineService;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -124,6 +131,48 @@ export class WorkspacesService {
       });
     }
 
+    let resolvedOwnerId = userId;
+    if (dto.organizationId && typeof (this.prisma as any).organization?.findUnique === 'function') {
+      const org = await (this.prisma as any).organization
+        .findUnique({
+          where: { id: dto.organizationId },
+          select: { id: true, ownerId: true, status: true, deletedAt: true },
+        })
+        .catch(() => null);
+      if (org) {
+        if (org.deletedAt || org.status !== 'ACTIVE') {
+          throw new ForbiddenException({
+            code: 'ORGANIZATION_NOT_ACTIVE',
+            message: 'Workspaces can only be created inside an active organization.',
+          });
+        }
+        resolvedOwnerId = org.ownerId;
+        if (dto.ownerId) {
+          if (dto.ownerId !== org.ownerId && userId !== org.ownerId) {
+            throw new ForbiddenException({
+              code: 'OWNER_ASSIGNMENT_DENIED',
+              message: 'Only the organization owner may designate a non-owner workspace owner.',
+            });
+          }
+          if (dto.ownerId !== org.ownerId) {
+            const activeOrgMem = await (this.prisma as any).organizationMembership
+              ?.findUnique?.({
+                where: { organizationId_userId: { organizationId: dto.organizationId, userId: dto.ownerId } },
+                select: { status: true },
+              })
+              ?.catch?.(() => null);
+            if (!activeOrgMem || activeOrgMem.status !== 'ACTIVE') {
+              throw new BadRequestException({
+                code: 'INVALID_WORKSPACE_OWNER',
+                message: 'Designated workspace owner must be an active member of this organization.',
+              });
+            }
+          }
+          resolvedOwnerId = dto.ownerId;
+        }
+      }
+    }
+
     const platform = await this.platformSettings?.all().catch((err: unknown) => {
       if (this.devStore?.isDatabaseConnectionError(err)) return null;
       throw err;
@@ -177,8 +226,12 @@ export class WorkspacesService {
     const isDevOffline = () => Boolean(this.devStore?.isDevModeActive());
 
     let ownerRoleId = 'role_owner_dev';
+    let adminRoleId: string | null = null;
     try {
       ownerRoleId = await this.authz.getSystemRoleId(SystemRoleKey.OWNER, 'WORKSPACE');
+      if (resolvedOwnerId !== userId) {
+        adminRoleId = await this.authz.getSystemRoleId(SystemRoleKey.ADMIN, 'WORKSPACE');
+      }
     } catch (err) {
       if (!isDevOffline()) throw err;
     }
@@ -189,7 +242,7 @@ export class WorkspacesService {
         const created = await tx.workspace.create({
           data: {
             organizationId: dto.organizationId,
-            ownerId: userId,
+            ownerId: resolvedOwnerId,
             ...(creationKey ? { creationKey } : {}),
             name: dto.name.trim(),
             slug,
@@ -221,7 +274,7 @@ export class WorkspacesService {
         const membership = await tx.workspaceMembership.create({
           data: {
             workspaceId: created.id,
-            userId,
+            userId: resolvedOwnerId,
             roleId: ownerRoleId,
             status: 'ACTIVE',
             memberType: 'OWNER',
@@ -229,16 +282,29 @@ export class WorkspacesService {
           } as any,
         });
 
+        if (adminRoleId && userId !== resolvedOwnerId) {
+          await tx.workspaceMembership.create({
+            data: {
+              workspaceId: created.id,
+              userId,
+              roleId: adminRoleId,
+              status: 'ACTIVE',
+              memberType: 'ADMIN',
+              invitedBy: resolvedOwnerId,
+            } as any,
+          });
+        }
+
         // Provision owner employee profile for Team/Business workspaces (not needed for strictly private Personal Workspaces)
         if (normalizedType !== 'PERSONAL' && (tx as any).employee?.create && (tx as any).user?.findUnique) {
           const ownerUser = await tx.user.findUnique({
-            where: { id: userId },
+            where: { id: resolvedOwnerId },
             select: { displayName: true, email: true, phoneNumber: true, avatarUrl: true },
           });
           await tx.employee.create({
             data: {
               workspaceId: created.id,
-              userId,
+              userId: resolvedOwnerId,
               membershipId: membership?.id,
               employeeCode: 'EMP-0001',
               fullName: ownerUser?.displayName || 'Workspace Owner',
@@ -355,7 +421,7 @@ export class WorkspacesService {
   async listWorkspaces(userId: string) {
     const now = new Date();
     const full = (await this.authz.canUseWorkspaceSystem?.(userId)) ?? true;
-    return this.prisma.workspace.findMany({
+    const rows = await this.prisma.workspace.findMany({
       where: {
         OR: [
           { ownerId: userId, ...(full ? {} : { type: { not: 'PERSONAL' } }) },
@@ -370,12 +436,20 @@ export class WorkspacesService {
             },
           },
         ],
+        AND: [
+          {
+            OR: [
+              { organizationId: null },
+              { organization: { status: { in: ['ACTIVE', 'ARCHIVED'] }, deletedAt: null } },
+            ],
+          },
+        ],
         status: { in: ['ACTIVE', 'ARCHIVED'] },
         deletedAt: null,
       },
       include: {
         organization: {
-          select: { id: true, name: true, slug: true },
+          select: { id: true, name: true, slug: true, ownerId: true, status: true },
         },
         owner: {
           select: { id: true, displayName: true, avatarUrl: true },
@@ -390,6 +464,30 @@ export class WorkspacesService {
       },
       orderBy: [{ updatedAt: 'desc' }],
     });
+
+    const orgIds = Array.from(
+      new Set(rows.map((w: any) => w.organizationId).filter(Boolean) as string[]),
+    );
+    const inactiveOrgIds = new Set<string>();
+    if (orgIds.length > 0 && typeof (this.prisma as any).organizationMembership?.findMany === 'function') {
+      const orgMems: Array<{ organizationId: string; status: string }> = await (this.prisma as any).organizationMembership
+        .findMany({
+          where: { organizationId: { in: orgIds }, userId },
+          select: { organizationId: true, status: true },
+        })
+        .catch(() => []);
+      for (const om of orgMems || []) {
+        if (om.status !== 'ACTIVE') inactiveOrgIds.add(om.organizationId);
+      }
+    }
+
+    return rows.filter(
+      (w: any) =>
+        !w.organizationId ||
+        w.ownerId === userId ||
+        w.organization?.ownerId === userId ||
+        !inactiveOrgIds.has(w.organizationId),
+    );
   }
 
   /**
@@ -995,18 +1093,29 @@ export class WorkspacesService {
       throw new NotFoundException('You are not a member of this workspace.');
     }
 
-    await this.prisma.workspaceMembership.delete({
-      where: { id: membership.id },
+    const cleanupMeta = await this.prisma.$transaction(async (tx) =>
+      cleanupWorkspaceOperationalStateTx(tx, {
+        workspaceId,
+        targetUserId: userId,
+        actorId: userId,
+        membershipId: membership.id,
+        reason: 'MEMBER_LEFT',
+        deleteMembershipRow: true,
+        outbox: this.outboxService,
+      }),
+    );
+
+    await finalizeLifecyclePostCommit({
+      prisma: this.prisma,
+      authz: this.authz,
+      approvalEngine: this.approvalEngine,
+      actorId: userId,
+      targetUserId: userId,
+      workspaceIds: [workspaceId],
+      subordinateUserIds: cleanupMeta.subordinateUserIds,
+      pendingSeatIds: cleanupMeta.pendingSeatIds,
+      reason: 'MEMBERSHIP_REVOKED',
     });
-
-    if ((this.prisma as any).employee?.updateMany) {
-      await this.prisma.employee.updateMany({
-        where: { workspaceId, userId },
-        data: { status: 'DEACTIVATED' },
-      });
-    }
-
-    this.authz.invalidatePermissionCache?.(workspaceId, userId);
 
     await this.audit.logEvent({
       userId,
@@ -1243,7 +1352,8 @@ export class WorkspacesService {
     return out;
   }
 
-  async getModuleDisableImpact(workspaceId: string, nextEnabledModules: string[]) {
+  async getModuleDisableImpact(userId: string, workspaceId: string, nextEnabledModules: string[]) {
+    await this.authz.assertPermission(userId, PermissionKey.SETTINGS_READ, { workspaceId });
     const workspace = await this.prisma.workspace
       ?.findUnique?.({
         where: { id: workspaceId },
@@ -1433,7 +1543,7 @@ export class WorkspacesService {
       (Array.isArray(dto.moduleWarningsAck) && dto.moduleWarningsAck.length > 0);
 
     if (dto.enabledModules !== undefined) {
-      const impact = await this.getModuleDisableImpact(workspaceId, dto.enabledModules);
+      const impact = await this.getModuleDisableImpact(userId, workspaceId, dto.enabledModules);
       if (impact.requiresConfirmation && !warningsAccepted) {
         throw new BadRequestException({
           code: 'MODULE_DEPENDENCY_WARNING',
@@ -2002,6 +2112,25 @@ export class WorkspacesService {
 
     await this.authz.invalidateAndNotify?.(workspaceId, membership.userId, userId, 'PERMISSIONS_UPDATED', true);
 
+    if (dto.departmentId !== undefined && dto.departmentId !== membership.departmentId) {
+      await this.outboxService
+        ?.recordEvent({
+          eventType: 'employee.department.changed',
+          workspaceId,
+          actorId: userId,
+          resourceType: 'department',
+          resourceId: dto.departmentId || membership.departmentId || workspaceId,
+          resourceVersion: 1,
+          data: {
+            targetUserId: membership.userId,
+            userId: membership.userId,
+            departmentId: dto.departmentId || null,
+            previousDepartmentId: membership.departmentId || null,
+          },
+        })
+        ?.catch?.(() => null);
+    }
+
     await this.audit.logEvent({
       userId,
       workspaceId,
@@ -2070,14 +2199,34 @@ export class WorkspacesService {
       data: { roleId: newRoleId, ...(nextType ? { memberType: nextType, accountType: null } : {}) },
       include: { role: true },
     });
-    this.notify(
-      'ROLE_CHANGED',
-      membership.userId,
-      workspaceId,
-      userId,
-      'Your role changed',
-      `Your role is now ${updated?.role?.name || 'updated'}.`,
-    );
+    if (this.outboxService) {
+      await this.outboxService
+        .recordEvent({
+          eventType: 'employee.role.changed',
+          workspaceId,
+          actorId: userId,
+          resourceType: 'workspace',
+          resourceId: workspaceId,
+          resourceVersion: 1,
+          data: {
+            targetUserId: membership.userId,
+            userId: membership.userId,
+            newRoleId,
+            role_name: updated?.role?.name || 'Updated',
+            previousRoleId: membership.roleId || null,
+          },
+        })
+        .catch(() => null);
+    } else {
+      this.notify(
+        'ROLE_CHANGED',
+        membership.userId,
+        workspaceId,
+        userId,
+        'Your role changed',
+        `Your role is now ${updated?.role?.name || 'updated'}.`,
+      );
+    }
 
     await this.authz.invalidateAndNotify?.(workspaceId, membership.userId, userId, 'PERMISSIONS_UPDATED', true);
 
@@ -2122,19 +2271,60 @@ export class WorkspacesService {
       });
     }
 
-    const suspended = await this.prisma.workspaceMembership.update({
-      where: { id: memberId },
-      data: { status: 'SUSPENDED', suspendedAt: new Date() },
+    const now = new Date();
+    let pendingSeatIds: string[] = [];
+    const suspended = await this.prisma.$transaction(async (tx) => {
+      const p = tx as any;
+      const updated = await tx.workspaceMembership.update({
+        where: { id: memberId },
+        data: {
+          status: 'SUSPENDED',
+          suspendedAt: (membership as any).suspendedAt || now,
+          suspensionReason: (membership as any).suspensionReason || 'WORKSPACE_SUSPENDED',
+          permissionRevision: { increment: 1 },
+        } as any,
+      });
+
+      await p.employee
+        ?.updateMany?.({
+          where: { workspaceId, userId: membership.userId, status: 'ACTIVE' },
+          data: { status: 'SUSPENDED' },
+        })
+        ?.catch?.(() => null);
+
+      pendingSeatIds = await findPendingApprovalSeatIds(tx, workspaceId, membership.userId);
+      if (this.outboxService && typeof p.outboxEvent?.create === 'function') {
+        await this.outboxService.recordEvent(
+          {
+            eventType: 'permissions.changed',
+            workspaceId,
+            actorId: userId,
+            resourceType: 'permissions',
+            resourceId: membership.userId,
+            resourceVersion: (updated as any)?.permissionRevision || 1,
+            data: {
+              workspaceId,
+              recipientUserId: membership.userId,
+              affectedUserId: membership.userId,
+              reason: 'MEMBERSHIP_SUSPENDED',
+            },
+          },
+          tx,
+        );
+      }
+      return updated;
     });
 
-    if ((this.prisma as any).employee?.updateMany) {
-      await this.prisma.employee.updateMany({
-        where: { workspaceId, userId: membership.userId },
-        data: { status: 'SUSPENDED' },
-      });
-    }
-
-    await this.authz.invalidateAndNotify?.(workspaceId, membership.userId, userId, 'MEMBERSHIP_SUSPENDED', true);
+    await finalizeLifecyclePostCommit({
+      prisma: this.prisma,
+      authz: this.authz,
+      approvalEngine: this.approvalEngine,
+      actorId: userId,
+      targetUserId: membership.userId,
+      workspaceIds: [workspaceId],
+      pendingSeatIds,
+      reason: 'MEMBERSHIP_SUSPENDED',
+    });
 
     await this.audit.logEvent({
       userId,
@@ -2163,6 +2353,7 @@ export class WorkspacesService {
 
     const membership = await this.prisma.workspaceMembership.findUnique({
       where: { id: memberId },
+      include: { workspace: { select: { organizationId: true, ownerId: true } } },
     });
 
     if (!membership || membership.workspaceId !== workspaceId) {
@@ -2185,6 +2376,35 @@ export class WorkspacesService {
         message: 'Set a new access end date first.',
       });
     }
+
+    // Do not restore workspace access if the parent organization membership is suspended/removed
+    if ((membership as any).workspace?.organizationId) {
+      const orgId = (membership as any).workspace.organizationId as string;
+      const org = await (this.prisma as any).organization
+        ?.findUnique?.({
+          where: { id: orgId },
+          select: {
+            ownerId: true,
+            status: true,
+            members: { where: { userId: membership.userId }, select: { status: true } },
+          },
+        })
+        ?.catch?.(() => null);
+      const orgMemStatus = org?.members?.[0]?.status;
+      if (org && (['SUSPENDED', 'DELETED'].includes(org.status) || (org.ownerId !== membership.userId && orgMemStatus && orgMemStatus !== 'ACTIVE'))) {
+        throw new ForbiddenException({
+          code: 'ORG_MEMBERSHIP_SUSPENDED',
+          message: 'Restore this user inside the organization before reactivating their workspace membership.',
+        });
+      }
+      if ((membership as any).suspensionReason === 'ORG_SUSPENDED' && org && org.ownerId !== membership.userId && !orgMemStatus) {
+        throw new ForbiddenException({
+          code: 'ORG_MEMBERSHIP_REMOVED',
+          message: 'Organization membership was removed. Re-invite inside the organization first.',
+        });
+      }
+    }
+
     if (membership.status !== 'SUSPENDED') {
       const seat = await this.checkSubscriptionSeatAvailability(workspaceId);
       if (!seat.allowed) {
@@ -2200,9 +2420,11 @@ export class WorkspacesService {
       data: {
         status: 'ACTIVE',
         suspendedAt: null,
+        suspensionReason: null,
         deactivatedAt: null,
         removedAt: null,
-      },
+        permissionRevision: { increment: 1 },
+      } as any,
     });
 
     if ((this.prisma as any).employee?.updateMany) {
@@ -2270,19 +2492,59 @@ export class WorkspacesService {
     // Archiving keeps department and project links so the person can be restored intact
     await this.reassignMemberWorkIfRequested(workspaceId, membership.userId, dto, false);
 
-    const deactivated = await this.prisma.workspaceMembership.update({
-      where: { id: memberId },
-      data: { status: 'DEACTIVATED', deactivatedAt: new Date() },
+    let pendingSeatIds: string[] = [];
+    const deactivated = await this.prisma.$transaction(async (tx) => {
+      const p = tx as any;
+      const updated = await tx.workspaceMembership.update({
+        where: { id: memberId },
+        data: {
+          status: 'DEACTIVATED',
+          deactivatedAt: new Date(),
+          suspensionReason: dto?.reason || 'WORKSPACE_DEACTIVATED',
+          permissionRevision: { increment: 1 },
+        } as any,
+      });
+
+      await p.employee
+        ?.updateMany?.({
+          where: { workspaceId, userId: membership.userId },
+          data: { status: 'DEACTIVATED' },
+        })
+        ?.catch?.(() => null);
+
+      pendingSeatIds = await findPendingApprovalSeatIds(tx, workspaceId, membership.userId);
+      if (this.outboxService && typeof p.outboxEvent?.create === 'function') {
+        await this.outboxService.recordEvent(
+          {
+            eventType: 'permissions.changed',
+            workspaceId,
+            actorId: userId,
+            resourceType: 'permissions',
+            resourceId: membership.userId,
+            resourceVersion: (updated as any)?.permissionRevision || 1,
+            data: {
+              workspaceId,
+              recipientUserId: membership.userId,
+              affectedUserId: membership.userId,
+              reason: 'MEMBERSHIP_REVOKED',
+            },
+          },
+          tx,
+        );
+      }
+      return updated;
     });
 
-    if ((this.prisma as any).employee?.updateMany) {
-      await this.prisma.employee.updateMany({
-        where: { workspaceId, userId: membership.userId },
-        data: { status: 'DEACTIVATED' },
-      });
-    }
-
-    await this.authz.invalidateAndNotify?.(workspaceId, membership.userId, userId, 'MEMBERSHIP_REVOKED', true);
+    await finalizeLifecyclePostCommit({
+      prisma: this.prisma,
+      authz: this.authz,
+      approvalEngine: this.approvalEngine,
+      actorId: userId,
+      targetUserId: membership.userId,
+      workspaceIds: [workspaceId],
+      pendingSeatIds,
+      reason: 'MEMBERSHIP_REVOKED',
+    });
 
     await this.audit.logEvent({
       userId,
@@ -2342,28 +2604,31 @@ export class WorkspacesService {
       return { message: 'Pending account cancelled. Its activation link no longer works.' };
     }
 
-    await this.reassignMemberWorkIfRequested(workspaceId, membership.userId, dto, true);
+    await this.reassignMemberWorkIfRequested(workspaceId, membership.userId, dto, false);
 
-    // Preserve historical tasks, attendance, comments, and reports; mark membership & employee cleanly if employee record exists
-    const hasEmployeeRecord = (this.prisma as any).employee?.findFirst
-      ? await this.prisma.employee.findFirst({
-        where: { workspaceId, userId: membership.userId },
-      })
-      : null;
+    // Transactional operational cleanup preserving historical tasks, attendance, comments, decisions, and membership anchor
+    const cleanupMeta = await this.prisma.$transaction(async (tx) =>
+      cleanupWorkspaceOperationalStateTx(tx, {
+        workspaceId,
+        targetUserId: membership.userId,
+        actorId: userId,
+        membershipId: memberId,
+        reason: dto?.reason || 'WORKSPACE_REMOVED',
+        outbox: this.outboxService,
+      }),
+    );
 
-    // The membership row is kept in every case: it anchors history and audit records
-    await this.prisma.workspaceMembership.update({
-      where: { id: memberId },
-      data: { status: 'REMOVED', removedAt: new Date() },
+    await finalizeLifecyclePostCommit({
+      prisma: this.prisma,
+      authz: this.authz,
+      approvalEngine: this.approvalEngine,
+      actorId: userId,
+      targetUserId: membership.userId,
+      workspaceIds: [workspaceId],
+      subordinateUserIds: cleanupMeta.subordinateUserIds,
+      pendingSeatIds: cleanupMeta.pendingSeatIds,
+      reason: 'MEMBERSHIP_REVOKED',
     });
-    if (hasEmployeeRecord) {
-      await this.prisma.employee.update({
-        where: { id: hasEmployeeRecord.id },
-        data: { status: 'TERMINATED' },
-      });
-    }
-
-    await this.authz.invalidateAndNotify?.(workspaceId, membership.userId, userId, 'MEMBERSHIP_REVOKED', true);
 
     await this.audit.logEvent({
       userId,

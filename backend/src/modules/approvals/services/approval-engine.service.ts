@@ -12,7 +12,7 @@ import { BUILT_IN } from '../engine/templates';
 import { levelOutcome } from '../engine/outcome';
 import { ApprovalActionsService } from './approval-actions.service';
 import { ApprovalContextService, TaskContext } from './approval-context.service';
-import { ApprovalRulesService, Selection } from './approval-rules.service';
+import { ApprovalRulesService, legacyDefinition, Selection } from './approval-rules.service';
 import { ACTIVE_REQUEST, LIVE_STAGE, OPEN, TX, Tx, audit, bad, conflict, denied, json, limited, lockRequest, notFound } from './approval-support';
 import { ApproverResolverService } from './approver-resolver.service';
 
@@ -1420,21 +1420,27 @@ export class ApprovalEngineService implements OnModuleInit {
   async adoptLegacy(): Promise<number> {
     const open = await this.prisma.approvalRequest.findMany({
       where: { engineVersion: 1, module: { not: 'IDEA' }, status: { in: ACTIVE_REQUEST } },
-      include: { workflow: { select: { definition: true } } },
+      include: { workflow: true },
       orderBy: { requestedAt: 'desc' },
       take: 500,
     });
     let moved = 0;
     for (const r of open) {
       try {
+        let convertedHere = false;
         await this.transact(async (tx) => {
           const now = await lockRequest(tx, r.id);
           if (now.engineVersion !== 1) return;
           const settings = await this.context.settings(r.workspaceId, tx);
           const ctx = r.taskId ? await this.context.load(r.taskId, tx, settings.materialFields, r.submissionVersion) : null;
-          const base = r.workflow?.definition ? normalizeDefinition(r.workflow.definition) : BUILT_IN;
+          const base = r.workflow?.definition
+            ? normalizeDefinition(r.workflow.definition)
+            : r.workflow
+              ? legacyDefinition(r.workflow)
+              : BUILT_IN;
           // Levels that were decided before stay decided
-          const levels = base.levels.slice(Math.min(r.currentStage - 1, Math.max(0, base.levels.length - 1)));
+          const rawLevels = base.levels.length ? base.levels : BUILT_IN.levels;
+          const levels = rawLevels.slice(Math.min(Math.max(0, (r.currentStage || 1) - 1), Math.max(0, rawLevels.length - 1)));
           const def = normalizeDefinition({ ...base, levels: levels.length ? levels : BUILT_IN.levels });
           const next = await tx.approvalRequest.update({
             where: { id: r.id },
@@ -1442,8 +1448,9 @@ export class ApprovalEngineService implements OnModuleInit {
           });
           await audit(tx, { workspaceId: r.workspaceId, requestId: r.id, action: 'REQUEST_ADOPTED', actorId: r.requestedById, notes: 'Continued after the approval system was upgraded.' });
           if (OPEN.includes(next.status)) await this.begin(tx, next, r.requestedById);
+          convertedHere = true;
         });
-        moved++;
+        if (convertedHere) moved++;
       } catch (e: any) {
         // A second open request for the same task cannot stay open
         if (e?.code === 'P2002') await this.prisma.approvalRequest.update({ where: { id: r.id }, data: { status: 'CANCELLED', cancelledAt: new Date(), cancelledReason: 'A newer request for the same task exists.' } });

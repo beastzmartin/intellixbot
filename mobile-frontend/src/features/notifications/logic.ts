@@ -8,11 +8,19 @@ import type {AppNotification, PreferenceRow} from './schemas';
 
 // ------------------------------------------------------------ tabs and filters
 
-export type InboxTab = 'all' | 'unread' | 'mentions' | 'archived';
+export type InboxTab = 'all' | 'unread' | 'mentions' | 'important' | 'needs_ack' | 'archived';
 export const INBOX_PAGE_SIZE = 30;
 
-/** Each tab is a server filter, never a client-side filter of a partial page. */
-export function tabQuery(tab: InboxTab, filters: {category?: string | null; workspaceId?: string | null}): {unreadOnly?: boolean; isArchived?: boolean; category?: string; workspaceId?: string} {
+/**
+ * Each tab is a server filter, never a client-side filter of a partial page.
+ * Mentions, Important and Needs acknowledgement are server views (Engine V2):
+ * mentions also match `*.mentioned` events, important means high, urgent or
+ * required by the workspace.
+ */
+export function tabQuery(
+  tab: InboxTab,
+  filters: {category?: string | null; workspaceId?: string | null},
+): {view?: 'mentions' | 'important' | 'needs_ack'; unreadOnly?: boolean; isArchived?: boolean; category?: string; workspaceId?: string} {
   const base = {
     ...(filters.workspaceId != null ? {workspaceId: filters.workspaceId} : {}),
     ...(filters.category != null && tab !== 'mentions' ? {category: filters.category} : {}),
@@ -23,11 +31,24 @@ export function tabQuery(tab: InboxTab, filters: {category?: string | null; work
     case 'unread':
       return {...base, unreadOnly: true};
     case 'mentions':
-      return {...base, category: 'MENTION'};
+      return {...base, view: 'mentions'};
+    case 'important':
+      return {...base, view: 'important'};
+    case 'needs_ack':
+      return {...base, view: 'needs_ack'};
     case 'archived':
       return {...base, isArchived: true};
   }
 }
+
+export const isMention = (n: Pick<AppNotification, 'category' | 'eventKey'>): boolean => n.category === 'MENTION' || (n.eventKey ?? '').endsWith('.mentioned');
+export const isImportant = (n: Pick<AppNotification, 'priority' | 'isMandatory'>): boolean => n.priority === 'HIGH' || n.priority === 'URGENT' || n.isMandatory === true;
+export const needsAck = (n: Pick<AppNotification, 'requiresAck' | 'acknowledgedAt'>): boolean => n.requiresAck === true && n.acknowledgedAt == null;
+
+/** Resource types a person may mute (server allow-list). */
+export const MUTABLE_TYPES: ReadonlySet<string> = new Set(['TASK', 'PROJECT', 'APPROVAL', 'IDEA', 'DEPARTMENT']);
+export const canMute = (n: Pick<AppNotification, 'resourceType' | 'resourceId' | 'workspaceId'>): boolean =>
+  n.resourceId != null && n.workspaceId != null && MUTABLE_TYPES.has((n.resourceType ?? '').toUpperCase());
 
 /** Categories offered as inbox filters (notification-event-registry.ts categories). */
 export const NOTIFICATION_CATEGORIES = [
@@ -83,7 +104,13 @@ export function belongsInTab(n: AppNotification, tab: InboxTab): boolean {
     return n.readAt == null;
   }
   if (tab === 'mentions') {
-    return n.category === 'MENTION';
+    return isMention(n);
+  }
+  if (tab === 'important') {
+    return isImportant(n);
+  }
+  if (tab === 'needs_ack') {
+    return needsAck(n);
   }
   return true;
 }

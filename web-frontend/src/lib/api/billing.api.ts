@@ -127,6 +127,7 @@ export interface Receipt {
 }
 export interface ModularOverview {
   canManage: boolean;
+  permissions?: BillingPermissions;
   billingMode: 'PLAN' | 'MODULAR';
   paymentOptions: { online: boolean; manual: boolean };
   subscription: {
@@ -159,6 +160,7 @@ export interface ModularOverview {
 }
 export interface SeatsView {
   canManage: boolean;
+  permissions?: BillingPermissions;
   modules: Array<{ code: string; name: string; seats: number; pendingSeats: number | null; assigned: number }>;
   members: Array<{ userId: string; name: string; email: string | null; avatarUrl: string | null; memberType: string; designation: string | null; seats: string[] }>;
 }
@@ -216,3 +218,8 @@ export async function protectedObjectUrl(path: string): Promise<{ url: string; t
   const blob = await res.blob();
   return { url: URL.createObjectURL(blob), type: blob.type };
 }
+
+
+export { billingCan } from '@/lib/billing/permissions';
+export type { BillingAction, BillingPermissions } from '@/lib/billing/permissions';
+import type { BillingPermissions } from '@/lib/billing/permissions';

@@ -9,6 +9,7 @@ import { Choice, Drawer, Field, LoadState, PlainTable, Status, Tabs } from '@/co
 import { apiDownload } from '@/components/saas/download';
 import { label, money, toMinor } from '@/lib/admin/format';
 import { cn } from '@/lib/utils';
+import { AiUsageBilling } from '@/components/settings/AiUsageBilling';
 import {
   MarketModule,
   ModularCycle,
@@ -18,11 +19,14 @@ import {
   PayProvider,
   SeatsView,
   billingApi,
+  billingCan,
 } from '@/lib/api/billing.api';
 import { saasApi } from '@/lib/api/saas.api';
 import { ProtectedFile, SeatStrip, Statement, dateOnly, daysUntil } from './parts';
 
-type Tab = 'overview' | 'modules' | 'seats' | 'payments' | 'plans';
+export type BillingTab = 'overview' | 'modules' | 'seats' | 'ai' | 'wallet' | 'payments' | 'details' | 'plans' | 'usage';
+type Tab = BillingTab;
+export type LegacySection = 'plan' | 'usage' | 'wallet' | 'details';
 type Note = { tone: 'success' | 'info' | 'error'; text: string } | null;
 const OPEN = ['PENDING', 'UNDER_REVIEW'];
 const STATUS_TEXT: Record<string, string> = {
@@ -41,10 +45,27 @@ const STATUS_TEXT: Record<string, string> = {
  * Per-module subscription for one workspace: what is running, the module catalog with live prices,
  * seat assignment, and orders paid by bank transfer or UPI with their invoices and receipts.
  */
-export function ModularBilling({ workspaceId, onChanged, legacy }: { workspaceId: string; onChanged: () => Promise<void> | void; legacy: React.ReactNode }) {
+export function ModularBilling({
+  workspaceId,
+  onChanged,
+  legacy,
+  initialTab = 'overview',
+  onTabChange,
+}: {
+  workspaceId: string;
+  onChanged: () => Promise<void> | void;
+  /** Plan-based billing, wallet, usage and billing details, one section at a time. */
+  legacy: (section: LegacySection) => React.ReactNode;
+  initialTab?: BillingTab;
+  onTabChange?: (tab: BillingTab) => void;
+}) {
   const [b, setB] = useState<ModularOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>('overview');
+  const [tab, setTabState] = useState<Tab>(initialTab);
+  const setTab = (t: Tab) => {
+    setTabState(t);
+    onTabChange?.(t);
+  };
   const [note, setNote] = useState<Note>(null);
   const [paying, setPaying] = useState<string | null>(null);
   const [schedule, setSchedule] = useState(false);
@@ -90,11 +111,15 @@ export function ModularBilling({ workspaceId, onChanged, legacy }: { workspaceId
 
             <Tabs<Tab>
               tabs={[
-                ['overview', 'Subscription'],
-                ['modules', 'Modules and pricing'],
+                ['overview', 'Overview'],
+                ...(showPlans ? ([['plans', 'Plans']] as Array<[Tab, string]>) : []),
+                ['modules', 'Modules'],
                 ...(hasModules ? ([['seats', 'Seats']] as Array<[Tab, string]>) : []),
+                ['usage', 'Usage and limits'],
+                ...(billingCan(b, 'ai') || b.permissions?.view || b.canManage ? ([['ai', 'AI credits']] as Array<[Tab, string]>) : []),
+                ['wallet', 'Wallet'],
                 ['payments', 'Payments and invoices'],
-                ...(showPlans ? ([['plans', 'Plans, wallet and details']] as Array<[Tab, string]>) : ([['plans', 'Wallet and details']] as Array<[Tab, string]>)),
+                ['details', 'Billing details'],
               ]}
               value={tab}
               onChange={setTab}
@@ -132,7 +157,11 @@ export function ModularBilling({ workspaceId, onChanged, legacy }: { workspaceId
             )}
             {tab === 'seats' && <Seats workspaceId={workspaceId} onChanged={() => void load()} onError={fail} />}
             {tab === 'payments' && <Payments b={b} workspaceId={workspaceId} onPay={setPaying} onCancel={async (id) => { try { setB(await billingApi.cancelOrder(workspaceId, id)); setNote({ tone: 'success', text: 'Order cancelled. Its invoice is void.' }); } catch (e) { fail(e); } }} onError={fail} />}
-            {tab === 'plans' && legacy}
+            {tab === 'plans' && legacy('plan')}
+            {tab === 'usage' && legacy('usage')}
+            {tab === 'wallet' && legacy('wallet')}
+            {tab === 'details' && legacy('details')}
+            {tab === 'ai' && <AiUsageBilling workspaceId={workspaceId} />}
           </div>
         )}
       </LoadState>
@@ -193,7 +222,7 @@ function OpenOrderBar({ order, b, onPay }: { order: Order; b: ModularOverview; o
         </span>
         {sub?.reviewNote && <p className="mt-0.5 text-xs text-muted-foreground">“{sub.reviewNote}”</p>}
       </div>
-      {b.canManage && order.status === 'PENDING' && <Button size="sm" onClick={onPay}>Pay and submit reference</Button>}
+      {billingCan(b, 'payments') && order.status === 'PENDING' && <Button size="sm" onClick={onPay}>Pay and submit reference</Button>}
     </div>
   );
 }
@@ -214,7 +243,7 @@ function Overview({ b, onTrial, onBrowse, onSeats, onSchedule, onRenew }: { b: M
             Each module has its own base fee and a price per member. Choose monthly or yearly billing, assign seats to the people who need them, and pay by UPI or bank transfer.
           </p>
           <div className="mt-5 flex flex-wrap gap-2">
-            {b.trial.available && b.canManage && (
+            {b.trial.available && billingCan(b, 'subscription') && (
               <Button loading={busy} onClick={async () => { setBusy(true); await onTrial(); setBusy(false); }}>
                 Start {b.trial.days}-day free trial
               </Button>
@@ -240,7 +269,7 @@ function Overview({ b, onTrial, onBrowse, onSeats, onSchedule, onRenew }: { b: M
     <section className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <h2 className="text-base font-medium">Your modules</h2>
-        {b.canManage && (
+        {billingCan(b, 'subscription') && (
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="secondary" onClick={onBrowse}>Add modules or seats</Button>
             <Button size="sm" variant="secondary" onClick={onSeats}>Assign seats</Button>
@@ -361,7 +390,7 @@ function Marketplace({ b, workspaceId, onOrdered }: { b: ModularOverview; worksp
               <li key={m.code} className={cn('grid gap-4 px-5 py-5 transition-colors sm:grid-cols-[minmax(0,1fr)_auto]', on && 'bg-surface-hover/50')}>
                 <div className="min-w-0">
                   <label className="flex cursor-pointer items-start gap-3">
-                    <input type="checkbox" checked={on} disabled={!b.canManage || (running && Boolean(mine))} onChange={() => toggle(m)} className="mt-1 h-4 w-4 accent-[var(--primary)]" />
+                    <input type="checkbox" checked={on} disabled={!billingCan(b, 'subscription') || (running && Boolean(mine))} onChange={() => toggle(m)} className="mt-1 h-4 w-4 accent-[var(--primary)]" />
                     <span className="min-w-0">
                       <span className="block font-medium">
                         {m.name}
@@ -384,7 +413,7 @@ function Marketplace({ b, workspaceId, onOrdered }: { b: ModularOverview; worksp
                     value={picked[m.code]}
                     min={Math.max(m.minSeats, running && mine ? mine.seats : 0, mine?.assigned || 0)}
                     max={m.maxSeats ?? 100000}
-                    disabled={!b.canManage}
+                    disabled={!billingCan(b, 'subscription')}
                     onChange={(v) => setPicked((p) => ({ ...p, [m.code]: v }))}
                     label={`${m.name} seats`}
                   />
@@ -416,7 +445,7 @@ function Marketplace({ b, workspaceId, onOrdered }: { b: ModularOverview; worksp
         ) : (
           <div className="rounded-xl border border-dashed border-border-strong px-5 py-8 text-center text-sm text-muted-foreground">{qErr || 'Choose modules to see the price.'}</div>
         )}
-        {b.canManage && (
+        {billingCan(b, 'subscription') && (
           <>
             <Field name="Coupon" value={coupon} onChange={setCoupon} placeholder="Code" />
             {q && qErr === null && coupon && q.discountMinor === 0 && <p className="text-xs text-muted-foreground">This code gives no discount on this order.</p>}
@@ -675,7 +704,7 @@ function Seats({ workspaceId, onChanged, onError }: { workspaceId: string; onCha
                             aria-label={`${m.name} seat for ${p.name}`}
                             className="h-4 w-4 accent-[var(--primary)] disabled:opacity-30"
                             checked={has}
-                            disabled={!v.canManage || full || busy === `${m.code}:${p.userId}`}
+                            disabled={!billingCan(v, 'seats') || full || busy === `${m.code}:${p.userId}`}
                             title={full ? 'No free seats' : undefined}
                             onChange={(e) => void toggle(m.code, p.userId, e.target.checked)}
                           />
@@ -720,7 +749,7 @@ function Payments({ b, workspaceId, onPay, onCancel, onError }: { b: ModularOver
                 key: 'x',
                 name: '',
                 render: (o) =>
-                  b.canManage && o.status === 'PENDING' && o.provider === 'MANUAL' ? (
+                  billingCan(b, 'payments') && o.status === 'PENDING' && o.provider === 'MANUAL' ? (
                     <div className="flex justify-end gap-1">
                       <Button size="sm" onClick={() => onPay(o.id)}>Pay</Button>
                       <Button size="sm" variant="ghost" onClick={() => void onCancel(o.id)}>Cancel</Button>
@@ -744,7 +773,7 @@ function Payments({ b, workspaceId, onPay, onCancel, onError }: { b: ModularOver
                 { key: 'n', name: 'Invoice', render: (i) => <><div className="font-mono text-xs">{i.invoiceNumber}</div><div className="text-xs text-muted-foreground">{dateOnly(i.issuedAt)}</div></> },
                 { key: 'a', name: 'Amount', right: true, render: (i) => <span className="tabular-nums">{money(i.amountCents, i.currency)}</span> },
                 { key: 's', name: 'Status', render: (i) => <Status value={i.status} /> },
-                { key: 'x', name: '', render: (i) => <Button size="sm" variant="ghost" onClick={() => apiDownload(`/workspaces/${workspaceId}/billing/invoices/${i.id}/pdf`, `${i.invoiceNumber}.pdf`).catch(onError)}>PDF</Button> },
+                { key: 'x', name: '', render: (i) => !billingCan(b, 'invoices') ? null : <Button size="sm" variant="ghost" onClick={() => apiDownload(`/workspaces/${workspaceId}/billing/invoices/${i.id}/pdf`, `${i.invoiceNumber}.pdf`).catch(onError)}>PDF</Button> },
               ]}
             />
           </div>
@@ -759,7 +788,7 @@ function Payments({ b, workspaceId, onPay, onCancel, onError }: { b: ModularOver
                 { key: 'n', name: 'Receipt', render: (r) => <><div className="font-mono text-xs">{r.receiptNumber}</div><div className="text-xs text-muted-foreground">{dateOnly(r.issuedAt)}</div></> },
                 { key: 'r', name: 'Reference', render: (r) => <span className="font-mono text-xs">{r.reference || '—'}</span> },
                 { key: 'a', name: 'Amount', right: true, render: (r) => <span className="tabular-nums">{money(r.amountMinor, r.currency)}</span> },
-                { key: 'x', name: '', render: (r) => <Button size="sm" variant="ghost" onClick={() => apiDownload(billingApi.receiptPath(workspaceId, r.id), `${r.receiptNumber}.pdf`).catch(onError)}>PDF</Button> },
+                { key: 'x', name: '', render: (r) => !billingCan(b, 'invoices') ? null : <Button size="sm" variant="ghost" onClick={() => apiDownload(billingApi.receiptPath(workspaceId, r.id), `${r.receiptNumber}.pdf`).catch(onError)}>PDF</Button> },
               ]}
             />
           </div>
@@ -803,7 +832,7 @@ function PayOrder({ b, workspaceId, paymentId, onClose, onSubmitted }: { b: Modu
   const [err, setErr] = useState<string | null>(null);
   if (!order) return null;
   const method = methods.find((m) => m.id === methodId);
-  const canSubmit = order.status === 'PENDING' && b.canManage;
+  const canSubmit = order.status === 'PENDING' && billingCan(b, 'payments');
   return (
     <Drawer title={invoice ? `Pay invoice ${invoice.invoiceNumber}` : 'Pay order'} subtitle={<><span className="font-mono tabular-nums text-foreground">{money(order.amountMinor, order.currency)}</span>{order.expiresAt && <span>· due by {dateOnly(order.expiresAt)}</span>}<Status value={order.status} /></>} onClose={onClose}>
       <Statement heading="Order" lines={order.lines} currency={order.currency} subtotalMinor={order.subtotalMinor} discountMinor={order.discountMinor} taxDetails={order.taxDetails} totalMinor={order.amountMinor} footer="Pay this exact amount so it can be matched quickly." />

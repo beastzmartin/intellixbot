@@ -348,7 +348,7 @@ export function LocationPanel({scope, taskId, onChanged}: Props): React.JSX.Elem
             value={reason}
             onChangeText={setReason}
             placeholder="Why can the location not be verified?"
-            placeholderTextColor={tokens.textDisabled}
+            placeholderTextColor={tokens.textMuted}
             maxLength={1500}
             multiline
             accessibilityLabel="Reason for a location exception"
@@ -384,7 +384,7 @@ export function LocationPanel({scope, taskId, onChanged}: Props): React.JSX.Elem
                     value={note}
                     onChangeText={setNote}
                     placeholder="Note (optional)"
-                    placeholderTextColor={tokens.textDisabled}
+                    placeholderTextColor={tokens.textMuted}
                     maxLength={1500}
                     accessibilityLabel="Decision note"
                     style={[styles.input, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}]}

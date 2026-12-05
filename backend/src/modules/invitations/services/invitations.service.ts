@@ -16,6 +16,11 @@ import { AuditService } from '../../audit/audit.service';
 import { IntellixService } from '../../auth/providers/intellix/intellix.service';
 import { EmailService } from './email.service';
 import { EmployeesService } from '../../hr/services/employees.service';
+import {
+  acquireHierarchyLock,
+  assertValidReportingMutations,
+  resolveAncestorChainUserIds,
+} from '../../hr/hierarchy-graph.helper';
 import { ProjectClientsService } from '../../clients/services/project-clients.service';
 import { OutboxService } from '../../events/services/outbox.service';
 import {
@@ -144,7 +149,7 @@ export class InvitationsService {
     await check(
       'department',
       depts,
-      { id: { in: depts }, workspaceId, deletedAt: null },
+      { id: { in: depts }, workspaceId, deletedAt: null, status: 'ACTIVE' },
       'departments',
     );
     await check(
@@ -157,7 +162,12 @@ export class InvitationsService {
     await check(
       'workspaceMembership',
       users,
-      { workspaceId, userId: { in: users }, status: 'ACTIVE' },
+      {
+        workspaceId,
+        userId: { in: users },
+        status: 'ACTIVE',
+        memberType: { notIn: ['GUEST', 'EXTERNAL_CLIENT'] },
+      },
       'people',
     );
   }
@@ -1988,7 +1998,13 @@ export class InvitationsService {
             }
 
             if (config)
-              await this.applyManagedScopes(tx, wsId, userId, invitation!.invitedBy, config);
+              await this.applyManagedScopes(tx, wsId, userId, invitation!.invitedBy, config, invitation!.reportingManagerId || undefined);
+            else if (invitation!.reportingManagerId) {
+              await acquireHierarchyLock(tx, wsId);
+              await assertValidReportingMutations(tx, wsId, [
+                { userId, reportingManagerId: invitation!.reportingManagerId },
+              ]);
+            }
 
             // Apply custom permission overrides if specified
             if (invitation!.customPermissions && (tx as any).memberPermissionOverride?.create) {
@@ -2130,6 +2146,13 @@ export class InvitationsService {
         ?.catch?.(() => null);
     }
 
+    if (invitation.workspaceId) {
+      const affected = await resolveAncestorChainUserIds(this.prisma, invitation.workspaceId, [userId]);
+      for (const uid of affected) {
+        await this.authz.invalidateAndNotify?.(invitation.workspaceId, uid, userId, 'HIERARCHY_UPDATED', true);
+      }
+    }
+
     return {
       message: 'Invitation successfully accepted. Membership active.',
       membershipId: result.membershipId,
@@ -2175,7 +2198,19 @@ export class InvitationsService {
     userId: string,
     actorId: string,
     config: AccessConfig,
+    assignedManagerId?: string,
   ): Promise<void> {
+    await acquireHierarchyLock(tx, workspaceId);
+    const proposals = [
+      ...(assignedManagerId ? [{ userId, reportingManagerId: assignedManagerId }] : []),
+      ...(config.reportingUserIds || [])
+        .filter((id) => id && id !== userId)
+        .map((id) => ({ userId: id, reportingManagerId: userId })),
+    ];
+    if (proposals.length > 0) {
+      await assertValidReportingMutations(tx, workspaceId, proposals);
+    }
+
     const preset = ACCOUNT_PRESETS[config.accountType];
     for (const departmentId of config.managedDepartmentIds || []) {
       const departmentRole = preset.departmentRole === 'HEAD' ? 'HEAD' : 'MANAGER';

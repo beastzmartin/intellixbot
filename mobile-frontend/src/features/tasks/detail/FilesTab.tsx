@@ -18,10 +18,11 @@
  */
 
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {ActivityIndicator, Alert, Image, Modal, Pressable, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+import {ActivityIndicator, Alert, Image, Pressable, ScrollView, StyleSheet, TextInput, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
+import {Modal} from '../../../design/components/Modal';
 import {Button} from '../../../design/components/Button';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
@@ -363,7 +364,7 @@ function LinkAssetSheet({scope, taskId, onClose, onLinked}: {scope: ConfirmedSco
           autoCapitalize="none"
           autoCorrect={false}
           placeholder="File id"
-          placeholderTextColor={tokens.textDisabled}
+          placeholderTextColor={tokens.textMuted}
           accessibilityLabel="File id"
           style={[styles.input, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}]}
         />

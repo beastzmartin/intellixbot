@@ -24,6 +24,7 @@ import { WorkspaceAiBillingController } from './management/workspace-ai-billing.
 import { AiOpsService } from './management/ai-ops.service';
 import { PlatformAiControlController } from './management/platform-ai-control.controller';
 import { WorkspaceAiControlController } from './management/workspace-ai-control.controller';
+import { AiAutomationCapabilitiesRegistrar } from './automation/ai-automation-capabilities';
 
 /**
  * Intellix AI Engine. Global so any module can inject AiEngineService (complete / structured / transcribe),
@@ -68,6 +69,7 @@ import { WorkspaceAiControlController } from './management/workspace-ai-control.
     AiControlAdminService,
     AiControlSchedulerService,
     AiBillingService,
+    AiAutomationCapabilitiesRegistrar,
   ],
   exports: [AiEngineService, AiTextService, AiPromptsService, AiCatalogService, AiSettingsService],
 })

@@ -6,8 +6,18 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
-import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
+import {
+  PermissionKey,
+  PermissionScope,
+  PERMISSION_SCOPE_RANK,
+} from '../../rbac/constants/permissions.constant';
 import { ProjectAccessService } from '../../projects/services/project-access.service';
+import {
+  isTaskEligibleForReadScope,
+  resolveActorDepartmentIds,
+  resolveEffectivePermissionScope,
+  resolveTaskReadContext,
+} from '../../tasks/services/task-read-policy.helper';
 import { AnalyticsQueryDto } from '../dto/analytics.dto';
 import { Prisma } from '@prisma/client';
 
@@ -205,6 +215,10 @@ export class AnalyticsService {
     };
   }
 
+  private narrowerScope(a: PermissionScope, b: PermissionScope): PermissionScope {
+    return (PERMISSION_SCOPE_RANK[a] ?? 0) <= (PERMISSION_SCOPE_RANK[b] ?? 0) ? a : b;
+  }
+
   /**
    * Department analytics.
    */
@@ -226,13 +240,86 @@ export class AnalyticsService {
       workspaceId: dept.workspaceId,
     });
 
-    const tasks = await this.prisma.task.findMany({
-      where: { departmentId, deletedAt: null, isArchived: false },
+    const [deptScope, analyticsScope, taskCtx] = await Promise.all([
+      resolveEffectivePermissionScope(this.authz, userId, PermissionKey.DEPARTMENT_VIEW, dept.workspaceId),
+      resolveEffectivePermissionScope(this.authz, userId, PermissionKey.ANALYTICS_READ, dept.workspaceId),
+      resolveTaskReadContext(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess },
+        userId,
+        dept.workspaceId,
+      ),
+    ]);
+
+    if (deptScope === PermissionScope.NO_ACCESS || analyticsScope === PermissionScope.NO_ACCESS) {
+      throw new ForbiddenException({ code: 'ANALYTICS_FORBIDDEN', message: 'Insufficient scope for department analytics.' });
+    }
+
+    if (
+      deptScope === PermissionScope.DEPARTMENT ||
+      deptScope === PermissionScope.TEAM ||
+      deptScope === PermissionScope.ASSIGNED
+    ) {
+      const isDeptMemberOrManager =
+        dept.managerId === userId ||
+        dept.members.some((m) => m.userId === userId) ||
+        taskCtx.myDeptSet.has(departmentId);
+      if (!isDeptMemberOrManager) {
+        throw new ForbiddenException({
+          code: 'DEPARTMENT_ANALYTICS_FORBIDDEN',
+          message: 'You can only view analytics for departments within your scope.',
+        });
+      }
+    } else if (deptScope !== PermissionScope.ALL) {
+      throw new ForbiddenException({
+        code: 'DEPARTMENT_ANALYTICS_FORBIDDEN',
+        message: 'You do not have permission to view department-wide analytics.',
+      });
+    }
+
+    const effectiveReadScope = this.narrowerScope(analyticsScope, taskCtx.readScope);
+    const rawTasks = await this.prisma.task.findMany({
+      where: {
+        departmentId,
+        deletedAt: null,
+        isArchived: false,
+        ...(taskCtx.accessibleProjectSet
+          ? {
+              OR: [
+                { projectId: null },
+                { projectId: { in: Array.from(taskCtx.accessibleProjectSet) } },
+              ],
+            }
+          : {}),
+      },
       include: {
         status: true,
-        assignments: true,
+        assignments: { select: { userId: true } },
+        watchers: { select: { userId: true } },
+        departments: { select: { departmentId: true } },
+        parentTask: {
+          select: {
+            id: true,
+            projectId: true,
+            createdBy: true,
+            ownerId: true,
+            departmentId: true,
+            assignments: { select: { userId: true } },
+            watchers: { select: { userId: true } },
+            departments: { select: { departmentId: true } },
+          },
+        },
       },
     });
+
+    const tasks = rawTasks.filter((t) =>
+      isTaskEligibleForReadScope({
+        task: t,
+        userId,
+        readScope: effectiveReadScope,
+        myDeptSet: taskCtx.myDeptSet,
+        accessibleProjectSet: taskCtx.accessibleProjectSet,
+      }),
+    );
 
     const totalTasks = tasks.length;
     const completedTasks = tasks.filter((t) => t.status?.category === 'DONE').length;
@@ -245,13 +332,17 @@ export class AnalyticsService {
 
     const completionRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
 
-    const pendingApprovals = await this.prisma.approvalRequest.count({
-      where: {
-        workspaceId: dept.workspaceId,
-        status: 'PENDING',
-        task: { departmentId },
-      },
-    });
+    const visibleTaskIds = tasks.map((t) => t.id);
+    const pendingApprovals =
+      visibleTaskIds.length > 0
+        ? await this.prisma.approvalRequest.count({
+            where: {
+              workspaceId: dept.workspaceId,
+              status: 'PENDING',
+              taskId: { in: visibleTaskIds },
+            },
+          })
+        : 0;
 
     return {
       departmentId,
@@ -281,54 +372,171 @@ export class AnalyticsService {
     const org = await this.prisma.organization.findUnique({
       where: { id: organizationId },
       include: {
-        workspaces: { select: { id: true, name: true } },
+        workspaces: {
+          where: { deletedAt: null, status: { not: 'DELETED' } },
+          select: { id: true, name: true },
+        },
       },
     });
     if (!org) throw new NotFoundException({ code: 'ORGANIZATION_NOT_FOUND', message: 'Organization not found.' });
 
-    const workspaceIds = org.workspaces.map((w) => w.id);
-
-    const [departments, projects, tasks, openApprovals] = await Promise.all([
-      this.prisma.department.findMany({
-        where: { workspaceId: { in: workspaceIds }, deletedAt: null },
-        include: { members: true },
-      }),
-      this.prisma.project.count({
-        where: { workspaceId: { in: workspaceIds }, status: 'ACTIVE' },
-      }),
-      this.prisma.task.findMany({
-        where: { workspaceId: { in: workspaceIds }, deletedAt: null, isArchived: false },
-        select: { id: true, status: { select: { category: true } }, dueDate: true, departmentId: true },
-      }),
-      this.prisma.approvalRequest.count({
-        where: { workspaceId: { in: workspaceIds }, status: { in: ['PENDING', 'IN_REVIEW'] } },
-      }),
-    ]);
-
-    const totalTasks = tasks.length;
-    const completedTasks = tasks.filter((t) => t.status?.category === 'DONE').length;
     const now = new Date();
-    const overdueTasks = tasks.filter(
-      (t) => t.status?.category !== 'DONE' && t.dueDate && new Date(t.dueDate) < now
-    ).length;
+    let totalWorkspaces = 0;
+    let totalDepartments = 0;
+    let activeProjects = 0;
+    let totalTasks = 0;
+    let completedTasks = 0;
+    let overdueTasks = 0;
+    let openApprovals = 0;
+    const deptSummaries: Array<{ id: string; name: string; memberCount: number; taskCount: number }> = [];
+
+    // Scope each workspace independently so hidden workspaces/projects contribute nothing.
+    for (const ws of org.workspaces) {
+      const canWsAnalytics = await this.authz
+        .can(userId, PermissionKey.ANALYTICS_READ, { workspaceId: ws.id })
+        .catch(() => false);
+      if (!canWsAnalytics) continue;
+
+      const [analyticsScope, taskCtx] = await Promise.all([
+        resolveEffectivePermissionScope(this.authz, userId, PermissionKey.ANALYTICS_READ, ws.id),
+        resolveTaskReadContext(
+          { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess },
+          userId,
+          ws.id,
+          { includeArchivedProjects: false },
+        ),
+      ]);
+      if (analyticsScope === PermissionScope.NO_ACCESS) continue;
+
+      totalWorkspaces++;
+      const effectiveScope = this.narrowerScope(analyticsScope, taskCtx.readScope);
+      const accessibleProjArr = taskCtx.accessibleProjectIds;
+
+      const [wsDepartments, wsActiveProjects, wsRawTasks] = await Promise.all([
+        this.prisma.department.findMany({
+          where: {
+            workspaceId: ws.id,
+            deletedAt: null,
+            ...(analyticsScope === PermissionScope.DEPARTMENT || analyticsScope === PermissionScope.TEAM
+              ? { id: { in: taskCtx.myDeptIds.length ? taskCtx.myDeptIds : ['__none__'] } }
+              : analyticsScope === PermissionScope.ALL
+                ? {}
+                : { id: '__none__' }),
+          },
+          include: { members: true },
+        }),
+        accessibleProjArr
+          ? Promise.resolve(
+              // Count ACTIVE projects within the caller's accessible project set for this workspace
+              undefined,
+            ).then(() =>
+              this.prisma.project.count({
+                where: {
+                  workspaceId: ws.id,
+                  status: 'ACTIVE',
+                  deletedAt: null,
+                  id: { in: accessibleProjArr },
+                },
+              }),
+            )
+          : this.prisma.project.count({
+              where: { workspaceId: ws.id, status: 'ACTIVE', deletedAt: null },
+            }),
+        this.prisma.task.findMany({
+          where: {
+            workspaceId: ws.id,
+            deletedAt: null,
+            isArchived: false,
+            ...(taskCtx.accessibleProjectSet
+              ? {
+                  OR: [
+                    { projectId: null },
+                    { projectId: { in: Array.from(taskCtx.accessibleProjectSet) } },
+                  ],
+                }
+              : {}),
+          },
+          select: {
+            id: true,
+            projectId: true,
+            parentTaskId: true,
+            createdBy: true,
+            ownerId: true,
+            departmentId: true,
+            deletedAt: true,
+            dueDate: true,
+            status: { select: { category: true } },
+            assignments: { select: { userId: true } },
+            watchers: { select: { userId: true } },
+            departments: { select: { departmentId: true } },
+            parentTask: {
+              select: {
+                id: true,
+                projectId: true,
+                createdBy: true,
+                ownerId: true,
+                departmentId: true,
+                assignments: { select: { userId: true } },
+                watchers: { select: { userId: true } },
+                departments: { select: { departmentId: true } },
+              },
+            },
+          },
+        }),
+      ]);
+
+      const wsTasks = wsRawTasks.filter((t) =>
+        isTaskEligibleForReadScope({
+          task: t,
+          userId,
+          readScope: effectiveScope,
+          myDeptSet: taskCtx.myDeptSet,
+          accessibleProjectSet: taskCtx.accessibleProjectSet,
+        }),
+      );
+      const wsVisibleTaskIds = wsTasks.map((t) => t.id);
+      const wsApprovals =
+        wsVisibleTaskIds.length > 0
+          ? await this.prisma.approvalRequest.count({
+              where: {
+                workspaceId: ws.id,
+                status: { in: ['PENDING', 'IN_REVIEW'] },
+                taskId: { in: wsVisibleTaskIds },
+              },
+            })
+          : 0;
+
+      totalDepartments += wsDepartments.length;
+      activeProjects += wsActiveProjects;
+      totalTasks += wsTasks.length;
+      completedTasks += wsTasks.filter((t) => t.status?.category === 'DONE').length;
+      overdueTasks += wsTasks.filter(
+        (t) => t.status?.category !== 'DONE' && t.dueDate && new Date(t.dueDate) < now,
+      ).length;
+      openApprovals += wsApprovals;
+
+      for (const d of wsDepartments) {
+        deptSummaries.push({
+          id: d.id,
+          name: d.name,
+          memberCount: d.members.length,
+          taskCount: wsTasks.filter((t) => t.departmentId === d.id).length,
+        });
+      }
+    }
 
     return {
       organizationId,
       organizationName: org.name,
-      totalWorkspaces: org.workspaces.length,
-      totalDepartments: departments.length,
-      activeProjects: projects,
+      totalWorkspaces,
+      totalDepartments,
+      activeProjects,
       totalTasks,
       completedTasks,
       overdueTasks,
       openApprovals,
       completionRate: totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0,
-      departments: departments.map((d) => ({
-        id: d.id,
-        name: d.name,
-        memberCount: d.members.length,
-        taskCount: tasks.filter((t) => t.departmentId === d.id).length,
-      })),
+      departments: deptSummaries,
     };
   }
 
@@ -338,64 +546,138 @@ export class AnalyticsService {
   async getOperationalInsights(userId: string, workspaceId: string) {
     await this.authz.assertPermission(userId, PermissionKey.ANALYTICS_READ, { workspaceId });
 
-    const scope = await this.authz.getEffectiveScope?.(userId, PermissionKey.ANALYTICS_READ, { workspaceId });
-    const projectIds =
-      scope && scope !== PermissionScope.ALL
-        ? await this.projectAccess?.getAccessibleProjectIds(userId, workspaceId)
-        : undefined;
-    const inScope = projectIds ? { projectId: { in: projectIds } } : {};
+    const [analyticsScope, taskCtx] = await Promise.all([
+      resolveEffectivePermissionScope(this.authz, userId, PermissionKey.ANALYTICS_READ, workspaceId),
+      resolveTaskReadContext(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess },
+        userId,
+        workspaceId,
+        { includeArchivedProjects: false },
+      ),
+    ]);
+    if (analyticsScope === PermissionScope.NO_ACCESS || taskCtx.readScope === PermissionScope.NO_ACCESS) {
+      return { insights: [], generatedAt: new Date().toISOString() };
+    }
+
+    const effectiveScope = this.narrowerScope(analyticsScope, taskCtx.readScope);
+    // Always enforce project privacy (PermissionScope.ALL still excludes hidden PRIVATE/RESTRICTED projects).
+    const inScope = taskCtx.accessibleProjectSet
+      ? effectiveScope === PermissionScope.SELECTED_PROJECTS
+        ? { projectId: { in: Array.from(taskCtx.accessibleProjectSet) } }
+        : {
+            OR: [
+              { projectId: null },
+              { projectId: { in: Array.from(taskCtx.accessibleProjectSet) } },
+            ],
+          }
+      : {};
+
+    const taskSelect = {
+      id: true,
+      taskKey: true,
+      title: true,
+      dueDate: true,
+      priority: true,
+      projectId: true,
+      parentTaskId: true,
+      createdBy: true,
+      ownerId: true,
+      departmentId: true,
+      deletedAt: true,
+      assignments: { select: { userId: true } },
+      watchers: { select: { userId: true } },
+      departments: { select: { departmentId: true } },
+      parentTask: {
+        select: {
+          id: true,
+          projectId: true,
+          createdBy: true,
+          ownerId: true,
+          departmentId: true,
+          assignments: { select: { userId: true } },
+          watchers: { select: { userId: true } },
+          departments: { select: { departmentId: true } },
+        },
+      },
+    };
 
     const now = new Date();
     const in48h = new Date(now.getTime() + 48 * 60 * 60 * 1000);
 
-    const [approachingDeadlines, overdueUrgent, unassignedHighPrio, staleApprovals] =
+    const [rawDeadlines, rawOverdue, rawUnassigned, rawApprovals] =
       await Promise.all([
         this.prisma.task.findMany({
           where: {
             workspaceId,
             deletedAt: null,
+            isArchived: false,
             status: { category: { not: 'DONE' } },
             ...inScope,
             dueDate: { gte: now, lte: in48h },
           },
-          select: { id: true, taskKey: true, title: true, dueDate: true, priority: true },
-          take: 5,
+          select: taskSelect,
+          take: 50,
         }),
         this.prisma.task.findMany({
           where: {
             workspaceId,
             deletedAt: null,
+            isArchived: false,
             status: { category: { not: 'DONE' } },
             ...inScope,
             priority: { in: ['HIGH', 'URGENT'] },
             dueDate: { lt: now },
           },
-          select: { id: true, taskKey: true, title: true, dueDate: true, priority: true },
-          take: 5,
+          select: taskSelect,
+          take: 50,
         }),
         this.prisma.task.findMany({
           where: {
             workspaceId,
             deletedAt: null,
+            isArchived: false,
             status: { category: { not: 'DONE' } },
             ...inScope,
             priority: { in: ['HIGH', 'URGENT'] },
             assignments: { none: {} },
           },
-          select: { id: true, taskKey: true, title: true, priority: true },
-          take: 5,
+          select: taskSelect,
+          take: 50,
         }),
         this.prisma.approvalRequest.findMany({
           where: {
             workspaceId,
             status: 'PENDING',
-            ...(projectIds ? { task: { projectId: { in: projectIds } } } : {}),
             requestedAt: { lt: new Date(now.getTime() - 24 * 60 * 60 * 1000) },
+            ...(taskCtx.accessibleProjectSet
+              ? {
+                  task: {
+                    OR: [
+                      { projectId: null },
+                      { projectId: { in: Array.from(taskCtx.accessibleProjectSet) } },
+                    ],
+                  },
+                }
+              : {}),
           },
-          include: { task: { select: { id: true, taskKey: true, title: true } } },
-          take: 5,
+          include: { task: { select: taskSelect } },
+          take: 50,
         }),
       ]);
+
+    const filterTask = (t: any) =>
+      isTaskEligibleForReadScope({
+        task: t,
+        userId,
+        readScope: effectiveScope,
+        myDeptSet: taskCtx.myDeptSet,
+        accessibleProjectSet: taskCtx.accessibleProjectSet,
+      });
+
+    const approachingDeadlines = rawDeadlines.filter(filterTask).slice(0, 5);
+    const overdueUrgent = rawOverdue.filter(filterTask).slice(0, 5);
+    const unassignedHighPrio = rawUnassigned.filter(filterTask).slice(0, 5);
+    const staleApprovals = rawApprovals.filter((a) => !a.task || filterTask(a.task)).slice(0, 5);
 
     const insights = [];
 

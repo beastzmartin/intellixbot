@@ -34,8 +34,9 @@ const blank = (): Draft => ({
  */
 export default function LocationSettingsPage() {
   const id = useId();
-  const { activeWorkspaceId, currentRole } = useWorkspace() as any;
-  const canManage = currentRole === 'OWNER' || currentRole === 'ADMIN';
+  const { activeWorkspaceId, hasPermission } = useWorkspace();
+  const canManage =
+    hasPermission('settings.security') || hasPermission('settings.update');
   const [rows, setRows] = useState<SavedLocation[]>([]);
   const [loading, setLoading] = useState(true);
   const [draft, setDraft] = useState<Draft | null>(null);

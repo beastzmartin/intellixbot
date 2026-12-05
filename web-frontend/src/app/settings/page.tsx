@@ -22,6 +22,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { notificationsApi, QuietHours } from '@/lib/api/notifications.api';
 import { saasApi } from '@/lib/api/saas.api';
 import { workspacesApi } from '@/lib/api/workspaces.api';
@@ -773,7 +774,7 @@ export default function SettingsPage() {
         </div>
       )}
 
-      {activeTab === 'ai' && canSeeAiBilling && activeWorkspaceId && <AiUsageBilling workspaceId={activeWorkspaceId} />}
+      {activeTab === 'ai' && canSeeAiBilling && activeWorkspaceId && <MovedToBilling tab="ai" />}
 
       {activeTab === 'integrations' && canManageWorkspace && !isPersonalWorkspace && (
         <Card>
@@ -955,5 +956,18 @@ export default function SettingsPage() {
         </div>
       )}
     </div>
+  );
+}
+
+/** AI usage and billing moved into the Billing section; old links land here and are sent on. */
+function MovedToBilling({ tab }: { tab: string }) {
+  const router = useRouter();
+  useEffect(() => {
+    router.replace(`/billing?tab=${tab}`);
+  }, [router, tab]);
+  return (
+    <p className="text-sm text-muted-foreground">
+      AI usage and credits are now in <Link href={`/billing?tab=${tab}`} className="text-primary hover:underline">Billing</Link>.
+    </p>
   );
 }

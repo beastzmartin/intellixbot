@@ -18,6 +18,11 @@ import {
 } from '../constants/notification.types';
 import { NotificationRegistryService } from './notification-registry.service';
 import { NotificationAuditService } from './notification-audit.service';
+import {
+  getEquivalentNotificationEventKeys,
+  normalizeNotificationEventKey,
+} from '../constants/notification-event-registry';
+import { normalizeAudienceSpec } from '../constants/notification-audience';
 
 export interface PolicyActor {
   userId?: string | null;
@@ -487,7 +492,13 @@ export class NotificationPolicyService implements OnModuleInit {
     ]);
 
     const wsChannelMap = new Map(wsChannelRows.map((c) => [c.channel, c]));
-    const wsEventMap = new Map(eventRows.map((e) => [e.eventKey, e]));
+    const wsEventMap = new Map<string, any>();
+    for (const e of eventRows) {
+      const canonical = normalizeNotificationEventKey(e.eventKey);
+      if (!wsEventMap.has(canonical) || e.eventKey === canonical) {
+        wsEventMap.set(canonical, e);
+      }
+    }
 
     const channels = ALL_NOTIFICATION_CHANNELS.map((ch) => {
       const p = platformChannels.find((c) => c.channel === ch);
@@ -555,6 +566,7 @@ export class NotificationPolicyService implements OnModuleInit {
         recipientTypes: ov ? this.safeJson<string[]>(ov.recipientTypesJson, defaultRecipients) : defaultRecipients,
         specificUserIds: ov ? this.safeJson<string[]>(ov.specificUserIdsJson, []) : [],
         specificRoleKeys: ov ? this.safeJson<string[]>(ov.specificRoleKeysJson, []) : [],
+        audience: ov ? normalizeAudienceSpec((ov as any).audienceJson) : {},
         deliveryTiming: ov?.deliveryTiming || 'IMMEDIATE',
         delayMinutes: ov?.delayMinutes ?? 0,
         priority: ov?.priority || ev.defaultPriority,
@@ -698,6 +710,7 @@ export class NotificationPolicyService implements OnModuleInit {
       recipientTypes?: string[];
       specificUserIds?: string[];
       specificRoleKeys?: string[];
+      audience?: Record<string, any>;
       deliveryTiming?: string;
       delayMinutes?: number;
       priority?: string;
@@ -711,17 +724,18 @@ export class NotificationPolicyService implements OnModuleInit {
     const chMap = new Map(policy.channels.map((c) => [c.channel, c]));
 
     for (const u of updates) {
-      const desc = this.registry.getDescriptor(u.eventKey);
+      const canonicalKey = normalizeNotificationEventKey(u.eventKey) || u.eventKey;
+      const desc = this.registry.getDescriptor(canonicalKey);
       const isPlatformMandatory = Boolean(desc?.isPlatformMandatory || desc?.classification === 'MANDATORY');
       if (isPlatformMandatory && u.enabled === false) {
         throw new BadRequestException({
           code: 'MANDATORY_EVENT_LOCKED',
-          message: `Event ${u.eventKey} is classified as MANDATORY at platform level and cannot be disabled.`,
+          message: `Event ${canonicalKey} is classified as MANDATORY at platform level and cannot be disabled.`,
         });
       }
 
       const existing = await this.prisma.notificationWorkspaceEventConfig.findUnique({
-        where: { workspaceId_eventKey: { workspaceId, eventKey: u.eventKey } },
+        where: { workspaceId_eventKey: { workspaceId, eventKey: canonicalKey } },
       });
 
       const inApp = chMap.get('IN_APP')?.workspaceAvailable ? (u.inAppEnabled ?? existing?.inAppEnabled ?? true) : false;
@@ -731,7 +745,7 @@ export class NotificationPolicyService implements OnModuleInit {
       const push = pushAllowed ? (u.pushEnabled ?? existing?.pushEnabled ?? false) : false;
 
       await this.prisma.notificationWorkspaceEventConfig.upsert({
-        where: { workspaceId_eventKey: { workspaceId, eventKey: u.eventKey } },
+        where: { workspaceId_eventKey: { workspaceId, eventKey: canonicalKey } },
         update: {
           enabled: isPlatformMandatory ? true : u.enabled ?? existing?.enabled ?? desc?.defaultEnabled ?? true,
           inAppEnabled: inApp,
@@ -747,6 +761,9 @@ export class NotificationPolicyService implements OnModuleInit {
           specificRoleKeysJson: u.specificRoleKeys
             ? JSON.stringify(u.specificRoleKeys)
             : existing?.specificRoleKeysJson ?? '[]',
+          audienceJson: u.audience
+            ? JSON.stringify(normalizeAudienceSpec(u.audience))
+            : existing?.audienceJson ?? '{}',
           deliveryTiming: u.deliveryTiming ?? existing?.deliveryTiming ?? 'IMMEDIATE',
           delayMinutes: u.delayMinutes ?? existing?.delayMinutes ?? 0,
           priority: u.priority ?? existing?.priority ?? desc?.defaultPriority ?? 'MEDIUM',
@@ -757,7 +774,7 @@ export class NotificationPolicyService implements OnModuleInit {
         },
         create: {
           workspaceId,
-          eventKey: u.eventKey,
+          eventKey: canonicalKey,
           enabled: isPlatformMandatory ? true : u.enabled ?? desc?.defaultEnabled ?? true,
           inAppEnabled: inApp,
           emailEnabled: email,
@@ -766,6 +783,7 @@ export class NotificationPolicyService implements OnModuleInit {
           recipientTypesJson: JSON.stringify(u.recipientTypes ?? desc?.defaultRecipients ?? []),
           specificUserIdsJson: JSON.stringify(u.specificUserIds ?? []),
           specificRoleKeysJson: JSON.stringify(u.specificRoleKeys ?? []),
+          audienceJson: JSON.stringify(normalizeAudienceSpec(u.audience)),
           deliveryTiming: u.deliveryTiming ?? 'IMMEDIATE',
           delayMinutes: u.delayMinutes ?? 0,
           priority: u.priority ?? desc?.defaultPriority ?? 'MEDIUM',
@@ -842,10 +860,13 @@ export class NotificationPolicyService implements OnModuleInit {
     const pChannelMap = new Map(platformChannels.map((c) => [c.channel, c]));
 
     const prefLookup = (ch: string, cat: string, evKey: string) => {
+      const equiv = getEquivalentNotificationEventKeys(evKey);
       return (
         userPrefs.find((p) => workspaceId && p.scopeKey === workspaceId && p.channel === ch && p.eventKey === evKey) ||
+        userPrefs.find((p) => workspaceId && p.scopeKey === workspaceId && p.channel === ch && equiv.includes(p.eventKey)) ||
         userPrefs.find((p) => workspaceId && p.scopeKey === workspaceId && p.channel === ch && p.category === cat && p.eventKey === '*') ||
         userPrefs.find((p) => p.scopeKey === 'GLOBAL' && p.channel === ch && p.eventKey === evKey) ||
+        userPrefs.find((p) => p.scopeKey === 'GLOBAL' && p.channel === ch && equiv.includes(p.eventKey)) ||
         userPrefs.find((p) => p.scopeKey === 'GLOBAL' && p.channel === ch && p.category === cat && p.eventKey === '*')
       );
     };
@@ -934,7 +955,7 @@ export class NotificationPolicyService implements OnModuleInit {
     }>,
   ) {
     for (const u of updates) {
-      const evKey = u.eventKey || '*';
+      const evKey = u.eventKey && u.eventKey !== '*' ? normalizeNotificationEventKey(u.eventKey) : '*';
       const scopeKey = u.workspaceId || 'GLOBAL';
 
       if (evKey !== '*') {
@@ -946,8 +967,9 @@ export class NotificationPolicyService implements OnModuleInit {
           });
         }
         if (u.workspaceId) {
-          const wsEv = await this.prisma.notificationWorkspaceEventConfig.findUnique({
-            where: { workspaceId_eventKey: { workspaceId: u.workspaceId, eventKey: evKey } },
+          const equiv = getEquivalentNotificationEventKeys(evKey);
+          const wsEv = await this.prisma.notificationWorkspaceEventConfig.findFirst({
+            where: { workspaceId: u.workspaceId, eventKey: { in: equiv } },
           });
           if (wsEv?.classification === 'MANDATORY' && u.enabled === false) {
             throw new BadRequestException({
@@ -1179,12 +1201,14 @@ export class NotificationPolicyService implements OnModuleInit {
     suppressSelf: boolean;
     workspaceBranding: { name?: string | null; logoUrl?: string | null; accentColor?: string | null; footerText?: string | null; replyTo?: string | null };
   }> {
-    const desc = this.registry.getDescriptor(params.eventKey);
+    const canonicalKey = normalizeNotificationEventKey(params.eventKey);
+    const equivalentKeys = getEquivalentNotificationEventKeys(canonicalKey);
+    const desc = this.registry.getDescriptor(canonicalKey);
     const sysSettings = await this.getSystemSettings();
     const now = params.now || new Date();
 
-    const [platEv, platChannels, wsSettings, wsChannels, wsEventCfg, wsMeta] = await Promise.all([
-      this.prisma.notificationEventDefinition.findUnique({ where: { eventKey: params.eventKey } }).catch(() => null),
+    const [platEv, platChannels, wsSettings, wsChannels, wsEventRows, wsMeta] = await Promise.all([
+      this.prisma.notificationEventDefinition.findUnique({ where: { eventKey: canonicalKey } }).catch(() => null),
       this.prisma.notificationChannelConfig.findMany({
         where: { scopeKey: 'PLATFORM', channel: { in: ALL_NOTIFICATION_CHANNELS } },
       }),
@@ -1195,10 +1219,10 @@ export class NotificationPolicyService implements OnModuleInit {
         ? this.prisma.notificationChannelConfig.findMany({ where: { scopeKey: params.workspaceId } })
         : Promise.resolve([]),
       params.workspaceId
-        ? this.prisma.notificationWorkspaceEventConfig.findUnique({
-            where: { workspaceId_eventKey: { workspaceId: params.workspaceId, eventKey: params.eventKey } },
+        ? this.prisma.notificationWorkspaceEventConfig.findMany({
+            where: { workspaceId: params.workspaceId, eventKey: { in: equivalentKeys } },
           })
-        : Promise.resolve(null),
+        : Promise.resolve([]),
       params.workspaceId
         ? this.prisma.workspace.findUnique({
             where: { id: params.workspaceId },
@@ -1206,6 +1230,8 @@ export class NotificationPolicyService implements OnModuleInit {
           })
         : Promise.resolve(null),
     ]);
+    const wsEventCfg =
+      wsEventRows.find((r) => r.eventKey === canonicalKey) || wsEventRows[0] || null;
 
     const isMandatory = Boolean(
       desc?.isPlatformMandatory ||
@@ -1341,9 +1367,11 @@ export class NotificationPolicyService implements OnModuleInit {
       if (!isMandatory && params.userId) {
         const cat = desc?.category || 'TASK_UPDATE';
         const pref =
-          userPrefs.find((u) => params.workspaceId && u.scopeKey === params.workspaceId && u.channel === ch && u.eventKey === params.eventKey) ||
+          userPrefs.find((u) => params.workspaceId && u.scopeKey === params.workspaceId && u.channel === ch && u.eventKey === canonicalKey) ||
+          userPrefs.find((u) => params.workspaceId && u.scopeKey === params.workspaceId && u.channel === ch && equivalentKeys.includes(u.eventKey)) ||
           userPrefs.find((u) => params.workspaceId && u.scopeKey === params.workspaceId && u.channel === ch && u.category === cat && u.eventKey === '*') ||
-          userPrefs.find((u) => u.scopeKey === 'GLOBAL' && u.channel === ch && u.eventKey === params.eventKey) ||
+          userPrefs.find((u) => u.scopeKey === 'GLOBAL' && u.channel === ch && u.eventKey === canonicalKey) ||
+          userPrefs.find((u) => u.scopeKey === 'GLOBAL' && u.channel === ch && equivalentKeys.includes(u.eventKey)) ||
           userPrefs.find((u) => u.scopeKey === 'GLOBAL' && u.channel === ch && u.category === cat && u.eventKey === '*');
 
         if (pref && !pref.enabled) {

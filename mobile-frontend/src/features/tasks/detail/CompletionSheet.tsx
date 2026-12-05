@@ -12,10 +12,11 @@
  */
 
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {Modal, Pressable, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+import {Pressable, ScrollView, StyleSheet, TextInput, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
+import {Modal} from '../../../design/components/Modal';
 import {Button} from '../../../design/components/Button';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
@@ -173,7 +174,7 @@ export function CompletionSheet({scope, taskId, hasProofRule, hasLocationRule, o
                     value={approvalNote}
                     onChangeText={setApprovalNote}
                     placeholder="Note for the approver (optional)"
-                    placeholderTextColor={tokens.textDisabled}
+                    placeholderTextColor={tokens.textMuted}
                     multiline
                     maxLength={2000}
                     accessibilityLabel="Note for the approver"

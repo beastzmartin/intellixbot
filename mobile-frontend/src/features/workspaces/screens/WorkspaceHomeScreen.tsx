@@ -1,11 +1,12 @@
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useMemo, useSyncExternalStore} from 'react';
-import {RefreshControl, ScrollView, StyleSheet} from 'react-native';
+import {RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
-import {ListRow, SectionHeader} from '../../../design/components/ListRow';
-import {spacing, useTheme} from '../../../design/theme';
+import {CountBadge} from '../../../design/components/Badge';
+import {ListGroup, ListRow} from '../../../design/components/ListRow';
+import {sizes, spacing, useTheme} from '../../../design/theme';
 import type {WorkspaceStackParamList} from '../../../navigation/types';
 import {ActionCenterPanel} from '../../daily/screens/ActionCenterPanel';
 import {HomeDashboard, type HomeNavigation} from '../../dashboards/components/HomeDashboard';
@@ -13,6 +14,7 @@ import {useHomeDashboard} from '../../dashboards/useHomeDashboard';
 import {AnnouncementsCard} from '../../notifications/AnnouncementsCard';
 import {notificationCenter} from '../../notifications/notificationCenter';
 import {ChecklistCard} from '../../onboarding/ChecklistCard';
+import {useTrackingSnapshot} from '../../location-intel/useLocationTracking';
 import {useScope, useShellState} from '../index';
 
 import {scopeKindLabel} from './WorkspaceHeaderTitle';
@@ -41,6 +43,10 @@ export function WorkspaceHomeScreen({navigation}: Props): React.JSX.Element {
   const canAttendance = useCapability('attendance.view') === 'allowed';
   const canTeamAttendance = useCapability('attendance.team') === 'allowed';
   const canLeave = useCapability('leave.view') === 'allowed';
+  const canHrms = useCapability('hrms.view') === 'allowed';
+  const canHrmsDirectory = useCapability('hrms.directory') === 'allowed';
+  const canHrmsOrg = useCapability('hrms.org') === 'allowed';
+  const canHrmsDocs = useCapability('hrms.documents') === 'allowed';
   const canDashboard = useCapability('dashboard.read') === 'allowed';
   const canSearch = useCapability('search.read') === 'allowed';
   const canActivity = useCapability('activity.feed') === 'allowed';
@@ -48,6 +54,11 @@ export function WorkspaceHomeScreen({navigation}: Props): React.JSX.Element {
   const canLeaveApprove = useCapability('leave.approve') === 'allowed';
   const canLeaveReject = useCapability('leave.reject') === 'allowed';
   const canReports = useCapability('reports.access') === 'allowed';
+  const canMyTracking = useCapability('locationIntel.self') === 'allowed';
+  const canTeamLocation = useCapability('locationIntel.live') === 'allowed';
+  // The tracking engine learns from the server whether the module is on; hide the entries when it is not
+  const tracking = useTrackingSnapshot(scope);
+  const showLocation = canMyTracking && tracking.reason !== 'MODULE_OFF';
   const received = state.phase === 'ready' ? state.snapshot.pendingInvitations.length : 0;
   const displayName = state.phase === 'ready' ? state.snapshot.displayName : null;
   const ws = state.phase === 'ready' ? state.snapshot.workspaces.find(w => w.id === scope.workspaceId) : undefined;
@@ -74,6 +85,7 @@ export function WorkspaceHomeScreen({navigation}: Props): React.JSX.Element {
 
   const showAttendance = canAttendance && moduleOn('attendance');
   const showLeave = canLeave && moduleOn('leave');
+  const showHrms = canHrms && moduleOn('hrms');
 
   return (
     <ScrollView
@@ -88,109 +100,107 @@ export function WorkspaceHomeScreen({navigation}: Props): React.JSX.Element {
       <ChecklistCard scope={scope} />
       {canDashboard && <ActionCenterPanel scope={scope} compact />}
 
-      <SectionHeader title="Today" />
-      <ListRow
-        title="Inbox"
-        subtitle={unread.at == null ? 'Notifications' : `${unread.byWorkspace[scope.workspaceId] ?? 0} unread here · ${unread.total} in all workspaces`}
-        meta={(unread.byWorkspace[scope.workspaceId] ?? 0) > 0 ? String(unread.byWorkspace[scope.workspaceId]) : null}
-        accessibilityLabel={`Inbox, ${unread.byWorkspace[scope.workspaceId] ?? 0} unread`}
-        showChevron
-        onPress={() => navigation.navigate('Inbox')}
-      />
-      {canSearch && <ListRow title="Search" subtitle={`Tasks, projects, people and files in ${scope.workspaceName}`} showChevron onPress={() => navigation.navigate('Search')} />}
-      <ListRow title="My Work" subtitle="Your tasks across every workspace" showChevron onPress={() => navigation.navigate('MyWork')} />
-      {canDashboard && <ListRow title="Dashboard" subtitle="Workspace overview and your layout" showChevron onPress={() => navigation.navigate('Dashboard')} />}
-      {canActivity && <ListRow title="Activity" subtitle="What changed, with filters and export" showChevron onPress={() => navigation.navigate('ActivityFeed')} />}
-      <ListRow title="Notification settings" subtitle="What reaches you, quiet hours and push" showChevron onPress={() => navigation.navigate('NotificationSettings')} />
+      <View style={styles.menu}>
+        <ListGroup title="Today">
+          <ListRow
+            icon="bell"
+            title="Inbox"
+            subtitle={unread.at == null ? 'Notifications' : `${unread.byWorkspace[scope.workspaceId] ?? 0} unread here · ${unread.total} in all workspaces`}
+            trailing={<CountBadge count={unread.byWorkspace[scope.workspaceId] ?? 0} />}
+            accessibilityLabel={`Inbox, ${unread.byWorkspace[scope.workspaceId] ?? 0} unread`}
+            showChevron
+            onPress={() => navigation.navigate('Inbox')}
+          />
+          {canSearch && <ListRow icon="search" title="Search" subtitle={`Tasks, projects, people and files in ${scope.workspaceName}`} showChevron onPress={() => navigation.navigate('Search')} />}
+          <ListRow icon="check" title="My Work" subtitle="Your tasks across every workspace" showChevron onPress={() => navigation.navigate('MyWork')} />
+          {canDashboard && <ListRow icon="board" title="Dashboard" subtitle="Workspace overview and your layout" showChevron onPress={() => navigation.navigate('Dashboard')} />}
+          {canActivity && <ListRow icon="clock" title="Activity" subtitle="What changed, with filters and export" showChevron onPress={() => navigation.navigate('ActivityFeed')} />}
+          <ListRow icon="filter" title="Notification settings" subtitle="What reaches you, quiet hours and push" showChevron onPress={() => navigation.navigate('NotificationSettings')} />
+        </ListGroup>
 
-      <SectionHeader title="More" />
-      {canApprovals === 'allowed' && (
-        <ListRow
-          title="Approvals"
-          subtitle="Review pending decisions and audit trail"
-          showChevron
-          onPress={() => rootNavigation.navigate('Tenant', {screen: 'ApprovalsTab'})}
-        />
-      )}
-      {canAutomations === 'allowed' && (
-        <ListRow
-          title="Automations"
-          subtitle="Rules, dry-run simulations and executions"
-          showChevron
-          onPress={() => navigation.navigate('AutomationsHome')}
-        />
-      )}
-      {canIdeas === 'allowed' && (
-        <ListRow
-          title="Ideas"
-          subtitle="Capture ideas and convert them into tasks"
-          showChevron
-          onPress={() => rootNavigation.navigate('Tenant', {screen: 'IdeasTab'})}
-        />
-      )}
-      {(canAiUse === 'allowed' || canAiRead === 'allowed') && (
-        <ListRow
-          title="AI assistant"
-          subtitle="Voice-to-task drafting, text assist and usage limits"
-          showChevron
-          onPress={() => navigation.navigate('AiAssistant')}
-        />
-      )}
+        {(canApprovals === 'allowed' || canAutomations === 'allowed' || canIdeas === 'allowed' || canAiUse === 'allowed' || canAiRead === 'allowed') && (
+          <ListGroup title="More">
+            {canApprovals === 'allowed' && (
+              <ListRow icon="check" title="Approvals" subtitle="Review pending decisions and audit trail" showChevron onPress={() => rootNavigation.navigate('Tenant', {screen: 'ApprovalsTab'})} />
+            )}
+            {canAutomations === 'allowed' && (
+              <ListRow icon="list" title="Automations" subtitle="Rules, dry-run simulations and executions" showChevron onPress={() => navigation.navigate('AutomationsHome')} />
+            )}
+            {canIdeas === 'allowed' && (
+              <ListRow icon="plus" title="Ideas" subtitle="Capture ideas and convert them into tasks" showChevron onPress={() => rootNavigation.navigate('Tenant', {screen: 'IdeasTab'})} />
+            )}
+            {(canAiUse === 'allowed' || canAiRead === 'allowed') && (
+              <ListRow icon="mic" title="AI assistant" subtitle="Voice-to-task drafting, text assist and usage limits" showChevron onPress={() => navigation.navigate('AiAssistant')} />
+            )}
+          </ListGroup>
+        )}
 
-      {canProjects && (
-        <>
-          <SectionHeader title="Work" />
-          <ListRow title="Projects" subtitle="Portfolio, structure, milestones and people" showChevron onPress={() => navigation.navigate('Projects')} />
-        </>
-      )}
+        {canProjects && (
+          <ListGroup title="Work">
+            <ListRow icon="folder" title="Projects" subtitle="Portfolio, structure, milestones and people" showChevron onPress={() => navigation.navigate('Projects')} />
+          </ListGroup>
+        )}
 
-      <SectionHeader title="Insights" />
-      {/* Personal analytics needs only a session; team views are permission-gated inside. */}
-      <ListRow title="Analytics" subtitle="Personal, project and team figures" showChevron onPress={() => navigation.navigate('Analytics')} />
-      {canWorkload && (
-        <ListRow title="Team workload" subtitle="Open tasks and capacity per person" showChevron onPress={() => navigation.navigate('Workload')} />
-      )}
-      {canReports && moduleOn('reports') && (
-        <ListRow title="Reports" subtitle="Generate, view and share reports" showChevron onPress={() => navigation.navigate('Reports')} />
-      )}
+        <ListGroup title="Insights">
+          {/* Personal analytics needs only a session; team views are permission-gated inside. */}
+          <ListRow icon="chart" title="Analytics" subtitle="Personal, project and team figures" showChevron onPress={() => navigation.navigate('Analytics')} />
+          {canWorkload && <ListRow icon="user" title="Team workload" subtitle="Open tasks and capacity per person" showChevron onPress={() => navigation.navigate('Workload')} />}
+          {canReports && moduleOn('reports') && <ListRow icon="list" title="Reports" subtitle="Generate, view and share reports" showChevron onPress={() => navigation.navigate('Reports')} />}
+        </ListGroup>
 
-      {(showAttendance || showLeave) && (
-        <>
-          <SectionHeader title="Attendance & leave" />
-          {showAttendance && (
-            <ListRow title="Attendance" subtitle="Check in, check out and history" showChevron onPress={() => navigation.navigate('Attendance')} />
-          )}
-          {showAttendance && canTeamAttendance && (
-            <ListRow title="Team attendance" subtitle="Who is present, late or on leave" showChevron onPress={() => navigation.navigate('TeamAttendance')} />
-          )}
-          {showLeave && (
-            <ListRow title="Leave" subtitle="Apply for leave and track requests" showChevron onPress={() => navigation.navigate('Leave')} />
-          )}
-          {showLeave && (canLeaveApprove || canLeaveReject) && (
-            <ListRow title="Leave approvals" subtitle="Approve or reject pending requests" showChevron onPress={() => navigation.navigate('LeaveApprovals')} />
-          )}
-        </>
-      )}
+        {showLocation && (
+          <ListGroup title="Location">
+            <ListRow icon="pin" title="My location tracking" subtitle="Status, policy, disclosure and what was recorded" showChevron onPress={() => navigation.navigate('MyTracking')} />
+            {canTeamLocation && <ListRow icon="user" title="Team locations" subtitle="Who is moving, still, offline or paused" showChevron onPress={() => navigation.navigate('TeamLocation')} />}
+          </ListGroup>
+        )}
 
-      <SectionHeader title="Workspace" />
-      <ListRow title={scope.workspaceName} subtitle={scopeKindLabel(scope)} />
-      <ListRow title="Your role" meta={scope.roleName ?? (scope.isOwner ? 'Owner' : '—')} />
-      <ListRow title="Switch workspace" showChevron onPress={() => rootNavigation.navigate('WorkspaceSwitcher')} />
+        {(showAttendance || showLeave) && (
+          <ListGroup title="Attendance & leave">
+            {showAttendance && <ListRow icon="clock" title="Attendance" subtitle="Check in, check out and history" showChevron onPress={() => navigation.navigate('Attendance')} />}
+            {showAttendance && canTeamAttendance && (
+              <ListRow icon="user" title="Team attendance" subtitle="Who is present, late or on leave" showChevron onPress={() => navigation.navigate('TeamAttendance')} />
+            )}
+            {showLeave && <ListRow icon="calendar" title="Leave" subtitle="Apply for leave and track requests" showChevron onPress={() => navigation.navigate('Leave')} />}
+            {showLeave && (canLeaveApprove || canLeaveReject) && (
+              <ListRow icon="check" title="Leave approvals" subtitle="Approve or reject pending requests" showChevron onPress={() => navigation.navigate('LeaveApprovals')} />
+            )}
+          </ListGroup>
+        )}
 
-      <SectionHeader title="Invitations" />
-      <ListRow
-        title="Received"
-        meta={String(received)}
-        showChevron
-        accessibilityLabel={`Received invitations, ${received}`}
-        onPress={() => navigation.navigate('Invitations', {initialTab: 'received'})}
-      />
-      {canSeeSent === 'allowed' && (
-        <ListRow title="Sent from this workspace" showChevron onPress={() => navigation.navigate('Invitations', {initialTab: 'sent'})} />
-      )}
-      {canInvite === 'allowed' && <ListRow title="Invite someone" showChevron onPress={() => navigation.navigate('InviteCreate')} />}
+        {showHrms && (
+          <ListGroup title="HRMS">
+            <ListRow icon="board" title="HRMS dashboard" subtitle="Workforce overview, seats and compliance" showChevron onPress={() => navigation.navigate('HrmsHome')} />
+            {canHrmsDirectory && <ListRow icon="user" title="People directory" subtitle="Employee profiles, statuses and managers" showChevron onPress={() => navigation.navigate('HrmsDirectory')} />}
+            {canHrmsOrg && <ListRow icon="list" title="Organization chart" subtitle="Reporting lines and departments" showChevron onPress={() => navigation.navigate('HrmsOrgChart')} />}
+            {canHrmsDocs && <ListRow icon="folder" title="Employee documents" subtitle="Contracts, expiry tracking and acknowledgments" showChevron onPress={() => navigation.navigate('HrmsDocuments')} />}
+          </ListGroup>
+        )}
+
+        <ListGroup title="Workspace">
+          <ListRow title={scope.workspaceName} subtitle={scopeKindLabel(scope)} />
+          <ListRow title="Your role" meta={scope.roleName ?? (scope.isOwner ? 'Owner' : '—')} />
+          <ListRow title="Switch workspace" showChevron onPress={() => rootNavigation.navigate('WorkspaceSwitcher')} />
+        </ListGroup>
+
+        <ListGroup title="Invitations">
+          <ListRow
+            icon="inbox"
+            title="Received"
+            meta={String(received)}
+            showChevron
+            accessibilityLabel={`Received invitations, ${received}`}
+            onPress={() => navigation.navigate('Invitations', {initialTab: 'received'})}
+          />
+          {canSeeSent === 'allowed' && <ListRow title="Sent from this workspace" showChevron onPress={() => navigation.navigate('Invitations', {initialTab: 'sent'})} />}
+          {canInvite === 'allowed' && <ListRow icon="plus" title="Invite someone" showChevron onPress={() => navigation.navigate('InviteCreate')} />}
+        </ListGroup>
+      </View>
     </ScrollView>
   );
 }
 
-const styles = StyleSheet.create({content: {paddingBottom: spacing['2xl']}});
+const styles = StyleSheet.create({
+  content: {paddingBottom: spacing['2xl']},
+  menu: {paddingHorizontal: spacing.base, paddingTop: spacing.lg, gap: spacing.lg, width: '100%', maxWidth: sizes.maxContent, alignSelf: 'center'},
+});

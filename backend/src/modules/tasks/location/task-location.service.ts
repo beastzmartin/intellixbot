@@ -19,6 +19,7 @@ import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import { OutboxService } from '../../events/services/outbox.service';
 import { AuditService } from '../../audit/audit.service';
 import { TasksService } from '../services/tasks.service';
+import { assertTaskReadable } from '../services/task-read-policy.helper';
 import {
   EMPTY_POLICY,
   LOCATION_BOUNDS,
@@ -555,9 +556,13 @@ export class TaskLocationService implements OnModuleInit, OnModuleDestroy {
     body: { decision: 'APPROVE' | 'REJECT'; note?: string; verificationId?: string },
   ) {
     const task = await this.loadTask(taskId);
-    await this.authz.assertPermission(userId, PermissionKey.TASK_APPROVE, {
-      workspaceId: task.workspaceId,
-    });
+    await this.assertCanRead(userId, task);
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz },
+      userId,
+      task,
+      { permission: PermissionKey.TASK_APPROVE },
+    );
     const next = body.decision === 'APPROVE' ? 'EXCEPTION_APPROVED' : 'EXCEPTION_REJECTED';
     const result = await this.prisma.$transaction(async (tx) => {
       const pending = await tx.taskLocationVerification.findFirst({

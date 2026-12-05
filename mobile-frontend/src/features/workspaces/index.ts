@@ -5,6 +5,8 @@
 import {createContext, useContext, useSyncExternalStore} from 'react';
 import {AccessibilityInfo} from 'react-native';
 
+import {clearWorkspaceCache} from '../../infrastructure/offline/cacheStore';
+
 import {fetchMeContext, fetchWorkspacePermissions, postSwitchWorkspace} from './api';
 import {WorkspaceContextStore} from './contextStore';
 import {asyncStorageHintStore} from './hint';
@@ -16,6 +18,9 @@ export const workspaceContext = new WorkspaceContextStore({
   fetchPermissions: fetchWorkspacePermissions,
   hints: asyncStorageHintStore,
   announce: message => AccessibilityInfo.announceForAccessibility(message),
+  onScopeRevokedOrChanged: prev => {
+    void clearWorkspaceCache(prev.accountId, prev.workspaceId);
+  },
 });
 
 export function useShellState(): ShellState {

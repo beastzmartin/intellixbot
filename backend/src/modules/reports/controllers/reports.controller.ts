@@ -37,7 +37,7 @@ import {
 @Controller('workspaces/:workspaceId/reports')
 @UseGuards(JwtAuthGuard, PermissionGuard)
 export class ReportsController {
-  constructor(private readonly reportsService: ReportsService) {}
+  constructor(private readonly reportsService: ReportsService) { }
 
   // ============================================================
   // DIRECT LIVE ANALYTICS ENDPOINTS (ORDERED BEFORE :reportId)

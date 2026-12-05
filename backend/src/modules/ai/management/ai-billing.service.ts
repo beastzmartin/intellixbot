@@ -71,17 +71,20 @@ export class AiBillingService {
   /** Owners and admins (`ai.manage`) or anyone allowed to see billing (`billing.view`). */
   async access(userId: string, workspaceId: string) {
     await this.authz.assertPermission(userId, 'workspace.read', { workspaceId });
-    const [aiManage, billView, billManage] = await Promise.all([
+    const [aiManage, billView, billManage, aiRequest, invoices] = await Promise.all([
       this.authz.can(userId, 'ai.manage', { workspaceId }),
       this.authz.can(userId, 'billing.view', { workspaceId }),
       this.authz.can(userId, 'billing.manage', { workspaceId }),
+      this.authz.can(userId, 'billing.ai.request', { workspaceId }),
+      this.authz.can(userId, 'billing.invoices.download', { workspaceId }),
     ]);
     if (!aiManage && !billView && !billManage)
       throw new ForbiddenException({
         code: 'AI_FORBIDDEN',
         message: 'Only workspace owners and admins can see AI usage and billing.',
       });
-    return { canRequest: aiManage || billManage, canDownloadInvoices: billView || billManage };
+    // billing.view alone reads; requesting credits and downloading invoices need their own permission.
+    return { canRequest: aiManage || billManage || aiRequest, canDownloadInvoices: billManage || invoices };
   }
 
   // ==== workspace: read-only view ============================================================================
@@ -858,7 +861,7 @@ export class AiBillingService {
         amount: fmtMoney(minor, currency),
         invoice_number: inv.invoiceNumber,
         due_date: (inv.dueAt as Date).toISOString().slice(0, 10),
-        action_url: '/settings?tab=ai-billing',
+        action_url: '/billing?tab=ai',
       },
       `invoice:${inv.id}`,
       {

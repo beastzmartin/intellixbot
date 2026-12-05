@@ -36,7 +36,18 @@ export type NotificationRecipientType =
   | 'SELECTED_EMPLOYEES'
   | 'SPECIFIC_ROLES'
   | 'ACTOR'
-  | 'TARGET_USER';
+  | 'TARGET_USER'
+  // Engine V2 audience selectors
+  | 'ALL_WORKSPACE_MEMBERS'
+  | 'SELECTED_TEAMS'
+  | 'TEAM_LEADERS'
+  | 'SELECTED_DEPARTMENTS'
+  | 'DEPARTMENT_HEADS'
+  | 'SKIP_LEVEL_MANAGER'
+  | 'DIRECT_REPORTS'
+  | 'INDIRECT_REPORTS'
+  | 'PERMISSION_GROUP'
+  | 'CLIENT_CONTACTS';
 
 export const ALL_RECIPIENT_TYPES: Array<{ key: NotificationRecipientType; label: string; description: string }> = [
   { key: 'TASK_ASSIGNEE', label: 'Task Assignee(s)', description: 'Users currently assigned to the task' },
@@ -57,6 +68,23 @@ export const ALL_RECIPIENT_TYPES: Array<{ key: NotificationRecipientType; label:
   { key: 'SELECTED_EMPLOYEES', label: 'Specific Selected Employees', description: 'Explicitly chosen workspace members' },
   { key: 'SPECIFIC_ROLES', label: 'Specific Roles', description: 'All active members holding selected workspace roles' },
   { key: 'TARGET_USER', label: 'Subject / Affected User', description: 'Direct recipient user of the event (e.g. invited user, requester)' },
+  { key: 'ALL_WORKSPACE_MEMBERS', label: 'All workspace members', description: 'Every active internal member of the workspace' },
+  { key: 'SELECTED_TEAMS', label: 'Selected teams', description: 'Members of the teams chosen in the audience' },
+  { key: 'TEAM_LEADERS', label: 'Team leaders', description: 'Leaders of the chosen teams, or of the teams the affected people belong to' },
+  { key: 'SELECTED_DEPARTMENTS', label: 'Selected departments', description: 'Members of the chosen departments, optionally with their sub-departments' },
+  { key: 'DEPARTMENT_HEADS', label: 'Department heads', description: 'Heads and managers of the chosen or related departments' },
+  { key: 'SKIP_LEVEL_MANAGER', label: 'Skip-level manager', description: "The reporting manager's own manager" },
+  { key: 'DIRECT_REPORTS', label: 'Direct reports', description: 'People who report directly to the affected user' },
+  { key: 'INDIRECT_REPORTS', label: 'Indirect reports', description: 'Everyone further down the affected user\'s reporting line' },
+  { key: 'PERMISSION_GROUP', label: 'People with a permission', description: 'Active members holding any of the chosen permissions' },
+  { key: 'CLIENT_CONTACTS', label: 'Client contacts', description: 'Authorized client contacts on the project (client-facing events only)' },
+];
+
+/** Recipient types that need an audience selection (teams, departments, permissions). */
+export const SELECTOR_RECIPIENT_TYPES: NotificationRecipientType[] = [
+  'SELECTED_TEAMS',
+  'SELECTED_DEPARTMENTS',
+  'PERMISSION_GROUP',
 ];
 
 export type DeliveryStatus =
@@ -145,4 +173,6 @@ export interface NotificationDispatchContext {
   suppressSelf?: boolean;
   bypassQuietHours?: boolean;
   allowExternalBypass?: boolean;
+  /** Engine V2: the in-app notification asks the recipient to acknowledge it. */
+  requiresAck?: boolean;
 }

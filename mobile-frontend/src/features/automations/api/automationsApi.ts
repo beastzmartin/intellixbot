@@ -15,6 +15,7 @@ import {
   type AutomationSimulationResult,
   type ConditionsInput,
 } from '../types';
+import {CapabilityContractSchema, type CapabilityContract} from '../types/capabilities';
 
 export function fetchAutomations(
   scope: ConfirmedScope,
@@ -88,4 +89,17 @@ export function fetchAutomationExecutions(
   return scopedRead(scope, apiPaths.automationExecutions(automationId), AutomationExecutionsSchema, {
     signal,
   });
+}
+
+/** Automation Studio capability contract, already filtered by the server for this person and workspace. */
+export function fetchAutomationCapabilities(
+  scope: ConfirmedScope,
+  signal?: AbortSignal,
+): Promise<ApiResult<CapabilityContract> | null> {
+  return scopedRead(
+    scope,
+    apiPaths.workspaceAutomationCapabilities(scope.workspaceId),
+    CapabilityContractSchema,
+    {signal},
+  );
 }

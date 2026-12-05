@@ -129,19 +129,19 @@ describe('Part 8 Infrastructure — Realtime, Deep Linking & Audio', () => {
 
     expect(
       validateAudioLimits(
-        {fileName: 'a.m4a', mimeType: 'audio/mp4', sizeBytes: 5 * 1024 * 1024, durationSeconds: 10},
+        {sizeBytes: 5 * 1024 * 1024, durationSeconds: 10},
         {maxAudioBytes: 2 * 1024 * 1024, maxAudioSeconds: 60},
       ),
     ).toContain('exceeds the 2 MB server limit');
     expect(
       validateAudioLimits(
-        {fileName: 'a.m4a', mimeType: 'audio/mp4', sizeBytes: 100, durationSeconds: 120},
+        {sizeBytes: 100, durationSeconds: 120},
         {maxAudioBytes: 5000, maxAudioSeconds: 60},
       ),
     ).toContain('exceeds the 1-minute server limit');
     expect(
       validateAudioLimits(
-        {fileName: 'a.m4a', mimeType: 'audio/mp4', sizeBytes: 100, durationSeconds: 30},
+        {sizeBytes: 100, durationSeconds: 30},
         {maxAudioBytes: 5000, maxAudioSeconds: 60},
       ),
     ).toBeNull();

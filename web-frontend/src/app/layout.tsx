@@ -7,6 +7,9 @@ import { WorkspaceProvider } from '@/lib/workspace/WorkspaceContext';
 import { ModuleProvider } from '@/lib/module/ModuleContext';
 import { AuthDialogs } from '@/components/auth/AuthDialogs';
 import { RealtimeProvider } from '@/lib/realtime/RealtimeProvider';
+import { Suspense } from 'react';
+import { LoaderProvider } from '@/components/loading/LoaderProvider';
+import { RouteProgress } from '@/components/loading/RouteProgress';
 
 const ibmPlexSans = localFont({
   src: [
@@ -60,6 +63,10 @@ export default function RootLayout({
       </head>
       <body className="min-h-screen bg-background font-sans text-foreground antialiased selection:bg-primary/15 selection:text-foreground">
         <ThemeProvider>
+          <LoaderProvider>
+          <Suspense fallback={null}>
+            <RouteProgress />
+          </Suspense>
           <AuthProvider>
             <WorkspaceProvider>
               <ModuleProvider>
@@ -68,6 +75,7 @@ export default function RootLayout({
               </ModuleProvider>
             </WorkspaceProvider>
           </AuthProvider>
+          </LoaderProvider>
         </ThemeProvider>
       </body>
     </html>

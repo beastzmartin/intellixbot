@@ -67,6 +67,11 @@ export const typographyScale = StyleSheet.create({
     fontSize: 13,
     lineHeight: 18,
   },
+  labelLg: {
+    fontFamily: fontFamilies.sansMedium,
+    fontSize: 16,
+    lineHeight: 22,
+  },
   labelMd: {
     fontFamily: fontFamilies.sansMedium,
     fontSize: 14,

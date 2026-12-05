@@ -189,3 +189,23 @@ Do **not** add `ACCESS_BACKGROUND_LOCATION` or a foreground location service. If
 | `openSettings()` | `Settings.ACTION_APPLICATION_DETAILS_SETTINGS` for the package. |
 
 One fix per call. There are no requestLocationUpdates listeners left running and no geofencing APIs.
+
+## Background location for Location Intelligence (`AtmpLocation.startUpdates`, PROPOSED — DEC-192, not approved)
+
+Location Intelligence (`src/features/location-intel/trackingEngine.ts`) records today **only while the app is in the foreground**. When the app goes to the background the engine uploads what it has and reports `BACKGROUND_UNAVAILABLE` to the server, so managers see why data stops. Background recording needs owner approval for:
+
+- `ACCESS_BACKGROUND_LOCATION` and a **foreground service** of type `location` with a persistent, user-visible notification ("Location shared with <workspace> during your schedule"), as Google Play policy requires a prominent disclosure before the permission prompt (the in-app disclosure + consent already exist).
+- Module methods: `startUpdates({minIntervalMs, distanceFilterMeters})` (`LocationManagerCompat.requestLocationUpdates`, fused provider when present), `stopUpdates()`, and an `onLocation` event carrying the same fields as `getCurrentPosition`. Readings must go into the same buffer key (`@atmp/location_buffer/v1/<account>/<workspace>`) so the JS engine uploads them; the native side must stop on its own when the server's decision says `authorisedNow: false`.
+
+Until approved, nothing here is implemented and no background permission is requested.
+
+## Google Maps in the app (`react-native-maps`, PROPOSED — not approved)
+
+The app has no map today (status lists only). To show the live team map, a person's recorded route and places on the phone with Google Maps:
+
+- Dependency: `react-native-maps` (Google provider on Android). Needs owner approval under AGENTS.md.
+- Key: the **Android API key** already stored in the platform Google Maps integration (`androidApiKey`), restricted in Google Cloud to the app's package name + release SHA-1 and to "Maps SDK for Android". It is a build-time value (`com.google.android.geo.API_KEY` meta-data in `AndroidManifest.xml`, injected from CI secrets), never fetched from the API at runtime and never committed.
+- The integration's `ANDROID_SDK` service must be enabled; the backend would expose only an on/off flag to the app.
+- Same rules as the web: recorded paths solid, "no data" dashed, estimated routes only on the Google map and labelled "Estimated route, not recorded".
+
+Alternative without a native dependency (also PROPOSED, needs owner agreement): **Static Maps** image of a route, rendered by a backend endpoint that calls Google with the server key (optionally URL-signed) and streams the PNG, so the key never reaches the phone. This needs a `STATIC_MAPS` service added to the Google Maps integration allow-list.

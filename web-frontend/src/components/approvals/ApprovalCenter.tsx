@@ -24,7 +24,7 @@ const TABS: Array<[string, string]> = [
 interface Filters { search: string; priority: string; departmentId: string; projectId: string; employeeId: string; level: string; status: string; from: string; to: string }
 const NONE: Filters = { search: '', priority: '', departmentId: '', projectId: '', employeeId: '', level: '', status: '', from: '', to: '' };
 
-export function ApprovalCenter() {
+export function ApprovalCenter({ defaultModule }: { defaultModule?: string } = {}) {
   const { activeWorkspaceId: ws } = useWorkspace();
   const router = useRouter();
   const path = usePathname();
@@ -55,7 +55,7 @@ export function ApprovalCenter() {
   const load = useCallback(async () => {
     if (!ws) return;
     try {
-      const [s, l] = await Promise.all([approvalsApi.summary(ws), approvalsApi.list(ws, { tab, ...filters, sort, page })]);
+      const [s, l] = await Promise.all([approvalsApi.summary(ws), approvalsApi.list(ws, { tab, ...(defaultModule ? { module: defaultModule } : {}), ...filters, sort, page })]);
       setSummary(s);
       setData(l);
       setError('');

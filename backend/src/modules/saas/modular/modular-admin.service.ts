@@ -44,6 +44,7 @@ export interface BillingSettingsInput {
   coreKeys?: string[];
   graceDays?: number;
   expiredAccess?: 'READ_ONLY' | 'BLOCKED';
+  hrmsExpiredPolicy?: 'INHERIT' | 'READ_ONLY' | 'RESTRICTED_SELF_SERVICE' | 'BLOCKED';
   trialEnabled?: boolean;
   manualEnabled?: boolean;
   orderValidityDays?: number;
@@ -68,6 +69,7 @@ const SETTING_MAP: Record<keyof BillingSettingsInput, SettingKey> = {
   coreKeys: 'billing.modular.coreKeys',
   graceDays: 'saas.graceDays',
   expiredAccess: 'billing.expiredAccess',
+  hrmsExpiredPolicy: 'billing.hrms.expiredPolicy',
   trialEnabled: 'saas.trialEnabled',
   manualEnabled: 'billing.manual.enabled',
   orderValidityDays: 'billing.manual.orderValidityDays',

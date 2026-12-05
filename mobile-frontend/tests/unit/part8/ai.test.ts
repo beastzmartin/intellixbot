@@ -71,7 +71,7 @@ describe('Module D — AI Assistant & Voice Task Creation', () => {
     const draft: TaskDraft = {
       ...createBlankDraft([]),
       title: '  ',
-      recurrence: {type: 'WEEKLY', interval: 1, daysOfWeek: [], dayOfMonth: null, endType: 'NEVER', endAfterCount: null, endDate: null},
+      recurrence: {type: 'WEEKLY', interval: 1, daysOfWeek: [], dayOfMonth: null, endDate: null, count: null},
       dueDate: null,
     };
 

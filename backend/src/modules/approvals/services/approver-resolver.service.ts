@@ -4,6 +4,7 @@ import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { ApproverRef, ApproverType, DEPARTMENT_APPROVERS } from '../engine/definition';
 import { Db, TaskContext } from './approval-context.service';
+import { resolvePrimaryDepartmentId } from '../../hr/hierarchy-graph.helper';
 
 export interface ResolvedApprover {
   userId: string;
@@ -96,19 +97,25 @@ export class ApproverResolverService {
   /** The reporting line of a person. The employee record wins over the membership, as in the people directory. */
   async managerOf(workspaceId: string, userId: string, db: Db = this.prisma): Promise<string | null> {
     const [e, m] = await Promise.all([
-      db.employee.findUnique({ where: { workspaceId_userId: { workspaceId, userId } }, select: { reportingManagerId: true, deletedAt: true } }),
+      db.employee.findUnique({
+        where: { workspaceId_userId: { workspaceId, userId } },
+        select: {
+          reportingManagerId: true,
+          deletedAt: true,
+          primaryManagerEmployee: { select: { userId: true, deletedAt: true } },
+        },
+      }),
       db.workspaceMembership.findUnique({ where: { workspaceId_userId: { workspaceId, userId } }, select: { reportingManagerId: true } }),
     ]);
-    return (!e?.deletedAt && e?.reportingManagerId) || m?.reportingManagerId || null;
+    const hrmsPrimaryUserId = !e?.primaryManagerEmployee?.deletedAt ? e?.primaryManagerEmployee?.userId : null;
+    return (!e?.deletedAt && (e?.reportingManagerId || hrmsPrimaryUserId)) || m?.reportingManagerId || null;
   }
 
   private async departmentsFor(ref: ApproverRef, ctx: TaskContext, db: Db): Promise<string[]> {
     const primaryOf = async (userId: string | null) => {
       if (!userId) return [];
-      const m = await db.workspaceMembership.findUnique({ where: { workspaceId_userId: { workspaceId: ctx.workspaceId, userId } }, select: { departmentId: true } });
-      if (m?.departmentId) return [m.departmentId];
-      const any = await db.departmentMember.findFirst({ where: { userId, department: { workspaceId: ctx.workspaceId, deletedAt: null } }, orderBy: { joinedAt: 'asc' } });
-      return any ? [any.departmentId] : [];
+      const deptId = await resolvePrimaryDepartmentId(db, ctx.workspaceId, userId);
+      return deptId ? [deptId] : [];
     };
     const all = ref.spread === 'ALL';
     let ids: string[];
@@ -183,6 +190,15 @@ export class ApproverResolverService {
           let id: string | null = null;
           if (ref.type === 'SECONDARY_MANAGER') {
             id = (await db.employeeReportingRelationship.findUnique({ where: { workspaceId_userId_type: { workspaceId, userId: p, type: 'SECONDARY_MANAGER' } } }))?.managerUserId || null;
+            if (!id) {
+              const emp = await db.employee.findUnique({
+                where: { workspaceId_userId: { workspaceId, userId: p } },
+                select: { deletedAt: true, secondaryManagerEmployee: { select: { userId: true, deletedAt: true } } },
+              });
+              if (!emp?.deletedAt && !emp?.secondaryManagerEmployee?.deletedAt) {
+                id = emp?.secondaryManagerEmployee?.userId || null;
+              }
+            }
           } else {
             id = await this.managerOf(workspaceId, p, db);
             if (id && ref.type === 'MANAGERS_MANAGER') id = await this.managerOf(workspaceId, id, db);

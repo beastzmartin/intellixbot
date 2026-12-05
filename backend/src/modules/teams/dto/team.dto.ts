@@ -1,5 +1,17 @@
-import { IsString, IsNotEmpty, Length, IsOptional, IsIn } from 'class-validator';
+import {
+  IsString,
+  IsNotEmpty,
+  Length,
+  IsOptional,
+  IsIn,
+  IsArray,
+  ValidateNested,
+} from 'class-validator';
+import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
+export const TEAM_VISIBILITIES = ['ORGANIZATION', 'WORKSPACE', 'PRIVATE'] as const;
+export const TEAM_MEMBER_ROLES = ['LEADER', 'MEMBER'] as const;
 
 export class CreateTeamDto {
   @ApiProperty({ example: 'Core Engineering', description: 'Name of the team' })
@@ -28,11 +40,21 @@ export class CreateTeamDto {
   @IsOptional()
   color?: string;
 
-  @ApiPropertyOptional({ example: 'ORGANIZATION', enum: ['ORGANIZATION', 'PRIVATE'] })
+  @ApiPropertyOptional({ example: 'WORKSPACE', enum: TEAM_VISIBILITIES })
   @IsString()
   @IsOptional()
-  @IsIn(['ORGANIZATION', 'PRIVATE'])
+  @IsIn(TEAM_VISIBILITIES)
   visibility?: string;
+
+  @ApiPropertyOptional({ description: 'Optional owning workspace ID (null preserves legacy org-only team)' })
+  @IsString()
+  @IsOptional()
+  workspaceId?: string;
+
+  @ApiPropertyOptional({ description: 'Optional department ID within workspaceId' })
+  @IsString()
+  @IsOptional()
+  departmentId?: string;
 }
 
 export class UpdateTeamDto {
@@ -57,22 +79,73 @@ export class UpdateTeamDto {
   @IsOptional()
   color?: string;
 
-  @ApiPropertyOptional({ example: 'ORGANIZATION', enum: ['ORGANIZATION', 'PRIVATE'] })
+  @ApiPropertyOptional({ example: 'WORKSPACE', enum: TEAM_VISIBILITIES })
   @IsString()
   @IsOptional()
-  @IsIn(['ORGANIZATION', 'PRIVATE'])
+  @IsIn(TEAM_VISIBILITIES)
   visibility?: string;
+
+  @ApiPropertyOptional({ description: 'Link/move team to a workspace in the same organization, or null to unmap' })
+  @IsOptional()
+  workspaceId?: string | null;
+
+  @ApiPropertyOptional({ description: 'Optional active department inside workspaceId, or null to clear' })
+  @IsOptional()
+  departmentId?: string | null;
 }
 
 export class AddTeamMemberDto {
-  @ApiProperty({ example: 'user-uuid-123', description: 'User ID of the organization member' })
+  @ApiProperty({ example: 'user-uuid-123', description: 'User ID of the organization/workspace member' })
   @IsString()
   @IsNotEmpty()
   userId!: string;
 
-  @ApiPropertyOptional({ example: 'MEMBER', enum: ['LEADER', 'MEMBER'] })
+  @ApiPropertyOptional({ example: 'MEMBER', enum: TEAM_MEMBER_ROLES })
   @IsString()
   @IsOptional()
-  @IsIn(['LEADER', 'MEMBER'])
+  @IsIn(TEAM_MEMBER_ROLES)
   role?: string;
+}
+
+export class UpdateTeamMemberRoleDto {
+  @ApiProperty({ example: 'LEADER', enum: TEAM_MEMBER_ROLES })
+  @IsString()
+  @IsNotEmpty()
+  @IsIn(TEAM_MEMBER_ROLES)
+  role!: 'LEADER' | 'MEMBER';
+}
+
+export class TeamMigrationMappingDto {
+  @IsString()
+  @IsNotEmpty()
+  teamId!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  workspaceId!: string;
+
+  @IsString()
+  @IsOptional()
+  departmentId?: string;
+}
+
+export class BackfillTeamsDto {
+  @ApiPropertyOptional({ description: 'Optional caller-supplied batch identifier for resumability' })
+  @IsString()
+  @IsOptional()
+  batchId?: string;
+
+  @ApiPropertyOptional({ type: [TeamMigrationMappingDto] })
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => TeamMigrationMappingDto)
+  @IsOptional()
+  mappings?: TeamMigrationMappingDto[];
+}
+
+export class RollbackTeamMigrationDto {
+  @ApiProperty({ description: 'Migration batchId to roll back safely' })
+  @IsString()
+  @IsNotEmpty()
+  batchId!: string;
 }

@@ -34,6 +34,7 @@ export interface ContextStoreDeps {
   fetchPermissions(workspaceId: string, signal?: AbortSignal): Promise<ApiResult<string[]>>;
   hints: WorkspaceHintStore;
   announce(message: string): void;
+  onScopeRevokedOrChanged?: (prev: ConfirmedScope, reason: 'revoked' | 'grants_changed') => void;
 }
 
 type Listener = (state: ShellState) => void;
@@ -403,6 +404,7 @@ export class WorkspaceContextStore {
       this._emit({phase: 'ready', scope, snapshot});
       return;
     }
+    this.deps.onScopeRevokedOrChanged?.(scope, 'grants_changed');
     this._commit(snapshot, scope.workspaceId, grants);
   }
 
@@ -441,6 +443,7 @@ export class WorkspaceContextStore {
   }
 
   private _denyCurrent(snapshot: ContextSnapshot, scope: ConfirmedScope): void {
+    this.deps.onScopeRevokedOrChanged?.(scope, 'revoked');
     this._invalidateScope();
     this._lastConfirmed = null;
     this._emit({

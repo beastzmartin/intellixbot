@@ -57,7 +57,7 @@ export function MobileNav({
     hasPermission,
     isExternalClientOnly,
   } = useWorkspace();
-  const { activeModule, attendanceAvailable } = useModule();
+  const { activeModule, attendanceAvailable, hrmsAvailable } = useModule();
 
   useEffect(() => {
     setDrawerOpen(false);
@@ -112,7 +112,11 @@ export function MobileNav({
           });
 
     const targetModGroup =
-      activeModule === 'attendance' && attendanceAvailable ? 'attendance' : 'tasks';
+      activeModule === 'hrms' && hrmsAvailable
+        ? 'hrms'
+        : activeModule === 'attendance' && attendanceAvailable
+          ? 'attendance'
+          : 'tasks';
     return groups
       .map((g) => ({
         ...g,
@@ -129,6 +133,7 @@ export function MobileNav({
     hasPermission,
     activeModule,
     attendanceAvailable,
+    hrmsAvailable,
   ]);
 
   return (
@@ -199,7 +204,7 @@ export function MobileNav({
               </div>
             )}
 
-            {attendanceAvailable && (
+            {(attendanceAvailable || hrmsAvailable) && (
               <div className="border-b border-sidebar-border p-3">
                 <ModuleSwitcher />
               </div>

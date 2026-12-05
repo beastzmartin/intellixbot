@@ -85,6 +85,9 @@ export function AccountHomeScreen({navigation}: Props): React.JSX.Element {
       {scope != null && (
         <Group title="Workspace">
           <Row icon="workspace" label={scope.workspaceName} detail="Switch workspace" chevron onPress={() => root.navigate('WorkspaceSwitcher')} />
+          {(scope.isPersonal || scope.grants.has('billing.view') || scope.grants.has('billing.manage')) && (
+            <Row icon="key" label="Billing" detail={scope.isPersonal ? 'Free personal plan' : 'Plan, seats, invoices and AI credits'} chevron onPress={() => navigation.navigate('Billing')} />
+          )}
         </Group>
       )}
 

@@ -11,6 +11,10 @@ import {
 } from '../../rbac/constants/permissions.constant';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { EntitlementsService } from '../../saas/core/entitlements.service';
+import {
+  resolveLedWorkspaceTeamMemberIds,
+  resolvePrimaryReportSubtreeUserIds,
+} from '../../hr/hierarchy-graph.helper';
 
 /** Everything that decides what one person may report on, resolved from the server's own records. */
 export interface ReportActor {
@@ -90,7 +94,7 @@ export class ReportScopeService {
     private readonly projectAccess: ProjectAccessService,
     private readonly projectClients: ProjectClientsService,
     @Optional() private readonly entitlements?: EntitlementsService,
-  ) {}
+  ) { }
 
   /** Throws when the person has no reporting access at all. Nothing here comes from the request body. */
   async actor(workspaceId: string, userId: string): Promise<ReportActor> {
@@ -131,14 +135,14 @@ export class ReportScopeService {
       ws.ownerId === userId
         ? true
         : await this.db.workspaceMembership.findFirst({
-            where: {
-              workspaceId,
-              userId,
-              status: 'ACTIVE',
-              OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
-            },
-            select: { id: true },
-          });
+          where: {
+            workspaceId,
+            userId,
+            status: 'ACTIVE',
+            OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+          },
+          select: { id: true },
+        });
     if (!member) {
       const client = await this.clientActor(base);
       if (client) return client;
@@ -201,7 +205,7 @@ export class ReportScopeService {
 
   private async structure(base: { userId: string; workspaceId: string }) {
     const { userId, workspaceId } = base;
-    const [departments, reports] = await Promise.all([
+    const [departments, reportSubtree, ledTeam] = await Promise.all([
       // Recursive, because managing a department covers the departments under it
       this.db.$queryRaw<Array<{ id: string }>>`
         WITH RECURSIVE mine AS (
@@ -218,14 +222,12 @@ export class ReportScopeService {
         UNION
         SELECT d.id FROM department_members m JOIN departments d ON d.id = m.department_id
         WHERE m.user_id = ${userId} AND d.workspace_id = ${workspaceId} AND d.deleted_at IS NULL`,
-      this.db.employee.findMany({
-        where: { workspaceId, reportingManagerId: userId, deletedAt: null },
-        select: { userId: true },
-      }),
+      resolvePrimaryReportSubtreeUserIds(this.db, workspaceId, userId),
+      resolveLedWorkspaceTeamMemberIds(this.db, workspaceId, userId),
     ]);
     return {
       departmentIds: departments.map((d) => d.id),
-      managedUserIds: reports.map((r) => r.userId),
+      managedUserIds: Array.from(new Set([...reportSubtree.allSubtreeUserIds, ...ledTeam.memberUserIds])),
     };
   }
 
@@ -468,13 +470,13 @@ export class ReportScopeService {
       ? wide
         ? ALL
         : or([
-            sql`m.user_id = ${a.userId}`,
-            sql`m.user_id = ANY(${textArray(a.managedUserIds)})`,
-            sql`EXISTS (SELECT 1 FROM department_members dm WHERE dm.user_id = m.user_id AND dm.department_id = ANY(${textArray(a.departmentIds)}))`,
-            sql`EXISTS (SELECT 1 FROM project_members pm WHERE pm.user_id = m.user_id AND pm.project_id = ANY(${textArray(
-              a.createScope === PermissionScope.SELECTED_PROJECTS ? a.memberProjectIds : [],
-            )}))`,
-          ])
+          sql`m.user_id = ${a.userId}`,
+          sql`m.user_id = ANY(${textArray(a.managedUserIds)})`,
+          sql`EXISTS (SELECT 1 FROM department_members dm WHERE dm.user_id = m.user_id AND dm.department_id = ANY(${textArray(a.departmentIds)}))`,
+          sql`EXISTS (SELECT 1 FROM project_members pm WHERE pm.user_id = m.user_id AND pm.project_id = ANY(${textArray(
+            a.createScope === PermissionScope.SELECTED_PROJECTS ? a.memberProjectIds : [],
+          )}))`,
+        ])
       : sql`m.user_id = ${a.userId}`;
     const former = includeFormer && a.permissions.has(PermissionKey.EMPLOYEES_VIEW) && canPick;
     return this.db.$queryRaw<

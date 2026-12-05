@@ -271,6 +271,13 @@ export enum PermissionKey {
   // Billing
   BILLING_VIEW = 'billing.view',
   BILLING_MANAGE = 'billing.manage',
+  // Granular billing actions. `billing.manage` still allows all of them.
+  BILLING_SUBSCRIPTION_MANAGE = 'billing.subscription.manage',
+  BILLING_SEATS_MANAGE = 'billing.seats.manage',
+  BILLING_PAYMENTS_MAKE = 'billing.payments.make',
+  BILLING_INVOICES_DOWNLOAD = 'billing.invoices.download',
+  BILLING_DETAILS_UPDATE = 'billing.details.update',
+  BILLING_AI_REQUEST = 'billing.ai.request',
 
   // Audit Logs & Settings
   AUDIT_READ = 'audit.read',
@@ -313,6 +320,55 @@ export enum PermissionKey {
   AI_USE = 'ai.use',
   AI_READ = 'ai.read',
   AI_MANAGE = 'ai.manage',
+
+  // Location Intelligence & Workforce Tracking (own module gate: LocationAccessService)
+  LOCATION_INTEL_TRACKED = 'location_intel.tracked',
+  LOCATION_INTEL_LIVE_VIEW = 'location_intel.live_view',
+  LOCATION_INTEL_HISTORY_VIEW = 'location_intel.history_view',
+  LOCATION_INTEL_PLACES_MANAGE = 'location_intel.places_manage',
+  LOCATION_INTEL_SETTINGS_MANAGE = 'location_intel.settings_manage',
+  LOCATION_INTEL_REPORTS_VIEW = 'location_intel.reports_view',
+  LOCATION_INTEL_REPORTS_EXPORT = 'location_intel.reports_export',
+  LOCATION_INTEL_EXCEPTIONS_REVIEW = 'location_intel.exceptions_review',
+
+  // HRMS Module
+  HRMS_VIEW = 'hrms.view',
+  HRMS_DIRECTORY_VIEW = 'hrms.directory.view',
+  HRMS_EMPLOYEES_CREATE = 'hrms.employees.create',
+  HRMS_EMPLOYEES_EDIT = 'hrms.employees.edit',
+  HRMS_EMPLOYEES_ARCHIVE = 'hrms.employees.archive',
+  HRMS_EMPLOYEES_BULK = 'hrms.employees.bulk',
+  HRMS_CONFIDENTIAL_VIEW = 'hrms.confidential.view',
+  HRMS_CONFIDENTIAL_EDIT = 'hrms.confidential.edit',
+  HRMS_ORG_VIEW = 'hrms.org.view',
+  HRMS_ORG_MANAGE = 'hrms.org.manage',
+  HRMS_DOCUMENTS_VIEW = 'hrms.documents.view',
+  HRMS_DOCUMENTS_MANAGE = 'hrms.documents.manage',
+  HRMS_DOCUMENTS_CONFIDENTIAL = 'hrms.documents.confidential',
+  HRMS_SETTINGS_MANAGE = 'hrms.settings.manage',
+  HRMS_AUDIT_VIEW = 'hrms.audit.view',
+  HRMS_LEAVE_VIEW = 'hrms.leave.view',
+  HRMS_LEAVE_APPLY = 'hrms.leave.apply',
+  HRMS_LEAVE_APPROVE = 'hrms.leave.approve',
+  HRMS_LEAVE_MANAGE = 'hrms.leave.manage',
+  HRMS_SHIFTS_VIEW = 'hrms.shifts.view',
+  HRMS_SHIFTS_MANAGE = 'hrms.shifts.manage',
+  HRMS_WORKFORCE_REQUEST_APPLY = 'hrms.workforce.request',
+  HRMS_WORKFORCE_REQUEST_APPROVE = 'hrms.workforce.approve',
+  HRMS_POLICIES_VIEW = 'hrms.policies.view',
+  HRMS_POLICIES_MANAGE = 'hrms.policies.manage',
+  HRMS_ATTENDANCE_SYNC = 'hrms.attendance.sync',
+  HRMS_PAYROLL_VIEW = 'hrms.payroll.view',
+  HRMS_COMPENSATION_VIEW = 'hrms.compensation.view',
+  HRMS_COMPENSATION_MANAGE = 'hrms.compensation.manage',
+  HRMS_PAYROLL_PREPARE = 'hrms.payroll.prepare',
+  HRMS_PAYROLL_APPROVE = 'hrms.payroll.approve',
+  HRMS_PAYROLL_SETTINGS_MANAGE = 'hrms.payroll.settings',
+  HRMS_PAYROLL_DISBURSE = 'hrms.payroll.disburse',
+  HRMS_PAYSLIPS_SELF_VIEW = 'hrms.payslips.self',
+  HRMS_EXPENSES_APPLY = 'hrms.expenses.apply',
+  HRMS_EXPENSES_APPROVE = 'hrms.expenses.approve',
+  HRMS_LOANS_MANAGE = 'hrms.loans.manage',
 }
 
 export type PermissionCategory =
@@ -350,7 +406,9 @@ export type PermissionCategory =
   | 'APPROVAL'
   | 'IDEA'
   | 'INTEGRATIONS'
-  | 'AI';
+  | 'AI'
+  | 'LOCATION'
+  | 'HRMS';
 
 export interface PermissionDefinition {
   key: PermissionKey;
@@ -611,6 +669,12 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   // Billing
   def(PermissionKey.BILLING_VIEW, 'View Billing', 'View workspace plan, limits, usage, and invoices', 'BILLING', 'Billing', 'View'),
   def(PermissionKey.BILLING_MANAGE, 'Manage Billing', 'Manage subscription plans and billing preferences', 'BILLING', 'Billing', 'Manage'),
+  def(PermissionKey.BILLING_SUBSCRIPTION_MANAGE, 'Change Subscription', 'Start trials, buy, renew, upgrade, downgrade, cancel and resume plans and modules', 'BILLING', 'Billing', 'Manage'),
+  def(PermissionKey.BILLING_SEATS_MANAGE, 'Manage Seats', 'Assign and unassign module seats, buy or reduce seats', 'BILLING', 'Billing', 'Manage'),
+  def(PermissionKey.BILLING_PAYMENTS_MAKE, 'Make Payments', 'Pay orders, submit payment proof, recharge the wallet and cancel pending orders', 'BILLING', 'Billing', 'Manage'),
+  def(PermissionKey.BILLING_INVOICES_DOWNLOAD, 'Download Invoices', 'Download invoices and receipts', 'BILLING', 'Billing', 'View'),
+  def(PermissionKey.BILLING_DETAILS_UPDATE, 'Update Billing Details', 'Change legal name, tax ID, billing address and billing email', 'BILLING', 'Billing', 'Manage'),
+  def(PermissionKey.BILLING_AI_REQUEST, 'Request AI Credits', 'Ask for more AI credits or a higher AI limit', 'BILLING', 'Billing', 'Manage'),
 
   // Audit Logs & Settings
   def(PermissionKey.AUTOMATION_READ, 'View Automations', 'Open automation rules and their run history', 'TASK', 'Automations', 'View'),
@@ -653,7 +717,54 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   def(PermissionKey.INTEGRATIONS_MANAGE, 'Manage Integrations', 'Configure WhatsApp, Email, Calendar, and webhook integrations', 'INTEGRATIONS', 'Integrations', 'Manage'),
   def(PermissionKey.AI_USE, 'Use AI Features', 'Generate, rewrite, summarize, translate, extract and transcribe with Intellix AI', 'AI', 'AI', 'Use'),
   def(PermissionKey.AI_READ, 'View AI Usage', 'View AI usage, cost and the request log of the workspace', 'AI', 'AI', 'View'),
+  def(PermissionKey.LOCATION_INTEL_TRACKED, 'Can Be Tracked', 'May be included in location tracking policies (tracking still needs an active policy, a schedule window and the person\'s consent)', 'LOCATION', 'Location Intelligence', 'Tracked'),
+  def(PermissionKey.LOCATION_INTEL_LIVE_VIEW, 'View Live Locations', 'See current and last-known locations of people in scope', 'LOCATION', 'Location Intelligence', 'View Live'),
+  def(PermissionKey.LOCATION_INTEL_HISTORY_VIEW, 'View Location History', 'See journeys, stops, visits and route playback of people in scope', 'LOCATION', 'Location Intelligence', 'View History'),
+  def(PermissionKey.LOCATION_INTEL_PLACES_MANAGE, 'Manage Places & Geofences', 'Create and edit places, geofences and their alert rules', 'LOCATION', 'Location Intelligence', 'Manage Places'),
+  def(PermissionKey.LOCATION_INTEL_SETTINGS_MANAGE, 'Manage Tracking Settings', 'Turn the module on, edit tracking policies, intervals, disclosure and retention', 'LOCATION', 'Location Intelligence', 'Manage Settings'),
+  def(PermissionKey.LOCATION_INTEL_REPORTS_VIEW, 'View Location Reports', 'See location dashboards and analytics for people in scope', 'LOCATION', 'Location Intelligence', 'View Reports'),
+  def(PermissionKey.LOCATION_INTEL_REPORTS_EXPORT, 'Export Location Reports', 'Download location reports as CSV or PDF (every export is audited)', 'LOCATION', 'Location Intelligence', 'Export'),
+  def(PermissionKey.LOCATION_INTEL_EXCEPTIONS_REVIEW, 'Review Location Exceptions', 'Accept or reject explanations for missing location data', 'LOCATION', 'Location Intelligence', 'Review'),
   def(PermissionKey.AI_MANAGE, 'AI Billing Requests', 'See AI usage and billing and ask the platform for more AI credits or a higher limit (AI configuration is managed by the platform)', 'AI', 'AI', 'Manage'),
+
+  // HRMS
+  def(PermissionKey.HRMS_VIEW, 'View HRMS Dashboard', 'Access HRMS overview and workforce summaries', 'HRMS', 'HRMS', 'View'),
+  def(PermissionKey.HRMS_DIRECTORY_VIEW, 'View People Directory', 'Browse and search employee records in scope', 'HRMS', 'HRMS', 'Directory'),
+  def(PermissionKey.HRMS_EMPLOYEES_CREATE, 'Create & Link Employees', 'Create employee records (with or without login) and link workspace members', 'HRMS', 'HRMS', 'Create'),
+  def(PermissionKey.HRMS_EMPLOYEES_EDIT, 'Edit Employee Profiles', 'Update general employment, personal, contact, and qualification details', 'HRMS', 'HRMS', 'Edit'),
+  def(PermissionKey.HRMS_EMPLOYEES_ARCHIVE, 'Archive & Separate Employees', 'Suspend, resign, terminate, archive, and restore employee records', 'HRMS', 'HRMS', 'Archive'),
+  def(PermissionKey.HRMS_EMPLOYEES_BULK, 'Bulk Employee Operations', 'Run bulk imports, exports, updates, transfers, and archival', 'HRMS', 'HRMS', 'Bulk Ops'),
+  def(PermissionKey.HRMS_CONFIDENTIAL_VIEW, 'View Confidential HR & Bank Data', 'View encrypted bank details, national IDs, and confidential HR notes', 'HRMS', 'HRMS', 'Confidential View'),
+  def(PermissionKey.HRMS_CONFIDENTIAL_EDIT, 'Edit Confidential HR & Bank Data', 'Update encrypted bank details and confidential HR fields', 'HRMS', 'HRMS', 'Confidential Edit'),
+  def(PermissionKey.HRMS_ORG_VIEW, 'View Organization Structure', 'View interactive org chart, branches, legal entities, designations, grades, and teams', 'HRMS', 'HRMS', 'Org View'),
+  def(PermissionKey.HRMS_ORG_MANAGE, 'Manage Organization Structure', 'Create and edit branches, legal entities, designations, job grades, teams, transfers, and promotions', 'HRMS', 'HRMS', 'Org Manage'),
+  def(PermissionKey.HRMS_DOCUMENTS_VIEW, 'View Employee Documents', 'View and download authorized employee documents and expiry status', 'HRMS', 'HRMS', 'Documents View'),
+  def(PermissionKey.HRMS_DOCUMENTS_MANAGE, 'Manage Employee Documents & Templates', 'Upload, version, delete employee documents, manage templates and reminders', 'HRMS', 'HRMS', 'Documents Manage'),
+  def(PermissionKey.HRMS_DOCUMENTS_CONFIDENTIAL, 'Access Confidential Documents', 'View and download restricted confidential HR documents', 'HRMS', 'HRMS', 'Confidential Docs'),
+  def(PermissionKey.HRMS_SETTINGS_MANAGE, 'Manage HR Settings', 'Configure HR policies, custom employee fields, categories, and HR role permissions', 'HRMS', 'HRMS', 'Settings'),
+  def(PermissionKey.HRMS_AUDIT_VIEW, 'View HR Audit Trails', 'Inspect sensitive HR data access and change audit logs', 'HRMS', 'HRMS', 'Audit'),
+  def(PermissionKey.HRMS_LEAVE_VIEW, 'View HRMS Leave & Calendar', 'View team leave calendar, balances, ledgers, and leave history in scope', 'HRMS', 'HRMS', 'Leave View'),
+  def(PermissionKey.HRMS_LEAVE_APPLY, 'Apply & Extend HRMS Leave', 'Submit half-day, hourly, multi-day leaves, extensions, and cancellations', 'HRMS', 'HRMS', 'Leave Apply'),
+  def(PermissionKey.HRMS_LEAVE_APPROVE, 'Approve HRMS Leave Requests', 'Review and approve or reject team leave requests within scope', 'HRMS', 'HRMS', 'Leave Approve'),
+  def(PermissionKey.HRMS_LEAVE_MANAGE, 'Manage Leave Types, Policies & Ledgers', 'Configure leave types, policies, accruals, carry-forward, encashment, and blackout dates', 'HRMS', 'HRMS', 'Leave Manage'),
+  def(PermissionKey.HRMS_SHIFTS_VIEW, 'View Shifts & Rosters', 'View shift schedules, holiday calendars, and team rosters in scope', 'HRMS', 'HRMS', 'Shifts View'),
+  def(PermissionKey.HRMS_SHIFTS_MANAGE, 'Manage Shifts, Rosters & Holidays', 'Create shifts, assign rosters, configure holiday calendars, and sync attendance', 'HRMS', 'HRMS', 'Shifts Manage'),
+  def(PermissionKey.HRMS_WORKFORCE_REQUEST_APPLY, 'Submit Workforce Requests', 'Apply for shift exchanges, overtime, remote/WFH work, attendance regularization, and policy exceptions', 'HRMS', 'HRMS', 'Workforce Request'),
+  def(PermissionKey.HRMS_WORKFORCE_REQUEST_APPROVE, 'Approve Workforce Requests', 'Review shift exchanges, overtime claims, remote work, regularization, and policy exceptions', 'HRMS', 'HRMS', 'Workforce Approve'),
+  def(PermissionKey.HRMS_POLICIES_VIEW, 'View & Acknowledge Policies', 'Read versioned workforce policies and submit acknowledgments', 'HRMS', 'HRMS', 'Policies View'),
+  def(PermissionKey.HRMS_POLICIES_MANAGE, 'Manage Workforce Policies', 'Author, publish, version, and audit workforce policies and exceptions', 'HRMS', 'HRMS', 'Policies Manage'),
+  def(PermissionKey.HRMS_ATTENDANCE_SYNC, 'Sync & Import Attendance in HRMS', 'Reconcile attendance with leaves/holidays or enter manual/imported attendance when Attendance module is unsubscribed', 'HRMS', 'HRMS', 'Attendance Sync'),
+  def(PermissionKey.HRMS_PAYROLL_VIEW, 'View Payroll & Register Reports', 'View payroll dashboard, runs, registers, department salary costs, and variance reports', 'HRMS', 'HRMS', 'Payroll View'),
+  def(PermissionKey.HRMS_COMPENSATION_VIEW, 'View Employee Compensation', 'View confidential employee salary structures, CTC, revisions, and salary statements', 'HRMS', 'HRMS', 'Compensation View'),
+  def(PermissionKey.HRMS_COMPENSATION_MANAGE, 'Manage Salary Structures & Revisions', 'Configure salary components, templates, employee compensation, increments, and arrears', 'HRMS', 'HRMS', 'Compensation Manage'),
+  def(PermissionKey.HRMS_PAYROLL_PREPARE, 'Prepare & Calculate Payroll Runs', 'Create draft payroll runs, enter payroll inputs, add adjustments, and submit for approval', 'HRMS', 'HRMS', 'Payroll Prepare'),
+  def(PermissionKey.HRMS_PAYROLL_APPROVE, 'Approve, Finalize & Verify Payroll', 'Verify statutory configurations and approve, lock, finalize, or reverse payroll runs', 'HRMS', 'HRMS', 'Payroll Approve'),
+  def(PermissionKey.HRMS_PAYROLL_SETTINGS_MANAGE, 'Manage Payroll & Statutory Settings', 'Configure pay cycles, cut-offs, LOP rules, rounding, expense categories, and draft statutory rules', 'HRMS', 'HRMS', 'Payroll Settings'),
+  def(PermissionKey.HRMS_PAYROLL_DISBURSE, 'Export Bank Advice & Reconcile Payments', 'Generate bank transfer advice files and reconcile manual UTR salary payments', 'HRMS', 'HRMS', 'Payroll Disburse'),
+  def(PermissionKey.HRMS_PAYSLIPS_SELF_VIEW, 'View Own Payslips & Compensation Letter', 'Self-service access to own published payslips, salary statements, and compensation summary', 'HRMS', 'HRMS', 'Own Payslips'),
+  def(PermissionKey.HRMS_EXPENSES_APPLY, 'Submit Own Expenses, Advances & Benefits', 'Submit own expense claims, request salary advances/loans, and view own benefit enrollments', 'HRMS', 'HRMS', 'Expenses Apply'),
+  def(PermissionKey.HRMS_EXPENSES_APPROVE, 'Approve Team Expense Claims', 'Review and approve or reject team expense claims within scope without viewing salaries', 'HRMS', 'HRMS', 'Expenses Approve'),
+  def(PermissionKey.HRMS_LOANS_MANAGE, 'Manage Employee Loans, Advances & Benefits', 'Configure benefit plans, approve employee loans/advances, and manage repayment schedules', 'HRMS', 'HRMS', 'Loans & Benefits'),
 ];
 
 /**
@@ -665,7 +776,11 @@ export enum SystemRoleKey {
   MANAGER = 'MANAGER',
   DEPARTMENT_HEAD = 'DEPARTMENT_HEAD',
   PROJECT_MANAGER = 'PROJECT_MANAGER',
+  HR_ADMIN = 'HR_ADMIN',
   HR_MANAGER = 'HR_MANAGER',
+  HR_EXECUTIVE = 'HR_EXECUTIVE',
+  PAYROLL_MANAGER = 'PAYROLL_MANAGER',
+  REPORTING_MANAGER = 'REPORTING_MANAGER',
   MEMBER = 'MEMBER',
   PROJECT_COLLABORATOR = 'PROJECT_COLLABORATOR',
   VIEWER = 'VIEWER',
@@ -682,6 +797,45 @@ export const OWNER_ONLY_PERMISSIONS: PermissionKey[] = [
   PermissionKey.ORGANIZATION_DELETE,
   PermissionKey.ORGANIZATION_TRANSFER_OWNERSHIP,
 ];
+
+/**
+ * Explicit set of workspace-management permissions that an active Organization Owner
+ * or authorized Organization Admin may inherit on non-PRIVATE, non-PERSONAL org workspaces
+ * when they are not blocked by workspace suspension, override DENY, or module/plan limits.
+ * Workspace domain data (tasks, projects, HR, files, approvals, reports) require explicit workspace membership.
+ */
+export const ORG_INHERITED_WORKSPACE_CAPABILITIES: readonly PermissionKey[] = [
+  PermissionKey.WORKSPACES_VIEW,
+  PermissionKey.WORKSPACE_READ,
+  PermissionKey.WORKSPACE_UPDATE,
+  PermissionKey.WORKSPACE_ARCHIVE,
+  PermissionKey.WORKSPACE_RESTORE,
+  PermissionKey.WORKSPACE_MEMBERS_READ,
+  PermissionKey.WORKSPACE_MEMBERS_INVITE,
+  PermissionKey.WORKSPACE_MEMBERS_EDIT,
+  PermissionKey.WORKSPACE_MEMBERS_SUSPEND,
+  PermissionKey.WORKSPACE_MEMBERS_DEACTIVATE,
+  PermissionKey.WORKSPACE_MEMBERS_REMOVE,
+  PermissionKey.WORKSPACE_MEMBERS_MANAGE_ROLES,
+  PermissionKey.WORKSPACE_ROLES_READ,
+  PermissionKey.WORKSPACE_ROLES_CREATE,
+  PermissionKey.WORKSPACE_ROLES_UPDATE,
+  PermissionKey.WORKSPACE_ROLES_DELETE,
+  PermissionKey.INVITATION_CREATE,
+  PermissionKey.INVITATION_READ,
+  PermissionKey.INVITATION_EDIT,
+  PermissionKey.INVITATION_RESEND,
+  PermissionKey.INVITATION_REVOKE,
+  PermissionKey.INVITATION_IMPORT,
+  PermissionKey.AUDIT_READ,
+  PermissionKey.SETTINGS_READ,
+  PermissionKey.SETTINGS_UPDATE,
+  PermissionKey.ANALYTICS_READ,
+];
+
+export const ORG_INHERITED_WORKSPACE_CAPABILITY_SET = new Set<string>(
+  ORG_INHERITED_WORKSPACE_CAPABILITIES,
+);
 
 /**
  * Baseline Permission Mappings for System Roles
@@ -749,7 +903,11 @@ export const ORGANIZATION_ROLE_PERMISSIONS: Record<SystemRoleKey, PermissionKey[
   // Workspace-only roles
   [SystemRoleKey.DEPARTMENT_HEAD]: [],
   [SystemRoleKey.PROJECT_MANAGER]: [],
+  [SystemRoleKey.HR_ADMIN]: [],
   [SystemRoleKey.HR_MANAGER]: [],
+  [SystemRoleKey.HR_EXECUTIVE]: [],
+  [SystemRoleKey.PAYROLL_MANAGER]: [],
+  [SystemRoleKey.REPORTING_MANAGER]: [],
   [SystemRoleKey.MEMBER]: [
     PermissionKey.ORGANIZATION_READ,
     PermissionKey.ORGANIZATION_MEMBERS_READ,
@@ -861,6 +1019,7 @@ export const WORKSPACE_ROLE_PERMISSIONS: Record<SystemRoleKey, PermissionKey[]> 
     PermissionKey.INTEGRATIONS_READ,
     PermissionKey.INTEGRATIONS_MANAGE,
     PermissionKey.BILLING_VIEW,
+    PermissionKey.BILLING_INVOICES_DOWNLOAD,
     PermissionKey.PROJECT_CREATE,
     PermissionKey.PROJECT_READ,
     PermissionKey.PROJECT_UPDATE,
@@ -979,8 +1138,70 @@ export const WORKSPACE_ROLE_PERMISSIONS: Record<SystemRoleKey, PermissionKey[]> 
     PermissionKey.APPROVAL_REPORT_EXPORT,
     PermissionKey.APPROVAL_AUDIT_VIEW,
     PermissionKey.ORG_HIERARCHY_MANAGE,
+    PermissionKey.LOCATION_INTEL_TRACKED,
+    PermissionKey.LOCATION_INTEL_LIVE_VIEW,
+    PermissionKey.LOCATION_INTEL_HISTORY_VIEW,
+    PermissionKey.LOCATION_INTEL_PLACES_MANAGE,
+    PermissionKey.LOCATION_INTEL_SETTINGS_MANAGE,
+    PermissionKey.LOCATION_INTEL_REPORTS_VIEW,
+    PermissionKey.LOCATION_INTEL_REPORTS_EXPORT,
+    PermissionKey.LOCATION_INTEL_EXCEPTIONS_REVIEW,
+    PermissionKey.HRMS_VIEW,
+    PermissionKey.HRMS_DIRECTORY_VIEW,
+    PermissionKey.HRMS_EMPLOYEES_CREATE,
+    PermissionKey.HRMS_EMPLOYEES_EDIT,
+    PermissionKey.HRMS_EMPLOYEES_ARCHIVE,
+    PermissionKey.HRMS_EMPLOYEES_BULK,
+    PermissionKey.HRMS_CONFIDENTIAL_VIEW,
+    PermissionKey.HRMS_CONFIDENTIAL_EDIT,
+    PermissionKey.HRMS_ORG_VIEW,
+    PermissionKey.HRMS_ORG_MANAGE,
+    PermissionKey.HRMS_DOCUMENTS_VIEW,
+    PermissionKey.HRMS_DOCUMENTS_MANAGE,
+    PermissionKey.HRMS_DOCUMENTS_CONFIDENTIAL,
+    PermissionKey.HRMS_SETTINGS_MANAGE,
+    PermissionKey.HRMS_AUDIT_VIEW,
+    PermissionKey.HRMS_LEAVE_VIEW,
+    PermissionKey.HRMS_LEAVE_APPLY,
+    PermissionKey.HRMS_LEAVE_APPROVE,
+    PermissionKey.HRMS_LEAVE_MANAGE,
+    PermissionKey.HRMS_SHIFTS_VIEW,
+    PermissionKey.HRMS_SHIFTS_MANAGE,
+    PermissionKey.HRMS_WORKFORCE_REQUEST_APPLY,
+    PermissionKey.HRMS_WORKFORCE_REQUEST_APPROVE,
+    PermissionKey.HRMS_POLICIES_VIEW,
+    PermissionKey.HRMS_POLICIES_MANAGE,
+    PermissionKey.HRMS_ATTENDANCE_SYNC,
+    PermissionKey.HRMS_PAYSLIPS_SELF_VIEW,
+    PermissionKey.HRMS_EXPENSES_APPLY,
+    PermissionKey.HRMS_EXPENSES_APPROVE,
+    PermissionKey.TEAM_CREATE,
+    PermissionKey.TEAM_READ,
+    PermissionKey.TEAM_UPDATE,
+    PermissionKey.TEAM_ARCHIVE,
+    PermissionKey.TEAM_RESTORE,
+    PermissionKey.TEAM_MEMBERS_MANAGE,
   ],
   [SystemRoleKey.MANAGER]: [
+    PermissionKey.HRMS_VIEW,
+    PermissionKey.HRMS_DIRECTORY_VIEW,
+    PermissionKey.HRMS_ORG_VIEW,
+    PermissionKey.HRMS_DOCUMENTS_VIEW,
+    PermissionKey.HRMS_LEAVE_VIEW,
+    PermissionKey.HRMS_LEAVE_APPLY,
+    PermissionKey.HRMS_LEAVE_APPROVE,
+    PermissionKey.HRMS_SHIFTS_VIEW,
+    PermissionKey.HRMS_WORKFORCE_REQUEST_APPLY,
+    PermissionKey.HRMS_WORKFORCE_REQUEST_APPROVE,
+    PermissionKey.HRMS_POLICIES_VIEW,
+    PermissionKey.HRMS_PAYSLIPS_SELF_VIEW,
+    PermissionKey.HRMS_EXPENSES_APPLY,
+    PermissionKey.HRMS_EXPENSES_APPROVE,
+    PermissionKey.LOCATION_INTEL_TRACKED,
+    PermissionKey.LOCATION_INTEL_LIVE_VIEW,
+    PermissionKey.LOCATION_INTEL_HISTORY_VIEW,
+    PermissionKey.LOCATION_INTEL_REPORTS_VIEW,
+    PermissionKey.LOCATION_INTEL_EXCEPTIONS_REVIEW,
     PermissionKey.CUSTOM_FIELD_VIEW,
     PermissionKey.REPORTS_VIEW_OWN,
     PermissionKey.REPORTS_EXPORT_CSV,
@@ -1089,8 +1310,29 @@ export const WORKSPACE_ROLE_PERMISSIONS: Record<SystemRoleKey, PermissionKey[]> 
     PermissionKey.APPROVAL_BULK,
     PermissionKey.APPROVAL_DELEGATE,
     PermissionKey.APPROVAL_REPORT_VIEW,
+    PermissionKey.TEAM_READ,
   ],
   [SystemRoleKey.DEPARTMENT_HEAD]: [
+    PermissionKey.HRMS_VIEW,
+    PermissionKey.HRMS_DIRECTORY_VIEW,
+    PermissionKey.HRMS_ORG_VIEW,
+    PermissionKey.HRMS_DOCUMENTS_VIEW,
+    PermissionKey.HRMS_LEAVE_VIEW,
+    PermissionKey.HRMS_LEAVE_APPLY,
+    PermissionKey.HRMS_LEAVE_APPROVE,
+    PermissionKey.HRMS_SHIFTS_VIEW,
+    PermissionKey.HRMS_SHIFTS_MANAGE,
+    PermissionKey.HRMS_WORKFORCE_REQUEST_APPLY,
+    PermissionKey.HRMS_WORKFORCE_REQUEST_APPROVE,
+    PermissionKey.HRMS_POLICIES_VIEW,
+    PermissionKey.HRMS_PAYSLIPS_SELF_VIEW,
+    PermissionKey.HRMS_EXPENSES_APPLY,
+    PermissionKey.HRMS_EXPENSES_APPROVE,
+    PermissionKey.LOCATION_INTEL_TRACKED,
+    PermissionKey.LOCATION_INTEL_LIVE_VIEW,
+    PermissionKey.LOCATION_INTEL_HISTORY_VIEW,
+    PermissionKey.LOCATION_INTEL_REPORTS_VIEW,
+    PermissionKey.LOCATION_INTEL_EXCEPTIONS_REVIEW,
     PermissionKey.CUSTOM_FIELD_VIEW,
     PermissionKey.REPORTS_CREATE,
     PermissionKey.REPORTS_VIEW_OWN,
@@ -1171,8 +1413,12 @@ export const WORKSPACE_ROLE_PERMISSIONS: Record<SystemRoleKey, PermissionKey[]> 
     PermissionKey.APPROVAL_BULK,
     PermissionKey.APPROVAL_DELEGATE,
     PermissionKey.APPROVAL_REPORT_VIEW,
+    PermissionKey.TEAM_READ,
   ],
   [SystemRoleKey.PROJECT_MANAGER]: [
+    PermissionKey.HRMS_PAYSLIPS_SELF_VIEW,
+    PermissionKey.HRMS_EXPENSES_APPLY,
+    PermissionKey.LOCATION_INTEL_TRACKED,
     PermissionKey.CUSTOM_FIELD_VIEW,
     PermissionKey.REPORTS_CREATE,
     PermissionKey.REPORTS_VIEW_OWN,
@@ -1256,9 +1502,97 @@ export const WORKSPACE_ROLE_PERMISSIONS: Record<SystemRoleKey, PermissionKey[]> 
     PermissionKey.APPROVAL_BULK,
     PermissionKey.APPROVAL_DELEGATE,
     PermissionKey.APPROVAL_REPORT_VIEW,
+    PermissionKey.TEAM_READ,
+  ],
+  // HR Admin: complete HRMS governance including HR settings, confidential data, documents and audits
+  [SystemRoleKey.HR_ADMIN]: [
+    PermissionKey.DASHBOARD_VIEW,
+    PermissionKey.WORKSPACE_READ,
+    PermissionKey.WORKSPACE_MEMBERS_READ,
+    PermissionKey.WORKSPACE_ROLES_READ,
+    PermissionKey.EMPLOYEES_VIEW,
+    PermissionKey.EMPLOYEES_CREATE,
+    PermissionKey.EMPLOYEES_EDIT,
+    PermissionKey.EMPLOYEES_DELETE,
+    PermissionKey.EMPLOYEES_MANAGE,
+    PermissionKey.EMPLOYEES_EXPORT,
+    PermissionKey.DEPARTMENT_VIEW,
+    PermissionKey.DEPARTMENT_CREATE,
+    PermissionKey.DEPARTMENT_UPDATE,
+    PermissionKey.DEPARTMENT_MANAGE_MEMBERS,
+    PermissionKey.DEPARTMENT_MANAGE_MANAGERS,
+    PermissionKey.ORG_HIERARCHY_MANAGE,
+    PermissionKey.ATTENDANCE_VIEW,
+    PermissionKey.ATTENDANCE_MANAGE,
+    PermissionKey.LEAVE_VIEW,
+    PermissionKey.LEAVE_MANAGE,
+    PermissionKey.NOTIFICATIONS_VIEW,
+    PermissionKey.HRMS_VIEW,
+    PermissionKey.HRMS_DIRECTORY_VIEW,
+    PermissionKey.HRMS_EMPLOYEES_CREATE,
+    PermissionKey.HRMS_EMPLOYEES_EDIT,
+    PermissionKey.HRMS_EMPLOYEES_ARCHIVE,
+    PermissionKey.HRMS_EMPLOYEES_BULK,
+    PermissionKey.HRMS_CONFIDENTIAL_VIEW,
+    PermissionKey.HRMS_CONFIDENTIAL_EDIT,
+    PermissionKey.HRMS_ORG_VIEW,
+    PermissionKey.HRMS_ORG_MANAGE,
+    PermissionKey.HRMS_DOCUMENTS_VIEW,
+    PermissionKey.HRMS_DOCUMENTS_MANAGE,
+    PermissionKey.HRMS_DOCUMENTS_CONFIDENTIAL,
+    PermissionKey.HRMS_SETTINGS_MANAGE,
+    PermissionKey.HRMS_AUDIT_VIEW,
+    PermissionKey.HRMS_LEAVE_VIEW,
+    PermissionKey.HRMS_LEAVE_APPLY,
+    PermissionKey.HRMS_LEAVE_APPROVE,
+    PermissionKey.HRMS_LEAVE_MANAGE,
+    PermissionKey.HRMS_SHIFTS_VIEW,
+    PermissionKey.HRMS_SHIFTS_MANAGE,
+    PermissionKey.HRMS_WORKFORCE_REQUEST_APPLY,
+    PermissionKey.HRMS_WORKFORCE_REQUEST_APPROVE,
+    PermissionKey.HRMS_POLICIES_VIEW,
+    PermissionKey.HRMS_POLICIES_MANAGE,
+    PermissionKey.HRMS_ATTENDANCE_SYNC,
+    PermissionKey.HRMS_PAYSLIPS_SELF_VIEW,
+    PermissionKey.HRMS_EXPENSES_APPLY,
+    PermissionKey.HRMS_EXPENSES_APPROVE,
+    PermissionKey.HRMS_LOANS_MANAGE,
+    PermissionKey.APPROVAL_READ,
+    PermissionKey.APPROVAL_SUBMIT,
+    PermissionKey.APPROVAL_DECIDE,
+    PermissionKey.APPROVAL_DELEGATE,
   ],
   // HR authority covers people and attendance; it deliberately excludes task administration
   [SystemRoleKey.HR_MANAGER]: [
+    PermissionKey.HRMS_VIEW,
+    PermissionKey.HRMS_DIRECTORY_VIEW,
+    PermissionKey.HRMS_EMPLOYEES_CREATE,
+    PermissionKey.HRMS_EMPLOYEES_EDIT,
+    PermissionKey.HRMS_EMPLOYEES_ARCHIVE,
+    PermissionKey.HRMS_EMPLOYEES_BULK,
+    PermissionKey.HRMS_CONFIDENTIAL_VIEW,
+    PermissionKey.HRMS_CONFIDENTIAL_EDIT,
+    PermissionKey.HRMS_ORG_VIEW,
+    PermissionKey.HRMS_ORG_MANAGE,
+    PermissionKey.HRMS_DOCUMENTS_VIEW,
+    PermissionKey.HRMS_DOCUMENTS_MANAGE,
+    PermissionKey.HRMS_DOCUMENTS_CONFIDENTIAL,
+    PermissionKey.HRMS_AUDIT_VIEW,
+    PermissionKey.HRMS_LEAVE_VIEW,
+    PermissionKey.HRMS_LEAVE_APPLY,
+    PermissionKey.HRMS_LEAVE_APPROVE,
+    PermissionKey.HRMS_LEAVE_MANAGE,
+    PermissionKey.HRMS_SHIFTS_VIEW,
+    PermissionKey.HRMS_SHIFTS_MANAGE,
+    PermissionKey.HRMS_WORKFORCE_REQUEST_APPLY,
+    PermissionKey.HRMS_WORKFORCE_REQUEST_APPROVE,
+    PermissionKey.HRMS_POLICIES_VIEW,
+    PermissionKey.HRMS_POLICIES_MANAGE,
+    PermissionKey.HRMS_ATTENDANCE_SYNC,
+    PermissionKey.HRMS_PAYSLIPS_SELF_VIEW,
+    PermissionKey.HRMS_EXPENSES_APPLY,
+    PermissionKey.HRMS_EXPENSES_APPROVE,
+    PermissionKey.LOCATION_INTEL_TRACKED,
     PermissionKey.CUSTOM_FIELD_VIEW,
     PermissionKey.REPORTS_VIEW_OWN,
     PermissionKey.REPORTS_EXPORT_CSV,
@@ -1329,7 +1663,121 @@ export const WORKSPACE_ROLE_PERMISSIONS: Record<SystemRoleKey, PermissionKey[]> 
     PermissionKey.ORG_HIERARCHY_MANAGE,
     PermissionKey.APPROVAL_DECIDE,
   ],
+  [SystemRoleKey.HR_EXECUTIVE]: [
+    PermissionKey.DASHBOARD_VIEW,
+    PermissionKey.WORKSPACE_READ,
+    PermissionKey.WORKSPACE_MEMBERS_READ,
+    PermissionKey.EMPLOYEES_VIEW,
+    PermissionKey.EMPLOYEES_CREATE,
+    PermissionKey.EMPLOYEES_EDIT,
+    PermissionKey.DEPARTMENT_VIEW,
+    PermissionKey.ATTENDANCE_VIEW,
+    PermissionKey.LEAVE_VIEW,
+    PermissionKey.NOTIFICATIONS_VIEW,
+    PermissionKey.HRMS_VIEW,
+    PermissionKey.HRMS_DIRECTORY_VIEW,
+    PermissionKey.HRMS_EMPLOYEES_CREATE,
+    PermissionKey.HRMS_EMPLOYEES_EDIT,
+    PermissionKey.HRMS_ORG_VIEW,
+    PermissionKey.HRMS_DOCUMENTS_VIEW,
+    PermissionKey.HRMS_DOCUMENTS_MANAGE,
+    PermissionKey.HRMS_LEAVE_VIEW,
+    PermissionKey.HRMS_LEAVE_APPLY,
+    PermissionKey.HRMS_SHIFTS_VIEW,
+    PermissionKey.HRMS_SHIFTS_MANAGE,
+    PermissionKey.HRMS_WORKFORCE_REQUEST_APPLY,
+    PermissionKey.HRMS_POLICIES_VIEW,
+    PermissionKey.HRMS_ATTENDANCE_SYNC,
+    PermissionKey.HRMS_PAYSLIPS_SELF_VIEW,
+    PermissionKey.HRMS_EXPENSES_APPLY,
+    PermissionKey.APPROVAL_READ,
+    PermissionKey.APPROVAL_SUBMIT,
+  ],
+  [SystemRoleKey.PAYROLL_MANAGER]: [
+    PermissionKey.DASHBOARD_VIEW,
+    PermissionKey.WORKSPACE_READ,
+    PermissionKey.WORKSPACE_MEMBERS_READ,
+    PermissionKey.EMPLOYEES_VIEW,
+    PermissionKey.EMPLOYEES_EXPORT,
+    PermissionKey.DEPARTMENT_VIEW,
+    PermissionKey.ATTENDANCE_VIEW,
+    PermissionKey.ATTENDANCE_EXPORT,
+    PermissionKey.LEAVE_VIEW,
+    PermissionKey.LEAVE_EXPORT,
+    PermissionKey.NOTIFICATIONS_VIEW,
+    PermissionKey.HRMS_VIEW,
+    PermissionKey.HRMS_DIRECTORY_VIEW,
+    PermissionKey.HRMS_EMPLOYEES_BULK,
+    PermissionKey.HRMS_CONFIDENTIAL_VIEW,
+    PermissionKey.HRMS_CONFIDENTIAL_EDIT,
+    PermissionKey.HRMS_ORG_VIEW,
+    PermissionKey.HRMS_DOCUMENTS_VIEW,
+    PermissionKey.HRMS_DOCUMENTS_CONFIDENTIAL,
+    PermissionKey.HRMS_LEAVE_VIEW,
+    PermissionKey.HRMS_LEAVE_APPLY,
+    PermissionKey.HRMS_SHIFTS_VIEW,
+    PermissionKey.HRMS_WORKFORCE_REQUEST_APPLY,
+    PermissionKey.HRMS_POLICIES_VIEW,
+    PermissionKey.HRMS_ATTENDANCE_SYNC,
+    PermissionKey.HRMS_PAYROLL_VIEW,
+    PermissionKey.HRMS_COMPENSATION_VIEW,
+    PermissionKey.HRMS_COMPENSATION_MANAGE,
+    PermissionKey.HRMS_PAYROLL_PREPARE,
+    PermissionKey.HRMS_PAYROLL_SETTINGS_MANAGE,
+    PermissionKey.HRMS_PAYROLL_DISBURSE,
+    PermissionKey.HRMS_PAYSLIPS_SELF_VIEW,
+    PermissionKey.HRMS_EXPENSES_APPLY,
+    PermissionKey.HRMS_EXPENSES_APPROVE,
+    PermissionKey.HRMS_LOANS_MANAGE,
+    PermissionKey.APPROVAL_READ,
+    PermissionKey.APPROVAL_SUBMIT,
+    PermissionKey.APPROVAL_DECIDE,
+  ],
+  [SystemRoleKey.REPORTING_MANAGER]: [
+    PermissionKey.DASHBOARD_VIEW,
+    PermissionKey.WORKSPACE_READ,
+    PermissionKey.WORKSPACE_MEMBERS_READ,
+    PermissionKey.EMPLOYEES_VIEW,
+    PermissionKey.DEPARTMENT_VIEW,
+    PermissionKey.ATTENDANCE_VIEW,
+    PermissionKey.ATTENDANCE_APPROVE,
+    PermissionKey.LEAVE_VIEW,
+    PermissionKey.LEAVE_APPROVE,
+    PermissionKey.LEAVE_REJECT,
+    PermissionKey.NOTIFICATIONS_VIEW,
+    PermissionKey.HRMS_VIEW,
+    PermissionKey.HRMS_DIRECTORY_VIEW,
+    PermissionKey.HRMS_ORG_VIEW,
+    PermissionKey.HRMS_DOCUMENTS_VIEW,
+    PermissionKey.HRMS_LEAVE_VIEW,
+    PermissionKey.HRMS_LEAVE_APPLY,
+    PermissionKey.HRMS_LEAVE_APPROVE,
+    PermissionKey.HRMS_SHIFTS_VIEW,
+    PermissionKey.HRMS_WORKFORCE_REQUEST_APPLY,
+    PermissionKey.HRMS_WORKFORCE_REQUEST_APPROVE,
+    PermissionKey.HRMS_POLICIES_VIEW,
+    PermissionKey.HRMS_PAYSLIPS_SELF_VIEW,
+    PermissionKey.HRMS_EXPENSES_APPLY,
+    PermissionKey.HRMS_EXPENSES_APPROVE,
+    PermissionKey.APPROVAL_READ,
+    PermissionKey.APPROVAL_SUBMIT,
+    PermissionKey.APPROVAL_DECIDE,
+    PermissionKey.APPROVAL_DELEGATE,
+    PermissionKey.TEAM_READ,
+  ],
   [SystemRoleKey.MEMBER]: [
+    PermissionKey.HRMS_VIEW,
+    PermissionKey.HRMS_DIRECTORY_VIEW,
+    PermissionKey.HRMS_ORG_VIEW,
+    PermissionKey.HRMS_DOCUMENTS_VIEW,
+    PermissionKey.HRMS_LEAVE_VIEW,
+    PermissionKey.HRMS_LEAVE_APPLY,
+    PermissionKey.HRMS_SHIFTS_VIEW,
+    PermissionKey.HRMS_WORKFORCE_REQUEST_APPLY,
+    PermissionKey.HRMS_POLICIES_VIEW,
+    PermissionKey.HRMS_PAYSLIPS_SELF_VIEW,
+    PermissionKey.HRMS_EXPENSES_APPLY,
+    PermissionKey.LOCATION_INTEL_TRACKED,
     PermissionKey.CUSTOM_FIELD_VIEW,
     PermissionKey.REPORTS_VIEW_OWN,
     PermissionKey.REPORTS_EXPORT_CSV,
@@ -1381,6 +1829,7 @@ export const WORKSPACE_ROLE_PERMISSIONS: Record<SystemRoleKey, PermissionKey[]> 
     PermissionKey.IDEA_PROMOTE,
     PermissionKey.IDEA_SCHEDULE,
     PermissionKey.APPROVAL_DELEGATE,
+    PermissionKey.TEAM_READ,
   ],
   [SystemRoleKey.PROJECT_COLLABORATOR]: [
     PermissionKey.WORKSPACE_READ,
@@ -1419,6 +1868,7 @@ export const WORKSPACE_ROLE_PERMISSIONS: Record<SystemRoleKey, PermissionKey[]> 
     PermissionKey.NOTIFICATIONS_VIEW,
     PermissionKey.APPROVAL_READ,
     PermissionKey.IDEA_READ,
+    PermissionKey.TEAM_READ,
   ],
   [SystemRoleKey.GUEST]: [
     PermissionKey.WORKSPACE_READ,
@@ -1436,14 +1886,22 @@ export function getDefaultRolePermissionScope(
   roleKey: SystemRoleKey | string,
   permissionKey: PermissionKey | string,
 ): PermissionScope {
+  if (
+    permissionKey === PermissionKey.HRMS_PAYSLIPS_SELF_VIEW ||
+    permissionKey === PermissionKey.HRMS_EXPENSES_APPLY
+  ) {
+    return PermissionScope.OWN;
+  }
+
   if (roleKey === SystemRoleKey.OWNER || roleKey === SystemRoleKey.ADMIN) {
     return PermissionScope.ALL;
   }
 
-  if (roleKey === SystemRoleKey.MANAGER) {
+  if (roleKey === SystemRoleKey.MANAGER || roleKey === SystemRoleKey.REPORTING_MANAGER) {
     if (
       permissionKey.startsWith('task.') ||
       permissionKey.startsWith('employees.') ||
+      permissionKey.startsWith('hrms.') ||
       permissionKey.startsWith('attendance.') ||
       permissionKey.startsWith('leave.') ||
       permissionKey.startsWith('workload.') ||
@@ -1458,7 +1916,7 @@ export function getDefaultRolePermissionScope(
   }
 
   if (roleKey === SystemRoleKey.DEPARTMENT_HEAD) {
-    return /^(task|employees|attendance|leave|workload|reports|departments|analytics|workspace\.members)\./.test(
+    return /^(task|employees|hrms|attendance|leave|workload|reports|departments|analytics|location_intel|workspace\.members)\./.test(
       permissionKey,
     )
       ? PermissionScope.DEPARTMENT
@@ -1466,15 +1924,20 @@ export function getDefaultRolePermissionScope(
   }
 
   if (roleKey === SystemRoleKey.PROJECT_MANAGER) {
-    if (/^(attendance|leave|employees)\./.test(permissionKey)) return PermissionScope.OWN;
+    if (/^(attendance|leave|employees|hrms)\./.test(permissionKey)) return PermissionScope.OWN;
     if (permissionKey.startsWith('workspace.members.')) return PermissionScope.TEAM;
     return /^(project|task|task_list|folder|reports|workload|analytics)\./.test(permissionKey)
       ? PermissionScope.SELECTED_PROJECTS
       : PermissionScope.ASSIGNED;
   }
 
-  if (roleKey === SystemRoleKey.HR_MANAGER) {
-    return /^(employees|attendance|leave|departments|workspace\.members)\./.test(permissionKey)
+  if (
+    roleKey === SystemRoleKey.HR_ADMIN ||
+    roleKey === SystemRoleKey.HR_MANAGER ||
+    roleKey === SystemRoleKey.HR_EXECUTIVE ||
+    roleKey === SystemRoleKey.PAYROLL_MANAGER
+  ) {
+    return /^(employees|hrms|attendance|leave|departments|workspace\.members|org_hierarchy)\./.test(permissionKey)
       ? PermissionScope.ALL
       : PermissionScope.ASSIGNED;
   }
@@ -1485,6 +1948,7 @@ export function getDefaultRolePermissionScope(
     }
     if (
       permissionKey.startsWith('employees.') ||
+      permissionKey.startsWith('hrms.') ||
       permissionKey.startsWith('attendance.') ||
       permissionKey.startsWith('leave.') ||
       permissionKey.startsWith('reports.') ||
@@ -1526,6 +1990,7 @@ export type WorkspaceModuleKey =
   | 'checklists'
   | 'attendance'
   | 'leave'
+  | 'hrms'
   | 'approvals'
   | 'automation'
   | 'reports'
@@ -1546,6 +2011,7 @@ export const ALL_WORKSPACE_MODULES: WorkspaceModuleKey[] = [
   'checklists',
   'attendance',
   'leave',
+  'hrms',
   'approvals',
   'automation',
   'reports',
@@ -1594,6 +2060,7 @@ export const ORGANIZATIONAL_ONLY_MODULES: WorkspaceModuleKey[] = [
   'clients',
   'attendance',
   'leave',
+  'hrms',
   'approvals',
   'automation',
   'billing',
@@ -1616,6 +2083,7 @@ export function resolveDefaultWorkspaceModules(workspaceType?: string | null): W
 }
 
 export function getModuleForPermissionKey(permissionKey: string): WorkspaceModuleKey | null {
+  if (permissionKey.startsWith('hrms.')) return 'hrms';
   if (permissionKey.startsWith('attendance.')) return 'attendance';
   if (permissionKey.startsWith('leave.')) return 'leave';
   if (permissionKey.startsWith('employees.')) return 'employees';

@@ -5,7 +5,7 @@ export interface EntitlementDefinition {
   key: string;
   kind: EntitlementKind;
   name: string;
-  group: 'Tasks' | 'People' | 'Attendance' | 'Platform' | 'Limits';
+  group: 'Tasks' | 'People' | 'Attendance' | 'HRMS' | 'Platform' | 'Limits';
   /** False = the capability is not built yet. It can be planned for, but is never granted. */
   available: boolean;
   /** LIMIT only: counted per calendar month instead of as a running total. */
@@ -49,6 +49,21 @@ export const ENTITLEMENT_CATALOG: EntitlementDefinition[] = [
   m('clients', 'Clients', 'People'),
   m('attendance', 'Attendance', 'Attendance'),
   m('leave', 'Leave Management', 'Attendance'),
+  m('hrms', 'HRMS', 'HRMS'),
+  f('hrms_directory', 'Employee Directory & Profiles', 'HRMS'),
+  f('hrms_org_structure', 'Organization Structure & Chart', 'HRMS'),
+  f('hrms_documents', 'Employee Documents & Templates', 'HRMS'),
+  f('hrms_custom_fields', 'HR Custom Fields & Categories', 'HRMS'),
+  f('hrms_bulk_ops', 'Bulk Employee Import & Export', 'HRMS'),
+  f('hrms_confidential', 'Confidential HR & Bank Data', 'HRMS'),
+  f('hrms_audit', 'HR Sensitive Access Audit Trail', 'HRMS'),
+  f('hrms_leave', 'Advanced Leave Management & Ledgers', 'HRMS'),
+  f('hrms_shifts', 'Shift Planning, Rosters, Overtime & Remote Work', 'HRMS'),
+  f('hrms_policies', 'Workforce Policy Engine & Acknowledgments', 'HRMS'),
+  f('hrms_attendance_sync', 'Attendance Reconciliation & Regularization', 'HRMS'),
+  f('hrms_payroll', 'Payroll & Compensation Engine', 'HRMS'),
+  f('hrms_expenses', 'Expenses, Advances, Loans & Benefits', 'HRMS'),
+  f('hrms_payslips', 'Branded Payslips & Compensation Letters', 'HRMS'),
   m('integrations', 'Integrations', 'Platform'),
   f('custom_fields', 'Custom Fields', 'Tasks'),
   f('location_verification', 'Location Verification', 'Tasks'),
@@ -63,6 +78,7 @@ export const ENTITLEMENT_CATALOG: EntitlementDefinition[] = [
   f('webhooks', 'Webhooks', 'Platform', false),
   f('white_label', 'White Label', 'Platform', false),
   l('seats', 'Active members', 'members'),
+  l('hrms_employees_max', 'HRMS employee records', 'employees'),
   l('clients_max', 'Client accounts', 'clients'),
   l('projects_max', 'Projects', 'projects'),
   l('automations_max', 'Automations', 'rules'),

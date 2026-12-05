@@ -159,6 +159,25 @@ export class OrganizationsController {
     return this.organizationsService.removeMember(userId, organizationId, memberId);
   }
 
+  @Get(':organizationId/lifecycle/reconcile-preview')
+  @ApiOperation({ summary: 'Preview Inactive Organization / Workspace Membership Reconciliation' })
+  async previewMembershipReconciliation(
+    @CurrentUser('id') userId: string,
+    @Param('organizationId') organizationId: string,
+  ) {
+    return this.organizationsService.previewMembershipReconciliation(userId, organizationId);
+  }
+
+  @Post(':organizationId/lifecycle/reconcile')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Apply Inactive Organization / Workspace Membership Reconciliation' })
+  async applyMembershipReconciliation(
+    @CurrentUser('id') userId: string,
+    @Param('organizationId') organizationId: string,
+  ) {
+    return this.organizationsService.applyMembershipReconciliation(userId, organizationId);
+  }
+
   // --- Organization Workspaces ---
 
   @Get(':organizationId/workspaces')

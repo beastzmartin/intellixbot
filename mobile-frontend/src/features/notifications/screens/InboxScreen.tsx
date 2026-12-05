@@ -24,12 +24,13 @@ import {ScreenState} from '../../../design/components/ScreenState';
 import {Segmented} from '../../../design/components/Segmented';
 import {Text} from '../../../design/components/Text';
 import {radius, spacing, useTheme} from '../../../design/theme';
+import {parseDeepLink} from '../../../infrastructure/deep-linking';
 import {readScopedCache, writeScopedCache} from '../../../infrastructure/offline/cacheStore';
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import {useScope, useShellState} from '../../workspaces';
 import {openAcrossWorkspaces} from '../../workspaces/openAcrossWorkspaces';
-import {actOnNotification, loadInbox, markAllRead, snoozeNotification} from '../api';
-import {applyLocal, belongsInTab, categoryLabel, INBOX_PAGE_SIZE, mergeNotifications, NOTIFICATION_CATEGORIES, notificationTarget, snoozeOptions, tabQuery, type InboxTab} from '../logic';
+import {acknowledgeNotification, actOnNotification, loadInbox, markAllRead, muteItem, openNotification, snoozeNotification, type MutableResourceType} from '../api';
+import {applyLocal, belongsInTab, canMute, categoryLabel, INBOX_PAGE_SIZE, mergeNotifications, needsAck, NOTIFICATION_CATEGORIES, notificationTarget, snoozeOptions, tabQuery, type InboxTab} from '../logic';
 import {notificationCenter} from '../notificationCenter';
 import {queueNotificationAction} from '../notificationOfflineService';
 import {NotificationPageSchema, type AppNotification} from '../schemas';
@@ -38,6 +39,12 @@ const TABS: ReadonlyArray<{value: InboxTab; label: string}> = [
   {value: 'all', label: 'All'},
   {value: 'unread', label: 'Unread'},
   {value: 'mentions', label: 'Mentions'},
+  {value: 'important', label: 'Important'},
+];
+
+/** Less-used views stay one tap away so the segmented control fits a phone. */
+const MORE_VIEWS: ReadonlyArray<{value: InboxTab; label: string}> = [
+  {value: 'needs_ack', label: 'Needs acknowledgement'},
   {value: 'archived', label: 'Archived'},
 ];
 
@@ -142,6 +149,40 @@ export function InboxScreen(): React.JSX.Element {
     notificationCenter.scheduleRefresh(0);
   };
 
+  const acknowledge = async (n: AppNotification): Promise<void> => {
+    if (!online) {
+      Alert.alert('Offline', 'Acknowledging needs a connection.');
+      return;
+    }
+    const r = await acknowledgeNotification(n.id);
+    if (!r.ok) {
+      Alert.alert('Not acknowledged', r.isNetworkError ? 'This needs a connection.' : r.problem.detail ?? 'Try again.');
+      return;
+    }
+    const now = new Date().toISOString();
+    setItems(prev => prev.map(x => (x.id === n.id ? {...x, acknowledgedAt: now, readAt: x.readAt ?? now} : x)).filter(x => x.id !== n.id || tab !== 'needs_ack'));
+    notificationCenter.scheduleRefresh(0);
+  };
+
+  const mute = (n: AppNotification): void => {
+    if (!canMute(n) || n.workspaceId == null || n.resourceId == null) {
+      return;
+    }
+    const kind = (n.resourceType ?? 'item').toLowerCase();
+    Alert.alert(`Mute this ${kind}?`, 'You won’t get optional notifications about it. Ones your workspace requires still arrive. You can unmute it in notification settings.', [
+      {text: 'Cancel', style: 'cancel'},
+      {
+        text: 'Mute',
+        onPress: async () => {
+          const r = await muteItem({workspaceId: n.workspaceId as string, resourceType: (n.resourceType ?? '').toUpperCase() as MutableResourceType, resourceId: n.resourceId as string});
+          if (!r.ok) {
+            Alert.alert('Not muted', r.isNetworkError ? 'This needs a connection.' : r.problem.detail ?? 'Try again.');
+          }
+        },
+      },
+    ]);
+  };
+
   const snooze = (n: AppNotification): void => {
     if (!online) {
       Alert.alert('Offline', 'Snoozing needs a connection.');
@@ -183,15 +224,35 @@ export function InboxScreen(): React.JSX.Element {
     ]);
   };
 
-  const open = (n: AppNotification): void => {
+  const open = async (n: AppNotification): Promise<void> => {
     if (n.readAt == null) {
       void act(n, 'read');
     }
-    const target = notificationTarget(n);
-    if (target == null) {
+    let resolved = notificationTarget(n);
+    if (online) {
+      const r = await openNotification(n.id);
+      if (!r.ok && (r.status === 403 || r.status === 404)) {
+        Alert.alert('Not available', r.problem.detail ?? 'You no longer have access to this item.');
+        return;
+      }
+      if (r.ok) {
+        const deepLinkTarget = r.data.deepLink != null ? parseDeepLink(r.data.deepLink) : null;
+        if (deepLinkTarget != null) {
+          resolved = deepLinkTarget;
+        } else {
+          resolved = notificationTarget({
+            ...n,
+            workspaceId: r.data.workspaceId ?? n.workspaceId,
+            resourceType: r.data.resourceType ?? n.resourceType,
+            resourceId: r.data.resourceId ?? n.resourceId,
+          });
+        }
+      }
+    }
+    if (resolved == null) {
       return;
     }
-    openAcrossWorkspaces(target, scope, shell.phase === 'ready' ? shell.snapshot : null);
+    openAcrossWorkspaces(resolved, scope, shell.phase === 'ready' ? shell.snapshot : null);
   };
 
   const unreadHere = counts.byWorkspace[scope.workspaceId] ?? 0;
@@ -201,7 +262,8 @@ export function InboxScreen(): React.JSX.Element {
       <Text variant="caption" color="muted" accessibilityLiveRegion="polite">
         {counts.at == null ? 'Counting unread…' : `${unreadHere} unread here · ${counts.total} in all workspaces`}
       </Text>
-      <Segmented options={TABS} value={tab} onChange={setTab} />
+      <Segmented options={TABS} value={TABS.some(t => t.value === tab) ? tab : 'all'} onChange={setTab} />
+      <Chips label="More" options={[{value: '-', label: 'None'}, ...MORE_VIEWS]} value={MORE_VIEWS.some(v => v.value === tab) ? tab : '-'} onChange={v => setTab(v === '-' ? 'all' : (v as InboxTab))} />
       <Chips label="Show" options={[{value: 'here', label: scope.workspaceName}, {value: 'all', label: 'All workspaces'}]} value={onlyHere} onChange={setOnlyHere} />
       {tab !== 'mentions' && (
         <Chips
@@ -229,17 +291,33 @@ export function InboxScreen(): React.JSX.Element {
       data={items}
       keyExtractor={n => n.id}
       ListHeaderComponent={header}
-      ListEmptyComponent={<ScreenState kind="empty" message={tab === 'unread' ? 'You’re all caught up.' : 'Nothing here.'} />}
+      ListEmptyComponent={<ScreenState kind="empty" message={tab === 'unread' ? 'You’re all caught up.' : tab === 'needs_ack' ? 'Nothing is waiting for you.' : 'Nothing here.'} />}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => {setRefreshing(true); await loadFirst(); notificationCenter.scheduleRefresh(0); setRefreshing(false);}} />}
       onEndReached={() => void loadMore()}
       onEndReachedThreshold={0.4}
       ListFooterComponent={loadingMore ? <ActivityIndicator style={styles.pad} /> : items.length < total ? <Button label="Show more" variant="ghost" onPress={() => void loadMore()} style={styles.pad} /> : null}
-      renderItem={({item}) => <InboxRow n={item} onOpen={() => open(item)} onAct={a => void act(item, a)} onSnooze={() => snooze(item)} />}
+      renderItem={({item}) => (
+        <InboxRow n={item} onOpen={() => open(item)} onAct={a => void act(item, a)} onSnooze={() => snooze(item)} onAcknowledge={() => void acknowledge(item)} onMute={() => mute(item)} />
+      )}
     />
   );
 }
 
-function InboxRow({n, onOpen, onAct, onSnooze}: {n: AppNotification; onOpen: () => void; onAct: (a: 'read' | 'unread' | 'archive' | 'restore') => void; onSnooze: () => void}): React.JSX.Element {
+function InboxRow({
+  n,
+  onOpen,
+  onAct,
+  onSnooze,
+  onAcknowledge,
+  onMute,
+}: {
+  n: AppNotification;
+  onOpen: () => void;
+  onAct: (a: 'read' | 'unread' | 'archive' | 'restore') => void;
+  onSnooze: () => void;
+  onAcknowledge: () => void;
+  onMute: () => void;
+}): React.JSX.Element {
   const tokens = useTheme();
   const unread = n.readAt == null;
   const archived = n.archivedAt != null;
@@ -271,13 +349,23 @@ function InboxRow({n, onOpen, onAct, onSnooze}: {n: AppNotification; onOpen: () 
             </Text>
           )}
           <Text variant="caption" color="muted">
-            {[categoryLabel(n.category), new Date(n.createdAt).toLocaleString(), n.snoozedUntil != null ? `snoozed until ${new Date(n.snoozedUntil).toLocaleString()}` : null].filter(Boolean).join(' · ')}
+            {[
+              n.priority === 'URGENT' ? 'Urgent' : n.priority === 'HIGH' ? 'High priority' : null,
+              categoryLabel(n.category),
+              new Date(n.createdAt).toLocaleString(),
+              n.snoozedUntil != null ? `snoozed until ${new Date(n.snoozedUntil).toLocaleString()}` : null,
+              n.requiresAck === true && n.acknowledgedAt != null ? 'acknowledged' : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
           </Text>
         </Pressable>
         <View style={styles.actions}>
           <Button label={readLabel} size="sm" variant="ghost" accessibilityLabel={`${readLabel}: ${n.title}`} onPress={() => onAct(unread ? 'read' : 'unread')} />
           <Button label={archiveLabel} size="sm" variant="ghost" accessibilityLabel={`${archiveLabel}: ${n.title}`} onPress={() => onAct(archived ? 'restore' : 'archive')} />
+          {needsAck(n) && <Button label="Acknowledge" size="sm" variant="secondary" accessibilityLabel={`Acknowledge: ${n.title}`} onPress={onAcknowledge} />}
           {!archived && <Button label="Snooze" size="sm" variant="ghost" accessibilityLabel={`Snooze: ${n.title}`} onPress={onSnooze} />}
+          {!archived && canMute(n) && <Button label="Mute" size="sm" variant="ghost" accessibilityLabel={`Mute notifications about: ${n.title}`} onPress={onMute} />}
         </View>
       </View>
     </Swipeable>

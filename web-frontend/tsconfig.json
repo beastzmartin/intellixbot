@@ -32,7 +32,9 @@
     "**/*.ts",
     "**/*.tsx",
     ".next/types/**/*.ts",
-    ".next-location-qa/types/**/*.ts"
+    ".next-location-qa/types/**/*.ts",
+    ".next-notif-qa/types/**/*.ts",
+    ".next-li/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",

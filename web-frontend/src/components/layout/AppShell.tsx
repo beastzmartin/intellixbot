@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Loader2 } from 'lucide-react';
+import dynamic from 'next/dynamic';
+import { PageLoader } from '@/components/loading/PageLoader';
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 import { cn } from '@/lib/utils';
 import { Sidebar } from './Sidebar';
@@ -9,9 +10,10 @@ import { MobileNav } from './MobileNav';
 import { Header } from './Header';
 import { RouteAccessGate } from './RouteAccessGate';
 import { CommandPalette } from './CommandPalette';
-import { QuickCreateTaskModal } from '@/components/tasks/QuickCreateTaskModal';
-import { AiTaskCreatorDialog } from '@/components/tasks/ai/AiTaskCreatorDialog';
-import { AddPersonModal } from '@/components/people/AddPersonModal';
+// Heavy dialogs load only when opened, so every page starts faster.
+const QuickCreateTaskModal = dynamic(() => import('@/components/tasks/QuickCreateTaskModal').then((m) => m.QuickCreateTaskModal), { ssr: false });
+const AiTaskCreatorDialog = dynamic(() => import('@/components/tasks/ai/AiTaskCreatorDialog').then((m) => m.AiTaskCreatorDialog), { ssr: false });
+const AddPersonModal = dynamic(() => import('@/components/people/AddPersonModal').then((m) => m.AddPersonModal), { ssr: false });
 import { PlatformBanners } from '@/components/saas/PlatformBanners';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 
@@ -110,13 +112,8 @@ function AppShellFrame({ children }: { children: React.ReactNode }) {
           className="relative flex-1 px-4 py-5 sm:px-6 sm:py-6 lg:px-8 max-w-[1480px] mx-auto w-full outline-none"
         >
           {isSwitching && (
-            <div className="fixed inset-0 z-40 flex items-center justify-center bg-background/80">
-              <div className="flex items-center gap-2.5 rounded-xl border border-border bg-surface-elevated px-4 py-2.5 shadow-popover">
-                <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" strokeWidth={1.5} />
-                <span className="text-[13px] font-medium text-foreground">
-                  Switching workspace
-                </span>
-              </div>
+            <div className="fixed inset-0 z-40 bg-background/80">
+              <PageLoader variant="page" label="Switching workspace" immediate />
             </div>
           )}
           <div key={activeWorkspaceId || 'no-ws'}>
@@ -142,19 +139,23 @@ function AppShellFrame({ children }: { children: React.ReactNode }) {
         }
       />
 
+      {aiCreateOpen && (
       <AiTaskCreatorDialog
         isOpen={aiCreateOpen}
         onClose={() => setAiCreateOpen(false)}
         workspaceId={activeWorkspaceId || undefined}
       />
+      )}
 
-      <QuickCreateTaskModal
-        isOpen={quickCreateOpen}
-        onClose={() => setQuickCreateOpen(false)}
-        workspaceId={activeWorkspaceId || undefined}
-      />
+      {quickCreateOpen && (
+        <QuickCreateTaskModal
+          isOpen={quickCreateOpen}
+          onClose={() => setQuickCreateOpen(false)}
+          workspaceId={activeWorkspaceId || undefined}
+        />
+      )}
 
-      {activeWorkspaceId && (
+      {activeWorkspaceId && inviteOpen && (
         <AddPersonModal
           isOpen={inviteOpen}
           onClose={() => setInviteOpen(false)}

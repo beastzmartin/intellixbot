@@ -6,6 +6,7 @@ export type NavigationGroupKey =
   | 'admin'
   | 'integrations'
   | 'attendance'
+  | 'hrms'
   | 'client'
   | 'guest'
   | 'personal';
@@ -16,7 +17,7 @@ export interface NavigationRegistryItem {
   href: string;
   icon: string;
   group: NavigationGroupKey;
-  moduleGroup: 'tasks' | 'attendance' | 'client';
+  moduleGroup: 'tasks' | 'attendance' | 'hrms' | 'client';
   requiredPermissions?: string[];
   requiredAnyPermissions?: string[];
   requiredModule?: string;
@@ -44,6 +45,7 @@ export const NAVIGATION_GROUP_LABELS: Record<NavigationGroupKey, string> = {
   admin: 'Administration',
   integrations: 'Integrations',
   attendance: 'Attendance & HR',
+  hrms: 'HRMS',
   client: 'Client Portal',
   guest: 'Shared Access',
 };
@@ -385,6 +387,25 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     requiredPermissions: ['workspaces.view'],
     order: 190,
   },
+  // Location Intelligence: its own module gate (platform → workspace). The web sidebar hides this entry
+  // until the module is available; every route is checked on the server.
+  {
+    id: 'location-intelligence',
+    label: 'Location Intelligence',
+    href: '/location-intelligence',
+    icon: 'MapPinned',
+    group: 'operations',
+    moduleGroup: 'tasks',
+    excludeInPersonal: true,
+    excludeForGuest: true,
+    requiredAnyPermissions: [
+      'location_intel.tracked',
+      'location_intel.live_view',
+      'location_intel.reports_view',
+      'location_intel.settings_manage',
+    ],
+    order: 175,
+  },
   {
     id: 'settings',
     label: 'Workspace Settings',
@@ -501,6 +522,177 @@ export const NAVIGATION_REGISTRY: NavigationRegistryItem[] = [
     excludeForGuest: true,
     order: 280,
   },
+
+  // HRMS Module
+  {
+    id: 'hrms-dashboard',
+    label: 'HRMS Dashboard',
+    href: '/hrms',
+    icon: 'LayoutDashboard',
+    group: 'hrms',
+    moduleGroup: 'hrms',
+    requiredPermissions: ['hrms.view'],
+    requiredModule: 'hrms',
+    excludeInPersonal: true,
+    excludeForGuest: true,
+    order: 310,
+  },
+  {
+    id: 'hrms-directory',
+    label: 'People Directory',
+    href: '/hrms/directory',
+    icon: 'Users',
+    group: 'hrms',
+    moduleGroup: 'hrms',
+    requiredPermissions: ['hrms.directory.view'],
+    requiredModule: 'hrms',
+    excludeInPersonal: true,
+    excludeForGuest: true,
+    order: 320,
+  },
+  {
+    id: 'hrms-leave',
+    label: 'Leave & Balances',
+    href: '/hrms/leave',
+    icon: 'CalendarOff',
+    group: 'hrms',
+    moduleGroup: 'hrms',
+    requiredAnyPermissions: ['hrms.leave.view', 'leave.view'],
+    requiredModule: 'hrms',
+    excludeInPersonal: true,
+    excludeForGuest: true,
+    order: 324,
+  },
+  {
+    id: 'hrms-shifts',
+    label: 'Shift Planner',
+    href: '/hrms/shifts',
+    icon: 'CalendarClock',
+    group: 'hrms',
+    moduleGroup: 'hrms',
+    requiredAnyPermissions: ['hrms.shifts.view', 'hrms.attendance.sync', 'attendance.view'],
+    requiredModule: 'hrms',
+    excludeInPersonal: true,
+    excludeForGuest: true,
+    order: 326,
+  },
+  {
+    id: 'hrms-holidays',
+    label: 'Holidays',
+    href: '/hrms/holidays',
+    icon: 'CalendarDays',
+    group: 'hrms',
+    moduleGroup: 'hrms',
+    requiredAnyPermissions: ['hrms.shifts.view', 'hrms.leave.view', 'hrms.view'],
+    requiredModule: 'hrms',
+    excludeInPersonal: true,
+    excludeForGuest: true,
+    order: 328,
+  },
+  {
+    id: 'hrms-policies',
+    label: 'Workforce Policies',
+    href: '/hrms/policies',
+    icon: 'BookOpenCheck',
+    group: 'hrms',
+    moduleGroup: 'hrms',
+    requiredAnyPermissions: ['hrms.policies.view', 'hrms.view'],
+    requiredModule: 'hrms',
+    excludeInPersonal: true,
+    excludeForGuest: true,
+    order: 332,
+  },
+  {
+    id: 'hrms-approvals',
+    label: 'Approval Inbox',
+    href: '/hrms/approvals',
+    icon: 'FileCheck2',
+    group: 'hrms',
+    moduleGroup: 'hrms',
+    requiredAnyPermissions: ['hrms.leave.approve', 'hrms.workforce.approve', 'leave.approve', 'approval.read'],
+    requiredModule: 'hrms',
+    excludeInPersonal: true,
+    excludeForGuest: true,
+    order: 334,
+  },
+  {
+    id: 'hrms-org-chart',
+    label: 'Organization Chart',
+    href: '/hrms/org-chart',
+    icon: 'Network',
+    group: 'hrms',
+    moduleGroup: 'hrms',
+    requiredPermissions: ['hrms.org.view'],
+    requiredModule: 'hrms',
+    excludeInPersonal: true,
+    excludeForGuest: true,
+    order: 336,
+  },
+  {
+    id: 'hrms-payroll',
+    label: 'Payroll',
+    href: '/hrms/payroll',
+    icon: 'Wallet',
+    group: 'hrms',
+    moduleGroup: 'hrms',
+    requiredAnyPermissions: ['hrms.payroll.view', 'hrms.compensation.view', 'hrms.payroll.prepare', 'hrms.payroll.approve'],
+    requiredModule: 'hrms',
+    excludeInPersonal: true,
+    excludeForGuest: true,
+    order: 337,
+  },
+  {
+    id: 'hrms-expenses',
+    label: 'Expenses & Benefits',
+    href: '/hrms/payroll/expenses',
+    icon: 'Receipt',
+    group: 'hrms',
+    moduleGroup: 'hrms',
+    requiredAnyPermissions: ['hrms.expenses.apply', 'hrms.expenses.approve', 'hrms.loans.manage', 'hrms.payroll.view'],
+    requiredModule: 'hrms',
+    excludeInPersonal: true,
+    excludeForGuest: true,
+    order: 338,
+  },
+  {
+    id: 'hrms-payslips',
+    label: 'Payslips',
+    href: '/hrms/payroll/payslips',
+    icon: 'FileSpreadsheet',
+    group: 'hrms',
+    moduleGroup: 'hrms',
+    requiredAnyPermissions: ['hrms.payslips.self', 'hrms.payroll.view'],
+    requiredModule: 'hrms',
+    excludeInPersonal: true,
+    excludeForGuest: true,
+    order: 339,
+  },
+  {
+    id: 'hrms-documents',
+    label: 'Documents',
+    href: '/hrms/documents',
+    icon: 'FileText',
+    group: 'hrms',
+    moduleGroup: 'hrms',
+    requiredPermissions: ['hrms.documents.view'],
+    requiredModule: 'hrms',
+    excludeInPersonal: true,
+    excludeForGuest: true,
+    order: 340,
+  },
+  {
+    id: 'hrms-settings',
+    label: 'HR Settings',
+    href: '/hrms/settings',
+    icon: 'SlidersHorizontal',
+    group: 'hrms',
+    moduleGroup: 'hrms',
+    requiredAnyPermissions: ['hrms.settings.manage', 'hrms.audit.view'],
+    requiredModule: 'hrms',
+    excludeInPersonal: true,
+    excludeForGuest: true,
+    order: 350,
+  },
 ];
 
 export function resolveAuthorizedNavigation(params: {
@@ -516,6 +708,7 @@ export function resolveAuthorizedNavigation(params: {
   items: NavigationRegistryItem[];
   groups: NavigationGroupOutput[];
   attendanceAvailable: boolean;
+  hrmsAvailable: boolean;
 } {
   const wsType = (params.workspaceType || '').toUpperCase();
   const isPersonal = wsType === 'PERSONAL';
@@ -579,6 +772,7 @@ export function resolveAuthorizedNavigation(params: {
     'integrations',
     'admin',
     'attendance',
+    'hrms',
   ];
 
   const groups: NavigationGroupOutput[] = [];
@@ -599,5 +793,11 @@ export function resolveAuthorizedNavigation(params: {
     !params.isExternalClientOnly &&
     items.some((i) => i.moduleGroup === 'attendance');
 
-  return { items, groups, attendanceAvailable };
+  const hrmsAvailable =
+    !isPersonal &&
+    !isGuest &&
+    !params.isExternalClientOnly &&
+    items.some((i) => i.moduleGroup === 'hrms');
+
+  return { items, groups, attendanceAvailable, hrmsAvailable };
 }

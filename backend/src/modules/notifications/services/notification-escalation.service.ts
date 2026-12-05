@@ -2,6 +2,10 @@ import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { NotificationChannelType, NotificationPriority } from '../constants/notification.types';
 import { NotificationAuditService } from './notification-audit.service';
+import {
+  getEquivalentNotificationEventKeys,
+  normalizeNotificationEventKey,
+} from '../constants/notification-event-registry';
 
 export interface EscalationLevelStep {
   level: number;
@@ -78,7 +82,7 @@ export class NotificationEscalationService {
         workspaceId,
         name: dto.name.trim(),
         description: dto.description || null,
-        eventKey: dto.eventKey.trim(),
+        eventKey: normalizeNotificationEventKey(dto.eventKey.trim()),
         isEnabled: dto.isEnabled ?? true,
         conditionsJson: JSON.stringify(dto.conditions || {}),
         levelsJson: JSON.stringify(
@@ -133,7 +137,7 @@ export class NotificationEscalationService {
       data: {
         name: dto.name !== undefined ? dto.name.trim() : before.name,
         description: dto.description !== undefined ? dto.description : before.description,
-        eventKey: dto.eventKey !== undefined ? dto.eventKey.trim() : before.eventKey,
+        eventKey: dto.eventKey !== undefined ? normalizeNotificationEventKey(dto.eventKey.trim()) : before.eventKey,
         isEnabled: dto.isEnabled ?? before.isEnabled,
         conditionsJson: dto.conditions ? JSON.stringify(dto.conditions) : before.conditionsJson,
         levelsJson: dto.levels
@@ -201,8 +205,9 @@ export class NotificationEscalationService {
     resourceId: string;
     facts?: Record<string, any>;
   }): Promise<number> {
+    const equivalentKeys = getEquivalentNotificationEventKeys(params.eventKey);
     const policies = await this.prisma.notificationEscalationPolicy.findMany({
-      where: { workspaceId: params.workspaceId, eventKey: params.eventKey, isEnabled: true },
+      where: { workspaceId: params.workspaceId, eventKey: { in: equivalentKeys }, isEnabled: true },
     });
     if (policies.length === 0) return 0;
 

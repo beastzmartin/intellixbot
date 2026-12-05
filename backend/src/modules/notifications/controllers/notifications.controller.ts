@@ -18,6 +18,7 @@ import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { NotificationsService } from '../services/notifications.service';
 import { NotificationDeviceService } from '../services/notification-device.service';
 import { NotificationPolicyService } from '../services/notification-policy.service';
+import { NotificationProviderService } from '../services/notification-provider.service';
 import {
   NotificationQueryDto,
   SnoozeNotificationDto,
@@ -26,6 +27,8 @@ import {
   RegisterPushSubscriptionDto,
   RegisterDeviceTokenDto,
   UpdateConsentDto,
+  CreateNotificationMuteDto,
+  PushReceiptDto,
 } from '../dto/notification.dto';
 
 @ApiTags('Notifications')
@@ -37,6 +40,7 @@ export class NotificationsController {
     private readonly notificationsService: NotificationsService,
     private readonly deviceService: NotificationDeviceService,
     private readonly policyService: NotificationPolicyService,
+    private readonly providerService: NotificationProviderService,
   ) {}
 
   @Get('notifications')
@@ -127,6 +131,42 @@ export class NotificationsController {
     return this.notificationsService.cancelSnooze(userId, id);
   }
 
+  @Post('notifications/:id/acknowledge')
+  @ApiOperation({ summary: 'Acknowledge a notification that asks for acknowledgement' })
+  async acknowledge(
+    @CurrentUser('id') userId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.notificationsService.acknowledge(userId, id);
+  }
+
+  @Get('notifications/mutes')
+  @ApiOperation({ summary: 'List items the user has muted' })
+  async listMutes(@CurrentUser('id') userId: string, @Query('workspaceId') workspaceId?: string) {
+    return this.notificationsService.listMutes(userId, workspaceId);
+  }
+
+  @Post('notifications/mutes')
+  @ApiOperation({ summary: 'Mute optional notifications about a task, project, approval, idea or department' })
+  async muteResource(@CurrentUser('id') userId: string, @Body() dto: CreateNotificationMuteDto) {
+    return this.notificationsService.muteResource(userId, dto);
+  }
+
+  @Delete('notifications/mutes/:muteId')
+  @ApiOperation({ summary: 'Unmute an item' })
+  async unmuteResource(
+    @CurrentUser('id') userId: string,
+    @Param('muteId', ParseUUIDPipe) muteId: string,
+  ) {
+    return this.notificationsService.unmuteResource(userId, muteId);
+  }
+
+  @Post('notifications/push/receipts')
+  @ApiOperation({ summary: 'App receipt: confirms a push reached this device (the only source of DELIVERED for push)' })
+  async pushReceipt(@CurrentUser('id') userId: string, @Body() dto: PushReceiptDto) {
+    return this.deviceService.confirmPushReceipt(userId, dto.deliveryId);
+  }
+
   @Get('notifications/preferences')
   @ApiOperation({ summary: 'Get personal notification preferences matrix and effective policy locks' })
   async getPreferences(
@@ -185,8 +225,12 @@ export class NotificationsController {
     const configs = await this.policyService.getPlatformChannelConfigs();
     const web = configs.find((c) => c.channel === 'WEB_PUSH');
     const mobile = configs.find((c) => c.channel === 'MOBILE_PUSH');
+    const webPushEnabled = Boolean(web?.isEnabled && !web?.isForcedDisabled && web?.providerConfigured);
+    // The VAPID public key is public by design; browsers need it to subscribe.
+    const vapid = webPushEnabled ? await this.providerService.getActiveWebPushRuntimeConfig().catch(() => null) : null;
     return {
-      webPushEnabled: Boolean(web?.isEnabled && !web?.isForcedDisabled && web?.providerConfigured),
+      webPushEnabled: webPushEnabled && Boolean(vapid?.isEnabled && vapid?.isConfigured),
+      vapidPublicKey: webPushEnabled && vapid?.isEnabled && vapid?.isConfigured ? vapid.publicKey : null,
       mobilePushEnabled: Boolean(mobile?.isEnabled && !mobile?.isForcedDisabled && mobile?.providerConfigured),
     };
   }
@@ -238,5 +282,25 @@ export class NotificationsController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.notificationsService.deletePushSubscription(userId, id);
+  }
+
+  // Parameterized routes stay last so fixed paths such as /notifications/devices
+  // are not captured as a notification id.
+  @Get('notifications/:id')
+  @ApiOperation({ summary: 'Authorize and resolve single notification preview & deep link' })
+  async getNotification(
+    @CurrentUser('id') userId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.notificationsService.openNotification(userId, id);
+  }
+
+  @Post('notifications/:id/open')
+  @ApiOperation({ summary: 'Authorize deep-link open for a notification target' })
+  async openNotification(
+    @CurrentUser('id') userId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.notificationsService.openNotification(userId, id);
   }
 }

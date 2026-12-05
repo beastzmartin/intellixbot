@@ -44,17 +44,20 @@ import { ClientsModule } from './modules/clients/clients.module';
 import { ApprovalsModule } from './modules/approvals/approvals.module';
 import { WorkloadModule } from './modules/workload/workload.module';
 import { AutomationsModule } from './modules/automations/automations.module';
+import { AutomationRegistryModule } from './modules/automations/foundation/automation-foundation.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { DashboardsModule } from './modules/dashboards/dashboards.module';
 import { ReportsModule } from './modules/reports/reports.module';
 import { TaskSettingsModule } from './modules/task-settings/task-settings.module';
 import { HrModule } from './modules/hr/hr.module';
+import { HrmsModule } from './modules/hrms/hrms.module';
 import { PeopleModule } from './modules/people/people.module';
 import { SaasCoreModule } from './modules/saas/core/saas-core.module';
 import { SaasModule } from './modules/saas/saas.module';
 import { ActivityModule } from './modules/activity/activity.module';
 import { PlatformIntegrationsModule } from './modules/integrations/integrations.module';
 import { OnboardingModule } from './modules/onboarding/onboarding.module';
+import { LocationIntelligenceModule } from './modules/location-intelligence/location-intel.module';
 import { IdeasModule } from './modules/ideas/ideas.module';
 import { IntegrationsHubModule } from './modules/integrations-hub/integrations-hub.module';
 import { AiModule } from './modules/ai/ai.module';
@@ -110,12 +113,14 @@ import { AiModule } from './modules/ai/ai.module';
     ClientsModule,
     ApprovalsModule,
     WorkloadModule,
+    AutomationRegistryModule,
     AutomationsModule,
     AnalyticsModule,
     DashboardsModule,
     ReportsModule,
     TaskSettingsModule,
     HrModule,
+    HrmsModule,
     PeopleModule,
     ActivityModule,
     SaasModule,
@@ -123,6 +128,7 @@ import { AiModule } from './modules/ai/ai.module';
     IntegrationsHubModule,
     AiModule,
     OnboardingModule,
+    LocationIntelligenceModule,
   ],
   providers: [
     {

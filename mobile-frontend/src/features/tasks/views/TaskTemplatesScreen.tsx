@@ -113,15 +113,15 @@ export function TaskTemplatesScreen(): React.JSX.Element {
       )}
       {form != null ? (
         <View style={styles.form}>
-          <TextInput value={form.name} onChangeText={v => setForm({...form, name: v})} placeholder="Template name" placeholderTextColor={tokens.textDisabled} maxLength={120} accessibilityLabel="Template name" style={input} />
-          <TextInput value={form.title} onChangeText={v => setForm({...form, title: v})} placeholder="Task title" placeholderTextColor={tokens.textDisabled} maxLength={255} accessibilityLabel="Task title" style={input} />
-          <TextInput value={form.description} onChangeText={v => setForm({...form, description: v})} placeholder="Description" placeholderTextColor={tokens.textDisabled} multiline accessibilityLabel="Description" style={[...input, styles.multi]} />
+          <TextInput value={form.name} onChangeText={v => setForm({...form, name: v})} placeholder="Template name" placeholderTextColor={tokens.textMuted} maxLength={120} accessibilityLabel="Template name" style={input} />
+          <TextInput value={form.title} onChangeText={v => setForm({...form, title: v})} placeholder="Task title" placeholderTextColor={tokens.textMuted} maxLength={255} accessibilityLabel="Task title" style={input} />
+          <TextInput value={form.description} onChangeText={v => setForm({...form, description: v})} placeholder="Description" placeholderTextColor={tokens.textMuted} multiline accessibilityLabel="Description" style={[...input, styles.multi]} />
           <Segmented options={PRIORITY_OPTIONS.filter(p => p.id !== 'NONE').map(p => ({value: p.id, label: p.label}))} value={form.priority} onChange={v => setForm({...form, priority: v})} />
           <TextInput
             value={form.checklist}
             onChangeText={v => setForm({...form, checklist: v})}
             placeholder="Checklist items, one per line (optional)"
-            placeholderTextColor={tokens.textDisabled}
+            placeholderTextColor={tokens.textMuted}
             multiline
             accessibilityLabel="Checklist items, one per line"
             style={[...input, styles.multi]}

@@ -71,7 +71,9 @@ export class SaasSeedService implements OnApplicationBootstrap {
             sortOrder: i,
             entitlements: {
               create: [
-                ...GRANTABLE_KEYS.map((key) => ({ key, enabled: true })),
+                ...GRANTABLE_KEYS.filter(
+                  (key) => p.code !== PERSONAL_PLAN || (!key.startsWith('hrms') && !['employees', 'departments', 'clients', 'attendance', 'leave', 'approvals', 'automation'].includes(key)),
+                ).map((key) => ({ key, enabled: true })),
                 ...Object.entries(p.limits).map(([key, limitValue]) => ({ key, limitValue })),
               ],
             },
@@ -122,9 +124,48 @@ export class SaasSeedService implements OnApplicationBootstrap {
         keys: ['attendance', 'leave'],
         sortOrder: 20,
       },
+      {
+        code: 'HRMS',
+        name: 'HRMS',
+        description: 'Centralized employee directory, organizational structure, leave & shift scheduling, workforce policies, payroll & compensation, expenses, payslips and audit trails.',
+        keys: [
+          'hrms',
+          'hrms_directory',
+          'hrms_org_structure',
+          'hrms_documents',
+          'hrms_custom_fields',
+          'hrms_bulk_ops',
+          'hrms_confidential',
+          'hrms_audit',
+          'hrms_leave',
+          'hrms_shifts',
+          'hrms_policies',
+          'hrms_attendance_sync',
+          'hrms_payroll',
+          'hrms_expenses',
+          'hrms_payslips',
+        ],
+        sortOrder: 30,
+      },
     ];
     for (const m of modules) {
-      if (await this.prisma.billingModule.findUnique({ where: { code: m.code } })) continue;
+      const existing = await this.prisma.billingModule.findUnique({ where: { code: m.code } });
+      if (existing) {
+        if (m.code === 'HRMS') {
+          try {
+            const currentKeys: string[] = JSON.parse(existing.entitlementKeys || '[]');
+            const merged = Array.from(new Set([...currentKeys, ...m.keys]));
+            if (merged.length > currentKeys.length) {
+              await this.prisma.billingModule
+                .update({ where: { id: existing.id }, data: { entitlementKeys: JSON.stringify(merged) } })
+                .catch(() => undefined);
+            }
+          } catch {
+            // Keep existing entitlementKeys if malformed
+          }
+        }
+        continue;
+      }
       await this.prisma.billingModule
         .create({ data: { code: m.code, name: m.name, description: m.description, entitlementKeys: JSON.stringify(m.keys), currency, status: 'DRAFT', minSeats: 1, includedSeats: 0, sortOrder: m.sortOrder } })
         .catch(() => undefined);

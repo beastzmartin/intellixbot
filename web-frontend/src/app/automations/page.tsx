@@ -24,15 +24,12 @@ import {
   CreateAutomationRuleDto,
   automationsApi,
 } from '@/lib/api/automations.api';
+import { executionStatusTone } from '@/lib/automations/contract';
 import { humanize } from '@/lib/tasks/task-format';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { cn } from '@/lib/utils';
 
-const EXEC_STATUS_BADGE: Record<string, BadgeProps['variant']> = {
-  SUCCESS: 'success',
-  PARTIAL_SUCCESS: 'warning',
-  FAILED: 'destructive',
-};
+const execStatusBadge = (status: string): BadgeProps['variant'] => executionStatusTone(status);
 
 const SELECT_CLS =
   'h-9 w-full rounded-lg border border-input-border bg-input px-3 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:border-primary';
@@ -129,7 +126,7 @@ export default function AutomationsPage() {
 
     let actionConfig: Record<string, any> = {};
     if (actionType === 'UPDATE_TASK_STATUS') {
-      actionConfig = { status: actionConfigValue };
+      actionConfig = { statusId: actionConfigValue };
     } else if (actionType === 'UPDATE_TASK_PRIORITY') {
       actionConfig = { priority: actionConfigValue };
     } else if (actionType === 'ASSIGN_USER') {
@@ -182,16 +179,8 @@ export default function AutomationsPage() {
     try {
       setSimulating(true);
       setSimulationError(null);
-      const sampleTask = {
-        title: 'Sample Urgent Task',
-        priority: 'URGENT',
-        status: 'BACKLOG',
-      };
-      const res = await automationsApi.simulateRule(
-        activeWorkspaceId,
-        simulatingRule.id,
-        sampleTask,
-      );
+      // The backend dry-runs against a real task; a task picker arrives with the Automation Studio builder
+      const res = await automationsApi.simulateRule(activeWorkspaceId, simulatingRule, null);
       setSimulationResult(res);
     } catch (err: any) {
       setSimulationError(err?.message || 'Simulation failed.');
@@ -389,7 +378,7 @@ export default function AutomationsPage() {
                 className="space-y-2 rounded-xl border border-border bg-surface p-3 text-xs"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <Badge variant={EXEC_STATUS_BADGE[exec.status] ?? 'destructive'}>
+                  <Badge variant={execStatusBadge(exec.status)}>
                     {humanize(exec.status)}
                   </Badge>
                   <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
@@ -569,7 +558,7 @@ export default function AutomationsPage() {
         title="Dry-run rule simulation"
         description={
           simulatingRule
-            ? `Evaluate "${simulatingRule.name}" against a synthetic task payload without mutating records.`
+            ? `Evaluate "${simulatingRule.name}" against a task of this workspace without changing it.`
             : undefined
         }
         className="max-w-md"
@@ -606,7 +595,7 @@ export default function AutomationsPage() {
                   </Badge>
                 </div>
                 <div className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                  Simulated actions: {simulationResult.simulatedActions?.length || 0}
+                  Simulated actions: {simulationResult.actionsPlanned?.length || 0}
                 </div>
               </div>
             )}

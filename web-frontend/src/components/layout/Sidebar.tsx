@@ -25,6 +25,7 @@ import {
   resolveNavIcon,
 } from '@/lib/navigation/navigation-registry';
 import { useRealtimeChannel } from '@/lib/realtime/useRealtime';
+import { useLocationNavVisible } from '@/lib/location-intel/useLocationNav';
 
 interface SidebarProps {
   collapsed: boolean;
@@ -58,7 +59,12 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
     isExternalClientOnly,
     isLoading,
   } = useWorkspace();
-  const { activeModule, attendanceAvailable } = useModule();
+  const { activeModule, attendanceAvailable, hrmsAvailable } = useModule();
+  const locationNavVisible = useLocationNavVisible(
+    activeWorkspaceId,
+    !!hasPermission?.('location_intel.settings_manage'),
+    ['location_intel.tracked', 'location_intel.live_view', 'location_intel.reports_view', 'location_intel.settings_manage'].some((p) => hasPermission?.(p)),
+  );
   const [navCounts, setNavCounts] = useState<Record<string, number>>({});
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
 
@@ -155,12 +161,18 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
           });
 
     const targetModGroup =
-      activeModule === 'attendance' && attendanceAvailable ? 'attendance' : 'tasks';
+      activeModule === 'hrms' && hrmsAvailable
+        ? 'hrms'
+        : activeModule === 'attendance' && attendanceAvailable
+          ? 'attendance'
+          : 'tasks';
     return groups
       .map((g) => ({
         ...g,
         items: g.items.filter(
-          (i) => i.moduleGroup === targetModGroup || i.moduleGroup === 'client',
+          (i) =>
+            (i.moduleGroup === targetModGroup || i.moduleGroup === 'client') &&
+            (i.id !== 'location-intelligence' || locationNavVisible),
         ),
       }))
       .filter((g) => g.items.length > 0);
@@ -172,6 +184,8 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
     hasPermission,
     activeModule,
     attendanceAvailable,
+    hrmsAvailable,
+    locationNavVisible,
   ]);
 
   const activePerspectiveShort =
@@ -302,8 +316,8 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
         </div>
       )}
 
-      {/* Module Switcher (Tasks vs Attendance) */}
-      {attendanceAvailable && (
+      {/* Module Switcher (Tasks / Attendance / HRMS) */}
+      {(attendanceAvailable || hrmsAvailable) && (
         <div
           className={cn(
             'border-b border-sidebar-border',

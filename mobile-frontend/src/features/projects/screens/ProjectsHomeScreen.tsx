@@ -131,7 +131,7 @@ export function ProjectsHomeScreen({navigation}: Props): React.JSX.Element {
           value={search}
           onChangeText={setSearch}
           placeholder="Search projects"
-          placeholderTextColor={tokens.textDisabled}
+          placeholderTextColor={tokens.textMuted}
           accessibilityLabel="Search projects"
           style={[styles.input, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}]}
         />

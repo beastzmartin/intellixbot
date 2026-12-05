@@ -18,24 +18,14 @@
  */
 
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  Keyboard,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import {ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, } from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery} from '../../../api/scoped';
+import {Chip} from '../../../design/components/Chip';
+import {Icon} from '../../../design/components/Icon';
+import {Modal} from '../../../design/components/Modal';
 import {Button} from '../../../design/components/Button';
 import {useTheme, spacing, radius} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
@@ -507,7 +497,7 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
                 },
               ]}
               placeholder="Task title"
-              placeholderTextColor={tokens.textDisabled}
+              placeholderTextColor={tokens.textMuted}
               value={title}
               onChangeText={setTitle}
               returnKeyType="done"
@@ -542,9 +532,10 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
           <View style={[styles.pickerRow, {borderColor: tokens.hairline}]}>
             <Text style={[styles.fieldLabel, {fontFamily: fontFamilies.sansRegular, color: tokens.textSecondary}]}>Due date</Text>
             <Pressable onPress={() => setShowDeadline(true)} accessibilityRole="button" accessibilityLabel="Due date" style={styles.dueButton}>
-              <Text style={[styles.fieldValue, {fontFamily: fontFamilies.sansRegular, color: dueDate != null ? tokens.textPrimary : tokens.textDisabled}]}>
+              <Text style={[styles.fieldValue, {fontFamily: fontFamilies.sansRegular, color: dueDate != null ? tokens.textPrimary : tokens.textMuted}]}>
                 {dueDate != null ? dueLabel({dueDate, isAllDay} as Parameters<typeof dueLabel>[0])?.text ?? dueDate.slice(0, 10) : 'None'}
               </Text>
+              <Icon name="chevron-right" color={tokens.textMuted} size={12} />
             </Pressable>
           </View>
           <View style={[styles.chipRow, styles.presetRow]}>
@@ -556,18 +547,7 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
               ] as Array<[DuePreset, string]>
             ).map(([p, text]) => {
               const active = dueDate === duePresetDate(p, new Date(), workspaceTz);
-              return (
-                <Pressable
-                  key={p}
-                  onPress={() => applyDuePreset(p)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Due ${text}`}
-                  accessibilityState={{selected: active}}
-                  style={[styles.chip, {borderColor: active ? tokens.brandPrimary : tokens.borderDefault, backgroundColor: active ? tokens.brandPrimary : 'transparent'}]}
-                >
-                  <Text style={[styles.chipText, {fontFamily: fontFamilies.sansMedium, color: active ? tokens.textOnBrand : tokens.textSecondary}]}>{text}</Text>
-                </Pressable>
-              );
+              return <Chip key={p} label={text} selected={active} accessibilityLabel={`Due ${text}`} onPress={() => applyDuePreset(p)} />;
             })}
           </View>
           <Pressable
@@ -577,6 +557,7 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
             style={styles.moreRow}
           >
             <Text style={[styles.fieldValue, {fontFamily: fontFamilies.sansMedium, color: tokens.brandPrimary}]}>{more ? 'Fewer options' : `More options${advCount > 0 ? ` (${advCount} set)` : ''}`}</Text>
+            <Icon name={more ? 'chevron-up' : 'chevron-down'} color={tokens.brandPrimary} size={12} />
           </Pressable>
 
           {more && (
@@ -586,7 +567,7 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
             <TextInput
               style={[styles.descInput, {fontFamily: fontFamilies.sansRegular, color: tokens.textPrimary, borderColor: tokens.hairline}]}
               placeholder="Description (optional)"
-              placeholderTextColor={tokens.textDisabled}
+              placeholderTextColor={tokens.textMuted}
               value={description}
               onChangeText={setDescription}
               multiline
@@ -717,7 +698,7 @@ export function CreateTaskSheet({scope, visible, onClose, onCreated, defaultProj
               <TextInput
                 style={[styles.descInput, {fontFamily: fontFamilies.sansRegular, color: tokens.textPrimary, borderColor: tokens.hairline}]}
                 placeholder="Describe the task naturally (assignee, deadline, checklist)..."
-                placeholderTextColor={tokens.textDisabled}
+                placeholderTextColor={tokens.textMuted}
                 value={aiPrompt}
                 onChangeText={setAiPrompt}
                 multiline
@@ -870,8 +851,8 @@ const styles = StyleSheet.create({
   },
   fieldLabel: {fontSize: 14},
   fieldValue: {fontSize: 14},
-  moreRow: {minHeight: 44, justifyContent: 'center'},
-  dueButton: {minHeight: 44, minWidth: 88, justifyContent: 'center', alignItems: 'flex-end'},
+  moreRow: {minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, alignSelf: 'flex-start'},
+  dueButton: {minHeight: 44, minWidth: 88, flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: spacing.sm},
   chipRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
   chip: {
     paddingHorizontal: spacing.sm,

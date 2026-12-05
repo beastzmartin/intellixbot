@@ -189,10 +189,11 @@ export class WorkspacesController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Preview Dependency Impact Before Disabling Workspace Modules' })
   async getModuleDisableImpact(
+    @CurrentUser('id') userId: string,
     @Param('workspaceId') workspaceId: string,
     @Body() body: { enabledModules: string[] },
   ) {
-    return this.workspacesService.getModuleDisableImpact(workspaceId, body.enabledModules || []);
+    return this.workspacesService.getModuleDisableImpact(userId, workspaceId, body.enabledModules || []);
   }
 
   // --- Billing & Subscription ---

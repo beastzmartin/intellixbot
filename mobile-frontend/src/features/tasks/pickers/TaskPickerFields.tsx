@@ -14,6 +14,7 @@ import {Pressable, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped, useScopedQuery, type QueryState} from '../../../api/scoped';
+import {Icon} from '../../../design/components/Icon';
 import {Text} from '../../../design/components/Text';
 import {spacing, useTheme} from '../../../design/theme';
 import type {ConfirmedScope} from '../../workspaces/types';
@@ -284,12 +285,13 @@ export function PickerField({
         accessibilityLabel={`${label}: ${value}`}
         accessibilityHint="Opens a list to choose from"
         accessibilityState={{disabled: disabled === true}}
-        style={({pressed}) => [styles.field, {borderBottomColor: error != null ? tokens.semanticDanger : tokens.hairline, opacity: pressed ? 0.7 : 1}]}
+        style={({pressed}) => [styles.field, {borderBottomColor: error != null ? tokens.semanticDanger : tokens.hairline, backgroundColor: pressed ? tokens.surfacePressed : 'transparent'}]}
       >
         <Text color="secondary">{label}</Text>
         <Text numberOfLines={1} style={styles.value} color={disabled === true ? 'disabled' : 'primary'}>
           {value}
         </Text>
+        {disabled !== true && <Icon name="chevron-right" color={tokens.textMuted} size={12} />}
       </Pressable>
       {error != null && (
         <Text variant="bodySm" color="danger">
@@ -301,6 +303,6 @@ export function PickerField({
 }
 
 const styles = StyleSheet.create({
-  field: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 48, borderBottomWidth: 0.5, gap: spacing.base},
+  field: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 48, borderBottomWidth: 0.5, gap: spacing.sm},
   value: {flex: 1, textAlign: 'right'},
 });

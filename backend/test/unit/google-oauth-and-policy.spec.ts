@@ -88,13 +88,13 @@ function google(
       String(url).includes('certs')
         ? { ok: true, json: async () => ({ keys: [jwk] }) }
         : {
-            ok: true,
-            json: async () => ({
-              id_token: token(
-                overrides.claims || { email: 'G@Example.com', email_verified: true, name: 'G' },
-              ),
-            }),
-          }) as any);
+          ok: true,
+          json: async () => ({
+            id_token: token(
+              overrides.claims || { email: 'G@Example.com', email_verified: true, name: 'G' },
+            ),
+          }),
+        }) as any);
   const svc = new GoogleOAuthService(
     { get: (k: string, d: unknown) => cfg[k] ?? d } as any,
     repo,

@@ -1,4 +1,10 @@
 import { apiClient } from './client';
+import {
+  automationPaths,
+  toCreateAutomationRequest,
+  type AutomationExecutionStatus,
+  type AutomationFormDraft,
+} from '../automations/contract';
 
 export interface AutomationRule {
   id: string;
@@ -6,143 +12,96 @@ export interface AutomationRule {
   name: string;
   description?: string | null;
   status: 'DRAFT' | 'ACTIVE' | 'PAUSED' | 'DISABLED' | 'ARCHIVED';
-  executionPolicy: 'STOP_ON_FAILURE' | 'CONTINUE_INDEPENDENT';
+  executionPolicy?: 'STOP_ON_FAILURE' | 'CONTINUE_INDEPENDENT';
   activeVersion: number;
   scopeType: 'WORKSPACE' | 'PROJECT' | 'DEPARTMENT';
   scopeId?: string | null;
   createdAt: string;
-  updatedAt: string;
-  versions?: AutomationRuleVersion[];
-  _count?: {
-    executions: number;
-  };
-}
-
-export interface AutomationRuleVersion {
-  id: string;
-  version: number;
-  triggerType: string;
-  triggerConfig: any;
-  conditionsConfig: any;
-  actionsConfig: any;
-  createdAt: string;
+  updatedAt?: string;
+  activeConfig?: {
+    trigger: { triggerType: string; options?: Record<string, unknown> };
+    conditions: unknown;
+    actions: Array<{ actionType: string; config: Record<string, unknown> }>;
+  } | null;
 }
 
 export interface AutomationExecution {
   id: string;
   ruleId: string;
   triggerEvent: string;
-  status: 'SUCCESS' | 'PARTIAL_SUCCESS' | 'FAILURE' | 'SKIPPED';
-  durationMs?: number;
+  status: AutomationExecutionStatus;
+  durationMs?: number | null;
+  failureCode?: string | null;
+  /** Failure code or stored details, whichever the run has. */
   errorDetails?: string | null;
   startedAt: string;
   completedAt?: string | null;
-  actionExecutions?: AutomationActionExecution[];
-}
-
-export interface AutomationActionExecution {
-  id: string;
-  actionType: string;
-  status: 'SUCCESS' | 'FAILURE' | 'SKIPPED';
-  outputPayload?: any;
-  errorDetails?: string | null;
-  durationMs?: number;
-}
-
-export interface CreateAutomationRuleDto {
-  name: string;
-  description?: string;
-  executionPolicy?: 'STOP_ON_FAILURE' | 'CONTINUE_INDEPENDENT';
-  scopeType?: 'WORKSPACE' | 'PROJECT' | 'DEPARTMENT';
-  scopeId?: string;
-  trigger: {
-    type: string;
-    config?: Record<string, any>;
-  };
-  conditionGroup?: {
-    operator: 'AND' | 'OR';
-    conditions: Array<{
-      field: string;
-      operator: string;
-      value: any;
-    }>;
-  };
-  actions: Array<{
-    type: string;
-    config: Record<string, any>;
+  actions?: Array<{
+    id: string;
+    actionIndex: number;
+    actionType: string;
+    status: 'SUCCEEDED' | 'FAILED' | 'SKIPPED';
+    failureCode?: string | null;
   }>;
 }
 
+export type CreateAutomationRuleDto = AutomationFormDraft;
+
 export const automationsApi = {
   async listRules(workspaceId: string): Promise<AutomationRule[]> {
-    return apiClient<AutomationRule[]>(`/workspaces/${workspaceId}/automations`);
+    return apiClient<AutomationRule[]>(automationPaths.list(workspaceId));
   },
 
-  async getRule(workspaceId: string, ruleId: string): Promise<AutomationRule> {
-    return apiClient<AutomationRule>(`/workspaces/${workspaceId}/automations/${ruleId}`);
+  async getRule(_workspaceId: string, ruleId: string): Promise<AutomationRule> {
+    return apiClient<AutomationRule>(automationPaths.rule(ruleId));
   },
 
-  async createRule(workspaceId: string, data: CreateAutomationRuleDto): Promise<AutomationRule> {
-    return apiClient<AutomationRule>(`/workspaces/${workspaceId}/automations`, {
+  async createRule(workspaceId: string, draft: AutomationFormDraft): Promise<AutomationRule> {
+    return apiClient<AutomationRule>(automationPaths.create(workspaceId), {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify(toCreateAutomationRequest(draft)),
     });
   },
 
-  async updateRule(
-    workspaceId: string,
-    ruleId: string,
-    data: Partial<CreateAutomationRuleDto>,
-  ): Promise<AutomationRule> {
-    return apiClient<AutomationRule>(`/workspaces/${workspaceId}/automations/${ruleId}`, {
-      method: 'PATCH',
-      body: JSON.stringify(data),
-    });
+  async activateRule(_workspaceId: string, ruleId: string): Promise<{ success: boolean; status: string }> {
+    return apiClient(automationPaths.activate(ruleId), { method: 'POST' });
   },
 
-  async activateRule(workspaceId: string, ruleId: string): Promise<AutomationRule> {
-    return apiClient<AutomationRule>(`/workspaces/${workspaceId}/automations/${ruleId}/activate`, {
-      method: 'POST',
-    });
+  async pauseRule(_workspaceId: string, ruleId: string): Promise<{ success: boolean; status: string }> {
+    return apiClient(automationPaths.pause(ruleId), { method: 'POST' });
   },
 
-  async pauseRule(workspaceId: string, ruleId: string): Promise<AutomationRule> {
-    return apiClient<AutomationRule>(`/workspaces/${workspaceId}/automations/${ruleId}/pause`, {
-      method: 'POST',
-    });
+  async archiveRule(_workspaceId: string, ruleId: string): Promise<{ success: boolean; status: string }> {
+    return apiClient(automationPaths.archive(ruleId), { method: 'POST' });
   },
 
-  async archiveRule(workspaceId: string, ruleId: string): Promise<void> {
-    return apiClient<void>(`/workspaces/${workspaceId}/automations/${ruleId}`, {
-      method: 'DELETE',
-    });
-  },
-
+  /**
+   * Dry run against a real task of the workspace. The backend never evaluates invented sample data, so a task id
+   * is required; without one this fails with a message instead of calling a route that does not exist.
+   */
   async simulateRule(
-    workspaceId: string,
-    ruleId: string,
-    sampleTask: Record<string, any>,
+    _workspaceId: string,
+    rule: AutomationRule,
+    taskId: string | null,
   ): Promise<{
     conditionsPassed: boolean;
-    simulatedActions: Array<{ type: string; config: any; wouldExecute: boolean }>;
+    actionsPlanned: Array<{ actionType: string; config: Record<string, unknown>; willExecute: boolean }>;
   }> {
-    return apiClient<{
-      conditionsPassed: boolean;
-      simulatedActions: Array<{ type: string; config: any; wouldExecute: boolean }>;
-    }>(`/workspaces/${workspaceId}/automations/${ruleId}/simulate`, {
+    if (!taskId) throw new Error('Choose a task to test this automation against.');
+    if (!rule.activeConfig) throw new Error('This automation has no saved version to test.');
+    return apiClient(automationPaths.simulate(), {
       method: 'POST',
-      body: JSON.stringify({ sampleTask }),
+      body: JSON.stringify({
+        taskId,
+        triggerType: rule.activeConfig.trigger.triggerType,
+        ...(rule.activeConfig.conditions ? { conditions: rule.activeConfig.conditions } : {}),
+        actions: rule.activeConfig.actions,
+      }),
     });
   },
 
-  async getExecutions(
-    workspaceId: string,
-    ruleId?: string,
-    limit = 50,
-  ): Promise<AutomationExecution[]> {
-    const url = ruleId
-      ? `/workspaces/${workspaceId}/automations/${ruleId}/executions?limit=${limit}`
-      : `/workspaces/${workspaceId}/automations/executions?limit=${limit}`;
-    return apiClient<AutomationExecution[]>(url);
+  async getExecutions(_workspaceId: string, ruleId: string): Promise<AutomationExecution[]> {
+    const rows = await apiClient<AutomationExecution[]>(automationPaths.executions(ruleId));
+    return (Array.isArray(rows) ? rows : []).map((r) => ({ ...r, errorDetails: r.errorDetails ?? r.failureCode ?? null }));
   },
 };

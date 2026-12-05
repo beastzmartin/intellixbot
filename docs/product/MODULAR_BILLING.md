@@ -95,3 +95,28 @@ MRR from agreed terms of paying subscriptions (yearly ÷ 12, bundles applied; tr
 ## Settings (`/super-admin/billing/settings`)
 
 Trial on/off, length, member limit, withheld features; grace days; access after expiry; manual payments on/off, days to pay, renewal notice; currencies; tax mode and rate; seller name, address, GSTIN, state, country, SAC; invoice and receipt prefixes.
+
+## Unified Billing section and permissions (2026-12-05)
+
+### Where billing lives
+
+- **Web `/billing`** is the one billing page. Tabs: Overview, Plans (plan-based subscriptions only), Modules, Seats, Usage and limits, AI credits, Wallet, Payments and invoices, Billing details. Tabs are linkable (`/billing?tab=ai`). Settings → "AI usage & billing" and AI notification links now redirect to `/billing?tab=ai`; Settings → "Billing & Plan" links here.
+- **Personal workspaces** see a free-plan page: limits and usage, included features and AI credits from the hidden system `PERSONAL` plan (edit it in Super Admin → Subscription Plans), plus "Create a business workspace". Every purchase endpoint answers `400 NO_SUBSCRIPTION` for a personal workspace, and no subscription row is ever created for one.
+- **Mobile Account → Billing** is read-only (store billing rules; see Part 22 in `mobile-frontend/docs/NEXT_PARTS_MASTER_PROMPTS.md`): subscription status, open orders, modules and seats, limits, wallet, AI credits and invoices. Buying, paying, seats and details are done on the web.
+
+### Permissions
+
+`billing.view` reads billing and never allows a financial change. `billing.manage` still allows everything. Granular keys let an owner hand out one action:
+
+| Action | Permission | Endpoints |
+| :-- | :-- | :-- |
+| Subscription | `billing.subscription.manage` | plan quote/checkout/change/trial/cancel/resume; modular quote/checkout/renewal/trial/schedule |
+| Seats | `billing.seats.manage` | seats quote/checkout/reduce; modular seat assignment |
+| Payments | `billing.payments.make` | wallet recharge; modular order cancel and payment submission |
+| Invoices | `billing.invoices.download` | invoice and receipt PDFs (workspace and AI) |
+| Details | `billing.details.update` | `PATCH /billing/details` |
+| AI requests | `billing.ai.request` | AI credit / limit requests (also `ai.manage`) |
+
+Both billing overviews return `permissions` (`view`, `manage` and the six actions) so screens hide what the person cannot do; the server enforces every action (`403 BILLING_ACTION_FORBIDDEN`). Helper: `backend/src/modules/saas/core/billing-rights.ts`.
+
+Migration `20261221000000_billing_granular_permissions` (data only) gives `billing.invoices.download` to every role that already had `billing.view`, including custom roles, so nobody loses invoice downloads. The system Admin role gets it by default.

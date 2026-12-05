@@ -1,5 +1,50 @@
 # Prioritized Next Steps Queue
 
+## HRMS Part 03: Payroll & Compensation Engine (2026-12-05)
+1. **Deploy Migration to Dev DB**: Run `npx prisma migrate deploy` against `task_management_dev` so `20261228000000_hrms_payroll_compensation` (and prior HRMS migrations) are active locally.
+2. **Add Live PostgreSQL HTTP E2E Coverage**: Build `backend/test/e2e/hrms-payroll-postgres.e2e-spec.ts` covering statutory draft -> verify gate, full payroll run lifecycle, maker-checker enforcement, ordinary admin `403` isolation, payslip PDF generation + `HrmsPayslipAccessLog`, bank transfer CSV export, UTR reconciliation, and expense/loan payroll settlement.
+3. **Interactive Web & Mobile QA**: Walk through all 7 Web Payroll screens (`/hrms/payroll`, `/structures`, `/compensation`, `/runs`, `/expenses`, `/payslips`, `/settings`) in light/dark modes (desktop & mobile widths) plus Mobile `HrmsPayslipsScreen` and `HrmsExpensesScreen`.
+4. **Optional Native Mobile Attachments/PDF**: Wire mobile receipt upload and native PDF payslip download/share once native file modules (DEC-132) are approved.
+
+## Automation Studio (2026-12-05) — after Part 1 foundation
+
+1. Owner: supply/approve the Central Wallet Architecture (AUTO-BLK-001) and the pack's Part 5 domain list (AUTO-BLK-002).
+2. Part 2 — builders: draft save (`draft_revision` CAS) + publish endpoints (PUBLISH validation, immutable version, `legacyColumnsForStudioVersion()`), web and mobile builder screens on `GET .../automations/capabilities`, task picker for simulation (AUTO-006).
+3. Part 3 — worker: consume `toAutomationEnvelope`, select `engine = 'STUDIO_V1'`, insert executions with `execution_key`, re-validate in EXECUTE mode, then add the cutover endpoint (DEC-214); resolve AUTO-002/003/005.
+4. Optional ops: run `backfillDefinitions({ dryRun: true })` on dev/prod data and review `withIssues`.
+5. Read `docs/architecture/AUTOMATION_STUDIO_FOUNDATION.md` first.
+
+## HRMS Part 02: Workforce Management (2026-12-05)
+1. **Run `npx prisma migrate deploy` against `task_management_dev`** before starting local backend dev servers so migration `20261224000000_hrms_workforce_management` is active.
+2. **Add Live HTTP/PostgreSQL Integration Specs** covering multi-level leave approval escalation/delegation, sandwich/blackout edge cases, attendance reconciliation, shift exchange/comp-off generation, and policy exception workflows end-to-end.
+3. **Interactive Web & Mobile QA**: Verify `/hrms/leave`, `/hrms/shifts`, `/hrms/holidays`, `/hrms/policies`, `/hrms/approvals` and corresponding mobile screens (`HrmsLeaveScreen`, `HrmsShiftsScreen`, `HrmsPoliciesScreen`, `HrmsApprovalsScreen`) against a live seeded workspace.
+
+## Location Intelligence — Google Maps (2026-12-05)
+1. Owner: provide a referrer-restricted browser key (+ optional Map ID) on a test project and walk through Google rendering, place search and estimated routes (LIG-001).
+2. Owner decisions: DEC-200 packages (loader, clusterer, types), `react-native-maps`, Static Maps.
+3. Fix the Routes host in the integration connection test (LIG-002) with that module's owner.
+
+## Location Intelligence (2026-12-05)
+1. Owner review of `docs/product/LOCATION_INTELLIGENCE_REPORT.md`; decide PostGIS / partitioning / MapLibre / routing (DEC-191) and native background location (DEC-192).
+2. Re-run backend `tsc`, unit and `location-intelligence-postgres` E2E once the other session's `tasks.service.ts` / `authorization.service.ts` edits compile; rebuild and confirm the "flagged" count fix in the browser (LI-003).
+3. Super Admin walkthrough of `/super-admin/location-intelligence` (platform admin grant).
+4. Daily per-person rollups for long-range reports (LI-002); geofence evaluation for out-of-order readings (LI-005).
+5. Route Part 01's browser-side Nominatim search through the platform geocoding setting (LI-010).
+
+## Independent HRMS Module (2026-12-05)
+1. Run signed-in web browser walkthrough across `/hrms`, `/hrms/directory`, `/hrms/employees/[employeeId]`, `/hrms/org-chart`, `/hrms/documents`, `/hrms/settings`, `/billing` (HRMS module purchase/trial), and Super Admin Billing Settings (`HRMS after expiry`) in light & dark modes (desktop + 375px).
+2. Add PostgreSQL HTTP E2E coverage (`backend/test/e2e/hrms-postgres.e2e-spec.ts`) exercising modular billing subscription lifecycle, expired-policy access modes, account-less employee CRUD/link/unlink, encrypted confidential reveal auditing, and `HRMS_DOCUMENT` storage isolation.
+3. Verify mobile HRMS screens on iOS/Android once native projects exist, and wire document upload/download once DEC-132 / MOB9-002 native modules are approved.
+4. Owner review and commit in logical slices once concurrent sessions finish `AuthorizationService` edits.
+
+## Notification Engine V2 (2026-12-04)
+1. Owner review of `docs/product/NOTIFICATION_ENGINE_V2_REPORT.md`; approve `@react-native-firebase/*` (DEC-180) and provide a Firebase project + service account + APNs key.
+2. Signed-in browser walkthrough: inbox views, audience builder preview, browser push switch, Firebase admin panel (light/dark, 375px).
+3. Native projects (MOB3-001), then device tests: foreground/background, permission denial, account switch, invalid token cleanup.
+4. Build the remaining V2 items in NV2-003, starting with workspace announcements and rule conflict detection.
+5. Rename one of the two `ConsentDto` classes (NV2-007).
+
+
 ## Part 04 (2026-12-04)
 1. Owner review of `docs/product/PART04_INTEGRATION_REPORT.md` and Parts 01–03, then commit in logical pieces.
 2. Signed-in browser walkthrough (web form, admin Voice tab, dictation) in light and dark.
@@ -28,12 +73,9 @@
 4. Decide on device-integrity attestation (LOC-001) and a production geocoder (LOC-006).
 5. Nearby-tasks screens and mobile configuration screens (LOC-004).
 
-## Organizational Hierarchy & RBAC Remediation Roadmap (2026-12-04 — Pending Owner Approval)
-1. **Owner review** of `docs/audits/organizational-hierarchy/MASTER_HIERARCHY_AUDIT_REPORT.md` and `15_IMPLEMENTATION_ROADMAP.md` (`DEC-158`).
-2. **Phase 0 (P0 Security Hotfixes)**: Close unprotected/unscoped endpoints (`HIER-001`, `HIER-002`, `HIER-003`, `HIER-004`, `HIER-016`).
-3. **Phase 1 (P0 Notifications & Outbox)**: Fix 13+ dot-vs-underscore `eventKey` mismatches, privacy checks (`ADMIN` on `PRIVATE`, `[]` guest scope), and non-tx Outbox durability (`HIER-006`, `HIER-022`).
-4. **Phases 2–4 (P1 Core RBAC, Transitive Reporting & Task Access)**: Fix `ORG_INHERITED` scope/owner bypass (`HIER-008`), invalidate `Departments`/`Hierarchy` caches (`HIER-012`), deploy `HierarchyGraphService` (`HIER-005`, `HIER-011`, `HIER-018`, `HIER-019`), and deploy unified `TaskAccessService` (`HIER-010`, `HIER-014`, `HIER-017`).
-5. **Phases 5–7 (P2–P3 Structural & Parity)**: Unify `Team` under workspaces + split `TEAM` vs `DEPARTMENT` scopes (`HIER-009`), cascade offboarding + scope Socket.IO room names + harden Automations (`HIER-007`, `HIER-013`, `HIER-015`), complete Web `route-access.ts`, fix 6 mobile TS test fixture errors (`HIER-030`), and run full PostgreSQL E2E verification.
+## Organizational Hierarchy & RBAC Remediation Roadmap (2026-12-05 — Prompts 0–7 Done; Ready for Prompt 8)
+1. **Completed (`Prompt 0`–`Prompt 7`)**: Backend hierarchy, RBAC, lifecycle, notifications, task/project/automation unification, reporting graph, team unification, role evaluation, legacy v1 approval inventory/adoption, plus Prompt 7 Web route/module/loading/switch/settings gating (`route-access.ts`, `RouteAccessGate.tsx`, `WorkspaceContext.tsx`, `NotificationsPopover.tsx`, `notifications/page.tsx`) and Mobile TS hygiene (`0` errors), deep-link capability gating, revocation cache wipe (`clearWorkspaceCache`), offline replay reauthorization (`PERMISSION_REVOKED`), and Web/Mobile parity matrix.
+2. **Next (`Prompt 8`)**: Full PostgreSQL + Redis release readiness verification, EXPLAIN plan checks, rollback validation, and final rollout recommendation (`HIER-001`–`HIER-030`).
 
 ## Mobile Approvals & Ideas (2026-12-04)
 1. Owner review of the parity gaps in the report, then commit.

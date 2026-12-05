@@ -25,6 +25,22 @@ import {
   getDayBoundsInTimeZone,
 } from '../../../common/utils/timezone-date.util';
 import { TaskCompletionEngineService } from './task-completion-engine.service';
+import {
+  assertTaskReadable,
+  isTaskEligibleForReadScope,
+  resolveActorDepartmentIds,
+  resolveTaskReadContext,
+} from './task-read-policy.helper';
+import {
+  resolveLedWorkspaceTeamMemberIds,
+  resolvePrimaryReportSubtreeUserIds,
+} from '../../hr/hierarchy-graph.helper';
+import {
+  assertCanAssignTaskTargets,
+  assertDepartmentsInWorkspace,
+  assertProjectInWorkspace,
+  validateActiveInternalWorkspaceAssignees,
+} from './task-write-policy.helper';
 import { ChecklistsService } from '../../checklists/services/checklists.service';
 import { CustomFieldsService, FieldChange, TaskFieldContext } from '../../custom-fields/services/custom-fields.service';
 import { compareValues, matchesFilter, FieldShape, DisplayLookups } from '../../custom-fields/custom-field-types';
@@ -479,6 +495,9 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
   async createProjectTask(userId: string, projectId: string, dto: CreateTaskDto) {
     const devProj = this.devStore?.projects.get(projectId);
     if (devProj && this.devStore?.isDevModeActive()) {
+      if (this.projectAccess) {
+        await this.projectAccess.assertProjectAction(userId, projectId, 'create_edit_tasks');
+      }
       const existingList = Array.from(this.devStore.taskLists.values()).find(
         (tl) => tl.projectId === projectId && !tl.deletedAt,
       );
@@ -565,77 +584,32 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
    * Filters candidate assignees strictly to active internal workspace members (excluding suspended/removed/external clients).
    */
   private async validateActiveInternalAssignees(workspaceId: string, rawAssigneeIds: string[]): Promise<string[]> {
-    const uniqueIds = Array.from(new Set(rawAssigneeIds.filter(Boolean)));
-    if (uniqueIds.length === 0) return [];
-
-    const validateFromDevStore = () => {
-      const wsMembers = this.devStore!.getWorkspaceMembers(workspaceId);
-      const validIds = new Set(
-        wsMembers
-          .filter((r: any) => {
-            if (r.status !== 'ACTIVE') return false;
-            if (!r.user) return true;
-            if (r.user.deletedAt) return false;
-            if (r.user.status && r.user.status !== 'ACTIVE') return false;
-            if (r.user.accountType === 'CLIENT_EXTERNAL' || r.user.accountType === 'EXTERNAL_CLIENT') return false;
-            return true;
-          })
-          .map((r: any) => r.userId),
-      );
-      if (uniqueIds.some((id) => !validIds.has(id))) {
-        throw new BadRequestException({
-          code: 'INVALID_ASSIGNEE',
-          message: 'One or more assignees are inactive, external clients, or not active members of this workspace.',
-        });
-      }
-      return uniqueIds;
-    };
-
-    if (this.devStore?.isDevModeActive() && this.devStore.workspaces.has(workspaceId)) {
-      return validateFromDevStore();
-    }
-
     try {
-      if (typeof (this.prisma.workspaceMembership as any).findMany === 'function') {
-        const rows = await this.prisma.workspaceMembership.findMany({
-          where: { workspaceId, userId: { in: uniqueIds }, status: 'ACTIVE' },
-          select: {
-            userId: true,
-            user: { select: { id: true, status: true, deletedAt: true, accountType: true } },
-          },
-        });
+      return await validateActiveInternalWorkspaceAssignees(
+        { prisma: this.prisma, devStore: this.devStore },
+        workspaceId,
+        rawAssigneeIds,
+      );
+    } catch (err: any) {
+      if (this.devStore?.isDatabaseConnectionError(err) && this.devStore.workspaces.has(workspaceId)) {
+        const wsMembers = this.devStore.getWorkspaceMembers(workspaceId);
         const validIds = new Set(
-          rows
-            .filter((r: any) => {
-              if (!r.user) return true; // Support minimal unit-test mocks without nested user
-              if (r.user.deletedAt) return false;
-              if (r.user.status && r.user.status !== 'ACTIVE') return false;
-              if (r.user.accountType === 'CLIENT_EXTERNAL' || r.user.accountType === 'EXTERNAL_CLIENT') return false;
-              return true;
-            })
+          wsMembers
+            .filter(
+              (r: any) =>
+                r.status === 'ACTIVE' &&
+                (!r.user || (!r.user.deletedAt && (!r.user.status || r.user.status === 'ACTIVE') && r.user.accountType !== 'CLIENT_EXTERNAL' && r.user.accountType !== 'EXTERNAL_CLIENT')),
+            )
             .map((r: any) => r.userId),
         );
-        if (validIds.size !== uniqueIds.length) {
+        const uniqueIds = Array.from(new Set(rawAssigneeIds.filter(Boolean)));
+        if (uniqueIds.some((id) => !validIds.has(id))) {
           throw new BadRequestException({
             code: 'INVALID_ASSIGNEE',
             message: 'One or more assignees are inactive, external clients, or not active members of this workspace.',
           });
         }
-      } else {
-        const memberCount = await this.prisma.workspaceMembership.count({
-          where: { workspaceId, userId: { in: uniqueIds }, status: 'ACTIVE' },
-        });
-        if (memberCount !== uniqueIds.length) {
-          throw new BadRequestException({
-            code: 'INVALID_ASSIGNEE',
-            message: 'One or more assignees are not active members of this workspace.',
-          });
-        }
-      }
-      return uniqueIds;
-    } catch (err: any) {
-      if (this.devStore?.isDatabaseConnectionError(err) && this.devStore.workspaces.has(workspaceId)) {
-        return validateFromDevStore();
+        return uniqueIds;
       }
       throw err;
     }
@@ -736,8 +710,15 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     }
 
     const targetProjectId = dto.projectId || taskList.projectId || null;
-    if (targetProjectId && this.projectAccess) {
-      await this.projectAccess.assertProjectAction(userId, targetProjectId, 'create_edit_tasks');
+    if (targetProjectId) {
+      await assertProjectInWorkspace(
+        { prisma: this.prisma, devStore: this.devStore },
+        taskList.workspaceId,
+        targetProjectId,
+      );
+      if (this.projectAccess) {
+        await this.projectAccess.assertProjectAction(userId, targetProjectId, 'create_edit_tasks');
+      }
     }
 
     const createDependencies = await this.validateCreateDependencies(userId, taskList.workspaceId, dto.dependencies);
@@ -747,17 +728,36 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       dto.statusId || taskList.defaultStatusId || undefined,
     );
 
+    const inlineSubAssigneeIds = (dto.subtasks || [])
+      .map((s) => s.assigneeId)
+      .filter((id): id is string => Boolean(id));
+    const candidateAssigneeIds = Array.from(
+      new Set([...(dto.assigneeIds || []), ...inlineSubAssigneeIds].filter(Boolean)),
+    );
+
+    await assertCanAssignTaskTargets(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      {
+        actorId: userId,
+        workspaceId: taskList.workspaceId,
+        projectId: targetProjectId,
+        candidateAssigneeIds,
+        requireAssignPermissionForSelf: false,
+      },
+    );
+
     const uniqueAssigneeIds =
       dto.assigneeIds && dto.assigneeIds.length > 0
         ? await this.validateActiveInternalAssignees(taskList.workspaceId, dto.assigneeIds)
         : [];
 
-    if (uniqueAssigneeIds.length > 0 && targetProjectId && this.projectAccess?.validateAssigneesForProject) {
-      await this.projectAccess.validateAssigneesForProject(targetProjectId, uniqueAssigneeIds);
-    }
-
     const uniqueDepartmentIds = Array.from(
       new Set([...(dto.departmentId ? [dto.departmentId] : []), ...(dto.departmentIds || [])].filter(Boolean)),
+    );
+    await assertDepartmentsInWorkspace(
+      { prisma: this.prisma, devStore: this.devStore },
+      taskList.workspaceId,
+      uniqueDepartmentIds,
     );
     const primaryDepartmentId = dto.departmentId || uniqueDepartmentIds[0] || null;
 
@@ -1018,7 +1018,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
               version: 1,
             },
           });
-          if (sub.assigneeId && uniqueAssigneeIds.includes(sub.assigneeId)) {
+          if (sub.assigneeId) {
             await tx.taskAssignment.create({
               data: {
                 workspaceId: taskList.workspaceId,
@@ -1567,6 +1567,16 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     const createDependencies = await this.validateCreateDependencies(userId, workspaceId, dto.dependencies);
 
     const targetProjectId = dto.projectId || taskList.projectId || null;
+    if (targetProjectId) {
+      await assertProjectInWorkspace(
+        { prisma: this.prisma, devStore: this.devStore },
+        workspaceId,
+        targetProjectId,
+      );
+      if (this.projectAccess) {
+        await this.projectAccess.assertProjectAction(userId, targetProjectId, 'create_edit_tasks');
+      }
+    }
     const project = targetProjectId ? store.projects.get(targetProjectId) || null : null;
     const statuses = store.ensureStatuses(workspaceId);
     const status =
@@ -1582,34 +1592,23 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     const taskKey = `${prefix}-${taskNumber}`;
 
     const wsMembers = store.getWorkspaceMembers(workspaceId);
-    let uniqueAssigneeIds = Array.from(new Set((dto.assigneeIds || []).filter(Boolean)));
-    if (uniqueAssigneeIds.length === 0 && userId) {
-      uniqueAssigneeIds = [userId];
-    }
-
-    if (uniqueAssigneeIds.length > 0) {
-      const validIds = new Set(
-        wsMembers
-          .filter(
-            (m) =>
-              m.status === 'ACTIVE' &&
-              !m.user?.deletedAt &&
-              (!m.user?.status || m.user.status === 'ACTIVE') &&
-              m.user?.accountType !== 'CLIENT_EXTERNAL' &&
-              m.user?.accountType !== 'EXTERNAL_CLIENT',
-          )
-          .map((m) => m.userId),
-      );
-      if (uniqueAssigneeIds.some((uid) => !validIds.has(uid))) {
-        throw new BadRequestException({
-          code: 'INVALID_ASSIGNEE',
-          message: 'One or more assignees are inactive, external clients, or not active members of this workspace.',
-        });
-      }
-      if (targetProjectId && this.projectAccess?.validateAssigneesForProject) {
-        await this.projectAccess.validateAssigneesForProject(targetProjectId, uniqueAssigneeIds);
-      }
-    }
+    const inlineSubAssigneeIds = (dto.subtasks || [])
+      .map((s) => s.assigneeId)
+      .filter((id): id is string => Boolean(id));
+    const candidateAssigneeIds = Array.from(
+      new Set([...(dto.assigneeIds || []), ...inlineSubAssigneeIds].filter(Boolean)),
+    );
+    await assertCanAssignTaskTargets(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      {
+        actorId: userId,
+        workspaceId,
+        projectId: targetProjectId,
+        candidateAssigneeIds,
+        requireAssignPermissionForSelf: false,
+      },
+    );
+    const uniqueAssigneeIds = Array.from(new Set((dto.assigneeIds || []).filter(Boolean)));
 
     const assignments = uniqueAssigneeIds.map((uid) => {
       const m = wsMembers.find((w) => w.userId === uid);
@@ -1902,13 +1901,13 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       if (devTask.deletedAt) {
         throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
       }
-      await this.authz.assertPermission(userId, PermissionKey.TASK_READ, {
-        workspaceId: devTask.workspaceId,
-      });
-      if (devTask.projectId && this.projectAccess) {
-        await this.projectAccess.assertProjectAction(userId, devTask.projectId, 'view');
-      }
-      return this.hydrateDevTask(devTask);
+      const hydrated = this.hydrateDevTask(devTask);
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        hydrated,
+      );
+      return hydrated;
     }
 
     try {
@@ -1917,6 +1916,18 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         include: {
           status: true,
           project: { select: { id: true, name: true, identifierPrefix: true, color: true } },
+          parentTask: {
+            select: {
+              id: true,
+              projectId: true,
+              createdBy: true,
+              ownerId: true,
+              departmentId: true,
+              assignments: { select: { userId: true } },
+              watchers: { select: { userId: true } },
+              departments: { select: { departmentId: true } },
+            },
+          },
           taskList: { select: { id: true, name: true, icon: true, color: true } },
           taskGroup: { select: { id: true, name: true, color: true } },
           milestone: { select: { id: true, title: true, targetDate: true } },
@@ -2070,12 +2081,23 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
       }
 
-      await this.authz.assertPermission(userId, PermissionKey.TASK_READ, {
-        workspaceId: task.workspaceId,
-      });
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        task,
+      );
 
-      if (task.projectId && this.projectAccess) {
-        await this.projectAccess.assertProjectAction(userId, task.projectId, 'view');
+      // Filter linked tasks/subtasks to projects accessible to this caller so links do not reveal hidden projects.
+      if (this.projectAccess && typeof this.projectAccess.getAccessibleProjectIds === 'function') {
+        const accessibleSet = new Set(
+          await this.projectAccess.getAccessibleProjectIds(userId, task.workspaceId, { includeArchived: true }),
+        );
+        const allowLinked = (linked: any) => !linked?.projectId || accessibleSet.has(linked.projectId);
+        if (Array.isArray(task.subtasks)) task.subtasks = task.subtasks.filter(allowLinked);
+        if (Array.isArray(task.predecessors)) task.predecessors = task.predecessors.filter((r: any) => allowLinked(r?.predecessor));
+        if (Array.isArray(task.successors)) task.successors = task.successors.filter((r: any) => allowLinked(r?.successor));
+        if (Array.isArray(task.relationshipsA)) task.relationshipsA = task.relationshipsA.filter((r: any) => allowLinked(r?.targetTask));
+        if (Array.isArray(task.relationshipsB)) task.relationshipsB = task.relationshipsB.filter((r: any) => allowLinked(r?.sourceTask));
       }
 
       if (this.customFieldsService && task.customValues?.length) {
@@ -2725,9 +2747,12 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       if (devTask.deletedAt) {
         throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
       }
-      await this.authz.assertPermission(userId, PermissionKey.TASK_UPDATE, {
-        workspaceId: devTask.workspaceId,
-      });
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        this.hydrateDevTask(devTask),
+        { permission: PermissionKey.TASK_UPDATE },
+      );
       if (devTask.projectId && this.projectAccess) {
         await this.projectAccess.assertProjectAction(userId, devTask.projectId, 'create_edit_tasks');
       }
@@ -2830,9 +2855,26 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
       const wsMembers = this.devStore.getWorkspaceMembers(devTask.workspaceId);
       if (dto.assigneeIds !== undefined) {
+        const effectiveDevProjectId = dto.projectId !== undefined ? dto.projectId || null : devTask.projectId;
+        const existingDevIds = new Set<string>((devTask.assignments || []).map((a: any) => a.userId));
         const uniqueAssignees = await this.validateActiveInternalAssignees(devTask.workspaceId, dto.assigneeIds);
-        if (devTask.projectId && this.projectAccess?.validateAssigneesForProject) {
-          await this.projectAccess.validateAssigneesForProject(devTask.projectId, uniqueAssignees);
+        const addedDevTargets = uniqueAssignees.filter((id) => !existingDevIds.has(id));
+        const removedDevOtherTargets = Array.from(existingDevIds).filter(
+          (id) => id !== userId && !uniqueAssignees.includes(id),
+        );
+        await assertCanAssignTaskTargets(
+          { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+          {
+            actorId: userId,
+            workspaceId: devTask.workspaceId,
+            projectId: effectiveDevProjectId,
+            candidateAssigneeIds: Array.from(new Set([...addedDevTargets, ...removedDevOtherTargets])),
+            requireAssignPermissionForSelf: false,
+            skipProjectPolicyCheck: true,
+          },
+        );
+        if (effectiveDevProjectId && uniqueAssignees.length > 0 && this.projectAccess?.validateAssigneesForProject) {
+          await this.projectAccess.validateAssigneesForProject(effectiveDevProjectId, uniqueAssignees);
         }
         devTask.assignments = uniqueAssignees.map((uid) => ({
           id: this.devStore!.nextId('assign'),
@@ -3139,9 +3181,12 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     const task: any = await this.getTask(userId, taskId);
 
-    await this.authz.assertPermission(userId, PermissionKey.TASK_UPDATE, {
-      workspaceId: task.workspaceId,
-    });
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      task,
+      { permission: PermissionKey.TASK_UPDATE },
+    );
     await this.assertPlanOptions(task.workspaceId, dto, task);
 
     if (task.projectId && this.projectAccess) {
@@ -3160,8 +3205,29 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     // Validate assignees & departments before starting mutation transaction
     let validatedAssigneeIds: string[] | undefined;
     if (dto.assigneeIds !== undefined) {
-      validatedAssigneeIds = await this.validateActiveInternalAssignees(task.workspaceId, dto.assigneeIds);
       const effectiveProjectId = dto.projectId !== undefined ? dto.projectId || null : task.projectId;
+      await assertProjectInWorkspace(
+        { prisma: this.prisma, devStore: this.devStore },
+        task.workspaceId,
+        effectiveProjectId,
+      );
+      validatedAssigneeIds = await this.validateActiveInternalAssignees(task.workspaceId, dto.assigneeIds);
+      const existingTargetIds = new Set<string>((task.assignments || []).map((a: any) => a.userId));
+      const addedTargetIds = validatedAssigneeIds.filter((id) => !existingTargetIds.has(id));
+      const removedOtherIds = Array.from(existingTargetIds).filter(
+        (id) => id !== userId && !validatedAssigneeIds!.includes(id),
+      );
+      await assertCanAssignTaskTargets(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        {
+          actorId: userId,
+          workspaceId: task.workspaceId,
+          projectId: effectiveProjectId,
+          candidateAssigneeIds: Array.from(new Set([...addedTargetIds, ...removedOtherIds])),
+          requireAssignPermissionForSelf: false,
+          skipProjectPolicyCheck: true,
+        },
+      );
       if (effectiveProjectId && validatedAssigneeIds.length > 0 && this.projectAccess?.validateAssigneesForProject) {
         await this.projectAccess.validateAssigneesForProject(effectiveProjectId, validatedAssigneeIds);
       }
@@ -3672,12 +3738,26 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     }
 
     if (validatedAssigneeIds) {
-      for (const assigneeId of validatedAssigneeIds) {
-        if (!existingAssigneeIds.has(assigneeId)) {
+      const addedIds = validatedAssigneeIds.filter((id) => !existingAssigneeIds.has(id));
+      const removedIds = Array.from(existingAssigneeIds).filter((id) => !validatedAssigneeIds.includes(id));
+      if (removedIds.length > 0 && addedIds.length > 0) {
+        await this.emitTaskEvent('task.reassigned', task.workspaceId, userId, taskId, updated.version, {
+          assignedUserId: addedIds[0],
+          assigneeIds: addedIds,
+          previousAssigneeIds: removedIds,
+          taskKey: task.taskKey,
+          taskTitle: updated.title,
+          projectId: updated.projectId || null,
+          departmentId: updated.departmentId || null,
+        });
+      } else {
+        for (const assigneeId of addedIds) {
           await this.emitTaskEvent('task.assignee.added', task.workspaceId, userId, taskId, updated.version, {
             assignedUserId: assigneeId,
             taskKey: task.taskKey,
             taskTitle: updated.title,
+            projectId: updated.projectId || null,
+            departmentId: updated.departmentId || null,
           });
         }
       }
@@ -3754,15 +3834,31 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       metadata: { newVersion: updated.version, changedFields },
     });
 
+    const statusOnlyChange = changedFields.length === 1 && changedFields[0] === 'statusId';
     await this.emitTaskEvent('task.updated', task.workspaceId, userId, taskId, updated.version, {
       changedFields,
       statusId: updated.statusId,
+      taskKey: task.taskKey,
+      taskTitle: updated.title,
+      projectId: updated.projectId || null,
+      departmentId: updated.departmentId || null,
+      priority: updated.priority,
+      dueDate: updated.dueDate ? new Date(updated.dueDate).toISOString() : null,
+      priorityChanged: changedFields.includes('priority'),
+      dueDateChanged: changedFields.includes('dueDate'),
+      suppressNotification: statusOnlyChange,
     });
     if (!pendingDoneStatusId && newStatusCategory && dto.statusId !== task.statusId) {
       await this.emitTaskEvent('task.status.changed', task.workspaceId, userId, taskId, updated.version, {
         previousStatusId: task.statusId,
         newStatusId: updated.statusId,
         newStatusCategory,
+        taskKey: task.taskKey,
+        taskTitle: updated.title,
+        oldStatus: task.status?.name || '',
+        newStatus: (updated as any).status?.name || newStatusCategory,
+        projectId: updated.projectId || null,
+        departmentId: updated.departmentId || null,
       });
     }
 
@@ -3787,9 +3883,12 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     }
     const devTask = this.devStore?.tasks.get(taskId);
     if (devTask && this.devStore?.isDevModeActive()) {
-      await this.authz.assertPermission(userId, PermissionKey.TASK_COMPLETE, {
-        workspaceId: devTask.workspaceId,
-      });
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        this.hydrateDevTask(devTask),
+        { permission: PermissionKey.TASK_COMPLETE },
+      );
       if (devTask.projectId && this.projectAccess) {
         await this.projectAccess.assertProjectAction(userId, devTask.projectId, 'create_edit_tasks');
       }
@@ -3843,7 +3942,20 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       include: {
         status: true,
         assignments: { select: { userId: true } },
+        watchers: { select: { userId: true } },
         departments: { select: { departmentId: true } },
+        parentTask: {
+          select: {
+            id: true,
+            projectId: true,
+            createdBy: true,
+            ownerId: true,
+            departmentId: true,
+            assignments: { select: { userId: true } },
+            watchers: { select: { userId: true } },
+            departments: { select: { departmentId: true } },
+          },
+        },
         labels: { select: { labelId: true } },
         customValues: { select: { customFieldId: true, value: true } },
       },
@@ -3853,9 +3965,12 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
     }
 
-    await this.authz.assertPermission(userId, PermissionKey.TASK_COMPLETE, {
-      workspaceId: task.workspaceId,
-    });
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      task,
+      { permission: PermissionKey.TASK_COMPLETE },
+    );
 
     if (task.projectId && this.projectAccess) {
       await this.projectAccess.assertProjectAction(userId, task.projectId, 'create_edit_tasks');
@@ -4020,9 +4135,12 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
   async reopenTask(userId: string, taskId: string) {
     const devTask = this.devStore?.tasks.get(taskId);
     if (devTask && this.devStore?.isDevModeActive()) {
-      await this.authz.assertPermission(userId, PermissionKey.TASK_REOPEN, {
-        workspaceId: devTask.workspaceId,
-      });
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        this.hydrateDevTask(devTask),
+        { permission: PermissionKey.TASK_REOPEN },
+      );
       if (devTask.projectId && this.projectAccess) {
         await this.projectAccess.assertProjectAction(userId, devTask.projectId, 'create_edit_tasks');
       }
@@ -4062,16 +4180,33 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     const task = await this.prisma.task.findUnique({
       where: { id: taskId },
-      select: { id: true, taskKey: true, title: true, workspaceId: true, projectId: true, parentTaskId: true, deletedAt: true },
+      select: {
+        id: true,
+        taskKey: true,
+        title: true,
+        workspaceId: true,
+        projectId: true,
+        parentTaskId: true,
+        createdBy: true,
+        ownerId: true,
+        departmentId: true,
+        deletedAt: true,
+      },
     });
 
     if (!task || task.deletedAt) {
       throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
     }
 
-    await this.authz.assertPermission(userId, PermissionKey.TASK_REOPEN, {
-      workspaceId: task.workspaceId,
-    });
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      task,
+      { permission: PermissionKey.TASK_REOPEN },
+    );
+    if (task.projectId && this.projectAccess) {
+      await this.projectAccess.assertProjectAction(userId, task.projectId, 'create_edit_tasks');
+    }
     await this.approvalGate?.reopen(userId, taskId);
 
     await this.taskStatusesService.ensureDefaultStatuses(task.workspaceId);
@@ -4156,8 +4291,32 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       if (devParent.deletedAt) {
         throw new NotFoundException({ code: 'PARENT_TASK_NOT_FOUND', message: 'Parent task not found.' });
       }
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        this.hydrateDevTask(devParent),
+      );
       await this.authz.assertPermission(userId, PermissionKey.TASK_CREATE, {
         workspaceId: devParent.workspaceId,
+      });
+      if (devParent.projectId && this.projectAccess) {
+        await this.projectAccess.assertProjectAction(userId, devParent.projectId, 'create_edit_tasks');
+      }
+      const uniqueDevAssignees = await assertCanAssignTaskTargets(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        {
+          actorId: userId,
+          workspaceId: devParent.workspaceId,
+          projectId: devParent.projectId,
+          candidateAssigneeIds: dto.assigneeIds || [],
+          requireAssignPermissionForSelf: false,
+        },
+      );
+      await this.assertWorkloadAllowedForAssignees(userId, devParent.workspaceId, uniqueDevAssignees, {
+        projectId: devParent.projectId,
+        departmentId: devParent.departmentId,
+        estimatedMinutes: dto.estimatedMinutes,
+        priority: dto.priority,
       });
       const statuses = this.devStore.ensureStatuses(devParent.workspaceId);
       const status =
@@ -4168,7 +4327,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         (t) => t.parentTaskId === parentTaskId && !t.deletedAt,
       );
       const wsMembers = this.devStore.getWorkspaceMembers(devParent.workspaceId);
-      const assignments = (dto.assigneeIds || []).map((uid) => ({
+      const assignments = uniqueDevAssignees.map((uid) => ({
         id: this.devStore!.nextId('assign'),
         workspaceId: devParent.workspaceId,
         userId: uid,
@@ -4229,15 +4388,67 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     const parent = await this.prisma.task.findUnique({
       where: { id: parentTaskId },
-      select: { id: true, workspaceId: true, projectId: true, taskListId: true, deletedAt: true },
+      select: {
+        id: true,
+        workspaceId: true,
+        projectId: true,
+        taskListId: true,
+        createdBy: true,
+        ownerId: true,
+        departmentId: true,
+        deletedAt: true,
+        assignments: { select: { userId: true } },
+        watchers: { select: { userId: true } },
+        departments: { select: { departmentId: true } },
+        parentTask: {
+          select: {
+            id: true,
+            projectId: true,
+            createdBy: true,
+            ownerId: true,
+            departmentId: true,
+            assignments: { select: { userId: true } },
+            watchers: { select: { userId: true } },
+            departments: { select: { departmentId: true } },
+          },
+        },
+      },
     });
 
     if (!parent || parent.deletedAt) {
       throw new NotFoundException({ code: 'PARENT_TASK_NOT_FOUND', message: 'Parent task not found.' });
     }
 
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      parent,
+    );
+
     await this.authz.assertPermission(userId, PermissionKey.TASK_CREATE, {
       workspaceId: parent.workspaceId,
+    });
+
+    if (parent.projectId && this.projectAccess) {
+      await this.projectAccess.assertProjectAction(userId, parent.projectId, 'create_edit_tasks');
+    }
+
+    const uniqueSubAssigneeIds = await assertCanAssignTaskTargets(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      {
+        actorId: userId,
+        workspaceId: parent.workspaceId,
+        projectId: parent.projectId,
+        candidateAssigneeIds: dto.assigneeIds || [],
+        requireAssignPermissionForSelf: false,
+      },
+    );
+
+    await this.assertWorkloadAllowedForAssignees(userId, parent.workspaceId, uniqueSubAssigneeIds, {
+      projectId: parent.projectId,
+      departmentId: parent.departmentId,
+      estimatedMinutes: dto.estimatedMinutes,
+      priority: dto.priority,
     });
 
     await this.calculateDepthAndVerifyNoCycle(null, parentTaskId);
@@ -4284,9 +4495,9 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         },
       });
 
-      if (dto.assigneeIds && dto.assigneeIds.length > 0) {
+      if (uniqueSubAssigneeIds.length > 0) {
         await tx.taskAssignment.createMany({
-          data: dto.assigneeIds.map((assigneeId) => ({
+          data: uniqueSubAssigneeIds.map((assigneeId) => ({
             workspaceId: parent.workspaceId,
             taskId: created.id,
             userId: assigneeId,
@@ -4326,9 +4537,15 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     const devTask = this.devStore?.tasks.get(taskId);
     if (devTask && this.devStore?.isDevModeActive()) {
-      await this.authz.assertPermission(userId, PermissionKey.TASK_UPDATE, {
-        workspaceId: devTask.workspaceId,
-      });
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        this.hydrateDevTask(devTask),
+        { permission: PermissionKey.TASK_UPDATE },
+      );
+      if (devTask.projectId && this.projectAccess) {
+        await this.projectAccess.assertProjectAction(userId, devTask.projectId, 'create_edit_tasks');
+      }
       if (targetParentId) {
         if (targetParentId === taskId) {
           throw new BadRequestException({ code: 'INVALID_PARENT_TASK', message: 'Task cannot be its own parent.' });
@@ -4337,6 +4554,11 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         if (!targetParent || targetParent.deletedAt || targetParent.workspaceId !== devTask.workspaceId) {
           throw new BadRequestException({ code: 'INVALID_PARENT_TASK', message: 'Target parent task not found.' });
         }
+        await assertTaskReadable(
+          { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+          userId,
+          this.hydrateDevTask(targetParent),
+        );
       }
       devTask.parentTaskId = targetParentId || null;
       devTask.version = (devTask.version || 1) + 1;
@@ -4350,16 +4572,28 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     const task = await this.prisma.task.findUnique({
       where: { id: taskId },
-      select: { id: true, workspaceId: true, projectId: true, parentTaskId: true, deletedAt: true },
+      select: {
+        id: true,
+        workspaceId: true,
+        projectId: true,
+        parentTaskId: true,
+        createdBy: true,
+        ownerId: true,
+        departmentId: true,
+        deletedAt: true,
+      },
     });
 
     if (!task || task.deletedAt) {
       throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
     }
 
-    await this.authz.assertPermission(userId, PermissionKey.TASK_UPDATE, {
-      workspaceId: task.workspaceId,
-    });
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      task,
+      { permission: PermissionKey.TASK_UPDATE },
+    );
 
     if (task.projectId && this.projectAccess) {
       await this.projectAccess.assertProjectAction(userId, task.projectId, 'create_edit_tasks');
@@ -4368,7 +4602,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     if (targetParentId) {
       const targetParent = await this.prisma.task.findUnique({
         where: { id: targetParentId },
-        select: { id: true, workspaceId: true, deletedAt: true },
+        select: { id: true, workspaceId: true, projectId: true, createdBy: true, ownerId: true, departmentId: true, deletedAt: true },
       });
 
       if (!targetParent || targetParent.deletedAt || targetParent.workspaceId !== task.workspaceId) {
@@ -4377,6 +4611,12 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
           message: 'Target parent task not found in this workspace.',
         });
       }
+
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        targetParent,
+      );
 
       await this.calculateDepthAndVerifyNoCycle(taskId, targetParentId);
     }
@@ -4410,13 +4650,22 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
   async assignUsers(userId: string, taskId: string, dto: AssignTaskDto) {
     const devTask = this.devStore?.tasks.get(taskId);
     if (devTask && this.devStore?.isDevModeActive()) {
-      await this.authz.assertPermission(userId, PermissionKey.TASK_ASSIGN, {
-        workspaceId: devTask.workspaceId,
-      });
-      const uniqueUserIds = await this.validateActiveInternalAssignees(devTask.workspaceId, dto.userIds);
-      if (devTask.projectId && this.projectAccess?.validateAssigneesForProject) {
-        await this.projectAccess.validateAssigneesForProject(devTask.projectId, uniqueUserIds);
-      }
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        this.hydrateDevTask(devTask),
+        { permission: PermissionKey.TASK_ASSIGN },
+      );
+      const uniqueUserIds = await assertCanAssignTaskTargets(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        {
+          actorId: userId,
+          workspaceId: devTask.workspaceId,
+          projectId: devTask.projectId,
+          candidateAssigneeIds: dto.userIds || [],
+          requireAssignPermissionForSelf: true,
+        },
+      );
       const existingIds = new Set((devTask.assignments || []).map((a: any) => a.userId));
       const wsMembers = this.devStore.getWorkspaceMembers(devTask.workspaceId);
       devTask.assignments = devTask.assignments || [];
@@ -4438,27 +4687,41 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     const task = await this.prisma.task.findUnique({
       where: { id: taskId },
-      select: { id: true, taskKey: true, title: true, workspaceId: true, projectId: true, deletedAt: true },
+      select: {
+        id: true,
+        taskKey: true,
+        title: true,
+        workspaceId: true,
+        projectId: true,
+        parentTaskId: true,
+        createdBy: true,
+        ownerId: true,
+        departmentId: true,
+        deletedAt: true,
+      },
     });
 
     if (!task || task.deletedAt) {
       throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
     }
 
-    await this.authz.assertPermission(userId, PermissionKey.TASK_ASSIGN, {
-      workspaceId: task.workspaceId,
-    });
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      task,
+      { permission: PermissionKey.TASK_ASSIGN },
+    );
 
-    if (task.projectId && this.projectAccess) {
-      await this.projectAccess.assertProjectAction(userId, task.projectId, 'assign_tasks');
-    }
-
-    // Verify all candidate assignees are active internal members of workspace (deduplicated, excluding external clients)
-    const uniqueUserIds = await this.validateActiveInternalAssignees(task.workspaceId, dto.userIds);
-
-    if (task.projectId && this.projectAccess?.validateAssigneesForProject) {
-      await this.projectAccess.validateAssigneesForProject(task.projectId, uniqueUserIds);
-    }
+    const uniqueUserIds = await assertCanAssignTaskTargets(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      {
+        actorId: userId,
+        workspaceId: task.workspaceId,
+        projectId: task.projectId,
+        candidateAssigneeIds: dto.userIds || [],
+        requireAssignPermissionForSelf: true,
+      },
+    );
 
     await this.assertWorkloadAllowedForAssignees(userId, task.workspaceId, uniqueUserIds, {
       projectId: task.projectId,
@@ -4538,9 +4801,23 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
   async removeAssignee(userId: string, taskId: string, targetUserId: string) {
     const devTask = this.devStore?.tasks.get(taskId);
     if (devTask && this.devStore?.isDevModeActive()) {
-      await this.authz.assertPermission(userId, PermissionKey.TASK_ASSIGN, {
-        workspaceId: devTask.workspaceId,
-      });
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        this.hydrateDevTask(devTask),
+        { permission: PermissionKey.TASK_ASSIGN },
+      );
+      await assertCanAssignTaskTargets(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        {
+          actorId: userId,
+          workspaceId: devTask.workspaceId,
+          projectId: devTask.projectId,
+          candidateAssigneeIds: [targetUserId],
+          requireAssignPermissionForSelf: true,
+          skipProjectPolicyCheck: true,
+        },
+      );
       devTask.assignments = (devTask.assignments || []).filter((a: any) => a.userId !== targetUserId);
       devTask.updatedAt = new Date();
       await this.taskRemindersService?.rescheduleForTask(taskId).catch(() => null);
@@ -4549,16 +4826,48 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     const task = await this.prisma.task.findUnique({
       where: { id: taskId },
-      select: { id: true, taskKey: true, title: true, workspaceId: true, deletedAt: true },
+      select: {
+        id: true,
+        taskKey: true,
+        title: true,
+        workspaceId: true,
+        projectId: true,
+        parentTaskId: true,
+        createdBy: true,
+        ownerId: true,
+        departmentId: true,
+        deletedAt: true,
+      },
     });
 
     if (!task || task.deletedAt) {
       throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
     }
 
-    await this.authz.assertPermission(userId, PermissionKey.TASK_ASSIGN, {
-      workspaceId: task.workspaceId,
-    });
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      task,
+      { permission: PermissionKey.TASK_ASSIGN },
+    );
+
+    if (task.projectId && this.projectAccess) {
+      await this.projectAccess.assertProjectAction(userId, task.projectId, 'assign_tasks');
+    }
+
+    if (targetUserId !== userId) {
+      await assertCanAssignTaskTargets(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        {
+          actorId: userId,
+          workspaceId: task.workspaceId,
+          projectId: task.projectId,
+          candidateAssigneeIds: [targetUserId],
+          requireAssignPermissionForSelf: true,
+          skipProjectPolicyCheck: true,
+        },
+      );
+    }
 
     await this.prisma.taskAssignment.deleteMany({
       where: { taskId, userId: targetUserId },
@@ -4671,13 +4980,19 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
   async moveTask(userId: string, taskId: string, dto: MoveTaskDto) {
     const devTask = this.devStore?.tasks.get(taskId);
     if (devTask && this.devStore?.isDevModeActive()) {
-      await this.authz.assertPermission(userId, PermissionKey.TASK_MOVE, {
-        workspaceId: devTask.workspaceId,
-      });
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        this.hydrateDevTask(devTask),
+        { permission: PermissionKey.TASK_MOVE },
+      );
+      if (devTask.projectId && this.projectAccess) {
+        await this.projectAccess.assertProjectAction(userId, devTask.projectId, 'create_edit_tasks');
+      }
       const sourceProjId = devTask.projectId;
       const targetProjId = dto.detachFromProject ? null : dto.targetProjectId !== undefined ? dto.targetProjectId : devTask.projectId;
       const targetProj = targetProjId ? this.devStore.projects.get(targetProjId) : null;
-      if (targetProjId && !targetProj) {
+      if (targetProjId && (!targetProj || targetProj.deletedAt || targetProj.workspaceId !== devTask.workspaceId)) {
         throw new BadRequestException({ code: 'INVALID_TARGET_PROJECT', message: 'Target project not found.' });
       }
       if (targetProjId && this.projectAccess) {
@@ -4767,6 +5082,8 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         assignments: {
           include: { user: { select: { id: true, displayName: true } } },
         },
+        watchers: { select: { userId: true } },
+        departments: { select: { departmentId: true } },
       },
     });
 
@@ -4774,9 +5091,15 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
     }
 
-    await this.authz.assertPermission(userId, PermissionKey.TASK_MOVE, {
-      workspaceId: task.workspaceId,
-    });
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      task,
+      { permission: PermissionKey.TASK_MOVE },
+    );
+    if (task.projectId && this.projectAccess) {
+      await this.projectAccess.assertProjectAction(userId, task.projectId, 'create_edit_tasks');
+    }
 
     let targetList: any = null;
     let resolvedProjectId: string | null = task.projectId;
@@ -5041,6 +5364,24 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     await this.authz.assertPermission(userId, PermissionKey.TASK_CREATE, {
       workspaceId: original.workspaceId,
     });
+    if (original.projectId && this.projectAccess) {
+      await this.projectAccess.assertProjectAction(userId, original.projectId, 'create_edit_tasks');
+    }
+
+    const copiedAssigneeIds =
+      dto.includeAssignees !== false
+        ? ((original.assignments || []).map((a: any) => a.userId).filter(Boolean) as string[])
+        : [];
+    const validatedCopiedAssignees = await assertCanAssignTaskTargets(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      {
+        actorId: userId,
+        workspaceId: original.workspaceId,
+        projectId: original.projectId || null,
+        candidateAssigneeIds: copiedAssigneeIds,
+        requireAssignPermissionForSelf: false,
+      },
+    );
 
     const devOrig = this.devStore?.tasks.get(taskId);
     if (devOrig && this.devStore?.isDevModeActive()) {
@@ -5188,12 +5529,12 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         },
       });
 
-      if (dto.includeAssignees !== false && original.assignments && original.assignments.length > 0) {
+      if (validatedCopiedAssignees.length > 0) {
         await tx.taskAssignment.createMany({
-          data: original.assignments.map((a: any) => ({
+          data: validatedCopiedAssignees.map((uid: string) => ({
             workspaceId: original.workspaceId,
             taskId: copy.id,
-            userId: a.userId,
+            userId: uid,
             assignedBy: userId,
           })),
         });
@@ -6043,9 +6384,15 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
   async moveToTrash(userId: string, taskId: string) {
     const devTask = this.devStore?.tasks.get(taskId);
     if (devTask && this.devStore?.isDevModeActive()) {
-      await this.authz.assertPermission(userId, PermissionKey.TASK_DELETE, {
-        workspaceId: devTask.workspaceId,
-      });
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        this.hydrateDevTask(devTask),
+        { permission: PermissionKey.TASK_DELETE },
+      );
+      if (devTask.projectId && this.projectAccess) {
+        await this.projectAccess.assertProjectAction(userId, devTask.projectId, 'create_edit_tasks');
+      }
       devTask.deletedAt = new Date();
       devTask.version = (devTask.version || 1) + 1;
       devTask.updatedAt = new Date();
@@ -6058,16 +6405,33 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     const task = await this.prisma.task.findUnique({
       where: { id: taskId },
-      select: { id: true, taskKey: true, title: true, workspaceId: true, projectId: true, deletedAt: true },
+      select: {
+        id: true,
+        taskKey: true,
+        title: true,
+        workspaceId: true,
+        projectId: true,
+        parentTaskId: true,
+        createdBy: true,
+        ownerId: true,
+        departmentId: true,
+        deletedAt: true,
+      },
     });
 
     if (!task || task.deletedAt) {
       throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
     }
 
-    await this.authz.assertPermission(userId, PermissionKey.TASK_DELETE, {
-      workspaceId: task.workspaceId,
-    });
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      task,
+      { permission: PermissionKey.TASK_DELETE },
+    );
+    if (task.projectId && this.projectAccess) {
+      await this.projectAccess.assertProjectAction(userId, task.projectId, 'create_edit_tasks');
+    }
 
     const updated = await this.prisma.task.update({
       where: { id: taskId },
@@ -6087,9 +6451,15 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
   async restoreFromTrash(userId: string, taskId: string) {
     const devTask = this.devStore?.tasks.get(taskId);
     if (devTask && this.devStore?.isDevModeActive()) {
-      await this.authz.assertPermission(userId, PermissionKey.TASK_RESTORE, {
-        workspaceId: devTask.workspaceId,
-      });
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        this.hydrateDevTask(devTask),
+        { permission: PermissionKey.TASK_RESTORE, allowDeleted: true },
+      );
+      if (devTask.projectId && this.projectAccess) {
+        await this.projectAccess.assertProjectAction(userId, devTask.projectId, 'create_edit_tasks');
+      }
       devTask.deletedAt = null;
       devTask.version = (devTask.version || 1) + 1;
       devTask.updatedAt = new Date();
@@ -6102,16 +6472,33 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     const task = await this.prisma.task.findUnique({
       where: { id: taskId },
-      select: { id: true, taskKey: true, title: true, workspaceId: true, projectId: true, deletedAt: true },
+      select: {
+        id: true,
+        taskKey: true,
+        title: true,
+        workspaceId: true,
+        projectId: true,
+        parentTaskId: true,
+        createdBy: true,
+        ownerId: true,
+        departmentId: true,
+        deletedAt: true,
+      },
     });
 
     if (!task) {
       throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
     }
 
-    await this.authz.assertPermission(userId, PermissionKey.TASK_RESTORE, {
-      workspaceId: task.workspaceId,
-    });
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      task,
+      { permission: PermissionKey.TASK_RESTORE, allowDeleted: true },
+    );
+    if (task.projectId && this.projectAccess) {
+      await this.projectAccess.assertProjectAction(userId, task.projectId, 'create_edit_tasks');
+    }
 
     const updated = await this.prisma.task.update({
       where: { id: taskId },
@@ -6131,16 +6518,39 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       kind === 'trash' ? PermissionKey.TRASH_VIEW : PermissionKey.ARCHIVE_VIEW,
       { workspaceId },
     );
-    const [scope, projectIds] = await Promise.all([
-      this.authz.getEffectiveScope(userId, PermissionKey.TASK_READ, { workspaceId }),
-      this.projectAccess?.getAccessibleProjectIds(userId, workspaceId, { includeArchived: true }),
-    ]);
-    const and: Prisma.TaskWhereInput[] = [];
-    if (projectIds) and.push({ OR: [{ projectId: null }, { projectId: { in: projectIds } }] });
-    if (scope !== PermissionScope.ALL) {
-      and.push({ OR: [{ assignments: { some: { userId } } }, { ownerId: userId }, { createdBy: userId }] });
+    await this.authz.assertPermission(userId, PermissionKey.TASK_READ, { workspaceId });
+    const ctx = await resolveTaskReadContext(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      workspaceId,
+    );
+    if (ctx.readScope === PermissionScope.NO_ACCESS) return [];
+
+    if (this.devStore?.isDevModeActive() && this.devStore.workspaces.has(workspaceId)) {
+      return Array.from(this.devStore.tasks.values())
+        .filter((t) =>
+          t.workspaceId === workspaceId &&
+          (kind === 'trash' ? Boolean(t.deletedAt) : !t.deletedAt && Boolean(t.isArchived)),
+        )
+        .map((t) => this.hydrateDevTask(t))
+        .filter((t) =>
+          isTaskEligibleForReadScope({
+            task: t,
+            userId,
+            readScope: ctx.readScope,
+            myDeptSet: ctx.myDeptSet,
+            teamReportUserSet: ctx.teamReportUserSet,
+            accessibleProjectSet: ctx.accessibleProjectSet,
+            allowDeleted: kind === 'trash',
+          }),
+        );
     }
-    return this.prisma.task.findMany({
+
+    const and: Prisma.TaskWhereInput[] = [];
+    if (ctx.accessibleProjectSet) {
+      and.push({ OR: [{ projectId: null }, { projectId: { in: Array.from(ctx.accessibleProjectSet) } }] });
+    }
+    const rows = await this.prisma.task.findMany({
       where: {
         workspaceId,
         ...(kind === 'trash' ? { deletedAt: { not: null } } : { deletedAt: null, isArchived: true }),
@@ -6149,13 +6559,40 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       include: {
         status: true,
         project: { select: { id: true, name: true, identifierPrefix: true, color: true } },
+        departments: { select: { departmentId: true } },
+        watchers: { select: { userId: true } },
+        parentTask: {
+          select: {
+            id: true,
+            projectId: true,
+            createdBy: true,
+            ownerId: true,
+            departmentId: true,
+            assignments: { select: { userId: true } },
+            watchers: { select: { userId: true } },
+            departments: { select: { departmentId: true } },
+          },
+        },
         assignments: {
           include: { user: { select: { id: true, displayName: true, avatarUrl: true } } },
         },
       },
       orderBy: { updatedAt: 'desc' },
-      take: 200,
+      take: 500,
     });
+    return rows
+      .filter((t) =>
+        isTaskEligibleForReadScope({
+          task: t,
+          userId,
+          readScope: ctx.readScope,
+          myDeptSet: ctx.myDeptSet,
+          teamReportUserSet: ctx.teamReportUserSet,
+          accessibleProjectSet: ctx.accessibleProjectSet,
+          allowDeleted: kind === 'trash',
+        }),
+      )
+      .slice(0, 200);
   }
 
   /**
@@ -6164,25 +6601,58 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
   async getTaskActivity(userId: string, taskId: string) {
     const devTask = this.devStore?.tasks.get(taskId);
     if (devTask && this.devStore?.isDevModeActive()) {
-      await this.authz.assertPermission(userId, PermissionKey.TASK_READ, {
-        workspaceId: devTask.workspaceId,
-      });
+      if (devTask.deletedAt) {
+        throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
+      }
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        this.hydrateDevTask(devTask),
+      );
       return this.devStore.taskActivities.get(taskId) || [];
     }
 
     try {
       const task = await this.prisma.task.findUnique({
         where: { id: taskId },
-        select: { id: true, taskKey: true, title: true, workspaceId: true, deletedAt: true },
+        select: {
+          id: true,
+          taskKey: true,
+          title: true,
+          workspaceId: true,
+          projectId: true,
+          parentTaskId: true,
+          createdBy: true,
+          ownerId: true,
+          departmentId: true,
+          deletedAt: true,
+          assignments: { select: { userId: true } },
+          watchers: { select: { userId: true } },
+          departments: { select: { departmentId: true } },
+          parentTask: {
+            select: {
+              id: true,
+              projectId: true,
+              createdBy: true,
+              ownerId: true,
+              departmentId: true,
+              assignments: { select: { userId: true } },
+              watchers: { select: { userId: true } },
+              departments: { select: { departmentId: true } },
+            },
+          },
+        },
       });
 
       if (!task || task.deletedAt) {
         throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
       }
 
-      await this.authz.assertPermission(userId, PermissionKey.TASK_READ, {
-        workspaceId: task.workspaceId,
-      });
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        task,
+      );
 
       const rows = await this.prisma.taskActivity.findMany({
         where: { taskId },
@@ -6193,47 +6663,16 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       });
       return await maskFieldActivity(this.prisma, userId, task.workspaceId, rows);
     } catch (err: any) {
-      if (err instanceof NotFoundException) throw err;
-      if (this.devStore?.isDevModeActive()) return this.devStore.taskActivities.get(taskId) || [];
+      if (err instanceof NotFoundException || err instanceof ForbiddenException) throw err;
+      if (this.devStore?.isDatabaseConnectionError(err) && this.devStore?.isDevModeActive()) {
+        return this.devStore.taskActivities.get(taskId) || [];
+      }
       throw err;
     }
   }
 
   private async resolveUserDepartmentIds(userId: string, workspaceId: string): Promise<string[]> {
-    const deptIds = new Set<string>();
-    if (this.devStore?.isDevModeActive() && this.devStore.workspaces.has(workspaceId)) {
-      for (const emp of this.devStore.employees.values()) {
-        if (emp.workspaceId === workspaceId && emp.userId === userId && !emp.deletedAt && emp.departmentId) {
-          deptIds.add(emp.departmentId);
-        }
-      }
-      for (const [deptId, members] of this.devStore.departmentMembers.entries()) {
-        const dept = this.devStore.departments.get(deptId);
-        if (dept && dept.workspaceId === workspaceId && members.some((m) => m.userId === userId)) {
-          deptIds.add(deptId);
-        }
-      }
-      return Array.from(deptIds);
-    }
-
-    try {
-      const dmRows = await this.prisma.departmentMember.findMany({
-        where: { userId, department: { workspaceId } },
-        select: { departmentId: true },
-      });
-      for (const r of dmRows) deptIds.add(r.departmentId);
-
-      const empRows = await this.prisma.employee.findMany({
-        where: { workspaceId, userId, deletedAt: null },
-        select: { departmentId: true },
-      });
-      for (const e of empRows) {
-        if (e.departmentId) deptIds.add(e.departmentId);
-      }
-    } catch {
-      // Ignore secondary lookup failures safely
-    }
-    return Array.from(deptIds);
+    return resolveActorDepartmentIds({ prisma: this.prisma, devStore: this.devStore }, userId, workspaceId);
   }
 
   private getTaskDepartmentIdSet(t: any): Set<string> {
@@ -6372,6 +6811,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     accessibleProjectIds: Set<string> | null,
     dto: TaskQueryDto,
     fields: Map<string, FieldShape & { look: DisplayLookups }> = new Map(),
+    teamReportUserSet: Set<string> = new Set(),
   ) {
     const now = new Date();
     const nowMs = now.getTime();
@@ -6379,42 +6819,16 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     const { startUtc, endUtc } = getTimezoneDayBoundsUtc(now, workspaceTz || 'UTC');
 
     // 1. Enforce RBAC Scope & Project Isolation consistently across Prisma & DevFallbackStore
-    let authorized = rawTasks.filter((t) => {
-      if (t.deletedAt) return false;
-      if (t.projectId && accessibleProjectIds && !accessibleProjectIds.has(t.projectId)) return false;
-
-      if (readScope === PermissionScope.NO_ACCESS) return false;
-      if (readScope === PermissionScope.OWN) {
-        return t.createdBy === userId || t.ownerId === userId;
-      }
-      if (readScope === PermissionScope.ASSIGNED) {
-        return (
-          t.createdBy === userId ||
-          t.ownerId === userId ||
-          (t.assignments || []).some((a: any) => a.userId === userId) ||
-          (t.watchers || []).some((w: any) => w.userId === userId)
-        );
-      }
-      if (readScope === PermissionScope.SELECTED_PROJECTS) {
-        return (
-          Boolean(t.projectId) ||
-          t.createdBy === userId ||
-          t.ownerId === userId ||
-          (t.assignments || []).some((a: any) => a.userId === userId)
-        );
-      }
-      if (readScope === PermissionScope.DEPARTMENT || readScope === PermissionScope.TEAM) {
-        const isPersonal =
-          t.createdBy === userId ||
-          t.ownerId === userId ||
-          (t.assignments || []).some((a: any) => a.userId === userId) ||
-          (t.watchers || []).some((w: any) => w.userId === userId);
-        if (isPersonal) return true;
-        const deptSet = this.getTaskDepartmentIdSet(t);
-        return Array.from(deptSet).some((d) => myDeptSet.has(d));
-      }
-      return true;
-    });
+    let authorized = rawTasks.filter((t) =>
+      isTaskEligibleForReadScope({
+        task: t,
+        userId,
+        readScope,
+        myDeptSet,
+        teamReportUserSet,
+        accessibleProjectSet: accessibleProjectIds,
+      }),
+    );
 
     // Subtasks hidden by default unless explicitly requested
     if (!dto.includeSubtasks) {
@@ -6901,6 +7315,16 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       });
 
       const fields = await this.loadFieldLookup(userId, workspaceId, ws?.timezone || 'UTC', rawTasks, dto);
+      const teamReportUserSet =
+        readScope === PermissionScope.TEAM
+          ? await (async () => {
+              const [subtree, ledTeam] = await Promise.all([
+                resolvePrimaryReportSubtreeUserIds(this.prisma, workspaceId, userId, this.devStore),
+                resolveLedWorkspaceTeamMemberIds(this.prisma, workspaceId, userId, this.devStore),
+              ]);
+              return new Set([...subtree.allSubtreeUserIds, ...ledTeam.memberUserIds]);
+            })()
+          : new Set<string>();
 
       return this.applyFacetFiltersSortCountsAndPaginate(
         rawTasks,
@@ -6912,6 +7336,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         accessibleProjectSet,
         dto,
         fields,
+        teamReportUserSet,
       );
     } catch (err: any) {
       if (this.devStore?.isDatabaseConnectionError(err)) {
@@ -6962,6 +7387,17 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       .filter((t) => t.workspaceId === workspaceId && !t.deletedAt)
       .map((t) => this.hydrateDevTask(t));
 
+    const teamReportUserSet =
+      readScope === PermissionScope.TEAM
+        ? await (async () => {
+            const [subtree, ledTeam] = await Promise.all([
+              resolvePrimaryReportSubtreeUserIds(this.prisma, workspaceId, userId, this.devStore),
+              resolveLedWorkspaceTeamMemberIds(this.prisma, workspaceId, userId, this.devStore),
+            ]);
+            return new Set([...subtree.allSubtreeUserIds, ...ledTeam.memberUserIds]);
+          })()
+        : new Set<string>();
+
     return this.applyFacetFiltersSortCountsAndPaginate(
       raw,
       userId,
@@ -6971,7 +7407,47 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       readScope,
       accessibleSet,
       dto,
+      new Map(),
+      teamReportUserSet,
     );
+  }
+
+  private resolveBulkRequiredPermissions(dto: BulkTaskOperationDto): PermissionKey[] {
+    const required = new Set<PermissionKey>([PermissionKey.TASK_READ]);
+    if (dto.moveToTrash) required.add(PermissionKey.TASK_DELETE);
+    if (dto.duplicate) required.add(PermissionKey.TASK_CREATE);
+    if (dto.complete) required.add(PermissionKey.TASK_COMPLETE);
+    if (dto.reopen) required.add(PermissionKey.TASK_REOPEN);
+    if (dto.addAssigneeId || dto.removeAssigneeId) required.add(PermissionKey.TASK_ASSIGN);
+
+    const hasFieldUpdates =
+      Boolean(dto.statusId) ||
+      Boolean(dto.priority) ||
+      dto.departmentId !== undefined ||
+      dto.departmentIds !== undefined ||
+      dto.dueDate !== undefined ||
+      dto.untilDone !== undefined ||
+      dto.isArchived !== undefined ||
+      Boolean(dto.addLabelIds?.length) ||
+      Boolean(dto.removeLabelIds?.length) ||
+      Boolean(dto.addWatcherId) ||
+      (!dto.moveToTrash && !dto.duplicate && !dto.complete && !dto.reopen && !dto.addAssigneeId && !dto.removeAssigneeId);
+    if (hasFieldUpdates) required.add(PermissionKey.TASK_UPDATE);
+    return Array.from(required);
+  }
+
+  private async assertBulkVerbPermissions(
+    userId: string,
+    workspaceId: string,
+    dto: BulkTaskOperationDto,
+  ): Promise<PermissionKey[]> {
+    const perms = this.resolveBulkRequiredPermissions(dto);
+    for (const perm of perms) {
+      if (perm !== PermissionKey.TASK_READ) {
+        await this.authz.assertPermission(userId, perm, { workspaceId });
+      }
+    }
+    return perms;
   }
 
   /**
@@ -6985,7 +7461,65 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     const firstDevTask = this.devStore?.tasks.get(dto.taskIds[0]);
     if (firstDevTask && this.devStore?.isDevModeActive()) {
       const workspaceId = firstDevTask.workspaceId;
-      await this.authz.assertPermission(userId, PermissionKey.TASK_UPDATE, { workspaceId });
+      const requiredPerms = await this.assertBulkVerbPermissions(userId, workspaceId, dto);
+      const devTasks = dto.taskIds
+        .map((tid) => this.devStore!.tasks.get(tid))
+        .filter((t): t is any => Boolean(t && !t.deletedAt && t.workspaceId === workspaceId));
+      for (const t of devTasks) {
+        const hydrated = this.hydrateDevTask(t);
+        for (const perm of requiredPerms) {
+          await assertTaskReadable(
+            { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+            userId,
+            hydrated,
+            { permission: perm },
+          );
+        }
+      }
+      const distinctDevProjects = Array.from(
+        new Set(devTasks.map((t) => t.projectId).filter(Boolean) as string[]),
+      );
+      if (this.projectAccess) {
+        for (const pid of distinctDevProjects) {
+          await this.projectAccess.assertProjectAction(userId, pid, 'create_edit_tasks');
+          if (dto.addAssigneeId || dto.removeAssigneeId) {
+            await this.projectAccess.assertProjectAction(userId, pid, 'assign_tasks');
+          }
+        }
+      }
+      if (dto.addAssigneeId) {
+        const targetProjects: Array<string | null> =
+          distinctDevProjects.length > 0 ? distinctDevProjects : [null];
+        if (devTasks.some((t) => !t.projectId) && distinctDevProjects.length > 0) {
+          targetProjects.push(null);
+        }
+        for (const pid of targetProjects) {
+          await assertCanAssignTaskTargets(
+            { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+            {
+              actorId: userId,
+              workspaceId,
+              projectId: pid,
+              candidateAssigneeIds: [dto.addAssigneeId],
+              requireAssignPermissionForSelf: true,
+            },
+          );
+        }
+      }
+      if (dto.removeAssigneeId && dto.removeAssigneeId !== userId) {
+        await assertCanAssignTaskTargets(
+          { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+          {
+            actorId: userId,
+            workspaceId,
+            projectId: distinctDevProjects[0] || null,
+            candidateAssigneeIds: [dto.removeAssigneeId],
+            requireAssignPermissionForSelf: true,
+            skipProjectPolicyCheck: true,
+          },
+        );
+      }
+
       let count = 0;
       const errors: Array<{ taskId: string; code?: string; message: string }> = [];
 
@@ -7053,7 +7587,31 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
     const tasks = await this.prisma.task.findMany({
       where: { id: { in: dto.taskIds } },
-      select: { id: true, workspaceId: true, projectId: true },
+      select: {
+        id: true,
+        workspaceId: true,
+        projectId: true,
+        parentTaskId: true,
+        createdBy: true,
+        ownerId: true,
+        departmentId: true,
+        deletedAt: true,
+        assignments: { select: { userId: true } },
+        watchers: { select: { userId: true } },
+        departments: { select: { departmentId: true } },
+        parentTask: {
+          select: {
+            id: true,
+            projectId: true,
+            createdBy: true,
+            ownerId: true,
+            departmentId: true,
+            assignments: { select: { userId: true } },
+            watchers: { select: { userId: true } },
+            departments: { select: { departmentId: true } },
+          },
+        },
+      },
     });
 
     if (tasks.length === 0) {
@@ -7067,7 +7625,17 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         message: 'Bulk operations can only target valid tasks within a single workspace.',
       });
     }
-    await this.authz.assertPermission(userId, PermissionKey.TASK_UPDATE, { workspaceId });
+    const requiredPerms = await this.assertBulkVerbPermissions(userId, workspaceId, dto);
+    for (const t of tasks) {
+      for (const perm of requiredPerms) {
+        await assertTaskReadable(
+          { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+          userId,
+          t,
+          { permission: perm },
+        );
+      }
+    }
 
     const distinctProjectIds = Array.from(
       new Set(tasks.map((t) => t.projectId).filter(Boolean) as string[]),
@@ -7075,7 +7643,43 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
     if (this.projectAccess) {
       for (const pid of distinctProjectIds) {
         await this.projectAccess.assertProjectAction(userId, pid, 'create_edit_tasks');
+        if (dto.addAssigneeId || dto.removeAssigneeId) {
+          await this.projectAccess.assertProjectAction(userId, pid, 'assign_tasks');
+        }
       }
+    }
+
+    if (dto.addAssigneeId) {
+      const targetProjects: Array<string | null> =
+        distinctProjectIds.length > 0 ? distinctProjectIds : [null];
+      if (tasks.some((t) => !t.projectId) && distinctProjectIds.length > 0) {
+        targetProjects.push(null);
+      }
+      for (const pid of targetProjects) {
+        await assertCanAssignTaskTargets(
+          { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+          {
+            actorId: userId,
+            workspaceId,
+            projectId: pid,
+            candidateAssigneeIds: [dto.addAssigneeId],
+            requireAssignPermissionForSelf: true,
+          },
+        );
+      }
+    }
+    if (dto.removeAssigneeId && dto.removeAssigneeId !== userId) {
+      await assertCanAssignTaskTargets(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        {
+          actorId: userId,
+          workspaceId,
+          projectId: distinctProjectIds[0] || null,
+          candidateAssigneeIds: [dto.removeAssigneeId],
+          requireAssignPermissionForSelf: true,
+          skipProjectPolicyCheck: true,
+        },
+      );
     }
 
     if (
@@ -7121,7 +7725,6 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
             if (Object.keys(patch).length > 0) await this.updateTask(userId, t.id, patch);
             if (dto.addAssigneeId) await this.assignUsers(userId, t.id, { userIds: [dto.addAssigneeId] });
             if (dto.removeAssigneeId) await this.removeAssignee(userId, t.id, dto.removeAssigneeId);
-            if (dto.removeAssigneeId) await this.removeAssignee(userId, t.id, dto.removeAssigneeId);
             if (dto.addLabelIds?.length && this.labelsService) {
               await this.labelsService.attachLabels(userId, t.id, { labelIds: dto.addLabelIds });
             }
@@ -7158,28 +7761,6 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       data: updateData,
     });
 
-    if (dto.addAssigneeId) {
-      await this.validateActiveInternalAssignees(workspaceId, [dto.addAssigneeId]);
-      for (const taskId of dto.taskIds) {
-        await this.prisma.taskAssignment.upsert({
-          where: { taskId_userId: { taskId, userId: dto.addAssigneeId } },
-          update: {},
-          create: {
-            workspaceId,
-            taskId,
-            userId: dto.addAssigneeId,
-            assignedBy: userId,
-          },
-        });
-      }
-    }
-
-    if (dto.removeAssigneeId) {
-      await this.prisma.taskAssignment.deleteMany({
-        where: { workspaceId, taskId: { in: dto.taskIds }, userId: dto.removeAssigneeId },
-      });
-    }
-
     for (const pid of distinctProjectIds) {
       await this.projectProgress?.recalculateProjectProgress(pid);
     }
@@ -7197,26 +7778,56 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
   async getTaskComments(userId: string, taskId: string) {
     const devTask = this.devStore?.tasks.get(taskId);
     if (devTask && this.devStore?.isDevModeActive()) {
-      await this.authz.assertPermission(userId, PermissionKey.TASK_READ, {
-        workspaceId: devTask.workspaceId,
-      });
+      if (devTask.deletedAt) {
+        throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
+      }
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        this.hydrateDevTask(devTask),
+      );
       return (this.devStore.taskComments.get(taskId) || []).filter((c) => !c.deletedAt);
     }
 
     try {
       const task = await this.prisma.task.findUnique({
         where: { id: taskId },
-        select: { id: true, taskKey: true, title: true, workspaceId: true, projectId: true, deletedAt: true },
+        select: {
+          id: true,
+          taskKey: true,
+          title: true,
+          workspaceId: true,
+          projectId: true,
+          parentTaskId: true,
+          createdBy: true,
+          ownerId: true,
+          departmentId: true,
+          deletedAt: true,
+          assignments: { select: { userId: true } },
+          watchers: { select: { userId: true } },
+          departments: { select: { departmentId: true } },
+          parentTask: {
+            select: {
+              id: true,
+              projectId: true,
+              createdBy: true,
+              ownerId: true,
+              departmentId: true,
+              assignments: { select: { userId: true } },
+              watchers: { select: { userId: true } },
+              departments: { select: { departmentId: true } },
+            },
+          },
+        },
       });
       if (!task || task.deletedAt) {
         throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
       }
-      await this.authz.assertPermission(userId, PermissionKey.TASK_READ, {
-        workspaceId: task.workspaceId,
-      });
-      if (task.projectId && this.projectAccess) {
-        await this.projectAccess.assertProjectAction(userId, task.projectId, 'view');
-      }
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        task,
+      );
 
       return await this.prisma.taskComment.findMany({
         where: { taskId, deletedAt: null },
@@ -7495,26 +8106,56 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
   async getTaskAttachments(userId: string, taskId: string) {
     const devTask = this.devStore?.tasks.get(taskId);
     if (devTask && this.devStore?.isDevModeActive()) {
-      await this.authz.assertPermission(userId, PermissionKey.TASK_READ, {
-        workspaceId: devTask.workspaceId,
-      });
+      if (devTask.deletedAt) {
+        throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
+      }
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        this.hydrateDevTask(devTask),
+      );
       return (this.devStore.taskAttachments.get(taskId) || []).filter((a) => !a.deletedAt);
     }
 
     try {
       const task = await this.prisma.task.findUnique({
         where: { id: taskId },
-        select: { id: true, taskKey: true, title: true, workspaceId: true, projectId: true, deletedAt: true },
+        select: {
+          id: true,
+          taskKey: true,
+          title: true,
+          workspaceId: true,
+          projectId: true,
+          parentTaskId: true,
+          createdBy: true,
+          ownerId: true,
+          departmentId: true,
+          deletedAt: true,
+          assignments: { select: { userId: true } },
+          watchers: { select: { userId: true } },
+          departments: { select: { departmentId: true } },
+          parentTask: {
+            select: {
+              id: true,
+              projectId: true,
+              createdBy: true,
+              ownerId: true,
+              departmentId: true,
+              assignments: { select: { userId: true } },
+              watchers: { select: { userId: true } },
+              departments: { select: { departmentId: true } },
+            },
+          },
+        },
       });
       if (!task || task.deletedAt) {
         throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'Task not found.' });
       }
-      await this.authz.assertPermission(userId, PermissionKey.TASK_READ, {
-        workspaceId: task.workspaceId,
-      });
-      if (task.projectId && this.projectAccess) {
-        await this.projectAccess.assertProjectAction(userId, task.projectId, 'view');
-      }
+      await assertTaskReadable(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        task,
+      );
 
       return await this.prisma.taskAttachment.findMany({
         where: { taskId, deletedAt: null },
@@ -7785,14 +8426,15 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
 
   async getTaskAttachmentForDownload(userId: string, attachmentId: string) {
     let attachment: any = null;
-    let projectId: string | null = null;
+    let owningTask: any = null;
 
     if (this.devStore?.isDevModeActive()) {
       for (const [tid, list] of this.devStore.taskAttachments.entries()) {
         const hit = list.find((a) => a.id === attachmentId && !a.deletedAt);
         if (hit) {
           attachment = hit;
-          projectId = this.devStore.tasks.get(tid)?.projectId || null;
+          const devTask = this.devStore.tasks.get(tid);
+          owningTask = devTask ? this.hydrateDevTask(devTask) : null;
           break;
         }
       }
@@ -7802,23 +8444,50 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       attachment = await this.prisma.taskAttachment
         .findUnique({
           where: { id: attachmentId },
-          include: { task: { select: { projectId: true, deletedAt: true } } },
+          include: {
+            task: {
+              select: {
+                id: true,
+                workspaceId: true,
+                projectId: true,
+                parentTaskId: true,
+                createdBy: true,
+                ownerId: true,
+                departmentId: true,
+                deletedAt: true,
+                assignments: { select: { userId: true } },
+                watchers: { select: { userId: true } },
+                departments: { select: { departmentId: true } },
+                parentTask: {
+                  select: {
+                    id: true,
+                    projectId: true,
+                    createdBy: true,
+                    ownerId: true,
+                    departmentId: true,
+                    assignments: { select: { userId: true } },
+                    watchers: { select: { userId: true } },
+                    departments: { select: { departmentId: true } },
+                  },
+                },
+              },
+            },
+          },
         })
         .catch(() => null);
       if (attachment?.task?.deletedAt) attachment = null;
-      projectId = attachment?.task?.projectId || null;
+      owningTask = attachment?.task || null;
     }
 
-    if (!attachment || attachment.deletedAt) {
+    if (!attachment || attachment.deletedAt || !owningTask || owningTask.deletedAt) {
       throw new NotFoundException({ code: 'ATTACHMENT_NOT_FOUND', message: 'Attachment not found.' });
     }
 
-    await this.authz.assertPermission(userId, PermissionKey.TASK_READ, {
-      workspaceId: attachment.workspaceId,
-    });
-    if (projectId && this.projectAccess) {
-      await this.projectAccess.assertProjectAction(userId, projectId, 'view');
-    }
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      owningTask,
+    );
 
     const storageKey = String(attachment.storageKey || '');
     let buffer: Buffer | null = null;

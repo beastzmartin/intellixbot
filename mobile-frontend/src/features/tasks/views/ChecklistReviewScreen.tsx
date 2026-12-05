@@ -68,7 +68,7 @@ export function ChecklistReviewScreen(): React.JSX.Element {
           value={search}
           onChangeText={setSearch}
           placeholder="Search items"
-          placeholderTextColor={tokens.textDisabled}
+          placeholderTextColor={tokens.textMuted}
           accessibilityLabel="Search checklist items"
           style={[styles.input, {borderColor: tokens.borderDefault, color: tokens.textPrimary, fontFamily: fontFamilies.sansRegular}]}
         />

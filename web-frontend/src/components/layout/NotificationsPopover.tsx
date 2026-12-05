@@ -7,25 +7,12 @@ import { Archive, Bell, Check, CheckCheck, ExternalLink, Loader2 } from 'lucide-
 import { notificationsApi, AppNotification } from '@/lib/api/notifications.api';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { cn } from '@/lib/utils';
+import { resolveNotificationTargetPath } from '@/lib/notifications/inbox';
 
 interface NotificationsPopoverProps {
   isOpen: boolean;
   onClose: () => void;
   onCountChange?: (count: number) => void;
-}
-
-function resolveNotificationTargetPath(n: AppNotification): string {
-  if (n.deepLink) return n.deepLink;
-  const type = (n.resourceType || '').toUpperCase();
-  if (type === 'TASK' && n.resourceId) return `/tasks/${n.resourceId}`;
-  if (type === 'PROJECT' && n.resourceId) return `/projects/${n.resourceId}`;
-  if (type === 'APPROVAL') return '/approvals';
-  if (type === 'LEAVE') return '/attendance/leave';
-  if (type === 'ATTENDANCE') return '/attendance';
-  if (type === 'INVITATION') return '/account?tab=invitations';
-  if (type === 'IDEA') return n.resourceId ? `/ideas?idea=${n.resourceId}` : '/ideas';
-  if (type === 'REPORT') return n.resourceId ? `/reports?report=${n.resourceId}` : '/reports';
-  return '/notifications';
 }
 
 export function NotificationsPopover({
@@ -34,10 +21,15 @@ export function NotificationsPopover({
   onCountChange,
 }: NotificationsPopoverProps) {
   const router = useRouter();
-  const { workspaces, activeWorkspaceId, switchWorkspace } = useWorkspace();
+  const { workspaces, activeWorkspaceId, workspaceEpoch, switchWorkspace } = useWorkspace();
   const [items, setItems] = useState<AppNotification[]>([]);
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
   const [loading, setLoading] = useState(false);
+
+  // Drop cached previews immediately when workspace or permission epoch changes
+  useEffect(() => {
+    setItems([]);
+  }, [activeWorkspaceId, workspaceEpoch]);
 
   const loadNotifications = useCallback(async () => {
     setLoading(true);
@@ -81,9 +73,22 @@ export function NotificationsPopover({
       notificationsApi.markAsRead(n.id).catch(() => null);
       setItems((prev) => prev.map((it) => (it.id === n.id ? { ...it, readAt: new Date().toISOString() } : it)));
     }
-    const targetPath = resolveNotificationTargetPath(n);
-    if (n.workspaceId && n.workspaceId !== activeWorkspaceId) {
-      await switchWorkspace(n.workspaceId, { redirectTo: targetPath });
+    let resolvedDeepLink = n.deepLink;
+    let resolvedWorkspaceId = n.workspaceId;
+    try {
+      const opened = await notificationsApi.openNotification(n.id);
+      if (opened?.deepLink) resolvedDeepLink = opened.deepLink;
+      if (opened?.workspaceId) resolvedWorkspaceId = opened.workspaceId;
+    } catch {
+      router.push('/notifications');
+      return;
+    }
+    const targetPath = resolveNotificationTargetPath({
+      ...n,
+      deepLink: resolvedDeepLink,
+    });
+    if (resolvedWorkspaceId && resolvedWorkspaceId !== activeWorkspaceId) {
+      await switchWorkspace(resolvedWorkspaceId, { redirectTo: targetPath });
       return;
     }
     router.push(targetPath);

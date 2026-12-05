@@ -186,7 +186,7 @@ export function ProofPanel({scope, taskId, requirement, onChanged}: Props): Reac
             value={notes}
             onChangeText={setNotes}
             placeholder="Note"
-            placeholderTextColor={tokens.textDisabled}
+            placeholderTextColor={tokens.textMuted}
             multiline
             maxLength={4000}
             accessibilityLabel="Proof note"
@@ -196,7 +196,7 @@ export function ProofPanel({scope, taskId, requirement, onChanged}: Props): Reac
             value={link}
             onChangeText={setLink}
             placeholder="https://… (optional link)"
-            placeholderTextColor={tokens.textDisabled}
+            placeholderTextColor={tokens.textMuted}
             autoCapitalize="none"
             keyboardType="url"
             maxLength={1500}
@@ -297,7 +297,7 @@ export function ProofPanel({scope, taskId, requirement, onChanged}: Props): Reac
                 value={reviewNote}
                 onChangeText={setReviewNote}
                 placeholder="Note to the person (required to reject)"
-                placeholderTextColor={tokens.textDisabled}
+                placeholderTextColor={tokens.textMuted}
                 maxLength={1500}
                 multiline
                 accessibilityLabel="Review note"

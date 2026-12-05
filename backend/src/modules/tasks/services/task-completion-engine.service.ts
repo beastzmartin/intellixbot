@@ -26,6 +26,7 @@ import { ApprovalGateService } from '../../approvals/services/approval-gate.serv
 import { TasksService } from './tasks.service';
 import { TaskLocationService } from '../location/task-location.service';
 import { computeProgress, decideReading, haversineMeters, readPolicy, requiresCompletion, isEnforced } from '../location/location-policy';
+import { assertTaskReadable } from './task-read-policy.helper';
 
 export interface CompletionBlocker {
   code: string;
@@ -156,7 +157,20 @@ export class TaskCompletionEngineService {
       include: {
         status: true,
         assignments: { select: { userId: true } },
+        watchers: { select: { userId: true } },
         departments: { select: { departmentId: true } },
+        parentTask: {
+          select: {
+            id: true,
+            projectId: true,
+            createdBy: true,
+            ownerId: true,
+            departmentId: true,
+            assignments: { select: { userId: true } },
+            watchers: { select: { userId: true } },
+            departments: { select: { departmentId: true } },
+          },
+        },
         labels: { select: { labelId: true } },
         checklists: {
           include: {
@@ -719,6 +733,17 @@ export class TaskCompletionEngineService {
     return missing;
   }
 
+  private async resolveCompletedTaskView(userId: string, taskId: string, fallbackTask: any, skipPermissionCheck?: boolean) {
+    if (!this.tasksService) return fallbackTask;
+    if (skipPermissionCheck) {
+      return this.tasksService.getTask(userId, taskId).catch(async () => {
+        const refreshed = await this.loadTaskGraph(taskId).catch(() => null);
+        return refreshed?.task || fallbackTask;
+      });
+    }
+    return this.tasksService.getTask(userId, taskId);
+  }
+
   /**
    * Authoritatively runs all completion gates, transitions status to DONE (or blocks/auto-submits for approval),
    * and executes post-completion cross-module automation exactly once.
@@ -744,7 +769,7 @@ export class TaskCompletionEngineService {
     try {
       const { task, isDev } = await this.loadTaskGraph(taskId);
       if (task.status?.category === 'DONE') {
-        return this.tasksService ? this.tasksService.getTask(userId, taskId) : task;
+        return this.resolveCompletedTaskView(userId, taskId, task, options?.skipPermissionCheck);
       }
 
       let readiness = await this.evaluateCompletionReadiness(userId, taskId, {
@@ -759,7 +784,9 @@ export class TaskCompletionEngineService {
       if (automatic && !isDev && this.approvalsService) {
         await this.approvalsService.createApprovalRequest(userId, task.workspaceId, { taskId });
         readiness = await this.evaluateCompletionReadiness(userId, taskId, { skipPermissionCheck: options?.skipPermissionCheck });
-        if (readiness.actionRequired === 'ALREADY_DONE') return this.tasksService ? this.tasksService.getTask(userId, taskId) : task;
+        if (readiness.actionRequired === 'ALREADY_DONE') {
+          return this.resolveCompletedTaskView(userId, taskId, task, options?.skipPermissionCheck);
+        }
       }
 
       if (!readiness.canComplete) {
@@ -850,7 +877,9 @@ export class TaskCompletionEngineService {
         if (typeof this.prisma.task.updateMany === 'function' && this.approvalGate) {
           // Whoever gets here second, on this server or another one, finds the task completed already
           const won = await this.prisma.task.updateMany({ where: { id: taskId, status: { category: { not: 'DONE' } } }, data });
-          if (!won.count) return this.tasksService ? this.tasksService.getTask(userId, taskId) : task;
+          if (!won.count) {
+            return this.resolveCompletedTaskView(userId, taskId, task, options?.skipPermissionCheck);
+          }
           updatedVersion = (task.version || 1) + 1;
         } else {
           updatedVersion = (await this.prisma.task.update({ where: { id: taskId }, data })).version;
@@ -872,14 +901,22 @@ export class TaskCompletionEngineService {
           .catch(() => null);
       }
 
+      const completedTask = {
+        ...task,
+        statusId: doneStatus.id,
+        status: doneStatus,
+        completedAt: now,
+        progress: 100,
+        version: updatedVersion,
+      };
       await this.runPostCompletionSideEffects(
         userId,
-        { ...task, statusId: doneStatus.id, status: doneStatus, completedAt: now, version: updatedVersion },
+        completedTask,
         prevCategory,
         options?.source || 'MANUAL',
       );
 
-      return this.tasksService ? this.tasksService.getTask(userId, taskId) : task;
+      return this.resolveCompletedTaskView(userId, taskId, completedTask, options?.skipPermissionCheck);
     } finally {
       this.activeCompletions.delete(taskId);
     }
@@ -1414,12 +1451,11 @@ export class TaskCompletionEngineService {
    */
   async listCompletionProofs(userId: string, taskId: string) {
     const { task, isDev } = await this.loadTaskGraph(taskId);
-    await this.authz.assertPermission(userId, PermissionKey.TASK_READ, {
-      workspaceId: task.workspaceId,
-    });
-    if (task.projectId && this.projectAccess) {
-      await this.projectAccess.assertProjectAction(userId, task.projectId, 'view');
-    }
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      task,
+    );
 
     if (isDev) {
       return this.devStore!.taskCompletionProofs.get(taskId) || [];
@@ -1449,9 +1485,12 @@ export class TaskCompletionEngineService {
     dto: { decision: 'APPROVE' | 'REQUEST_CHANGES' | 'REJECT'; comment?: string; rejectionReason?: string },
   ) {
     const { task, isDev } = await this.loadTaskGraph(taskId);
-    await this.authz.assertPermission(userId, PermissionKey.TASK_APPROVE, {
-      workspaceId: task.workspaceId,
-    });
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      task,
+      { permission: PermissionKey.TASK_APPROVE },
+    );
 
     if (dto.decision !== 'APPROVE' && !dto.rejectionReason?.trim() && !dto.comment?.trim()) {
       throw new BadRequestException({
@@ -1459,6 +1498,26 @@ export class TaskCompletionEngineService {
         message: 'A clear reason is required when rejecting or requesting changes to completion proof.',
       });
     }
+
+    const assertIndependentProofReviewer = async (submittedById: string | null | undefined) => {
+      if (!submittedById || submittedById !== userId) return;
+      let isWorkspaceOwner = false;
+      if (isDev) {
+        isWorkspaceOwner = this.devStore?.workspaces.get(task.workspaceId)?.ownerId === userId;
+      } else if (typeof this.prisma?.workspace?.findUnique === 'function') {
+        const ws = await this.prisma.workspace.findUnique({
+          where: { id: task.workspaceId },
+          select: { ownerId: true },
+        });
+        isWorkspaceOwner = ws?.ownerId === userId;
+      }
+      if (!isWorkspaceOwner) {
+        throw new ForbiddenException({
+          code: 'PROOF_SELF_REVIEW',
+          message: 'You cannot review your own completion proof.',
+        });
+      }
+    };
 
     const nextStatus =
       dto.decision === 'APPROVE'
@@ -1475,6 +1534,7 @@ export class TaskCompletionEngineService {
       if (!target) {
         throw new NotFoundException({ code: 'PROOF_NOT_FOUND', message: 'No submitted proof found on task.' });
       }
+      await assertIndependentProofReviewer(target.submittedById);
       target.status = nextStatus;
       target.reviewedById = userId;
       target.reviewedAt = now;
@@ -1507,6 +1567,7 @@ export class TaskCompletionEngineService {
     if (!latest) {
       throw new NotFoundException({ code: 'PROOF_NOT_FOUND', message: 'No submitted proof found on task.' });
     }
+    await assertIndependentProofReviewer(latest.submittedById);
 
     const updated = await (this.prisma as any).taskCompletionProof.update({
       where: { id: latest.id },
@@ -1763,9 +1824,12 @@ export class TaskCompletionEngineService {
     if (!isDev && this.location) {
       return this.location.reviewException(userId, taskId, dto);
     }
-    await this.authz.assertPermission(userId, PermissionKey.TASK_APPROVE, {
-      workspaceId: task.workspaceId,
-    });
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      task,
+      { permission: PermissionKey.TASK_APPROVE },
+    );
 
     const nextStatus = dto.decision === 'APPROVE' ? 'EXCEPTION_APPROVED' : 'EXCEPTION_REJECTED';
     const now = new Date();
@@ -1797,6 +1861,9 @@ export class TaskCompletionEngineService {
     if (!latest) {
       throw new NotFoundException({ code: 'LOCATION_EXCEPTION_NOT_FOUND', message: 'No pending location exception found.' });
     }
+    if (latest.userId === userId) {
+      throw new ForbiddenException({ code: 'LOCATION_SELF_REVIEW', message: 'You cannot decide your own location exception.' });
+    }
 
     const updated = await (this.prisma as any).taskLocationVerification.update({
       where: { id: latest.id },
@@ -1819,9 +1886,11 @@ export class TaskCompletionEngineService {
     if (!isDev && this.location) {
       return this.location.listHistory(userId, taskId);
     }
-    await this.authz.assertPermission(userId, PermissionKey.TASK_READ, {
-      workspaceId: task.workspaceId,
-    });
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      userId,
+      task,
+    );
     if (isDev) {
       return this.devStore!.taskLocationVerifications.get(taskId) || [];
     }

@@ -12,6 +12,7 @@ import { RateLimiterService } from '../../auth/services/rate-limiter.service';
 import { WorkspaceAuthPolicyService } from '../../auth/services/workspace-auth-policy.service';
 import { ProjectClientsService } from '../../clients/services/project-clients.service';
 import { EmployeesService } from '../../hr/services/employees.service';
+import { resolveAncestorChainUserIds } from '../../hr/hierarchy-graph.helper';
 import { InvitationsService } from '../../invitations/services/invitations.service';
 import {
   ALL_WORKSPACE_MODULES,
@@ -333,6 +334,21 @@ export class AccountProvisioningService {
         ...(dto.reportingUserIds || []),
       ],
     });
+    if (dto.reportingManagerId && dto.reportingUserIds?.length) {
+      if (dto.reportingUserIds.includes(dto.reportingManagerId)) {
+        throw new BadRequestException({
+          code: 'CIRCULAR_REPORTING',
+          message: 'Reporting manager cannot also report to the provisioned user.',
+        });
+      }
+      const ancestors = await resolveAncestorChainUserIds(this.prisma, workspaceId, [dto.reportingManagerId]);
+      if (dto.reportingUserIds.some((rid) => ancestors.includes(rid))) {
+        throw new BadRequestException({
+          code: 'CIRCULAR_REPORTING',
+          message: 'Selected reporting manager and direct reports would create a circular chain.',
+        });
+      }
+    }
     await this.authz.validateDelegationCeiling(actorId, roleId, { workspaceId });
 
     if (preset.scoped && projectIds.length === 0 && !(dto.taskIds || []).length) {

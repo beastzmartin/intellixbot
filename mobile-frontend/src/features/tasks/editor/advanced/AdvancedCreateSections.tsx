@@ -11,6 +11,7 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {ActivityIndicator, Pressable, StyleSheet, Switch, Text, TextInput, View} from 'react-native';
 
+import {Icon} from '../../../../design/components/Icon';
 import {useTheme, spacing, radius} from '../../../../design/theme';
 import {fontFamilies} from '../../../../design/typography';
 import {getLocationAdapter} from '../../../../infrastructure/location/locationAdapter';
@@ -124,14 +125,14 @@ function ListEditor({items, placeholder, onItems, a11y}: {items: string[]; place
         <View key={`${i}-${it}`} style={[styles.row, {borderColor: tokens.hairline}]}>
           <Text style={[styles.body, styles.flex, {fontFamily: fontFamilies.sansRegular, color: tokens.textPrimary}]}>{it}</Text>
           <Pressable onPress={() => onItems(items.filter((_, j) => j !== i))} accessibilityRole="button" accessibilityLabel={`Remove ${it}`} style={styles.iconBtn}>
-            <Text style={[styles.body, {color: tokens.textMuted}]}>✕</Text>
+            <Icon name="close" color={tokens.textMuted} size={14} />
           </Pressable>
         </View>
       ))}
       <TextInput
         style={[styles.input, {fontFamily: fontFamilies.sansRegular, color: tokens.textPrimary, borderColor: tokens.hairline}]}
         placeholder={placeholder}
-        placeholderTextColor={tokens.textDisabled}
+        placeholderTextColor={tokens.textMuted}
         value={draft}
         onChangeText={setDraft}
         onSubmitEditing={add}
@@ -255,7 +256,7 @@ export function AdvancedCreateSections({scope, value, onChange, dueDate, today, 
           style={input}
           keyboardType="number-pad"
           placeholder="e.g. 90"
-          placeholderTextColor={tokens.textDisabled}
+          placeholderTextColor={tokens.textMuted}
           value={value.estimateMinutes}
           onChangeText={t => set('estimateMinutes', t.replace(/[^0-9]/g, ''))}
           accessibilityLabel="Estimated time in minutes"
@@ -352,7 +353,7 @@ export function AdvancedCreateSections({scope, value, onChange, dueDate, today, 
                   accessibilityLabel={`Remove link to ${d.title}`}
                   style={styles.iconBtn}
                 >
-                  <Text style={[styles.body, {color: tokens.textMuted}]}>✕</Text>
+                  <Icon name="close" color={tokens.textMuted} size={14} />
                 </Pressable>
               </View>
             ))}
@@ -363,7 +364,7 @@ export function AdvancedCreateSections({scope, value, onChange, dueDate, today, 
             <TextInput
               style={input}
               placeholder="Search tasks by title or key"
-              placeholderTextColor={tokens.textDisabled}
+              placeholderTextColor={tokens.textMuted}
               value={depQuery}
               onChangeText={setDepQuery}
               accessibilityLabel="Search tasks to link"
@@ -469,7 +470,7 @@ export function AdvancedCreateSections({scope, value, onChange, dueDate, today, 
             <TextInput
               style={input}
               placeholder="Instructions for the assignee (optional)"
-              placeholderTextColor={tokens.textDisabled}
+              placeholderTextColor={tokens.textMuted}
               value={value.proof.prompt}
               onChangeText={t => set('proof', {...value.proof, prompt: t})}
               maxLength={1000}

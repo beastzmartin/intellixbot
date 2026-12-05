@@ -56,6 +56,8 @@ export const SETTING_DEFAULTS = {
   'billing.currencies': ['INR'] as string[],
   /** Access once a subscription has expired: data stays either way. */
   'billing.expiredAccess': 'READ_ONLY' as 'READ_ONLY' | 'BLOCKED',
+  /** HRMS-specific expired subscription policy (INHERIT uses billing.expiredAccess). */
+  'billing.hrms.expiredPolicy': 'INHERIT' as 'INHERIT' | 'READ_ONLY' | 'RESTRICTED_SELF_SERVICE' | 'BLOCKED',
   'billing.trial.days': 14,
   'billing.trial.memberLimit': 5,
   /** Entitlement keys withheld while a modular trial runs. */
@@ -83,6 +85,13 @@ export const SETTING_DEFAULTS = {
   'branding.contactAddress': '',
   'branding.aboutText': '',
   'branding.socialLinks': {} as Record<string, string>,
+  // Loading screen shown on every page while it loads (Super Admin → Platform Settings)
+  'ui.loader.enabled': true,
+  'ui.loader.style': 'BAR',
+  'ui.loader.color': '',
+  'ui.loader.text': '',
+  'ui.loader.delayMs': 150,
+  'ui.loader.showLogo': true,
   'legal.privacyUrl': '',
   'legal.termsUrl': '',
   'retention.auditLogDays': null as number | null,

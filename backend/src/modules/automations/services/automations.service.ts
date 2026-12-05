@@ -17,11 +17,25 @@ import {
 import { DomainEvent } from '../../events/interfaces/domain-event.interface';
 import { v4 as uuidv4 } from 'uuid';
 import { TaskLocationService } from '../../tasks/location/task-location.service';
+import { ProjectAccessService } from '../../projects/services/project-access.service';
+import { assertTaskReadable } from '../../tasks/services/task-read-policy.helper';
+import {
+  assertActiveWorkspacePrincipal,
+  assertCanAssignTaskTargets,
+  assertDepartmentsInWorkspace,
+} from '../../tasks/services/task-write-policy.helper';
+import { Prisma } from '@prisma/client';
+import {
+  AutomationFoundationService,
+  definitionInvalid,
+} from '../foundation/automation-foundation.service';
+import { definitionHash, WorkflowDefinition } from '../foundation/workflow-definition';
 
 @Injectable()
 export class AutomationsService implements OnModuleInit {
   @Optional() @Inject(forwardRef(() => ApprovalGateService)) private readonly approvalGate?: ApprovalGateService;
   @Optional() @Inject(forwardRef(() => TaskLocationService)) private readonly taskLocation?: TaskLocationService;
+  @Optional() @Inject(ProjectAccessService) private readonly projectAccess?: ProjectAccessService;
   private readonly logger = new Logger(AutomationsService.name);
   private recentExecutions = new Map<string, number>();
   private processedEventIds = new Set<string>();
@@ -29,6 +43,9 @@ export class AutomationsService implements OnModuleInit {
   @Optional() @Inject(EntitlementsService) private readonly entitlements?: EntitlementsService;
   @Optional() @Inject(MeteringService) private readonly metering?: MeteringService;
   @Optional() @Inject(NotificationEngineService) private readonly notificationEngine?: NotificationEngineService;
+  @Optional()
+  @Inject(AutomationFoundationService)
+  private readonly foundation?: AutomationFoundationService;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -51,8 +68,17 @@ export class AutomationsService implements OnModuleInit {
   async createRule(userId: string, workspaceId: string, dto: CreateAutomationRuleDto) {
     await this.authz.assertPermission(userId, PermissionKey.AUTOMATION_MANAGE, { workspaceId });
     await this.entitlements?.assertCapacity(workspaceId, 'automations_max');
+    const definition = await this.legacyDefinitionOrThrow(
+      workspaceId,
+      { trigger: dto.trigger, conditions: dto.conditions ?? null, actions: dto.actions },
+      {
+        scopeType: dto.scopeType || 'WORKSPACE',
+        scopeId: dto.scopeId || null,
+        executionPolicy: dto.executionPolicy || 'STOP_ON_FAILURE',
+      },
+    );
 
-    return this.prisma.$transaction(async (tx) => {
+    const createdId = await this.prisma.$transaction(async (tx) => {
       const rule = await tx.automationRule.create({
         data: {
           workspaceId,
@@ -75,11 +101,14 @@ export class AutomationsService implements OnModuleInit {
           conditionConfig: dto.conditions ? JSON.stringify(dto.conditions) : null,
           actionConfig: JSON.stringify(dto.actions),
           createdById: userId,
+          ...this.definitionColumns(definition),
         },
       });
 
-      return this.getRule(userId, rule.id);
+      return rule.id;
     });
+
+    return this.getRule(userId, createdId);
   }
 
   /**
@@ -204,8 +233,23 @@ export class AutomationsService implements OnModuleInit {
     const actionConfig = dto.actions
       ? JSON.stringify(dto.actions)
       : currentVersion?.actionConfig || '[]';
+    if (rule.engine !== 'LEGACY') {
+      throw new BadRequestException({
+        code: 'AUTOMATION_ENGINE_MISMATCH',
+        message: 'This automation is edited in Automation Studio.',
+      });
+    }
+    const definition = await this.legacyDefinitionOrThrow(
+      rule.workspaceId,
+      {
+        trigger: JSON.parse(triggerConfig),
+        conditions: conditionConfig ? JSON.parse(conditionConfig) : null,
+        actions: JSON.parse(actionConfig),
+      },
+      { scopeType: rule.scopeType, scopeId: rule.scopeId, executionPolicy: rule.executionPolicy },
+    );
 
-    return this.prisma.$transaction(async (tx) => {
+    await this.prisma.$transaction(async (tx) => {
       await tx.automationRule.update({
         where: { id: ruleId },
         data: {
@@ -224,11 +268,12 @@ export class AutomationsService implements OnModuleInit {
           conditionConfig,
           actionConfig,
           createdById: userId,
+          ...this.definitionColumns(definition),
         },
       });
-
-      return this.getRule(userId, ruleId);
     });
+
+    return this.getRule(userId, ruleId);
   }
 
   async activateRule(userId: string, ruleId: string) {
@@ -306,7 +351,7 @@ export class AutomationsService implements OnModuleInit {
   /** Runs one active rule for a task, as the step of an approval workflow. `key` makes a retry harmless. */
   async runForTask(ruleId: string, workspaceId: string, taskId: string, key: string) {
     const rule = await this.prisma.automationRule.findFirst({
-      where: { id: ruleId, workspaceId, status: 'ACTIVE' },
+      where: { id: ruleId, workspaceId, status: 'ACTIVE', engine: 'LEGACY' },
       include: { versions: { orderBy: { version: 'desc' }, take: 1 } },
     });
     if (!rule?.versions[0]) return { skipped: 'The automation is not active.' };
@@ -315,10 +360,26 @@ export class AutomationsService implements OnModuleInit {
     if (!task) return { skipped: 'The task is gone.' };
     const version: any = rule.versions[0];
     const actions = JSON.parse(version.actionConfig || '[]');
-    await this.executeActions(rule, version, actions, task, {
-      eventId: key, eventType: 'approval.workflow', eventVersion: 1, occurredAt: new Date().toISOString(), workspaceId,
-      resourceType: 'task', resourceId: taskId, resourceVersion: 1, correlationId: key, data: {},
-    } as any, 1);
+    await this.executeActions(
+      rule,
+      version,
+      actions,
+      task,
+      {
+        eventId: key,
+        eventType: 'approval.workflow',
+        eventVersion: 1,
+        occurredAt: new Date().toISOString(),
+        workspaceId,
+        resourceType: 'task',
+        resourceId: taskId,
+        resourceVersion: 1,
+        correlationId: key,
+        data: {},
+      } as any,
+      1,
+      { isApprovalWorkflow: true },
+    );
     return { ruleId };
   }
 
@@ -354,6 +415,8 @@ export class AutomationsService implements OnModuleInit {
         where: {
           workspaceId: event.workspaceId,
           status: 'ACTIVE',
+          // Cutover rule: rules moved to Automation Studio are run by its worker only, never twice
+          engine: 'LEGACY',
         },
         include: {
           versions: {
@@ -383,6 +446,19 @@ export class AutomationsService implements OnModuleInit {
           continue;
         }
 
+        // Persistent duplicate execution guard per rule + causation event ID
+        if (event.eventId && typeof this.prisma.automationExecution?.findFirst === 'function') {
+          const existingExec = await this.prisma.automationExecution.findFirst({
+            where: {
+              ruleId: rule.id,
+              causationId: event.eventId,
+              status: { in: ['RUNNING', 'SUCCEEDED'] },
+            },
+            select: { id: true },
+          });
+          if (existingExec) continue;
+        }
+
         // Fetch resource context (Task)
         if (event.resourceType === 'task') {
           const task = await this.prisma.task.findUnique({
@@ -390,6 +466,7 @@ export class AutomationsService implements OnModuleInit {
             include: {
               status: true,
               assignments: true,
+              watchers: { select: { userId: true } },
               departments: true,
             },
           });
@@ -531,6 +608,7 @@ export class AutomationsService implements OnModuleInit {
     task: any,
     triggerEvent: DomainEvent,
     chainDepth: number,
+    options?: { isApprovalWorkflow?: boolean },
   ) {
     const e = await this.entitlements?.forWorkspace(rule.workspaceId);
     const over =
@@ -555,6 +633,25 @@ export class AutomationsService implements OnModuleInit {
       });
       return;
     }
+
+    // Re-evaluate automation creator membership and AUTOMATION_MANAGE capability at execution time
+    if (!options?.isApprovalWorkflow) {
+      try {
+        const principalId = await assertActiveWorkspacePrincipal(
+          { prisma: this.prisma, devStore: this.devStore },
+          rule.workspaceId,
+          rule.createdById,
+        );
+        await this.authz.assertPermission(principalId, PermissionKey.AUTOMATION_MANAGE, {
+          workspaceId: rule.workspaceId,
+        });
+      } catch (err: any) {
+        const code = err?.response?.code || err?.message || 'AUTOMATION_PRINCIPAL_DENIED';
+        await this.recordExecutionFailure(rule.id, version.id, triggerEvent, code);
+        return;
+      }
+    }
+
     const startTime = Date.now();
     const execution = await this.prisma.automationExecution.create({
       data: {
@@ -579,7 +676,7 @@ export class AutomationsService implements OnModuleInit {
       const actionStartTime = new Date();
 
       try {
-        const result = await this.executeAction(action, task, rule, chainDepth);
+        const result = await this.executeAction(action, task, rule, chainDepth, options);
 
         await this.prisma.automationActionExecution.create({
           data: {
@@ -595,7 +692,7 @@ export class AutomationsService implements OnModuleInit {
       } catch (err: any) {
         this.logger.error(`Action ${action.actionType} failed in rule ${rule.id}: ${err.message}`);
         overallStatus = rule.executionPolicy === 'STOP_ON_FAILURE' ? 'FAILED' : 'PARTIALLY_SUCCEEDED';
-        failureCode = err.message || 'ACTION_FAILED';
+        failureCode = err?.response?.code || err.message || 'ACTION_FAILED';
 
         await this.prisma.automationActionExecution.create({
           data: {
@@ -625,32 +722,101 @@ export class AutomationsService implements OnModuleInit {
         failureCode,
       },
     });
+
+    if (overallStatus === 'FAILED') {
+      await this.outboxService
+        ?.recordEvent({
+          eventType: 'automation.failed',
+          workspaceId: rule.workspaceId,
+          actorId: null,
+          resourceType: 'task',
+          resourceId: task.id,
+          resourceVersion: 1,
+          data: {
+            automationId: rule.id,
+            automation_name: rule.name,
+            failure_code: failureCode || 'ACTION_FAILED',
+            taskId: task.id,
+            taskKey: task.taskKey,
+            taskTitle: task.title,
+            projectId: task.projectId || null,
+            departmentId: task.departmentId || null,
+            targetUserId: rule.createdById || null,
+            recipientUserIds: rule.createdById ? [rule.createdById] : [],
+          },
+        })
+        ?.catch?.(() => null);
+    }
   }
 
-  private async executeAction(action: any, task: any, rule: any, chainDepth: number): Promise<any> {
-    const { actionType, config } = action;
+  private async assertPrincipalTaskAction(
+    rule: any,
+    task: any,
+    permission: PermissionKey,
+    projectAction?: 'view' | 'create_edit_tasks' | 'assign_tasks',
+    options?: { isApprovalWorkflow?: boolean },
+  ): Promise<string> {
+    if (options?.isApprovalWorkflow) {
+      return rule.createdById || task.ownerId || task.createdBy;
+    }
+    const principalId = await assertActiveWorkspacePrincipal(
+      { prisma: this.prisma, devStore: this.devStore },
+      task.workspaceId,
+      rule.createdById,
+    );
+    await assertTaskReadable(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      principalId,
+      task,
+      { permission },
+    );
+    if (projectAction && task.projectId && this.projectAccess) {
+      await this.projectAccess.assertProjectAction(principalId, task.projectId, projectAction);
+    }
+    return principalId;
+  }
+
+  private async executeAction(
+    action: any,
+    task: any,
+    rule: any,
+    chainDepth: number,
+    options?: { isApprovalWorkflow?: boolean },
+  ): Promise<any> {
+    const { actionType, config = {} } = action;
 
     switch (actionType) {
       case 'UPDATE_TASK_STATUS': {
         if (!config.statusId) return null;
         const targetStatus = await this.prisma.taskStatus
-          .findUnique({ where: { id: config.statusId } })
+          .findFirst({ where: { id: config.statusId, workspaceId: task.workspaceId } })
           .catch(() => null);
+        if (!targetStatus) {
+          throw new BadRequestException({ code: 'INVALID_STATUS', message: 'Target status not found in workspace.' });
+        }
 
-        if (targetStatus?.category === 'DONE' && this.completionEngine) {
+        const principalId = await this.assertPrincipalTaskAction(
+          rule,
+          task,
+          targetStatus.category === 'DONE' ? PermissionKey.TASK_COMPLETE : PermissionKey.TASK_UPDATE,
+          'create_edit_tasks',
+          options,
+        );
+
+        if (targetStatus.category === 'DONE' && this.completionEngine) {
           await this.completionEngine.completeTaskAuthoritatively(
-            rule.createdById || task.ownerId || task.createdById,
+            principalId,
             task.id,
             {
-              skipPermissionCheck: true,
+              skipPermissionCheck: Boolean(options?.isApprovalWorkflow),
               targetDoneStatusId: config.statusId,
               source: 'AUTOMATION',
             },
           );
           return { updatedStatus: config.statusId, completedAuthoritatively: true };
         }
-        if (targetStatus) await this.approvalGate?.status(rule.createdById, task, targetStatus);
-        if (targetStatus) await this.taskLocation?.assertStartGate(task, targetStatus.category);
+        await this.approvalGate?.status(principalId, task, targetStatus);
+        await this.taskLocation?.assertStartGate(task, targetStatus.category);
 
         await this.prisma.task.update({
           where: { id: task.id },
@@ -660,7 +826,7 @@ export class AutomationsService implements OnModuleInit {
         await this.outboxService.recordEvent({
           eventType: 'task.status.changed',
           workspaceId: task.workspaceId,
-          actorId: rule.createdById,
+          actorId: principalId,
           resourceType: 'task',
           resourceId: task.id,
           resourceVersion: 1,
@@ -671,6 +837,13 @@ export class AutomationsService implements OnModuleInit {
 
       case 'UPDATE_TASK_PRIORITY': {
         if (!config.priority) return null;
+        const principalId = await this.assertPrincipalTaskAction(
+          rule,
+          task,
+          PermissionKey.TASK_UPDATE,
+          'create_edit_tasks',
+          options,
+        );
         await this.prisma.task.update({
           where: { id: task.id },
           data: { priority: config.priority },
@@ -679,7 +852,7 @@ export class AutomationsService implements OnModuleInit {
         await this.outboxService.recordEvent({
           eventType: 'task.priority.changed',
           workspaceId: task.workspaceId,
-          actorId: rule.createdById,
+          actorId: principalId,
           resourceType: 'task',
           resourceId: task.id,
           resourceVersion: 1,
@@ -689,38 +862,191 @@ export class AutomationsService implements OnModuleInit {
       }
 
       case 'ASSIGN_USER': {
-        let targetUserId = config.userId;
+        const principalId = await this.assertPrincipalTaskAction(
+          rule,
+          task,
+          PermissionKey.TASK_ASSIGN,
+          'assign_tasks',
+          options,
+        );
 
-        // Support round-robin or least-assigned policy
+        let targetUserId: string | null = config.userId || null;
+
         if (config.strategy === 'ROUND_ROBIN' && config.departmentId) {
-          const members = await this.prisma.departmentMember.findMany({
-            where: { departmentId: config.departmentId },
+          await assertDepartmentsInWorkspace(
+            { prisma: this.prisma, devStore: this.devStore },
+            task.workspaceId,
+            [config.departmentId],
+          );
+
+          const deptMembers = await this.prisma.departmentMember.findMany({
+            where: {
+              departmentId: config.departmentId,
+              department: { workspaceId: task.workspaceId, deletedAt: null },
+            },
             select: { userId: true },
           });
-          if (members.length > 0) {
-            // Pick member based on task count
-            const counts = await Promise.all(
-              members.map(async (m) => ({
-                userId: m.userId,
-                count: await this.prisma.taskAssignment.count({ where: { userId: m.userId } }),
-              }))
-            );
-            counts.sort((a, b) => a.count - b.count);
-            targetUserId = counts[0].userId;
+
+          const rawCandidateIds = Array.from(new Set(deptMembers.map((m) => m.userId).filter(Boolean)));
+          const activeMembers =
+            rawCandidateIds.length > 0
+              ? await this.prisma.workspaceMembership.findMany({
+                  where: {
+                    workspaceId: task.workspaceId,
+                    userId: { in: rawCandidateIds },
+                    status: 'ACTIVE',
+                  },
+                  select: {
+                    userId: true,
+                    expiresAt: true,
+                    user: { select: { status: true, deletedAt: true, accountType: true } },
+                  },
+                })
+              : [];
+
+          const now = new Date();
+          let eligibleIds = activeMembers
+            .filter(
+              (m: any) =>
+                (!m.expiresAt || new Date(m.expiresAt) > now) &&
+                !m.user?.deletedAt &&
+                (!m.user?.status || m.user.status === 'ACTIVE') &&
+                m.user?.accountType !== 'CLIENT_EXTERNAL' &&
+                m.user?.accountType !== 'EXTERNAL_CLIENT',
+            )
+            .map((m: any) => m.userId);
+
+          if (task.projectId && this.projectAccess) {
+            const eligibleInfo = await this.projectAccess.getEligibleAssignees(task.projectId);
+            if (eligibleInfo.policy !== 'ANY_WORKSPACE_MEMBER') {
+              const projEligible = new Set((eligibleInfo.members || []).map((m: any) => m.userId));
+              eligibleIds = eligibleIds.filter((uid) => projEligible.has(uid));
+            }
           }
+
+          const scopedCandidates: string[] = [];
+          for (const uid of eligibleIds) {
+            try {
+              await assertCanAssignTaskTargets(
+                { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+                {
+                  actorId: principalId,
+                  workspaceId: task.workspaceId,
+                  projectId: task.projectId || null,
+                  candidateAssigneeIds: [uid],
+                  requireAssignPermissionForSelf: true,
+                  skipProjectPolicyCheck: true,
+                },
+              );
+              scopedCandidates.push(uid);
+            } catch {
+              // Exclude candidates outside the rule principal's current assignment scope
+            }
+          }
+
+          if (scopedCandidates.length === 0) {
+            throw new BadRequestException({
+              code: 'AUTOMATION_NO_ELIGIBLE_ASSIGNEE',
+              message: 'No eligible active internal workspace assignee found for round-robin.',
+            });
+          }
+
+          const runRoundRobinTx = async (tx: any) => {
+            if (typeof tx.$executeRaw === 'function') {
+              await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`automation-rr:${task.workspaceId}`}))`.catch(
+                () => null,
+              );
+            }
+
+            const existingOnTask = new Set(
+              (
+                await tx.taskAssignment.findMany({
+                  where: { taskId: task.id },
+                  select: { userId: true },
+                })
+              ).map((a: any) => a.userId),
+            );
+            const unassignedPool = scopedCandidates.filter((id) => !existingOnTask.has(id));
+            const selectionPool = unassignedPool.length > 0 ? unassignedPool : scopedCandidates;
+
+            let countsMap = new Map<string, number>();
+            if (typeof tx.taskAssignment?.groupBy === 'function') {
+              const grouped = await tx.taskAssignment.groupBy({
+                by: ['userId'],
+                where: {
+                  workspaceId: task.workspaceId,
+                  userId: { in: selectionPool },
+                  task: {
+                    workspaceId: task.workspaceId,
+                    deletedAt: null,
+                    isArchived: false,
+                    status: { category: { notIn: ['DONE', 'CANCELLED'] } },
+                  },
+                },
+                _count: { id: true },
+              });
+              countsMap = new Map(grouped.map((g: any) => [g.userId, Number(g._count?.id || 0)]));
+            } else {
+              const counts = await Promise.all(
+                selectionPool.map(async (uid) => ({
+                  uid,
+                  c: await tx.taskAssignment.count({
+                    where: {
+                      workspaceId: task.workspaceId,
+                      userId: uid,
+                      task: {
+                        workspaceId: task.workspaceId,
+                        deletedAt: null,
+                        isArchived: false,
+                        status: { category: { notIn: ['DONE', 'CANCELLED'] } },
+                      },
+                    },
+                  }),
+                })),
+              );
+              countsMap = new Map(counts.map((x) => [x.uid, x.c]));
+            }
+
+            const ranked = [...selectionPool].sort((a, b) => {
+              const diff = (countsMap.get(a) || 0) - (countsMap.get(b) || 0);
+              return diff !== 0 ? diff : a.localeCompare(b);
+            });
+            const picked = ranked[0];
+            await tx.taskAssignment.upsert({
+              where: { taskId_userId: { taskId: task.id, userId: picked } },
+              create: { taskId: task.id, userId: picked, assignedBy: principalId, workspaceId: task.workspaceId },
+              update: {},
+            });
+            return picked;
+          };
+
+          targetUserId =
+            typeof this.prisma.$transaction === 'function'
+              ? await this.prisma.$transaction((tx) => runRoundRobinTx(tx))
+              : await runRoundRobinTx(this.prisma);
+        } else if (targetUserId) {
+          await assertCanAssignTaskTargets(
+            { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+            {
+              actorId: principalId,
+              workspaceId: task.workspaceId,
+              projectId: task.projectId || null,
+              candidateAssigneeIds: [targetUserId],
+              requireAssignPermissionForSelf: true,
+            },
+          );
+          await this.prisma.taskAssignment.upsert({
+            where: { taskId_userId: { taskId: task.id, userId: targetUserId } },
+            create: { taskId: task.id, userId: targetUserId, assignedBy: principalId, workspaceId: task.workspaceId },
+            update: {},
+          });
         }
 
         if (targetUserId) {
-          await this.prisma.taskAssignment.upsert({
-            where: { taskId_userId: { taskId: task.id, userId: targetUserId } },
-            create: { taskId: task.id, userId: targetUserId, assignedBy: rule.createdById, workspaceId: task.workspaceId },
-            update: {},
-          });
-
           await this.outboxService.recordEvent({
             eventType: 'task.assignee.added',
             workspaceId: task.workspaceId,
-            actorId: rule.createdById,
+            actorId: principalId,
             resourceType: 'task',
             resourceId: task.id,
             resourceVersion: 1,
@@ -733,6 +1059,18 @@ export class AutomationsService implements OnModuleInit {
 
       case 'ASSIGN_DEPARTMENT': {
         if (!config.departmentId) return null;
+        await this.assertPrincipalTaskAction(
+          rule,
+          task,
+          PermissionKey.TASK_UPDATE,
+          'create_edit_tasks',
+          options,
+        );
+        await assertDepartmentsInWorkspace(
+          { prisma: this.prisma, devStore: this.devStore },
+          task.workspaceId,
+          [config.departmentId],
+        );
         await this.prisma.task.update({
           where: { id: task.id },
           data: { departmentId: config.departmentId },
@@ -742,11 +1080,18 @@ export class AutomationsService implements OnModuleInit {
 
       case 'ADD_COMMENT': {
         if (!config.content) return null;
+        const principalId = await this.assertPrincipalTaskAction(
+          rule,
+          task,
+          PermissionKey.COMMENT_CREATE,
+          'view',
+          options,
+        );
         const comment = await this.prisma.taskComment.create({
           data: {
             workspaceId: task.workspaceId,
             taskId: task.id,
-            authorId: rule.createdById,
+            authorId: principalId,
             content: `🤖 **Automation**: ${config.content}`,
           },
         });
@@ -755,10 +1100,17 @@ export class AutomationsService implements OnModuleInit {
 
       case 'SEND_NOTIFICATION': {
         if (!this.notificationEngine) return { skipped: true };
+        const principalId = await this.assertPrincipalTaskAction(
+          rule,
+          task,
+          PermissionKey.TASK_READ,
+          'view',
+          options,
+        );
         const res = await this.notificationEngine.dispatch({
           eventKey: config.eventKey || 'task.updated',
           workspaceId: task.workspaceId,
-          actorId: rule.createdById || null,
+          actorId: principalId || null,
           resourceType: 'TASK',
           resourceId: task.id,
           projectId: task.projectId || null,
@@ -779,9 +1131,42 @@ export class AutomationsService implements OnModuleInit {
       }
 
       default:
-        this.logger.warn(`Unrecognized actionType: ${actionType}`);
-        return null;
+        // A stored action no code implements must fail visibly, never count as a successful run
+        throw new BadRequestException({
+          code: 'AUTOMATION_ACTION_UNSUPPORTED',
+          message: `Action type ${String(actionType)} is not supported.`,
+        });
     }
+  }
+
+  /**
+   * Validates a classic rule against the capability registry and the workspace (scope and ids), and returns its
+   * schema v1 definition for dual-writing. Null only where the foundation is not wired (hand-built unit tests).
+   */
+  private async legacyDefinitionOrThrow(
+    workspaceId: string,
+    config: { trigger: unknown; conditions: unknown; actions: unknown },
+    ctx: { scopeType: string | null; scopeId: string | null; executionPolicy: string | null },
+  ): Promise<WorkflowDefinition | null> {
+    if (!this.foundation) return null;
+    const definition = this.foundation.assertLegacyConfigValid(config, ctx);
+    const issues = await this.foundation.checkWorkspaceReferences(
+      this.prisma,
+      workspaceId,
+      definition,
+    );
+    if (issues.length) throw definitionInvalid(issues);
+    return definition;
+  }
+
+  private definitionColumns(definition: WorkflowDefinition | null) {
+    return definition
+      ? {
+          definition: definition as unknown as Prisma.InputJsonValue,
+          schemaVersion: definition.schemaVersion,
+          definitionHash: definitionHash(definition),
+        }
+      : {};
   }
 
   private async recordExecutionFailure(
@@ -802,6 +1187,28 @@ export class AutomationsService implements OnModuleInit {
         completedAt: new Date(),
       },
     });
+
+    const rule = await this.prisma.automationRule
+      .findUnique({ where: { id: ruleId }, select: { name: true, createdById: true } })
+      .catch(() => null);
+    await this.outboxService
+      ?.recordEvent({
+        eventType: 'automation.failed',
+        workspaceId: event.workspaceId,
+        actorId: null,
+        resourceType: event.resourceType || 'task',
+        resourceId: event.resourceId,
+        resourceVersion: 1,
+        data: {
+          automationId: ruleId,
+          automation_name: rule?.name || 'Automation Rule',
+          failure_code: code,
+          taskId: event.resourceId,
+          targetUserId: rule?.createdById || null,
+          recipientUserIds: rule?.createdById ? [rule.createdById] : [],
+        },
+      })
+      ?.catch?.(() => null);
   }
 
   async getExecutions(userId: string, ruleId: string) {

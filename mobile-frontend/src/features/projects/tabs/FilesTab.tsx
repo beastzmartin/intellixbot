@@ -13,10 +13,11 @@
  */
 
 import React, {useCallback, useMemo, useState} from 'react';
-import {ActivityIndicator, Alert, Image, Modal, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+import {ActivityIndicator, Alert, Image, ScrollView, StyleSheet, TextInput, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
+import {Modal} from '../../../design/components/Modal';
 import {Button} from '../../../design/components/Button';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';

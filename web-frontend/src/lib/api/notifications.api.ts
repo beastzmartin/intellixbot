@@ -19,6 +19,9 @@ export interface AppNotification {
   deepLink?: string | null;
   priority?: NotificationPriority;
   isMandatory?: boolean;
+  requiresAck?: boolean;
+  acknowledgedAt?: string | null;
+  sourceModule?: string | null;
   metadata?: string | null;
   readAt?: string | null;
   archivedAt?: string | null;
@@ -33,7 +36,61 @@ export interface AppNotification {
   } | null;
 }
 
+export type NotificationView = 'all' | 'unread' | 'mentions' | 'important' | 'needs_ack';
+
+export interface NotificationMute {
+  id: string;
+  workspaceId: string;
+  resourceType: string;
+  resourceId: string;
+  mutedUntil: string | null;
+  createdAt: string;
+  /** Item name, or null when the person can no longer open it. */
+  label?: string | null;
+}
+
+export interface AudienceSpec {
+  teamIds?: string[];
+  departmentIds?: string[];
+  includeSubDepartments?: boolean;
+  permissionKeys?: string[];
+  clientIds?: string[];
+  exclude?: {
+    userIds?: string[];
+    roleKeys?: string[];
+    recipientTypes?: string[];
+    departmentIds?: string[];
+    teamIds?: string[];
+    externalUsers?: boolean;
+  };
+}
+
+export interface AudiencePreview {
+  estimatedRecipients: number;
+  truncated: boolean;
+  channelCounts: Record<string, number>;
+  unavailableChannels: Array<{ channel: string; reason: string }>;
+  warnings: string[];
+  recipients: Array<{ userId: string; displayName: string; sourceTypes: string[]; channels: Record<string, boolean> }>;
+  excluded: Array<{ userId: string; displayName: string; sourceTypes: string[]; reason: string; reasonLabel: string }>;
+  excludedCount: number;
+  listLimit: number;
+  resolvedAt: string;
+}
+
+export interface AudienceOptions {
+  recipientTypes: Array<{ key: string; label: string; description: string }>;
+  selectorRecipientTypes: string[];
+  departments: Array<{ id: string; name: string; parentDepartmentId: string | null }>;
+  teams: Array<{ id: string; name: string }>;
+  roles: Array<{ key: string; name: string }>;
+  clients: Array<{ id: string; name: string }>;
+}
+
 export interface NotificationQuery {
+  view?: NotificationView;
+  module?: string;
+  resourceType?: string;
   category?: string;
   priority?: string;
   search?: string;
@@ -80,6 +137,9 @@ export interface QuietHours {
 export const notificationsApi = {
   getNotifications: (query: NotificationQuery = {}) => {
     const params = new URLSearchParams();
+    if (query.view && query.view !== 'all') params.set('view', query.view);
+    if (query.module) params.set('module', query.module);
+    if (query.resourceType) params.set('resourceType', query.resourceType);
     if (query.category) params.set('category', query.category);
     if (query.priority) params.set('priority', query.priority);
     if (query.search) params.set('search', query.search);
@@ -141,6 +201,30 @@ export const notificationsApi = {
     return apiClient<AppNotification>(`/notifications/${id}/snooze`, { method: 'DELETE' });
   },
 
+  acknowledge: (id: string) =>
+    apiClient<AppNotification>(`/notifications/${id}/acknowledge`, { method: 'POST' }),
+
+  openNotification: (id: string) =>
+    apiClient<{ authorized?: boolean; deepLink?: string | null; resourceType?: string | null; resourceId?: string | null; workspaceId?: string | null }>(
+      `/notifications/${encodeURIComponent(id)}/open`,
+      { method: 'POST' },
+    ),
+
+  listMutes: (workspaceId?: string) =>
+    apiClient<NotificationMute[]>(`/notifications/mutes${workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : ''}`),
+
+  muteResource: (payload: { workspaceId: string; resourceType: string; resourceId: string; mutedUntil?: string }) =>
+    apiClient<NotificationMute>('/notifications/mutes', { method: 'POST', body: JSON.stringify(payload) }),
+
+  unmuteResource: (muteId: string) =>
+    apiClient<{ removed: boolean }>(`/notifications/mutes/${muteId}`, { method: 'DELETE' }),
+
+  confirmPushReceipt: (deliveryId: string) =>
+    apiClient<{ confirmed: boolean; status: string }>('/notifications/push/receipts', {
+      method: 'POST',
+      body: JSON.stringify({ deliveryId }),
+    }),
+
   getPreferences: (workspaceId?: string) => {
     const query = workspaceId ? `?workspaceId=${workspaceId}` : '';
     return apiClient<{
@@ -198,7 +282,9 @@ export const notificationsApi = {
     }),
 
   getPushAvailability: () =>
-    apiClient<{ webPushEnabled: boolean; mobilePushEnabled: boolean }>('/notifications/push-status'),
+    apiClient<{ webPushEnabled: boolean; vapidPublicKey: string | null; mobilePushEnabled: boolean }>(
+      '/notifications/push-status',
+    ),
 
   listDevices: () => apiClient<any[]>('/notifications/devices'),
 
@@ -210,6 +296,8 @@ export const notificationsApi = {
     p256dh?: string;
     authSecret?: string;
     deviceName?: string;
+    installationId?: string;
+    environment?: 'development' | 'staging' | 'production';
   }) =>
     apiClient<any>('/notifications/devices', {
       method: 'POST',
@@ -249,6 +337,25 @@ export const workspaceNotificationsApi = {
 
   disableAllOptional: (workspaceId: string) =>
     apiClient<any>(`/workspaces/${workspaceId}/notifications/events/disable-all-optional`, { method: 'POST' }),
+
+  getAudienceOptions: (workspaceId: string) =>
+    apiClient<AudienceOptions>(`/workspaces/${workspaceId}/notifications/audience/options`),
+
+  previewAudience: (
+    workspaceId: string,
+    body: {
+      eventKey?: string;
+      recipientTypes: string[];
+      specificUserIds?: string[];
+      specificRoleKeys?: string[];
+      audience?: AudienceSpec;
+      channels?: string[];
+    },
+  ) =>
+    apiClient<AudiencePreview>(`/workspaces/${workspaceId}/notifications/audience/preview`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 
   previewEffective: (workspaceId: string, eventKey: string, targetUserId?: string) => {
     const qs = new URLSearchParams({ eventKey, ...(targetUserId ? { targetUserId } : {}) });
@@ -424,6 +531,13 @@ export const platformNotificationsApi = {
 
   testProviderConnection: (id: string) =>
     apiClient<any>(`/platform/notifications/providers/${id}/test`, { method: 'POST' }),
+
+  sendTestPush: (id: string) =>
+    apiClient<{
+      ok: boolean;
+      message: string;
+      results: Array<{ deviceId: string; platform: string; deviceName: string | null; ok: boolean; status: string; message?: string }>;
+    }>(`/platform/notifications/providers/${id}/test-push`, { method: 'POST' }),
 
   verifySmtpSender: (id: string) =>
     apiClient<any>(`/platform/notifications/providers/${id}/verify-sender`, { method: 'POST' }),

@@ -3,8 +3,14 @@ import { maskFieldActivity } from '../../custom-fields/custom-field-visibility';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
-import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
 import { OutboxService } from '../../events/services/outbox.service';
+import { ProjectAccessService } from '../../projects/services/project-access.service';
+import {
+  isTaskEligibleForReadScope,
+  resolveEffectivePermissionScope,
+  resolveTaskReadContext,
+} from '../../tasks/services/task-read-policy.helper';
 import {
   ActivityCategory,
   ActivityDatePreset,
@@ -83,6 +89,7 @@ export class ActivityFeedService {
     private readonly authz: AuthorizationService,
     @Optional() private readonly outbox?: OutboxService,
     @Optional() private readonly devStore?: DevFallbackStore,
+    @Optional() private readonly projectAccess?: ProjectAccessService,
   ) {
     if (ActivityFeedService.devActivities.length === 0) {
       this.seedDevActivities();
@@ -354,6 +361,120 @@ export class ActivityFeedService {
     return items;
   }
 
+  private async filterAuthorizedActivityItems<T extends ActivityFeedItem & { _task?: any }>(
+    userId: string,
+    workspaceId: string,
+    isClientOnly: boolean,
+    items: T[],
+  ): Promise<T[]> {
+    if (items.length === 0) return [];
+
+    if (isClientOnly) {
+      const clientLinks = await (this.prisma as any).projectClient
+        ?.findMany?.({
+          where: {
+            workspaceId,
+            userId,
+            status: 'ACTIVE',
+            client: { status: 'ACTIVE', deletedAt: null },
+            project: { deletedAt: null, isArchived: false, clientPortalEnabled: true },
+          },
+          select: { projectId: true, clientId: true },
+        })
+        ?.catch?.(() => []) ?? [];
+      const allowedProj = new Set(clientLinks.map((c: any) => c.projectId));
+      const clientIds = new Set(clientLinks.map((c: any) => c.clientId));
+      return items.filter((item) => {
+        if (!item.projectId || !allowedProj.has(item.projectId)) return false;
+        if (item.visibility === 'CLIENT_VISIBLE') return true;
+        if (item.visibility === 'SELECTED_CLIENTS') {
+          return Boolean(item.clientId && clientIds.has(item.clientId));
+        }
+        return false;
+      });
+    }
+
+    const [taskCtx, canSettings, canClients, canAutomations, deptViewScope] = await Promise.all([
+      resolveTaskReadContext(
+        { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+        userId,
+        workspaceId,
+      ),
+      this.authz.can(userId, PermissionKey.SETTINGS_READ, { workspaceId }).catch(() => false),
+      this.authz.can(userId, PermissionKey.CLIENT_READ, { workspaceId }).catch(() => false),
+      this.authz.can(userId, PermissionKey.AUTOMATION_READ, { workspaceId }).catch(() => false),
+      resolveEffectivePermissionScope(this.authz, userId, PermissionKey.DEPARTMENT_VIEW, workspaceId),
+    ]);
+
+    return items.filter((item) => {
+      if (item.workspaceId !== workspaceId) return false;
+
+      // Enforce task + project isolation cleanly whenever the activity touches a task or project
+      if (item.taskId || item.entityType === 'task' || item.entityType === 'comment') {
+        const taskObj =
+          item._task ||
+          (item.taskId && this.devStore?.isDevModeActive() ? this.devStore.tasks.get(item.taskId) : null);
+        if (taskObj) {
+          return isTaskEligibleForReadScope({
+            task: taskObj,
+            userId,
+            readScope: taskCtx.readScope,
+            myDeptSet: taskCtx.myDeptSet,
+            teamReportUserSet: taskCtx.teamReportUserSet,
+            accessibleProjectSet: taskCtx.accessibleProjectSet,
+          });
+        }
+        // If no task record could be hydrated (e.g. deleted task or unmapped dev item), still enforce project & scope
+        if (item.projectId && taskCtx.accessibleProjectSet && !taskCtx.accessibleProjectSet.has(item.projectId)) {
+          return false;
+        }
+        if (taskCtx.readScope === PermissionScope.NO_ACCESS) return false;
+        if (
+          taskCtx.readScope === PermissionScope.OWN ||
+          taskCtx.readScope === PermissionScope.ASSIGNED ||
+          taskCtx.readScope === PermissionScope.DEPARTMENT ||
+          taskCtx.readScope === PermissionScope.TEAM
+        ) {
+          if (item.actor?.id === userId) return true;
+          if (taskCtx.readScope === PermissionScope.TEAM && item.actor?.id && taskCtx.teamReportUserSet.has(item.actor.id)) {
+            return true;
+          }
+          if (
+            (taskCtx.readScope === PermissionScope.DEPARTMENT || taskCtx.readScope === PermissionScope.TEAM) &&
+            item.departmentId &&
+            taskCtx.myDeptSet.has(item.departmentId)
+          ) {
+            return true;
+          }
+          return false;
+        }
+        return true;
+      }
+
+      if (item.projectId) {
+        if (taskCtx.accessibleProjectSet && !taskCtx.accessibleProjectSet.has(item.projectId)) {
+          return false;
+        }
+      }
+
+      if (item.entityType === 'setting') return canSettings;
+      if (item.entityType === 'client') return canClients;
+      if (item.entityType === 'automation') return canAutomations;
+      if (item.entityType === 'department') {
+        if (deptViewScope === PermissionScope.NO_ACCESS || deptViewScope === PermissionScope.OWN || deptViewScope === PermissionScope.ASSIGNED) {
+          return false;
+        }
+        if (
+          (deptViewScope === PermissionScope.DEPARTMENT || deptViewScope === PermissionScope.TEAM) &&
+          item.departmentId
+        ) {
+          return taskCtx.myDeptSet.has(item.departmentId);
+        }
+      }
+      return true;
+    });
+  }
+
   /**
    * Get workspace activity feed with filtering, dynamic counts, and pagination
    */
@@ -371,111 +492,152 @@ export class ActivityFeedService {
     const { isClientOnly } = await this.assertWorkspaceAccess(userId, workspaceId);
 
     // 2. Fetch items (DB or dev-fallback)
-    let allItems: ActivityFeedItem[] = [];
+    let rawItems: Array<ActivityFeedItem & { _task?: any }> = [];
     const devItemsFromStore =
       this.devStore?.isDevModeActive() && this.devStore.isDevEntityId(workspaceId)
         ? this.buildDevStoreActivityItems(workspaceId)
         : [];
     try {
       if (devItemsFromStore.length > 0 && this.devStore?.isDevModeActive()) {
-        allItems = [...devItemsFromStore, ...ActivityFeedService.devActivities].filter(
+        rawItems = [...devItemsFromStore, ...ActivityFeedService.devActivities].filter(
           (item, index, arr) =>
             item.workspaceId === workspaceId && arr.findIndex((x) => x.id === item.id) === index,
         );
       } else {
-      // In production with working DB, query taskActivity and projectActivity
-      const taskRows = await this.prisma.taskActivity.findMany({
-        where: { workspaceId },
-        include: {
-          actor: { select: { id: true, displayName: true, phoneNumber: true } },
-          task: { select: { id: true, taskKey: true, title: true, projectId: true, project: { select: { id: true, name: true } } } },
-        },
-        orderBy: { createdAt: 'desc' },
-        take: 200,
-      });
-
-      const dbTaskActivities = await maskFieldActivity(this.prisma, userId, workspaceId, taskRows);
-
-      const dbProjectActivities = await this.prisma.projectActivity.findMany({
-        where: { workspaceId },
-        include: {
-          actor: { select: { id: true, displayName: true, avatarUrl: true } },
-          project: { select: { id: true, name: true } },
-        },
-        orderBy: { createdAt: 'desc' },
-        take: 200,
-      });
-
-      // Normalize into ActivityFeedItem
-      const normalizedTasks: ActivityFeedItem[] = dbTaskActivities.map((ta) => {
-        const cat = this.mapCategory(ta.activityType);
-        return {
-          id: ta.id,
-          workspaceId: ta.workspaceId,
-          actor: {
-            id: ta.actor.id,
-            displayName: ta.actor.displayName || 'Team Member',
-            phoneNumber: ta.actor.phoneNumber || undefined,
+        const taskRows = await this.prisma.taskActivity.findMany({
+          where: { workspaceId },
+          include: {
+            actor: { select: { id: true, displayName: true, phoneNumber: true } },
+            task: {
+              select: {
+                id: true,
+                taskKey: true,
+                title: true,
+                projectId: true,
+                parentTaskId: true,
+                createdBy: true,
+                ownerId: true,
+                departmentId: true,
+                deletedAt: true,
+                assignments: { select: { userId: true } },
+                watchers: { select: { userId: true } },
+                departments: { select: { departmentId: true } },
+                parentTask: {
+                  select: {
+                    id: true,
+                    projectId: true,
+                    createdBy: true,
+                    ownerId: true,
+                    departmentId: true,
+                    assignments: { select: { userId: true } },
+                    watchers: { select: { userId: true } },
+                    departments: { select: { departmentId: true } },
+                  },
+                },
+                project: { select: { id: true, name: true } },
+              },
+            },
           },
-          activityType: ta.activityType,
-          category: cat,
-          title: `${ta.actor.displayName || 'Member'} ${ta.activityType.replace('task.', '').replace(/\./g, ' ')}`,
-          description: ta.newValue ? `Changed to "${ta.newValue}"` : `Updated task ${ta.task?.title || ''}`,
-          entityType: 'task',
-          entityId: ta.taskId,
-          entityTitle: ta.task?.title,
-          taskId: ta.taskId,
-          taskTitle: ta.task?.title,
-          taskKey: ta.task?.taskKey,
-          projectId: ta.task?.projectId || undefined,
-          projectName: ta.task?.project?.name,
-          fieldChanged: ta.changedField,
-          previousValue: ta.previousValue,
-          newValue: ta.newValue,
-          activitySource: ActivitySource.WEB,
-          visibility: 'INTERNAL_ONLY',
-          createdAt: ta.createdAt.toISOString(),
-        };
-      });
+          orderBy: { createdAt: 'desc' },
+          take: 400,
+        });
 
-      const normalizedProjects: ActivityFeedItem[] = dbProjectActivities.map((pa) => {
-        const cat = this.mapCategory(pa.activityType);
-        return {
-          id: pa.id,
-          workspaceId: pa.workspaceId,
-          actor: {
-            id: pa.actor.id,
-            displayName: pa.actor.displayName || 'Project Lead',
-            avatarUrl: pa.actor.avatarUrl,
+        const dbTaskActivities = await maskFieldActivity(this.prisma, userId, workspaceId, taskRows);
+
+        const dbProjectActivities = await this.prisma.projectActivity.findMany({
+          where: { workspaceId },
+          include: {
+            actor: { select: { id: true, displayName: true, avatarUrl: true } },
+            project: { select: { id: true, name: true } },
           },
-          activityType: pa.activityType,
-          category: cat,
-          title: `${pa.actor.displayName || 'Member'} ${pa.activityType.replace(/\./g, ' ')}`,
-          description: pa.newValue ? `Updated to "${pa.newValue}"` : `Project activity in ${pa.project?.name || ''}`,
-          entityType: 'project',
-          entityId: pa.projectId,
-          entityTitle: pa.project?.name,
-          projectId: pa.projectId,
-          projectName: pa.project?.name,
-          fieldChanged: pa.fieldChanged,
-          previousValue: pa.previousValue,
-          newValue: pa.newValue,
-          activitySource: ActivitySource.WEB,
-          visibility: (pa.visibility as any) || 'INTERNAL_ONLY',
-          createdAt: pa.createdAt.toISOString(),
-        };
-      });
+          orderBy: { createdAt: 'desc' },
+          take: 400,
+        });
 
-      allItems = [...normalizedTasks, ...normalizedProjects, ...devItemsFromStore, ...ActivityFeedService.devActivities]
-        .filter((item, index, self) => index === self.findIndex((t) => t.id === item.id))
-        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        // Normalize into ActivityFeedItem
+        const normalizedTasks: Array<ActivityFeedItem & { _task?: any }> = dbTaskActivities.map((ta) => {
+          const cat = this.mapCategory(ta.activityType);
+          return {
+            id: ta.id,
+            workspaceId: ta.workspaceId,
+            actor: {
+              id: ta.actor.id,
+              displayName: ta.actor.displayName || 'Team Member',
+              phoneNumber: ta.actor.phoneNumber || undefined,
+            },
+            activityType: ta.activityType,
+            category: cat,
+            title: `${ta.actor.displayName || 'Member'} ${ta.activityType.replace('task.', '').replace(/\./g, ' ')}`,
+            description: ta.newValue ? `Changed to "${ta.newValue}"` : `Updated task ${ta.task?.title || ''}`,
+            entityType: 'task',
+            entityId: ta.taskId,
+            entityTitle: ta.task?.title,
+            taskId: ta.taskId,
+            taskTitle: ta.task?.title,
+            taskKey: ta.task?.taskKey,
+            projectId: ta.task?.projectId || undefined,
+            projectName: ta.task?.project?.name,
+            departmentId: ta.task?.departmentId || undefined,
+            fieldChanged: ta.changedField,
+            previousValue: ta.previousValue,
+            newValue: ta.newValue,
+            activitySource: ActivitySource.WEB,
+            visibility: 'INTERNAL_ONLY',
+            createdAt: ta.createdAt.toISOString(),
+            _task: ta.task,
+          };
+        });
+
+        const normalizedProjects: Array<ActivityFeedItem & { _task?: any }> = dbProjectActivities.map((pa) => {
+          const cat = this.mapCategory(pa.activityType);
+          return {
+            id: pa.id,
+            workspaceId: pa.workspaceId,
+            actor: {
+              id: pa.actor.id,
+              displayName: pa.actor.displayName || 'Project Lead',
+              avatarUrl: pa.actor.avatarUrl,
+            },
+            activityType: pa.activityType,
+            category: cat,
+            title: `${pa.actor.displayName || 'Member'} ${pa.activityType.replace(/\./g, ' ')}`,
+            description: pa.newValue ? `Updated to "${pa.newValue}"` : `Project activity in ${pa.project?.name || ''}`,
+            entityType: 'project',
+            entityId: pa.projectId,
+            entityTitle: pa.project?.name,
+            projectId: pa.projectId,
+            projectName: pa.project?.name,
+            fieldChanged: pa.fieldChanged,
+            previousValue: pa.previousValue,
+            newValue: pa.newValue,
+            activitySource: ActivitySource.WEB,
+            visibility: (pa.visibility as any) || 'INTERNAL_ONLY',
+            createdAt: pa.createdAt.toISOString(),
+          };
+        });
+
+        rawItems = [...normalizedTasks, ...normalizedProjects]
+          .filter((item, index, self) => index === self.findIndex((t) => t.id === item.id))
+          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
       }
-    } catch {
-      // In dev fallback mode
-      allItems = [...devItemsFromStore, ...ActivityFeedService.devActivities]
-        .filter((item, index, self) => index === self.findIndex((t) => t.id === item.id))
-        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    } catch (err: any) {
+      if (this.devStore?.isDatabaseConnectionError(err) && this.devStore?.isDevModeActive()) {
+        rawItems = [...devItemsFromStore, ...ActivityFeedService.devActivities]
+          .filter((item, index, self) => index === self.findIndex((t) => t.id === item.id))
+          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      } else {
+        throw err;
+      }
     }
+
+    // Authorize BEFORE computing categoryCounts, totals, exports, or pagination
+    const authorized = await this.filterAuthorizedActivityItems(
+      userId,
+      workspaceId,
+      isClientOnly,
+      rawItems,
+    );
+    const allItems: ActivityFeedItem[] = authorized.map(({ _task, ...clean }) => clean);
 
     // 3. Compute Category Counts before category filters
     const categoryCounts: Record<string, number> = {
@@ -613,11 +775,137 @@ export class ActivityFeedService {
     workspaceId: string,
     activityId: string,
   ): Promise<ActivityDetailResponse> {
-    await this.assertWorkspaceAccess(userId, workspaceId);
+    const { isClientOnly } = await this.assertWorkspaceAccess(userId, workspaceId);
 
-    const activity = ActivityFeedService.devActivities.find(
-      (a) => a.id === activityId && a.workspaceId === workspaceId,
-    );
+    // Query authoritative feed items (DB + dev fallback when applicable) through the exact same access filter.
+    const { items } = await this.getWorkspaceActivity(userId, workspaceId, {
+      limit: 500,
+      offset: 0,
+    });
+    let activity = items.find((a) => a.id === activityId);
+
+    // If not within recent 400 window, inspect direct DB record by ID and enforce exact same authorization
+    if (!activity && !(this.devStore?.isDevModeActive() && this.devStore.isDevEntityId(workspaceId))) {
+      const [ta, pa] = await Promise.all([
+        this.prisma.taskActivity
+          .findFirst({
+            where: { id: activityId, workspaceId },
+            include: {
+              actor: { select: { id: true, displayName: true, phoneNumber: true } },
+              task: {
+                select: {
+                  id: true,
+                  taskKey: true,
+                  title: true,
+                  projectId: true,
+                  parentTaskId: true,
+                  createdBy: true,
+                  ownerId: true,
+                  departmentId: true,
+                  deletedAt: true,
+                  assignments: { select: { userId: true } },
+                  watchers: { select: { userId: true } },
+                  departments: { select: { departmentId: true } },
+                  parentTask: {
+                    select: {
+                      id: true,
+                      projectId: true,
+                      createdBy: true,
+                      ownerId: true,
+                      departmentId: true,
+                      assignments: { select: { userId: true } },
+                      watchers: { select: { userId: true } },
+                      departments: { select: { departmentId: true } },
+                    },
+                  },
+                  project: { select: { id: true, name: true } },
+                },
+              },
+            },
+          })
+          .catch(() => null),
+        this.prisma.projectActivity
+          .findFirst({
+            where: { id: activityId, workspaceId },
+            include: {
+              actor: { select: { id: true, displayName: true, avatarUrl: true } },
+              project: { select: { id: true, name: true } },
+            },
+          })
+          .catch(() => null),
+      ]);
+
+      let candidate: (ActivityFeedItem & { _task?: any }) | null = null;
+      if (ta) {
+        const [masked] = await maskFieldActivity(this.prisma, userId, workspaceId, [ta]);
+        candidate = {
+          id: masked.id,
+          workspaceId: masked.workspaceId,
+          actor: {
+            id: masked.actor.id,
+            displayName: masked.actor.displayName || 'Team Member',
+            phoneNumber: masked.actor.phoneNumber || undefined,
+          },
+          activityType: masked.activityType,
+          category: this.mapCategory(masked.activityType),
+          title: `${masked.actor.displayName || 'Member'} ${masked.activityType.replace('task.', '').replace(/\./g, ' ')}`,
+          description: masked.newValue ? `Changed to "${masked.newValue}"` : `Updated task ${masked.task?.title || ''}`,
+          entityType: 'task',
+          entityId: masked.taskId,
+          entityTitle: masked.task?.title,
+          taskId: masked.taskId,
+          taskTitle: masked.task?.title,
+          taskKey: masked.task?.taskKey,
+          projectId: masked.task?.projectId || undefined,
+          projectName: masked.task?.project?.name,
+          departmentId: masked.task?.departmentId || undefined,
+          fieldChanged: masked.changedField,
+          previousValue: masked.previousValue,
+          newValue: masked.newValue,
+          activitySource: ActivitySource.WEB,
+          visibility: 'INTERNAL_ONLY',
+          createdAt: masked.createdAt.toISOString(),
+          _task: masked.task,
+        };
+      } else if (pa) {
+        candidate = {
+          id: pa.id,
+          workspaceId: pa.workspaceId,
+          actor: {
+            id: pa.actor.id,
+            displayName: pa.actor.displayName || 'Project Lead',
+            avatarUrl: pa.actor.avatarUrl,
+          },
+          activityType: pa.activityType,
+          category: this.mapCategory(pa.activityType),
+          title: `${pa.actor.displayName || 'Member'} ${pa.activityType.replace(/\./g, ' ')}`,
+          description: pa.newValue ? `Updated to "${pa.newValue}"` : `Project activity in ${pa.project?.name || ''}`,
+          entityType: 'project',
+          entityId: pa.projectId,
+          entityTitle: pa.project?.name,
+          projectId: pa.projectId,
+          projectName: pa.project?.name,
+          fieldChanged: pa.fieldChanged,
+          previousValue: pa.previousValue,
+          newValue: pa.newValue,
+          activitySource: ActivitySource.WEB,
+          visibility: (pa.visibility as any) || 'INTERNAL_ONLY',
+          createdAt: pa.createdAt.toISOString(),
+        };
+      }
+
+      if (candidate) {
+        const authorized = await this.filterAuthorizedActivityItems(userId, workspaceId, isClientOnly, [candidate]);
+        if (authorized.length === 0) {
+          throw new ForbiddenException({
+            code: 'ACTIVITY_ACCESS_DENIED',
+            message: 'You do not have permission to view this activity record.',
+          });
+        }
+        const { _task, ...clean } = authorized[0];
+        activity = clean;
+      }
+    }
 
     if (!activity) {
       throw new NotFoundException({
@@ -626,14 +914,12 @@ export class ActivityFeedService {
       });
     }
 
-    // Fetch related activities for the same task or project
-    const relatedActivities = ActivityFeedService.devActivities
+    const relatedActivities = items
       .filter(
         (a) =>
-          a.id !== activity.id &&
-          a.workspaceId === workspaceId &&
-          ((activity.taskId && a.taskId === activity.taskId) ||
-            (activity.projectId && a.projectId === activity.projectId)),
+          a.id !== activity!.id &&
+          ((activity!.taskId && a.taskId === activity!.taskId) ||
+            (activity!.projectId && a.projectId === activity!.projectId)),
       )
       .slice(0, 5);
 

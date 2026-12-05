@@ -65,6 +65,11 @@ export class ApprovalRulesController {
     await this.rules.needView(u, ws);
     return this.rules.templates();
   }
+  @Get('workspaces/:workspaceId/approvals/legacy-inventory')
+  @ApiOperation({ summary: 'Inventory unconverted legacy v1 workflows, rules, requests, and parser dependencies' })
+  legacyInventory(@CurrentUser('id') u: string, @Param('workspaceId') ws: string) {
+    return this.rules.inventoryLegacy(u, ws);
+  }
   @Get('workspaces/:workspaceId/approval-rules/executions')
   @ApiOperation({ summary: 'Which rules were evaluated, which one was selected and why' })
   executions(@CurrentUser('id') u: string, @Param('workspaceId') ws: string, @Query() q: Record<string, string>) {

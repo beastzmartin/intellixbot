@@ -12,6 +12,11 @@ import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import { TasksService } from './tasks.service';
+import {
+  assertCanAssignTaskTargets,
+  assertDepartmentsInWorkspace,
+  assertProjectInWorkspace,
+} from './task-write-policy.helper';
 import { ProjectsService } from '../../projects/services/projects.service';
 import { ProjectAccessService } from '../../projects/services/project-access.service';
 import { ProjectCollaborationService } from '../../projects/services/project-collaboration.service';
@@ -299,6 +304,25 @@ export class TaskUnifiedService {
     };
   }
 
+  /** Shared target-assignment preflight reused by manual UI, AI Task Creator validation, Voice, and MCP. */
+  async assertDraftAssignmentsAllowed(
+    userId: string,
+    workspaceId: string,
+    projectId: string | null | undefined,
+    candidateAssigneeIds: string[],
+  ): Promise<string[]> {
+    return assertCanAssignTaskTargets(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      {
+        actorId: userId,
+        workspaceId,
+        projectId: projectId || null,
+        candidateAssigneeIds,
+        requireAssignPermissionForSelf: false,
+      },
+    );
+  }
+
   /**
    * Unified entry point creating 1 collaborative task OR N individual tasks cleanly without duplication.
    */
@@ -321,6 +345,29 @@ export class TaskUnifiedService {
     }
 
     const resolvedAssignees = Array.from(assigneeSet);
+
+    if (dto.projectId) {
+      await assertProjectInWorkspace({ prisma: this.prisma, devStore: this.devStore }, workspaceId, dto.projectId);
+      if (this.projectAccess) {
+        await this.projectAccess.assertProjectAction(userId, dto.projectId, 'create_edit_tasks');
+      }
+    }
+    if (deptIds.length > 0) {
+      await assertDepartmentsInWorkspace({ prisma: this.prisma, devStore: this.devStore }, workspaceId, deptIds);
+    }
+    const inlineSubAssignees = (dto.subtasks || [])
+      .map((s) => s.assigneeId)
+      .filter((id): id is string => Boolean(id));
+    await assertCanAssignTaskTargets(
+      { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
+      {
+        actorId: userId,
+        workspaceId,
+        projectId: dto.projectId || null,
+        candidateAssigneeIds: Array.from(new Set([...resolvedAssignees, ...inlineSubAssignees])),
+        requireAssignPermissionForSelf: false,
+      },
+    );
 
     // Resolve target Task List (Project default/specified OR Personal Inbox)
     let targetTaskListId = dto.taskListId || null;

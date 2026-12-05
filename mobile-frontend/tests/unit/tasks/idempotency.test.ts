@@ -35,6 +35,8 @@ test('idempotency key variant nibble is in [8,9,a,b]', () => {
   const valid = new Set(['8', '9', 'a', 'b']);
   for (let i = 0; i < 50; i++) {
     const key = newIdempotencyKey();
-    expect(valid.has(key[19].toLowerCase())).toBe(true);
+    const variantNibble = key[19] ?? '';
+    expect(variantNibble).not.toBe('');
+    expect(valid.has(variantNibble.toLowerCase())).toBe(true);
   }
 });

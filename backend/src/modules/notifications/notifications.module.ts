@@ -18,6 +18,7 @@ import { NotificationDeliveryService } from './services/notification-delivery.se
 import { NotificationWebhookService } from './services/notification-webhook.service';
 import { NotificationDeviceService } from './services/notification-device.service';
 import { NotificationEngineService } from './services/notification-engine.service';
+import { NotificationAudienceService } from './services/notification-audience.service';
 import { NotificationsController } from './controllers/notifications.controller';
 import { WorkspaceNotificationsController } from './controllers/workspace-notifications.controller';
 import { NotificationWebhooksController } from './controllers/notification-webhooks.controller';
@@ -51,6 +52,7 @@ import { NotificationWebhooksController } from './controllers/notification-webho
     NotificationWebhookService,
     NotificationDeviceService,
     NotificationEngineService,
+    NotificationAudienceService,
   ],
   exports: [
     NotificationsService,
@@ -69,6 +71,7 @@ import { NotificationWebhooksController } from './controllers/notification-webho
     NotificationWebhookService,
     NotificationDeviceService,
     NotificationEngineService,
+    NotificationAudienceService,
   ],
 })
 export class NotificationsModule {}

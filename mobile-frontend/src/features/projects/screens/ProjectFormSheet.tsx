@@ -7,10 +7,11 @@
  */
 
 import React, {useCallback, useRef, useState} from 'react';
-import {KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+import {KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View} from 'react-native';
 
 import {useScopedQuery} from '../../../api/scoped';
 import {DateField} from '../../../components/DateField';
+import {Modal} from '../../../design/components/Modal';
 import {Text} from '../../../design/components/Text';
 import {radius, spacing, useTheme} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';

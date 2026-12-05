@@ -37,7 +37,9 @@ import {
   PreviewTemplateDto,
   DeliveryFilterQueryDto,
   ActionReasonDto,
+  AudiencePreviewDto,
 } from '../dto/notification-engine.dto';
+import { NotificationAudienceService } from '../services/notification-audience.service';
 
 @ApiTags('Workspace Notifications')
 @ApiBearerAuth('access-token')
@@ -53,6 +55,7 @@ export class WorkspaceNotificationsController {
     private readonly delivery: NotificationDeliveryService,
     private readonly usage: NotificationUsageService,
     private readonly audit: NotificationAuditService,
+    private readonly audience: NotificationAudienceService,
   ) {}
 
   private actor(user: any, req: any) {
@@ -154,6 +157,24 @@ export class WorkspaceNotificationsController {
   ) {
     await this.authz.assertPermission(userId, PermissionKey.NOTIFICATIONS_MANAGE, { workspaceId });
     return { recipientTypes: ALL_RECIPIENT_TYPES };
+  }
+
+  @Get('audience/options')
+  @ApiOperation({ summary: 'Teams, departments, roles and clients available to the audience selector' })
+  async audienceOptions(@CurrentUser('id') userId: string, @Param('workspaceId') workspaceId: string) {
+    await this.authz.assertPermission(userId, PermissionKey.NOTIFICATIONS_MANAGE, { workspaceId });
+    return this.audience.selectorOptions(workspaceId);
+  }
+
+  @Post('audience/preview')
+  @ApiOperation({ summary: 'Preview recipients, reachable channels and exclusions for an audience' })
+  async previewAudience(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: AudiencePreviewDto,
+  ) {
+    await this.authz.assertPermission(userId, PermissionKey.NOTIFICATIONS_MANAGE, { workspaceId });
+    return this.audience.preview(workspaceId, userId, dto);
   }
 
   @Get('rules')

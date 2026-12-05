@@ -78,7 +78,7 @@ export class ApprovalActionsService {
     const taskId = request.taskId;
     const run = <T>(fn: () => Promise<T>) => applying.run({ taskId: taskId || undefined, entityId: request.entityId || undefined, checkpoint: request.checkpoint, requestId: request.id }, fn);
     const task = taskId ? await this.prisma.task.findUnique({ where: { id: taskId }, include: { status: true } }) : null;
-    if (a.type !== 'APPLY_CHANGE' || c.type !== 'MILESTONE') {
+    if (a.type !== 'APPLY_CHANGE' || !['MILESTONE', 'HRMS_WORKFORCE'].includes(String(c.type || ''))) {
       if (!task || task.deletedAt) return { skipped: 'The task is gone.' };
       if (task.isArchived) return { skipped: 'The task is archived.' };
     }
@@ -212,6 +212,23 @@ export class ApprovalActionsService {
         await this.projects.updateMilestone(actor, request.projectId, c.milestoneId, { status: c.status, forceCompleteWithPendingTasks: true } as any);
         await this.prisma.milestone.update({ where: { id: c.milestoneId }, data: { approvalStatus: 'APPROVED' } });
         return { milestoneId: c.milestoneId };
+      case 'HRMS_WORKFORCE':
+        await this.outbox.recordEvent({
+          eventType: 'hrms.approval.apply',
+          workspaceId: request.workspaceId,
+          actorId: actor,
+          resourceType: request.entityType || 'HRMS_WORKFORCE',
+          resourceId: request.entityId || request.id,
+          resourceVersion: request.lockVersion + 1,
+          data: {
+            approvalRequestId: request.id,
+            entityType: request.entityType,
+            entityId: request.entityId,
+            decision: 'APPROVED',
+            ...(c || {}),
+          },
+        });
+        return { applied: true, entityType: request.entityType, entityId: request.entityId };
       case 'RELEASE':
         return { released: true };
     }

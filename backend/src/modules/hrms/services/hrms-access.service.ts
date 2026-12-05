@@ -1,0 +1,626 @@
+import { ForbiddenException, Injectable, Optional } from '@nestjs/common';
+import { PrismaService } from '../../../core/database/prisma.service';
+import { AuthorizationService } from '../../rbac/services/authorization.service';
+import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
+import { EntitlementsService, WorkspaceEntitlements } from '../../saas/core/entitlements.service';
+import { PlatformSettingsService } from '../../saas/core/platform-settings.service';
+import { LIVE_ITEM } from '../../saas/modular/modular-subscription.service';
+import { resolveVisibleEmployeeUserIds } from '../../hr/services/employee-scope.helper';
+import {
+  resolveManagedAndMemberDepartmentIds,
+  resolvePrimaryEmployeeSubtreeIds,
+} from '../../hr/hierarchy-graph.helper';
+import {
+  HRMS_SEAT_COUNTED_STATUSES,
+  HrmsDocumentPolicyMap,
+  HrmsFieldPolicyMap,
+  defaultDocumentPermissions,
+  defaultFieldPermissions,
+} from '../constants/hrms.constants';
+
+export interface HrmsSubscriptionState {
+  available: boolean;
+  isPersonal: boolean;
+  status: string;
+  access: 'FULL' | 'READ_ONLY' | 'RESTRICTED_SELF_SERVICE' | 'BLOCKED';
+  expiredPolicy: string;
+  billingMode: string;
+  seatLimit: number | null;
+  seatsUsed: number;
+  memberSeatsAssigned: number;
+  trialDaysLeft: number | null;
+  features: {
+    directory: boolean;
+    orgStructure: boolean;
+    documents: boolean;
+    customFields: boolean;
+    bulkOps: boolean;
+    confidential: boolean;
+    audit: boolean;
+    leave: boolean;
+    shifts: boolean;
+    policies: boolean;
+    attendanceSync: boolean;
+    attendanceModuleSubscribed: boolean;
+    payroll: boolean;
+    expenses: boolean;
+    payslips: boolean;
+  };
+  reason: string | null;
+}
+
+/**
+ * Single authorization, entitlement, seat-limit and field/document policy gate for the HRMS module.
+ * - Personal workspaces are always free & unaffected; HRMS is refused for personal workspaces.
+ * - Expired subscriptions preserve all employee data and restrict actions per billing.hrms.expiredPolicy / billing.expiredAccess.
+ */
+@Injectable()
+export class HrmsAccessService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly authz: AuthorizationService,
+    @Optional() private readonly entitlements?: EntitlementsService,
+    @Optional() private readonly settings?: PlatformSettingsService,
+  ) {}
+
+  async getWorkspaceType(workspaceId: string): Promise<string> {
+    const ws = await this.prisma.workspace.findUnique({
+      where: { id: workspaceId },
+      select: { type: true },
+    });
+    return (ws?.type || 'TEAM').toUpperCase();
+  }
+
+  /**
+   * Computes the workspace's live HRMS subscription, seat capacity, and expiry enforcement posture.
+   */
+  async getSubscriptionState(workspaceId: string): Promise<HrmsSubscriptionState> {
+    const wsType = await this.getWorkspaceType(workspaceId);
+    if (wsType === 'PERSONAL') {
+      return {
+        available: false,
+        isPersonal: true,
+        status: 'PERSONAL',
+        access: 'BLOCKED',
+        expiredPolicy: 'BLOCKED',
+        billingMode: 'PERSONAL',
+        seatLimit: 0,
+        seatsUsed: 0,
+        memberSeatsAssigned: 0,
+        trialDaysLeft: null,
+        features: {
+          directory: false,
+          orgStructure: false,
+          documents: false,
+          customFields: false,
+          bulkOps: false,
+          confidential: false,
+          audit: false,
+          leave: false,
+          shifts: false,
+          policies: false,
+          attendanceSync: false,
+          attendanceModuleSubscribed: false,
+          payroll: false,
+          expenses: false,
+          payslips: false,
+        },
+        reason: 'HRMS is designed for organizational workspaces. Personal workspaces remain free and unaffected.',
+      };
+    }
+
+    const [ent, sub, hrmsItem, seatsUsed, memberSeatsAssigned, expiredPolicySetting] = await Promise.all([
+      this.entitlements?.forWorkspace(workspaceId) ?? Promise.resolve(null),
+      this.prisma.workspaceSubscription.findUnique({ where: { workspaceId } }),
+      this.prisma.subscriptionItem.findFirst({
+        where: { workspaceId, moduleCode: 'HRMS', status: { in: LIVE_ITEM } },
+      }),
+      this.prisma.employee.count({
+        where: {
+          workspaceId,
+          deletedAt: null,
+          archivedAt: null,
+          status: { in: [...HRMS_SEAT_COUNTED_STATUSES] },
+        },
+      }),
+      this.prisma.moduleSeatAssignment.count({
+        where: {
+          workspaceId,
+          moduleCode: 'HRMS',
+          user: { workspaceMemberships: { some: { workspaceId, status: 'ACTIVE' } } },
+        },
+      }),
+      this.settings?.get('billing.hrms.expiredPolicy') ?? Promise.resolve('INHERIT'),
+    ]);
+
+    const hrmsModuleGranted = ent ? ent.modules.has('hrms') : true;
+    const status = ent?.status || sub?.status || 'ACTIVE';
+    const isExpiredOrCancelled = status === 'EXPIRED' || status === 'CANCELLED';
+
+    let effectiveAccess: HrmsSubscriptionState['access'] = ent?.access || 'FULL';
+    if (isExpiredOrCancelled && expiredPolicySetting && expiredPolicySetting !== 'INHERIT') {
+      effectiveAccess = expiredPolicySetting as HrmsSubscriptionState['access'];
+    }
+
+    // Seat limit resolution:
+    // 1. Explicit hrms_employees_max limit override on subscription/plan
+    // 2. Modular HRMS subscription item purchased seats
+    // 3. Plan seats limit if set (for plan-based workspaces)
+    let seatLimit: number | null = null;
+    if (ent?.limits?.hrms_employees_max !== undefined && ent.limits.hrms_employees_max !== null) {
+      seatLimit = ent.limits.hrms_employees_max;
+    } else if (sub?.billingMode === 'MODULAR' && hrmsItem) {
+      seatLimit = hrmsItem.seats;
+    } else if (ent?.limits?.seats !== undefined && ent.limits.seats !== null) {
+      seatLimit = ent.limits.seats;
+    }
+
+    const trialDaysLeft =
+      status === 'TRIAL' && sub?.trialEndsAt
+        ? Math.max(0, Math.ceil((sub.trialEndsAt.getTime() - Date.now()) / 86_400_000))
+        : null;
+
+    const hasKey = (k: string) => (ent ? ent.modules.has(k) : true);
+
+    return {
+      available: hrmsModuleGranted,
+      isPersonal: false,
+      status,
+      access: effectiveAccess,
+      expiredPolicy: expiredPolicySetting || 'INHERIT',
+      billingMode: sub?.billingMode || 'PLAN',
+      seatLimit,
+      seatsUsed,
+      memberSeatsAssigned,
+      trialDaysLeft,
+      features: {
+        directory: hrmsModuleGranted && hasKey('hrms_directory'),
+        orgStructure: hrmsModuleGranted && hasKey('hrms_org_structure'),
+        documents: hrmsModuleGranted && hasKey('hrms_documents'),
+        customFields: hrmsModuleGranted && hasKey('hrms_custom_fields'),
+        bulkOps: hrmsModuleGranted && hasKey('hrms_bulk_ops'),
+        confidential: hrmsModuleGranted && hasKey('hrms_confidential'),
+        audit: hrmsModuleGranted && hasKey('hrms_audit'),
+        leave: hrmsModuleGranted && hasKey('hrms_leave'),
+        shifts: hrmsModuleGranted && hasKey('hrms_shifts'),
+        policies: hrmsModuleGranted && hasKey('hrms_policies'),
+        attendanceSync: hrmsModuleGranted && hasKey('hrms_attendance_sync'),
+        attendanceModuleSubscribed: hasKey('attendance'),
+        payroll: hrmsModuleGranted && hasKey('hrms_payroll'),
+        expenses: hrmsModuleGranted && hasKey('hrms_expenses'),
+        payslips: hrmsModuleGranted && hasKey('hrms_payslips'),
+      },
+      reason: !hrmsModuleGranted
+        ? 'HRMS is not active on this workspace subscription. Subscribe to HRMS in Billing to unlock it.'
+        : effectiveAccess === 'BLOCKED'
+          ? 'HRMS access is restricted because the workspace subscription has expired or is suspended. Employee records are safely preserved.'
+          : effectiveAccess === 'READ_ONLY'
+            ? 'HRMS is in read-only mode because the subscription is inactive. Employee data is preserved; renew in Billing to make changes.'
+            : effectiveAccess === 'RESTRICTED_SELF_SERVICE'
+              ? 'HRMS is restricted to employee self-service read access until the subscription is renewed. All records are preserved.'
+              : null,
+    };
+  }
+
+  /**
+   * Asserts workspace is organizational, HRMS is subscribed/entitled, expiry policy allows the action,
+   * and the actor holds the requested RBAC permission + HRMS seat (if modular).
+   */
+  async assertAccess(
+    actorId: string,
+    workspaceId: string,
+    permission: PermissionKey,
+    options?: {
+      write?: boolean;
+      feature?: string;
+      allowSelfServiceWhenRestricted?: boolean;
+    },
+  ): Promise<{ state: HrmsSubscriptionState; scope: PermissionScope; roleKey: string | null; isOwner: boolean }> {
+    const state = await this.getSubscriptionState(workspaceId);
+    if (state.isPersonal) {
+      throw new ForbiddenException({
+        code: 'HRMS_PERSONAL_UNSUPPORTED',
+        message: 'HRMS is available for organizational workspaces only. Personal workspaces remain free and unaffected.',
+        workspaceId,
+      });
+    }
+    if (!state.available) {
+      throw new ForbiddenException({
+        code: 'HRMS_SUBSCRIPTION_REQUIRED',
+        message: state.reason || 'HRMS subscription is required for this workspace.',
+        workspaceId,
+        feature: 'hrms',
+        upgradeRequired: true,
+      });
+    }
+    if (state.access === 'BLOCKED') {
+      throw new ForbiddenException({
+        code: 'HRMS_SUBSCRIPTION_EXPIRED',
+        message: state.reason || 'HRMS access is blocked until the subscription is renewed. Employee data is preserved.',
+        workspaceId,
+        feature: 'hrms',
+        upgradeRequired: true,
+      });
+    }
+    if (options?.write && (state.access === 'READ_ONLY' || state.access === 'RESTRICTED_SELF_SERVICE')) {
+      throw new ForbiddenException({
+        code: 'HRMS_READ_ONLY',
+        message: state.reason || 'HRMS is in read-only mode until the subscription is renewed. Employee data is preserved.',
+        workspaceId,
+        feature: 'hrms',
+        upgradeRequired: true,
+      });
+    }
+    if (state.access === 'RESTRICTED_SELF_SERVICE' && !options?.allowSelfServiceWhenRestricted) {
+      throw new ForbiddenException({
+        code: 'HRMS_SELF_SERVICE_ONLY',
+        message: 'Subscription expired: only employee self-service viewing is permitted until renewed.',
+        workspaceId,
+        feature: 'hrms',
+        upgradeRequired: true,
+      });
+    }
+    if (options?.feature && this.entitlements) {
+      await this.entitlements.assertFeature(workspaceId, options.feature);
+    }
+
+    await this.authz.assertPermission(actorId, permission, { workspaceId });
+    const [scope, secCtx] = await Promise.all([
+      this.authz.getEffectiveScope(actorId, permission, { workspaceId }),
+      this.authz.resolveUserSecurityContext(actorId, workspaceId),
+    ]);
+
+    return {
+      state,
+      scope: state.access === 'RESTRICTED_SELF_SERVICE' ? PermissionScope.OWN : scope,
+      roleKey: secCtx?.role?.key || null,
+      isOwner: Boolean(secCtx?.isOwner),
+    };
+  }
+
+  /**
+   * Like assertAccess, but accepts any one of the candidate permissions (allowing seamless reuse of
+   * existing `leave.*` / `attendance.*` / `approval.*` grants alongside `hrms.*` permissions).
+   */
+  async assertAnyAccess(
+    actorId: string,
+    workspaceId: string,
+    permissions: PermissionKey[],
+    options?: {
+      write?: boolean;
+      feature?: string;
+      allowSelfServiceWhenRestricted?: boolean;
+    },
+  ): Promise<{ state: HrmsSubscriptionState; scope: PermissionScope; roleKey: string | null; isOwner: boolean; matchedPermission: PermissionKey }> {
+    const state = await this.getSubscriptionState(workspaceId);
+    if (state.isPersonal) {
+      throw new ForbiddenException({
+        code: 'HRMS_PERSONAL_UNSUPPORTED',
+        message: 'HRMS is available for organizational workspaces only. Personal workspaces remain free and unaffected.',
+        workspaceId,
+      });
+    }
+    if (!state.available) {
+      throw new ForbiddenException({
+        code: 'HRMS_SUBSCRIPTION_REQUIRED',
+        message: state.reason || 'HRMS subscription is required for this workspace.',
+        workspaceId,
+        feature: 'hrms',
+        upgradeRequired: true,
+      });
+    }
+    if (state.access === 'BLOCKED') {
+      throw new ForbiddenException({
+        code: 'HRMS_SUBSCRIPTION_EXPIRED',
+        message: state.reason || 'HRMS access is blocked until the subscription is renewed. Employee data is preserved.',
+        workspaceId,
+        feature: 'hrms',
+        upgradeRequired: true,
+      });
+    }
+    if (options?.write && (state.access === 'READ_ONLY' || state.access === 'RESTRICTED_SELF_SERVICE')) {
+      throw new ForbiddenException({
+        code: 'HRMS_READ_ONLY',
+        message: state.reason || 'HRMS is in read-only mode until the subscription is renewed. Employee data is preserved.',
+        workspaceId,
+        feature: 'hrms',
+        upgradeRequired: true,
+      });
+    }
+    if (state.access === 'RESTRICTED_SELF_SERVICE' && !options?.allowSelfServiceWhenRestricted) {
+      throw new ForbiddenException({
+        code: 'HRMS_SELF_SERVICE_ONLY',
+        message: 'Subscription expired: only employee self-service viewing is permitted until renewed.',
+        workspaceId,
+        feature: 'hrms',
+        upgradeRequired: true,
+      });
+    }
+    if (options?.feature && this.entitlements) {
+      await this.entitlements.assertFeature(workspaceId, options.feature);
+    }
+
+    let matched: PermissionKey | null = null;
+    for (const perm of permissions) {
+      if (await this.authz.can(actorId, perm, { workspaceId })) {
+        matched = perm;
+        break;
+      }
+    }
+    if (!matched) {
+      await this.authz.assertPermission(actorId, permissions[0], { workspaceId });
+      matched = permissions[0];
+    }
+
+    const [scope, secCtx] = await Promise.all([
+      this.authz.getEffectiveScope(actorId, matched, { workspaceId }),
+      this.authz.resolveUserSecurityContext(actorId, workspaceId),
+    ]);
+
+    return {
+      state,
+      scope: state.access === 'RESTRICTED_SELF_SERVICE' ? PermissionScope.OWN : scope,
+      roleKey: secCtx?.role?.key || null,
+      isOwner: Boolean(secCtx?.isOwner),
+      matchedPermission: matched,
+    };
+  }
+
+  /**
+   * Strict payroll authorization gate: enforces subscribed organizational HRMS workspace,
+   * feature entitlement, and explicit payroll/compensation permissions (never implicit ADMIN/MANAGER bypass).
+   */
+  async assertPayrollAccess(
+    actorId: string,
+    workspaceId: string,
+    permission: PermissionKey | PermissionKey[],
+    options?: {
+      write?: boolean;
+      feature?: 'hrms_payroll' | 'hrms_expenses' | 'hrms_payslips';
+      allowSelfServiceWhenRestricted?: boolean;
+    },
+  ): Promise<{
+    state: HrmsSubscriptionState;
+    scope: PermissionScope;
+    roleKey: string | null;
+    isOwner: boolean;
+    matchedPermission: PermissionKey;
+  }> {
+    const perms = Array.isArray(permission) ? permission : [permission];
+    return this.assertAnyAccess(actorId, workspaceId, perms, {
+      write: options?.write,
+      feature: options?.feature || 'hrms_payroll',
+      allowSelfServiceWhenRestricted: options?.allowSelfServiceWhenRestricted,
+    });
+  }
+
+  /**
+   * Resolves the signed-in user's own Employee record in the workspace (used for strict self-service isolation).
+   */
+  async resolveActorEmployee(actorId: string, workspaceId: string) {
+    return this.prisma.employee.findFirst({
+      where: { workspaceId, userId: actorId, deletedAt: null },
+      select: {
+        id: true,
+        employeeCode: true,
+        fullName: true,
+        departmentId: true,
+        branchId: true,
+        designationId: true,
+        jobGradeId: true,
+        legalEntityId: true,
+        employmentType: true,
+        status: true,
+        userId: true,
+      },
+    });
+  }
+
+  /**
+   * Enforces per-employee seat limits when creating or reactivating seat-counted employee records.
+   */
+  async assertEmployeeSeatCapacity(workspaceId: string, adding = 1): Promise<void> {
+    if (adding <= 0) return;
+    const state = await this.getSubscriptionState(workspaceId);
+    if (state.seatLimit === null) return;
+    if (state.seatsUsed + adding > state.seatLimit) {
+      throw new ForbiddenException({
+        code: 'HRMS_SEAT_LIMIT_REACHED',
+        message: `HRMS employee seat limit reached (${state.seatsUsed} of ${state.seatLimit} active employee records). Add more HRMS seats in Billing to onboard additional employees.`,
+        workspaceId,
+        feature: 'hrms',
+        limit: state.seatLimit,
+        used: state.seatsUsed,
+        upgradeRequired: true,
+      });
+    }
+  }
+
+  /**
+   * Resolves employee IDs visible to the actor for a given permission scope,
+   * supporting BOTH employees with login accounts and employees without login accounts
+   * (via department membership, primaryManagerEmployeeId, secondaryManagerEmployeeId, and legacy reportingManagerId).
+   */
+  async resolveVisibleEmployeeIds(
+    actorId: string,
+    workspaceId: string,
+    scope: PermissionScope,
+  ): Promise<string[] | null> {
+    if (scope === PermissionScope.ALL || scope === PermissionScope.SELECTED_PROJECTS) {
+      return null;
+    }
+    if (scope === PermissionScope.NO_ACCESS) {
+      return [];
+    }
+
+    const actorEmployee = await this.prisma.employee.findFirst({
+      where: { workspaceId, userId: actorId, deletedAt: null },
+      select: { id: true },
+    });
+
+    if (scope === PermissionScope.OWN || scope === PermissionScope.ASSIGNED) {
+      return actorEmployee ? [actorEmployee.id] : [];
+    }
+
+    const [visibleUserIds, subtreeEmployeeIds, directSecondary, deptScope] = await Promise.all([
+      resolveVisibleEmployeeUserIds(this.prisma, actorId, workspaceId, scope),
+      actorEmployee
+        ? resolvePrimaryEmployeeSubtreeIds(this.prisma, workspaceId, actorEmployee.id)
+        : Promise.resolve([]),
+      actorEmployee
+        ? this.prisma.employee.findMany({
+            where: {
+              workspaceId,
+              deletedAt: null,
+              secondaryManagerEmployeeId: actorEmployee.id,
+            },
+            select: { id: true },
+          })
+        : Promise.resolve([]),
+      resolveManagedAndMemberDepartmentIds(this.prisma, workspaceId, actorId),
+    ]);
+
+    const empIds = new Set<string>();
+    if (actorEmployee) empIds.add(actorEmployee.id);
+    subtreeEmployeeIds.forEach((id) => empIds.add(id));
+    directSecondary.forEach((e) => empIds.add(e.id));
+
+    if (visibleUserIds && visibleUserIds.length > 0) {
+      const linked = await this.prisma.employee.findMany({
+        where: { workspaceId, deletedAt: null, userId: { in: visibleUserIds } },
+        select: { id: true },
+      });
+      linked.forEach((e) => empIds.add(e.id));
+    }
+
+    const managedDeptIds = deptScope.managedDepartmentIds;
+    if (scope === PermissionScope.DEPARTMENT && managedDeptIds.length > 0) {
+      const inDept = await this.prisma.employee.findMany({
+        where: { workspaceId, deletedAt: null, departmentId: { in: managedDeptIds } },
+        select: { id: true },
+      });
+      inDept.forEach((e) => empIds.add(e.id));
+    }
+
+    return Array.from(empIds);
+  }
+
+  /**
+   * Resolves effective field-level access for an actor viewing/editing a target employee.
+   */
+  async getFieldAccess(
+    actorId: string,
+    workspaceId: string,
+    roleKey: string | null,
+    isOwner: boolean,
+    isSelf: boolean,
+  ) {
+    const [canConfidentialView, canConfidentialEdit, canCompensationView, canCompensationManage, settingsRow] = await Promise.all([
+      this.authz.can(actorId, PermissionKey.HRMS_CONFIDENTIAL_VIEW, { workspaceId }),
+      this.authz.can(actorId, PermissionKey.HRMS_CONFIDENTIAL_EDIT, { workspaceId }),
+      this.authz.can(actorId, PermissionKey.HRMS_COMPENSATION_VIEW, { workspaceId }),
+      this.authz.can(actorId, PermissionKey.HRMS_COMPENSATION_MANAGE, { workspaceId }),
+      this.prisma.hrmsWorkspaceSettings.findUnique({
+        where: { workspaceId },
+        select: { fieldPermissions: true },
+      }),
+    ]);
+
+    const defaults = defaultFieldPermissions();
+    const custom = (settingsRow?.fieldPermissions as HrmsFieldPolicyMap | null) || {};
+    const rk = isOwner ? 'HR_ADMIN' : (roleKey || 'MEMBER').toUpperCase();
+    const policy = custom[rk] || defaults[rk] || defaults.MEMBER;
+
+    return {
+      employment: {
+        view: isOwner || isSelf || Boolean(policy.employment?.view),
+        edit: isOwner || Boolean(policy.employment?.edit),
+      },
+      personal: {
+        view: isOwner || isSelf || Boolean(policy.personal?.view),
+        edit: isOwner || (isSelf && Boolean(defaults.MEMBER.personal.edit)) || Boolean(policy.personal?.edit),
+      },
+      emergency: {
+        view: isOwner || isSelf || Boolean(policy.emergency?.view),
+        edit: isOwner || (isSelf && Boolean(defaults.MEMBER.emergency.edit)) || Boolean(policy.emergency?.edit),
+      },
+      qualifications: {
+        view: isOwner || isSelf || Boolean(policy.qualifications?.view),
+        edit: isOwner || (isSelf && Boolean(defaults.MEMBER.qualifications.edit)) || Boolean(policy.qualifications?.edit),
+      },
+      bank: {
+        view: (isOwner || (canConfidentialView && Boolean(policy.bank?.view))),
+        edit: (isOwner || (canConfidentialEdit && Boolean(policy.bank?.edit))),
+      },
+      confidential: {
+        view: (isOwner || (canConfidentialView && Boolean(policy.confidential?.view))),
+        edit: (isOwner || (canConfidentialEdit && Boolean(policy.confidential?.edit))),
+      },
+      compensation: {
+        view: isOwner || canCompensationView || isSelf,
+        edit: isOwner || canCompensationManage,
+      },
+    };
+  }
+
+  /**
+   * Checks strict document-level authorization (category policy + visibility + confidentiality + scope).
+   */
+  async canAccessDocument(params: {
+    actorId: string;
+    workspaceId: string;
+    roleKey: string | null;
+    isOwner: boolean;
+    document: {
+      category: string;
+      visibility: string;
+      isConfidential: boolean;
+      employeeId: string;
+    };
+    employeeUserId: string | null;
+    isDirectOrSecondaryManager: boolean;
+  }): Promise<boolean> {
+    const { actorId, workspaceId, roleKey, isOwner, document, employeeUserId, isDirectOrSecondaryManager } = params;
+    if (isOwner) return true;
+
+    const isSelf = Boolean(employeeUserId && employeeUserId === actorId);
+    const rk = (roleKey || 'MEMBER').toUpperCase();
+
+    const [canConfidentialDocs, settingsRow] = await Promise.all([
+      this.authz.can(actorId, PermissionKey.HRMS_DOCUMENTS_CONFIDENTIAL, { workspaceId }),
+      this.prisma.hrmsWorkspaceSettings.findUnique({
+        where: { workspaceId },
+        select: { documentPermissions: true },
+      }),
+    ]);
+
+    if (document.isConfidential || document.visibility === 'CONFIDENTIAL_HR_ONLY') {
+      if (!canConfidentialDocs) return false;
+      return true;
+    }
+
+    const defaults = defaultDocumentPermissions();
+    const custom = (settingsRow?.documentPermissions as HrmsDocumentPolicyMap | null) || {};
+    const catPolicy = custom[document.category] || defaults[document.category] || defaults.OTHER;
+
+    if (isSelf) {
+      if (document.visibility === 'ALL_HR' || document.visibility === 'CONFIDENTIAL_HR_ONLY') {
+        return false;
+      }
+      return Boolean(catPolicy.employeeSelfView);
+    }
+
+    if (catPolicy.rolesAllowed.includes(rk)) {
+      if (['DEPARTMENT_HEAD', 'REPORTING_MANAGER', 'MANAGER'].includes(rk)) {
+        return document.visibility === 'MANAGER_AND_HR' && Boolean(catPolicy.managerView);
+      }
+      return true;
+    }
+
+    if (isDirectOrSecondaryManager && document.visibility === 'MANAGER_AND_HR' && catPolicy.managerView) {
+      return true;
+    }
+
+    return false;
+  }
+}

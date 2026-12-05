@@ -3,9 +3,22 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 import { ProjectAccessService } from '../../projects/services/project-access.service';
-import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { bad, notFound, Tx } from '../services/approval-support';
+import {
+  MAX_HIERARCHY_DEPTH,
+  HIERARCHY_FIELD_INVENTORY,
+  acquireHierarchyLock,
+  assertValidReportingMutations,
+  generateHierarchyConsistencyReport,
+  resolveAncestorChainUserIds,
+  resolvePrimaryDepartmentId,
+} from '../../hr/hierarchy-graph.helper';
+import {
+  assertUserInVisibleScope,
+  resolveVisibleEmployeeUserIds,
+} from '../../hr/services/employee-scope.helper';
 
 export const DEPARTMENT_ROLES = ['HEAD', 'MANAGER', 'ASSISTANT_MANAGER', 'TEAM_LEAD', 'QUALITY_REVIEWER', 'BACKUP_APPROVER'] as const;
 export const PROJECT_ROLES = ['MANAGER', 'LEAD', 'REVIEWER', 'DEFAULT_APPROVER', 'CLIENT_APPROVER'] as const;
@@ -25,23 +38,52 @@ export class HierarchyService {
   ) {}
 
   private lock(tx: Tx, workspaceId: string) {
-    return tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`org:${workspaceId}`}))`;
+    return acquireHierarchyLock(tx, workspaceId);
   }
 
-  /** Nobody reports to themselves, directly or through others. */
-  async assertNoReportingCycle(workspaceId: string, userId: string, managerId: string | null | undefined, db: Tx | PrismaService = this.prisma) {
-    if (!managerId) return;
-    if (managerId === userId) throw bad('SELF_REPORTING', 'A person cannot report to themselves.');
-    const [members, employees] = await Promise.all([
-      db.workspaceMembership.findMany({ where: { workspaceId, reportingManagerId: { not: null } }, select: { userId: true, reportingManagerId: true } }),
-      db.employee.findMany({ where: { workspaceId, deletedAt: null, reportingManagerId: { not: null } }, select: { userId: true, reportingManagerId: true } }),
-    ]);
-    const up = new Map([...members, ...employees].map((m) => [m.userId, m.reportingManagerId!]));
-    const seen = new Set<string>();
-    for (let at: string | undefined = managerId; at && !seen.has(at); at = up.get(at)) {
-      if (at === userId) throw bad('CIRCULAR_REPORTING', 'This reporting line would lead back to the same person.');
-      seen.add(at);
+  /** Nobody reports to themselves, directly or through others (across primary, secondary, and team-lead edges). */
+  async assertNoReportingCycle(
+    workspaceId: string,
+    userId: string,
+    managerId: string | null | undefined,
+    db: Tx | PrismaService = this.prisma,
+    extraProposals?: Array<{ secondaryManagerId?: string | null; teamLeadId?: string | null; employeeId?: string | null; primaryManagerEmployeeId?: string | null; secondaryManagerEmployeeId?: string | null }>,
+  ) {
+    const firstExtra = extraProposals?.[0];
+    if (
+      managerId === undefined &&
+      firstExtra?.secondaryManagerId === undefined &&
+      firstExtra?.teamLeadId === undefined &&
+      firstExtra?.primaryManagerEmployeeId === undefined &&
+      firstExtra?.secondaryManagerEmployeeId === undefined
+    ) {
+      return;
     }
+    await assertValidReportingMutations(db, workspaceId, [
+      {
+        userId,
+        reportingManagerId: managerId,
+        ...(firstExtra || {}),
+      },
+    ]);
+  }
+
+  /** Invalidates permission & security-context caches across the member and all upstream reporting ancestors. */
+  async invalidateHierarchyCaches(workspaceId: string, seedUserIds: string[], actorId?: string): Promise<void> {
+    const affected = await resolveAncestorChainUserIds(this.prisma, workspaceId, seedUserIds);
+    for (const uid of affected) {
+      await this.authz.invalidateAndNotify?.(workspaceId, uid, actorId, 'HIERARCHY_UPDATED', true);
+    }
+  }
+
+  /** Read-only consistency check highlighting contradictions, self/cycle links, inactive refs, and ambiguous depts. */
+  async getConsistencyReport(userId: string, workspaceId: string) {
+    await this.authz.assertPermission(userId, PermissionKey.ORG_HIERARCHY_MANAGE, { workspaceId });
+    const report = await generateHierarchyConsistencyReport(this.prisma, workspaceId);
+    return {
+      inventory: HIERARCHY_FIELD_INVENTORY,
+      report,
+    };
   }
 
   private async activeMembers(db: Tx | PrismaService, workspaceId: string, ids: string[]) {
@@ -125,14 +167,33 @@ export class HierarchyService {
       });
     });
     await this.audit.logEvent({ userId, workspaceId, action: 'department.structure.updated', resourceType: 'department', resourceId: id, metadata: { roles: dto.roles, defaultApprovalWorkflowId: dto.defaultApprovalWorkflowId } });
+    await this.authz.invalidateAndNotify?.(workspaceId, undefined, userId, 'DEPARTMENT_UPDATED', true);
     return this.getDepartment(userId, id);
   }
 
   // ---------------------------------------------------------------- people
 
   async getPerson(userId: string, workspaceId: string, memberId: string) {
-    if (userId !== memberId) await this.authz.assertPermission(userId, PermissionKey.EMPLOYEES_VIEW, { workspaceId });
-    else await this.authz.assertPermission(userId, PermissionKey.WORKSPACE_READ, { workspaceId });
+    if (userId !== memberId) {
+      await this.authz.assertPermission(userId, PermissionKey.EMPLOYEES_VIEW, { workspaceId });
+      const scope =
+        typeof (this.authz as any).getEffectiveScope === 'function'
+          ? await this.authz.getEffectiveScope(userId, PermissionKey.EMPLOYEES_VIEW, { workspaceId })
+          : PermissionScope.NO_ACCESS;
+      const visibleUserIds = await resolveVisibleEmployeeUserIds(
+        this.prisma,
+        userId,
+        workspaceId,
+        scope,
+      );
+      assertUserInVisibleScope(
+        visibleUserIds,
+        memberId,
+        'You cannot view hierarchy profiles outside your authorized reporting or department scope.',
+      );
+    } else {
+      await this.authz.assertPermission(userId, PermissionKey.WORKSPACE_READ, { workspaceId });
+    }
     const m = await this.prisma.workspaceMembership.findUnique({ where: { workspaceId_userId: { workspaceId, userId: memberId } }, include: { employee: true, role: { select: { name: true } }, user: PERSON } });
     if (!m) throw notFound('MEMBER_NOT_FOUND', 'Member not found.');
     const managerId = (!m.employee?.deletedAt && m.employee?.reportingManagerId) || m.reportingManagerId;
@@ -147,25 +208,40 @@ export class HierarchyService {
     ]);
     const chain: any[] = [];
     const seen = new Set([memberId]);
-    for (let at: string | null | undefined = managerId; at && !seen.has(at) && chain.length < 10; ) {
+    let chainTruncated = false;
+    let truncationReason: string | null = null;
+    for (let at: string | null | undefined = managerId; at; ) {
+      if (seen.has(at)) {
+        chainTruncated = true;
+        truncationReason = 'CIRCULAR_REPORTING_DETECTED';
+        break;
+      }
+      if (chain.length >= MAX_HIERARCHY_DEPTH) {
+        chainTruncated = true;
+        truncationReason = 'MAX_HIERARCHY_DEPTH_REACHED';
+        break;
+      }
       seen.add(at);
       const x: any = await this.prisma.workspaceMembership.findUnique({ where: { workspaceId_userId: { workspaceId, userId: at } }, include: { user: PERSON, employee: { select: { reportingManagerId: true, deletedAt: true } } } });
       if (!x) break;
       chain.push({ ...x.user, designation: x.designation });
       at = (!x.employee?.deletedAt && x.employee?.reportingManagerId) || x.reportingManagerId;
     }
+    const primaryDeptId = await resolvePrimaryDepartmentId(this.prisma, workspaceId, memberId);
     const of = (t: string) => links.find((l) => l.type === t)?.manager || null;
     return {
       user: m.user,
       workspaceRole: m.role.name,
       designation: m.designation || m.employee?.designation || null,
       employmentStatus: m.employee?.status || m.status,
-      primaryDepartment: depts.find((d) => d.departmentId === m.departmentId)?.department || null,
-      additionalDepartments: depts.filter((d) => d.departmentId !== m.departmentId).map((d) => d.department),
+      primaryDepartment: primaryDeptId ? depts.find((d) => d.departmentId === primaryDeptId)?.department || null : null,
+      additionalDepartments: depts.filter((d) => d.departmentId !== primaryDeptId).map((d) => d.department),
       reportingManager: chain[0] || null,
       secondaryManager: of('SECONDARY_MANAGER'),
       teamLead: of('TEAM_LEAD'),
       chain,
+      chainTruncated,
+      truncationReason,
       directReports: reports.map((r) => ({ ...r.user, designation: r.designation })),
       positions: positions.map((p) => ({ role: p.role, department: p.department })),
       projectRoles: projectRoles.map((p) => ({ role: p.role, project: p.project })),
@@ -177,24 +253,59 @@ export class HierarchyService {
 
   async savePerson(userId: string, workspaceId: string, memberId: string, dto: { reportingManagerId?: string | null; secondaryManagerId?: string | null; teamLeadId?: string | null; designation?: string | null; primaryDepartmentId?: string | null; additionalDepartmentIds?: string[] }) {
     await this.authz.assertPermission(userId, PermissionKey.ORG_HIERARCHY_MANAGE, { workspaceId });
+    let preAffectedSeeds: string[] = [];
     await this.prisma.$transaction(async (tx) => {
       await this.lock(tx, workspaceId);
       const m = await tx.workspaceMembership.findUnique({ where: { workspaceId_userId: { workspaceId, userId: memberId } } });
       if (!m) throw notFound('MEMBER_NOT_FOUND', 'Member not found.');
-      for (const id of [dto.secondaryManagerId, dto.teamLeadId]) if (id === memberId) throw bad('SELF_REPORTING', 'A person cannot report to themselves.');
-      await this.activeMembers(tx, workspaceId, [dto.reportingManagerId, dto.secondaryManagerId, dto.teamLeadId].filter(Boolean) as string[]);
-      const main = dto.reportingManagerId !== undefined ? dto.reportingManagerId : m.reportingManagerId;
-      if (main && dto.secondaryManagerId && main === dto.secondaryManagerId) throw bad('SAME_MANAGER', 'The second reporting manager must be somebody else.');
-      if (dto.reportingManagerId !== undefined) await this.assertNoReportingCycle(workspaceId, memberId, dto.reportingManagerId, tx);
+      const existingRels = await tx.employeeReportingRelationship.findMany({ where: { workspaceId, userId: memberId }, select: { managerUserId: true } });
+      preAffectedSeeds = await resolveAncestorChainUserIds(tx, workspaceId, [
+        memberId,
+        m.reportingManagerId || '',
+        ...existingRels.map((r) => r.managerUserId),
+      ].filter(Boolean));
+      await assertValidReportingMutations(tx, workspaceId, [
+        {
+          userId: memberId,
+          reportingManagerId: dto.reportingManagerId,
+          secondaryManagerId: dto.secondaryManagerId,
+          teamLeadId: dto.teamLeadId,
+        },
+      ]);
       const depts = [...new Set([dto.primaryDepartmentId, ...(dto.additionalDepartmentIds || [])].filter(Boolean) as string[])];
       if (depts.length && (await tx.department.count({ where: { workspaceId, id: { in: depts }, deletedAt: null, status: 'ACTIVE' } })) !== depts.length) throw bad('DEPARTMENT_NOT_ACTIVE', 'Choose active departments of this workspace.');
+      let primaryMgrEmpId: string | null | undefined = undefined;
+      if (dto.reportingManagerId !== undefined) {
+        if (!dto.reportingManagerId) {
+          primaryMgrEmpId = null;
+        } else {
+          const mgrEmp = await tx.employee.findFirst({ where: { workspaceId, userId: dto.reportingManagerId, deletedAt: null }, select: { id: true } });
+          primaryMgrEmpId = mgrEmp?.id ?? null;
+        }
+      }
+      let secondaryMgrEmpId: string | null | undefined = undefined;
+      if (dto.secondaryManagerId !== undefined) {
+        if (!dto.secondaryManagerId) {
+          secondaryMgrEmpId = null;
+        } else {
+          const secEmp = await tx.employee.findFirst({ where: { workspaceId, userId: dto.secondaryManagerId, deletedAt: null }, select: { id: true } });
+          secondaryMgrEmpId = secEmp?.id ?? null;
+        }
+      }
       const data = {
         ...(dto.reportingManagerId !== undefined ? { reportingManagerId: dto.reportingManagerId || null } : {}),
         ...(dto.designation !== undefined ? { designation: dto.designation?.trim() || null } : {}),
         ...(dto.primaryDepartmentId !== undefined ? { departmentId: dto.primaryDepartmentId || null } : {}),
       };
       await tx.workspaceMembership.update({ where: { id: m.id }, data });
-      await tx.employee.updateMany({ where: { workspaceId, userId: memberId }, data });
+      await tx.employee.updateMany({
+        where: { workspaceId, userId: memberId },
+        data: {
+          ...data,
+          ...(primaryMgrEmpId !== undefined ? { primaryManagerEmployeeId: primaryMgrEmpId } : {}),
+          ...(secondaryMgrEmpId !== undefined ? { secondaryManagerEmployeeId: secondaryMgrEmpId } : {}),
+        },
+      });
       for (const [type, value] of [['SECONDARY_MANAGER', dto.secondaryManagerId], ['TEAM_LEAD', dto.teamLeadId]] as const) {
         if (value === undefined) continue;
         if (!value) await tx.employeeReportingRelationship.deleteMany({ where: { workspaceId, userId: memberId, type } });
@@ -210,6 +321,11 @@ export class HierarchyService {
       }
     });
     await this.audit.logEvent({ userId, workspaceId, action: 'member.reporting.updated', resourceType: 'member', resourceId: memberId, metadata: dto as any });
+    await this.invalidateHierarchyCaches(
+      workspaceId,
+      [memberId, ...preAffectedSeeds, dto.reportingManagerId || '', dto.secondaryManagerId || '', dto.teamLeadId || ''].filter(Boolean),
+      userId,
+    );
     return this.getPerson(userId, workspaceId, memberId);
   }
 
@@ -276,6 +392,7 @@ export class HierarchyService {
       }
     });
     await this.audit.logEvent({ userId, workspaceId, action: 'project.approval_structure.updated', resourceType: 'project', resourceId: id, metadata: { roles: dto.roles, approvalWorkflowId: dto.approvalWorkflowId } });
+    await this.authz.invalidateAndNotify?.(workspaceId, undefined, userId, 'HIERARCHY_UPDATED', true);
     return this.getProject(userId, id);
   }
 }

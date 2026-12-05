@@ -227,6 +227,8 @@ export class WorkspaceEventMatrixItemDto {
   @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @IsString({ each: true }) recipientTypes?: string[];
   @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @IsString({ each: true }) specificUserIds?: string[];
   @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @IsString({ each: true }) specificRoleKeys?: string[];
+  @ApiPropertyOptional({ description: 'Engine V2 AudienceSpec: teamIds, departmentIds, includeSubDepartments, permissionKeys, clientIds, exclude' })
+  @IsOptional() @IsObject() audience?: Record<string, any>;
   @ApiPropertyOptional() @IsOptional() @IsString() deliveryTiming?: string;
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) delayMinutes?: number;
   @ApiPropertyOptional({ enum: PRIORITIES }) @IsOptional() @IsIn(PRIORITIES) priority?: string;
@@ -252,6 +254,8 @@ export class RuleActionDto {
   @ApiProperty({ type: [String] }) @IsArray() @IsString({ each: true }) recipientTypes!: any[];
   @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @IsString({ each: true }) specificUserIds?: string[];
   @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @IsString({ each: true }) specificRoleKeys?: string[];
+  @ApiPropertyOptional({ description: 'Engine V2 AudienceSpec: teamIds, departmentIds, includeSubDepartments, permissionKeys, clientIds, exclude' })
+  @IsOptional() @IsObject() audience?: Record<string, any>;
   @ApiProperty({ type: [String] }) @IsArray() @IsString({ each: true }) channels!: any[];
   @ApiPropertyOptional() @IsOptional() @IsString() deliveryTiming?: string;
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) delayMinutes?: number;
@@ -324,4 +328,20 @@ export class UpdateEscalationPolicyDto {
   @ApiPropertyOptional() @IsOptional() @IsObject() conditions?: Record<string, any>;
   @ApiPropertyOptional({ type: [Object] }) @IsOptional() @IsArray() levels?: any[];
   @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @IsString({ each: true }) stopConditions?: string[];
+}
+
+
+export class AudiencePreviewDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() eventKey?: string;
+  @ApiProperty({ type: [String] }) @IsArray() @IsString({ each: true }) recipientTypes!: string[];
+  @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @IsString({ each: true }) specificUserIds?: string[];
+  @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @IsString({ each: true }) specificRoleKeys?: string[];
+  @ApiPropertyOptional({ description: 'AudienceSpec: teamIds, departmentIds, includeSubDepartments, permissionKeys, clientIds, exclude' })
+  @IsOptional() @IsObject() audience?: Record<string, any>;
+  @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @IsIn(CHANNELS, { each: true }) channels?: string[];
+  @ApiPropertyOptional() @IsOptional() @IsString() resourceType?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() resourceId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() departmentId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() projectId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() targetUserId?: string;
 }

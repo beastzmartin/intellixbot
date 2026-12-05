@@ -716,6 +716,25 @@ export class AiTaskCreatorService {
     const checked = drafts.map((d) => this.checkDraft(d, catalog, refs));
     pruneDependencies(checked);
     await this.checkProjects(actor, checked, catalog, 'error');
+    if (typeof (this.unified as any).assertDraftAssignmentsAllowed === 'function') {
+      for (const d of checked) {
+        const inlineSubs = d.subtasks.map((s) => s.assigneeId).filter((id): id is string => Boolean(id));
+        const targets = Array.from(new Set([...d.assigneeIds, ...inlineSubs]));
+        if (targets.length === 0) continue;
+        try {
+          await (this.unified as any).assertDraftAssignmentsAllowed(
+            actor.userId,
+            actor.workspaceId,
+            d.projectId || null,
+            targets,
+          );
+        } catch (err: any) {
+          const code = err?.response?.code || 'TASK_ASSIGN_SCOPE_DENIED';
+          const message = err?.response?.message || err?.message || 'You cannot assign one or more selected members.';
+          d.warnings.push({ field: 'assigneeIds', code, message, severity: 'error' });
+        }
+      }
+    }
     return { catalog, drafts: checked };
   }
 

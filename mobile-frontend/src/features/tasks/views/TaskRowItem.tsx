@@ -9,7 +9,7 @@ import {Pressable, StyleSheet, View} from 'react-native';
 import {Swipeable} from 'react-native-gesture-handler';
 
 import {Text} from '../../../design/components/Text';
-import {spacing, useTheme} from '../../../design/theme';
+import {radius, spacing, useTheme} from '../../../design/theme';
 import type {TaskRow} from '../api/schemas';
 import {dueLabel, isClosed} from '../workspace/logic';
 import {Avatar, CompletionCircle, Icon, IconButton} from '../workspace/ui';
@@ -45,10 +45,10 @@ export function TaskRowItem({task, onPress, showProject = true, showStatus = tru
   const project = showProject ? task.project?.name : undefined;
 
   const row = (
-    <View style={[styles.row, {backgroundColor: selection?.selected === true ? tokens.surfaceElevated : tokens.surface, borderBottomColor: tokens.hairline}]}>
+    <View style={[styles.row, {backgroundColor: selection?.selected === true ? tokens.brandSubtle : tokens.surface, borderBottomColor: tokens.hairline}]}>
       {selecting ? (
         <View style={styles.selectHit} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-          <View style={[styles.select, {borderColor: selection.selected ? tokens.brandPrimary : tokens.textMuted, backgroundColor: selection.selected ? tokens.brandPrimary : 'transparent'}]}>
+          <View style={[styles.select, {borderColor: selection.selected ? tokens.brandFill : tokens.textMuted, backgroundColor: selection.selected ? tokens.brandFill : 'transparent'}]}>
             {selection.selected && <Icon name="check" color={tokens.textOnBrand} size={14} />}
           </View>
         </View>
@@ -59,7 +59,7 @@ export function TaskRowItem({task, onPress, showProject = true, showStatus = tru
       <Pressable
         onPress={() => (selecting ? selection.onToggle(task.id) : onPress(task.id))}
         onLongPress={selection != null && !selecting ? () => selection.onStart(task.id) : undefined}
-        style={({pressed}) => [styles.body, {opacity: pressed ? 0.6 : 1}]}
+        style={({pressed}) => [styles.body, pressed && {backgroundColor: tokens.surfacePressed}]}
         accessibilityRole={selecting ? 'checkbox' : 'button'}
         accessibilityState={selecting ? {checked: selection.selected} : {}}
         accessibilityLabel={[task.title, task.priority === 'URGENT' ? 'urgent' : task.priority === 'HIGH' ? 'high priority' : null, due != null ? `${due.overdue ? 'overdue, ' : 'due '}${due.text}` : null, status].filter(Boolean).join(', ')}
@@ -71,9 +71,12 @@ export function TaskRowItem({task, onPress, showProject = true, showStatus = tru
         {(due != null || urgent != null || status != null || project != null) && (
           <View style={styles.meta}>
             {due != null && (
-              <Text variant="caption" color={due.overdue ? 'danger' : 'secondary'}>
-                {due.text}
-              </Text>
+              <View style={styles.due}>
+                <Icon name="calendar" color={due.overdue ? tokens.semanticDanger : tokens.textMuted} size={12} />
+                <Text variant="caption" color={due.overdue ? 'danger' : 'secondary'}>
+                  {due.text}
+                </Text>
+              </View>
             )}
             {urgent != null && !completed && (
               <Text variant="caption" style={{color: urgent}}>
@@ -112,7 +115,7 @@ export function TaskRowItem({task, onPress, showProject = true, showStatus = tru
     return row;
   }
 
-  const action = (label: string, color: string, run: () => void): React.JSX.Element => (
+  const action = (label: string, color: string, text: string, run: () => void): React.JSX.Element => (
     <Pressable
       onPress={() => {
         swipe.current?.close();
@@ -122,7 +125,7 @@ export function TaskRowItem({task, onPress, showProject = true, showStatus = tru
       accessibilityLabel={label}
       style={[styles.swipeAction, {backgroundColor: color}]}
     >
-      <Text variant="labelSm" color="onBrand">
+      <Text variant="labelSm" style={{color: text}}>
         {label}
       </Text>
     </Pressable>
@@ -133,8 +136,8 @@ export function TaskRowItem({task, onPress, showProject = true, showStatus = tru
       ref={swipe}
       renderRightActions={() => (
         <View style={styles.swipeRow}>
-          {action('Actions', tokens.textSecondary, () => onMore(task))}
-          {onToggleDone != null && action(completed ? 'Reopen' : 'Complete', tokens.brandPrimary, () => onToggleDone(task))}
+          {action('Actions', tokens.textPrimary, tokens.textInverse, () => onMore(task))}
+          {onToggleDone != null && action(completed ? 'Reopen' : 'Complete', tokens.brandFill, tokens.textOnBrand, () => onToggleDone(task))}
         </View>
       )}
     >
@@ -147,9 +150,10 @@ const styles = StyleSheet.create({
   row: {flexDirection: 'row', alignItems: 'center', minHeight: 56, borderBottomWidth: StyleSheet.hairlineWidth, paddingLeft: spacing.xs},
   selectHit: {width: 44, alignItems: 'center'},
   select: {width: 20, height: 20, borderRadius: 4, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center'},
-  body: {flex: 1, paddingVertical: spacing.sm, justifyContent: 'center', minHeight: 56, gap: 2},
+  body: {flex: 1, paddingVertical: spacing.sm, paddingHorizontal: spacing.xs, marginLeft: -spacing.xs, borderRadius: radius.sm, justifyContent: 'center', minHeight: 56, gap: 2},
   struck: {textDecorationLine: 'line-through'},
   meta: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
+  due: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
   project: {flexShrink: 1},
   people: {flexDirection: 'row', alignItems: 'center', gap: 4, marginLeft: spacing.sm},
   end: {width: spacing.base},

@@ -4,13 +4,14 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { usePathname, useRouter } from 'next/navigation';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 
-export type AppModule = 'tasks' | 'attendance';
+export type AppModule = 'tasks' | 'attendance' | 'hrms';
 
 interface ModuleContextType {
   activeModule: AppModule;
   setActiveModule: (module: AppModule) => void;
   switchModule: (module: AppModule) => void;
   attendanceAvailable: boolean;
+  hrmsAvailable: boolean;
 }
 
 const ModuleContext = createContext<ModuleContextType | undefined>(undefined);
@@ -52,6 +53,16 @@ function isTasksPath(pathname: string | null): boolean {
   return TASKS_PATH_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 }
 
+function isAttendancePath(pathname: string | null): boolean {
+  if (!pathname) return false;
+  return pathname === '/attendance' || pathname.startsWith('/attendance/') || pathname === '/leave';
+}
+
+function isHrmsPath(pathname: string | null): boolean {
+  if (!pathname) return false;
+  return pathname === '/hrms' || pathname.startsWith('/hrms/');
+}
+
 export function ModuleProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -67,18 +78,28 @@ export function ModuleProvider({ children }: { children: React.ReactNode }) {
       (isModuleEnabled('attendance') || isModuleEnabled('leave')),
     [isExternalClientOnly, isPersonal, isModuleEnabled],
   );
+  const hrmsAvailable = useMemo(
+    () => !isExternalClientOnly && !isPersonal && isModuleEnabled('hrms'),
+    [isExternalClientOnly, isPersonal, isModuleEnabled],
+  );
 
   useEffect(() => {
-    if (!attendanceAvailable) {
-      setActiveModuleState('tasks');
-      if (pathname && (pathname === '/attendance' || pathname.startsWith('/attendance/') || pathname === '/leave')) {
-        router.replace('/dashboard');
+    if (isHrmsPath(pathname)) {
+      if (hrmsAvailable) {
+        setActiveModuleState('hrms');
+      } else {
+        setActiveModuleState('tasks');
       }
       return;
     }
 
-    if (pathname && (pathname === '/attendance' || pathname.startsWith('/attendance/') || pathname === '/leave')) {
-      setActiveModuleState('attendance');
+    if (isAttendancePath(pathname)) {
+      if (attendanceAvailable) {
+        setActiveModuleState('attendance');
+      } else {
+        setActiveModuleState('tasks');
+        router.replace('/dashboard');
+      }
       return;
     }
 
@@ -89,36 +110,54 @@ export function ModuleProvider({ children }: { children: React.ReactNode }) {
 
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('atmp_active_module');
-      if (saved === 'attendance' || saved === 'tasks') {
-        setActiveModuleState(saved);
+      if (saved === 'hrms' && hrmsAvailable) {
+        setActiveModuleState('hrms');
+      } else if (saved === 'attendance' && attendanceAvailable) {
+        setActiveModuleState('attendance');
+      } else {
+        setActiveModuleState('tasks');
       }
     }
-  }, [pathname, attendanceAvailable, router]);
+  }, [pathname, attendanceAvailable, hrmsAvailable, router]);
 
   const setActiveModule = useCallback(
     (mod: AppModule) => {
-      const next: AppModule = !attendanceAvailable ? 'tasks' : mod;
+      const next: AppModule =
+        mod === 'hrms' && !hrmsAvailable
+          ? 'tasks'
+          : mod === 'attendance' && !attendanceAvailable
+            ? 'tasks'
+            : mod;
       setActiveModuleState(next);
       if (typeof window !== 'undefined') {
         localStorage.setItem('atmp_active_module', next);
       }
     },
-    [attendanceAvailable],
+    [attendanceAvailable, hrmsAvailable],
   );
 
   const switchModule = useCallback(
     (mod: AppModule) => {
-      const next: AppModule = !attendanceAvailable ? 'tasks' : mod;
+      const next: AppModule =
+        mod === 'hrms' && !hrmsAvailable
+          ? 'tasks'
+          : mod === 'attendance' && !attendanceAvailable
+            ? 'tasks'
+            : mod;
       setActiveModule(next);
-      if (next === 'attendance') {
-        if (!pathname?.startsWith('/attendance')) {
+      if (next === 'hrms') {
+        if (!isHrmsPath(pathname)) {
+          router.push('/hrms');
+        }
+      } else if (next === 'attendance') {
+        if (!isAttendancePath(pathname)) {
           router.push('/attendance');
         }
-      } else if (pathname?.startsWith('/attendance') || pathname === '/leave') {
+      } else if (isAttendancePath(pathname) || isHrmsPath(pathname)) {
         router.push('/dashboard');
       }
     },
-    [attendanceAvailable, pathname, router, setActiveModule],
+    [attendanceAvailable, hrmsAvailable, pathname, router, setActiveModule],
   );
 
   return (
@@ -128,6 +167,7 @@ export function ModuleProvider({ children }: { children: React.ReactNode }) {
         setActiveModule,
         switchModule,
         attendanceAvailable,
+        hrmsAvailable,
       }}
     >
       {children}

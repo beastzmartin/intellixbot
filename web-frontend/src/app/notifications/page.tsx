@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import {
   Bell,
   CheckCheck,
@@ -31,7 +32,7 @@ type TabKey = 'ALL' | 'UNREAD' | 'MENTIONS' | 'ASSIGNED' | 'REMINDERS' | 'ARCHIV
 export default function NotificationsPage() {
   const router = useRouter();
   const { user } = useAuth();
-  const { activeWorkspaceId, workspaceEpoch } = useWorkspace();
+  const { activeWorkspaceId, workspaceEpoch, switchWorkspace } = useWorkspace();
   const [activeTab, setActiveTab] = useState<TabKey>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
@@ -216,7 +217,7 @@ export default function NotificationsPage() {
             <CheckCheck className="w-3.5 h-3.5 mr-1.5" />
             <span>Mark all read</span>
           </Button>
-          <Link href="/settings?tab=notifications">
+          <Link href="/settings/notifications">
             <Button variant="ghost" size="sm" className="text-xs font-semibold text-muted-foreground">
               <SlidersHorizontal className="w-3.5 h-3.5 mr-1.5" />
               <span>Preferences</span>
@@ -233,11 +234,10 @@ export default function NotificationsPage() {
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
-              className={`py-3 px-3 text-xs font-semibold border-b-2 flex items-center space-x-2 transition-colors cursor-pointer shrink-0 ${
-                activeTab === tab.id
-                  ? 'border-primary text-primary'
-                  : 'border-transparent text-muted-foreground hover:text-foreground'
-              }`}
+              className={`py-3 px-3 text-xs font-semibold border-b-2 flex items-center space-x-2 transition-colors cursor-pointer shrink-0 ${activeTab === tab.id
+                ? 'border-primary text-primary'
+                : 'border-transparent text-muted-foreground hover:text-foreground'
+                }`}
             >
               <Icon className="w-4 h-4" />
               <span>{tab.label}</span>
@@ -272,9 +272,8 @@ export default function NotificationsPage() {
               return (
                 <div
                   key={n.id}
-                  className={`p-4 flex items-start justify-between gap-4 transition-colors hover:bg-surface-hover group ${
-                    isUnread ? 'bg-primary/5' : ''
-                  }`}
+                  className={`p-4 flex items-start justify-between gap-4 transition-colors hover:bg-surface-hover group ${isUnread ? 'bg-primary/5' : ''
+                    }`}
                 >
                   <div className="flex items-start space-x-3.5 flex-1 min-w-0">
                     <div className="shrink-0 mt-0.5 relative">
@@ -326,39 +325,29 @@ export default function NotificationsPage() {
                     </div>
                   </div>
 
-                  {/* Actions Row */}
-                  <div className="flex items-center space-x-1 shrink-0 opacity-80 group-hover:opacity-100 transition-opacity">
-                    {isUnread ? (
-                      <button
-                        onClick={() => handleMarkAsRead(n.id)}
-                        title="Mark as read"
-                        className="p-1.5 rounded-lg text-muted-foreground hover:text-primary hover:bg-surface transition-colors"
-                      >
-                        <Check className="w-4 h-4" />
-                      </button>
-                    ) : (
-                      <button
-                        onClick={() => handleMarkAsUnread(n.id)}
-                        title="Mark as unread"
-                        className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-surface transition-colors"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-
-                    {/* Snooze button with dropdown */}
-                    <div className="relative">
-                      <button
-                        onClick={() => setSnoozeMenuId(snoozeMenuId === n.id ? null : n.id)}
-                        title="Snooze"
-                        className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-surface transition-colors"
-                      >
-                        <Clock className="w-4 h-4" />
-                      </button>
-                      {snoozeMenuId === n.id && (
-                        <div
-                          className="absolute right-0 top-8 w-44 bg-surface border border-border rounded-xl shadow-xl py-1 z-30 text-xs animate-in fade-in"
-                          onMouseLeave={() => setSnoozeMenuId(null)}
+                      <div className="mt-2 flex flex-wrap items-center gap-3">
+                        <Link
+                          href={resolveNotificationTargetPath(n)}
+                          onClick={async (e) => {
+                            e.preventDefault();
+                            if (isUnread) void markRead(ids);
+                            try {
+                              const opened = await notificationsApi.openNotification(n.id);
+                              const path = resolveNotificationTargetPath({
+                                ...n,
+                                deepLink: opened?.deepLink ?? n.deepLink,
+                              });
+                              const targetWs = opened?.workspaceId || n.workspaceId;
+                              if (targetWs && targetWs !== activeWorkspaceId) {
+                                await switchWorkspace(targetWs, { redirectTo: path });
+                              } else {
+                                router.push(path);
+                              }
+                            } catch {
+                              setNotice('You no longer have access to this item.');
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
                         >
                           <div className="px-3 py-1 font-semibold text-muted-foreground text-[10px] uppercase">
                             Snooze for

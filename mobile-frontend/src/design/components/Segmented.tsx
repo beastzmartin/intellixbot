@@ -1,5 +1,5 @@
 import React from 'react';
-import {Pressable, StyleSheet, View} from 'react-native';
+import {Pressable, StyleSheet, View, type StyleProp, type ViewStyle} from 'react-native';
 
 import {hairlineWidth, radius, spacing, useTheme} from '../theme';
 
@@ -9,16 +9,19 @@ export function Segmented<T extends string>({
   options,
   value,
   onChange,
+  style,
 }: {
   options: ReadonlyArray<{value: T; label: string}>;
   value: T;
   onChange: (value: T) => void;
+  /** Override the default side margin when the control sits in already padded content. */
+  style?: StyleProp<ViewStyle>;
 }): React.JSX.Element {
   const tokens = useTheme();
   return (
     <View
       accessibilityRole="tablist"
-      style={[styles.wrap, {borderColor: tokens.borderDefault, backgroundColor: tokens.surfaceElevated}]}
+      style={[styles.wrap, {borderColor: tokens.borderDefault, backgroundColor: tokens.surfaceElevated}, style]}
     >
       {options.map(o => {
         const selected = o.value === value;
@@ -28,7 +31,7 @@ export function Segmented<T extends string>({
             accessibilityRole="tab"
             accessibilityState={{selected}}
             onPress={() => onChange(o.value)}
-            style={[styles.item, selected && {backgroundColor: tokens.surface, borderColor: tokens.borderDefault}]}
+            style={({pressed}) => [styles.item, selected ? {backgroundColor: tokens.surface, borderColor: tokens.borderDefault} : pressed ? {backgroundColor: tokens.surfacePressed} : null]}
           >
             <Text variant="labelSm" color={selected ? 'primary' : 'secondary'}>
               {o.label}

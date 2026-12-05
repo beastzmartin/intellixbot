@@ -5,14 +5,16 @@
  */
 
 import React from 'react';
-import {KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View, type TextInputProps} from 'react-native';
+import {KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View, type TextInputProps} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
+import {Chip} from '../design/components/Chip';
+import {IconButton} from '../design/components/IconButton';
+import {SheetGrabber} from '../design/components/Sheet';
 import {Text} from '../design/components/Text';
+import {TextField} from '../design/components/TextField';
 import {hairlineWidth, radius, spacing, useTheme} from '../design/theme';
-import {fontFamilies} from '../design/typography';
-import {IconButton} from '../features/tasks/workspace/ui';
-import {useReducedMotion} from '../navigation/useReducedMotion';
+import {useReducedMotion} from '../design/useReducedMotion';
 
 export const MAX_COLUMN = 720;
 
@@ -27,6 +29,7 @@ export function FormSheet({title, onClose, children, footer, busy}: {title: stri
       <KeyboardAvoidingView style={[styles.backdrop, {backgroundColor: tokens.overlay}]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <Pressable style={styles.flex} onPress={close} accessibilityLabel="Dismiss" />
         <View style={[styles.sheet, {backgroundColor: tokens.surface, paddingBottom: insets.bottom + spacing.sm}]} accessibilityViewIsModal>
+          <SheetGrabber />
           <View style={styles.head}>
             <Text variant="headingSm" accessibilityRole="header" style={styles.flex} numberOfLines={2}>
               {title}
@@ -43,35 +46,11 @@ export function FormSheet({title, onClose, children, footer, busy}: {title: stri
   );
 }
 
-export function Field({label, error, style, ...rest}: TextInputProps & {label: string; error?: string | null}): React.JSX.Element {
-  const tokens = useTheme();
-  return (
-    <View style={styles.field}>
-      <Text variant="labelSm" color="secondary">
-        {label}
-      </Text>
-      <TextInput
-        accessibilityLabel={label}
-        placeholderTextColor={tokens.textMuted}
-        {...rest}
-        style={[
-          styles.input,
-          rest.multiline === true && styles.multiline,
-          {color: tokens.textPrimary, borderColor: error != null ? tokens.semanticDanger : tokens.borderDefault, backgroundColor: tokens.canvas},
-          style,
-        ]}
-      />
-      {error != null && (
-        <Text variant="bodySm" color="danger" accessibilityRole="alert">
-          {error}
-        </Text>
-      )}
-    </View>
-  );
+export function Field({label, error, ...rest}: TextInputProps & {label: string; error?: string | null}): React.JSX.Element {
+  return <TextField label={label} error={error} tone="canvas" {...rest} />;
 }
 
 export function Chips<T extends string>({options, value, onChange, label}: {options: ReadonlyArray<{value: T; label: string}>; value: T; onChange: (v: T) => void; label?: string}): React.JSX.Element {
-  const tokens = useTheme();
   return (
     <View style={styles.field}>
       {label != null && (
@@ -80,22 +59,9 @@ export function Chips<T extends string>({options, value, onChange, label}: {opti
         </Text>
       )}
       <View style={styles.chips}>
-        {options.map(o => {
-          const on = o.value === value;
-          return (
-            <Pressable
-              key={o.value}
-              onPress={() => onChange(o.value)}
-              accessibilityRole="button"
-              accessibilityState={{selected: on}}
-              style={[styles.chip, {borderColor: on ? tokens.brandPrimary : tokens.borderDefault, backgroundColor: on ? `${tokens.brandPrimary}14` : 'transparent'}]}
-            >
-              <Text variant="labelSm" color={on ? 'brand' : 'secondary'}>
-                {o.label}
-              </Text>
-            </Pressable>
-          );
-        })}
+        {options.map(o => (
+          <Chip key={o.value} label={o.label} selected={o.value === value} onPress={() => onChange(o.value)} />
+        ))}
       </View>
     </View>
   );
@@ -118,6 +84,7 @@ export function Section({title, trailing, children}: {title: string; trailing?: 
 }
 
 export function TextAction({label, onPress, disabled, danger, selected, accessibilityLabel}: {label: string; onPress: () => void; disabled?: boolean; danger?: boolean; selected?: boolean; accessibilityLabel?: string}): React.JSX.Element {
+  const tokens = useTheme();
   return (
     <Pressable
       onPress={onPress}
@@ -125,7 +92,7 @@ export function TextAction({label, onPress, disabled, danger, selected, accessib
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{disabled: disabled === true, ...(selected != null ? {selected} : {})}}
-      style={({pressed}) => [styles.textAction, {opacity: disabled === true ? 0.4 : pressed ? 0.6 : 1}]}
+      style={({pressed}) => [styles.textAction, {opacity: disabled === true ? 0.4 : 1, backgroundColor: pressed ? tokens.surfacePressed : 'transparent'}]}
     >
       <Text variant="labelMd" color={danger === true ? 'danger' : 'brand'}>
         {label}
@@ -156,12 +123,9 @@ const styles = StyleSheet.create({
   body: {paddingHorizontal: spacing.base, paddingBottom: spacing.md, gap: spacing.md},
   footer: {borderTopWidth: hairlineWidth, paddingHorizontal: spacing.base, paddingTop: spacing.sm, gap: spacing.sm},
   field: {gap: spacing.xs},
-  input: {minHeight: 44, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: spacing.md, fontSize: 16, fontFamily: fontFamilies.sansRegular},
-  multiline: {minHeight: 96, textAlignVertical: 'top', paddingTop: spacing.sm},
-  chips: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm},
-  chip: {minHeight: 36, justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radius.full, borderWidth: 1},
+  chips: {flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.sm},
   section: {borderTopWidth: hairlineWidth, paddingHorizontal: spacing.base, paddingVertical: spacing.md, gap: spacing.sm},
   sectionHead: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
-  textAction: {minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: spacing.xs},
+  textAction: {minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: spacing.sm, borderRadius: radius.md},
   notice: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.base, paddingVertical: spacing.sm},
 });

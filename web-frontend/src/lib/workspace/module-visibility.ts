@@ -9,6 +9,7 @@ export type WorkspaceModuleKey =
   | 'checklists'
   | 'attendance'
   | 'leave'
+  | 'hrms'
   | 'approvals'
   | 'automation'
   | 'reports'
@@ -42,6 +43,7 @@ export const WORKSPACE_MODULE_CATALOG: WorkspaceModuleMeta[] = [
   { key: 'automation', label: 'Automations', description: 'Trigger-action workflow automation rules', organizationalOnly: true },
   { key: 'attendance', label: 'Attendance & Devices', description: 'Clock-in/out logs, punches, and biometric devices', organizationalOnly: true },
   { key: 'leave', label: 'Leave Management', description: 'Employee leave requests, balances, and policies', organizationalOnly: true },
+  { key: 'hrms', label: 'HRMS', description: 'Centralized employee records, org structure, org chart, and employee documents', organizationalOnly: true },
   { key: 'integrations', label: 'Integrations', description: 'WhatsApp, Email, Google Calendar, and webhooks', organizationalOnly: true },
   { key: 'billing', label: 'Billing & Plan', description: 'Subscription seats, storage limits, wallet, and invoices', organizationalOnly: true },
 ];
@@ -63,6 +65,7 @@ export const ORGANIZATIONAL_ONLY_MODULES = new Set<string>(
 );
 
 export const ROUTE_TO_MODULE: Array<{ prefix: string; module: WorkspaceModuleKey }> = [
+  { prefix: '/hrms', module: 'hrms' },
   { prefix: '/attendance/leave', module: 'leave' },
   { prefix: '/leave', module: 'leave' },
   { prefix: '/attendance', module: 'attendance' },

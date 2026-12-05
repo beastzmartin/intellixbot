@@ -19,18 +19,23 @@
  * bodies are never logged.
  */
 
-import {NativeEventEmitter, NativeModules, Platform} from 'react-native';
+import {NativeEventEmitter, NativeModules} from 'react-native';
 
 export type PushPermission = 'granted' | 'denied' | 'blocked' | 'not-determined';
 export interface PushToken {
   token: string;
   provider: 'FCM' | 'APNS';
+  /** Firebase Installation ID of this app instance, when the native side reports it. */
+  installationId?: string;
 }
 
 export interface OpenedPush {
   resourceType: string | null;
   resourceId: string | null;
   workspaceId: string | null;
+  /** Server delivery id, used only to post the delivery receipt. */
+  deliveryId?: string | null;
+  notificationId?: string | null;
 }
 
 export interface PushAdapter {
@@ -41,6 +46,12 @@ export interface PushAdapter {
   onTokenRefresh(listener: (t: PushToken) => void): () => void;
   onNotificationOpened(listener: (p: OpenedPush) => void): () => void;
   getInitialNotification(): Promise<OpenedPush | null>;
+  /**
+   * A push that arrived while the app was in the foreground. The OS does not
+   * show it; the inbox and live updates already have it, so the app only
+   * confirms receipt and refreshes counts (no duplicate banner).
+   */
+  onForegroundMessage?(listener: (p: OpenedPush) => void): () => void;
 }
 
 interface NativePush {
@@ -65,8 +76,11 @@ function asToken(v: unknown): PushToken | null {
   if (typeof o.token !== 'string' || o.token.length < 16 || o.token.length > 4096) {
     return null;
   }
-  const provider = o.provider === 'APNS' || o.provider === 'FCM' ? o.provider : Platform.OS === 'ios' ? 'APNS' : 'FCM';
-  return {token: o.token, provider};
+  // The Firebase SDK returns an FCM registration token on both Android and
+  // iOS; only a native side that says APNS explicitly is treated as raw APNs.
+  const provider = o.provider === 'APNS' ? 'APNS' : 'FCM';
+  const fid = (o as {installationId?: unknown}).installationId;
+  return {token: o.token, provider, ...(typeof fid === 'string' && /^[A-Za-z0-9_-]{8,200}$/.test(fid) ? {installationId: fid} : {})};
 }
 
 const ID = /^[A-Za-z0-9-]{1,64}$/;
@@ -78,7 +92,15 @@ export function asOpenedPush(v: unknown): OpenedPush | null {
   const o = v as Record<string, unknown>;
   const pick = (k: string): string | null => (typeof o[k] === 'string' && ID.test(o[k] as string) ? (o[k] as string) : null);
   const resourceType = typeof o.resourceType === 'string' && /^[A-Za-z_]{1,40}$/.test(o.resourceType) ? o.resourceType : null;
-  return {resourceType, resourceId: pick('resourceId'), workspaceId: pick('workspaceId')};
+  const deliveryId = pick('deliveryId');
+  const notificationId = pick('notificationId');
+  return {
+    resourceType,
+    resourceId: pick('resourceId'),
+    workspaceId: pick('workspaceId'),
+    ...(deliveryId != null ? {deliveryId} : {}),
+    ...(notificationId != null ? {notificationId} : {}),
+  };
 }
 
 const nativeAdapter: PushAdapter = {

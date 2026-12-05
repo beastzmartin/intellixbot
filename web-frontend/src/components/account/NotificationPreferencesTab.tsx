@@ -1,8 +1,10 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { notificationsApi, QuietHours } from '@/lib/api/notifications.api';
-import { Bell, Lock, Moon, Smartphone, ShieldCheck } from 'lucide-react';
+import { notificationsApi, QuietHours, NotificationMute } from '@/lib/api/notifications.api';
+import { Bell, BellOff, Lock, Moon, Smartphone, ShieldCheck } from 'lucide-react';
+import { WebPushState, disableWebPush, enableWebPush, getWebPushState } from '@/lib/notifications/webPush';
+import { formatRelativeTime } from '@/lib/notifications/inbox';
 
 export function NotificationPreferencesTab({ workspaceId }: { workspaceId?: string }) {
   const [matrix, setMatrix] = useState<any[]>([]);
@@ -271,35 +273,151 @@ export function NotificationPreferencesTab({ workspaceId }: { workspaceId?: stri
         </div>
       </div>
 
-      {/* Registered Push Devices */}
-      <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex items-center gap-2 text-sm font-semibold">
-          <Smartphone className="h-4 w-4 text-indigo-600" />
-          Registered Push Devices ({devices.length})
+      <PushAndDevicesSection devices={devices} onChanged={load} />
+      <MutedItemsSection workspaceId={workspaceId} />
+    </div>
+  );
+}
+
+const WEB_PUSH_COPY: Record<WebPushState['kind'], string> = {
+  unsupported: 'This browser cannot show push notifications.',
+  'server-off': 'Browser notifications are not switched on for this platform yet.',
+  denied: 'Notifications are blocked for this site. Allow them in your browser settings, then reload.',
+  off: 'Get a desktop notification when something needs you, even with this tab in the background.',
+  on: 'This browser shows desktop notifications.',
+};
+
+function PushAndDevicesSection({ devices, onChanged }: { devices: any[]; onChanged: () => void | Promise<void> }) {
+  const [state, setState] = useState<WebPushState | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    void getWebPushState().then(setState).catch(() => setState({ kind: 'unsupported' }));
+  }, []);
+
+  const toggle = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const next = state?.kind === 'on' ? await disableWebPush() : await enableWebPush();
+      setState(next);
+      await onChanged();
+    } catch (e: any) {
+      setErr(e?.message || 'Browser notifications could not be changed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex items-center gap-2 text-sm font-semibold">
+        <Smartphone className="h-4 w-4 text-indigo-600" />
+        Push notifications and devices
+      </div>
+
+      <div className="mt-3 flex flex-col gap-2 rounded-lg border p-3 text-xs dark:border-slate-800 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="font-medium text-slate-900 dark:text-slate-100">This browser</p>
+          <p className="text-slate-500">{state ? WEB_PUSH_COPY[state.kind] : 'Checking…'}</p>
+          {err && <p className="mt-1 text-red-600">{err}</p>}
         </div>
-        {devices.length === 0 ? (
-          <p className="mt-2 text-xs text-slate-500">No browser or mobile push device tokens registered yet.</p>
-        ) : (
-          <div className="mt-3 space-y-2 text-xs">
-            {devices.map((d) => (
-              <div key={d.id} className="flex items-center justify-between rounded-lg border p-2.5 dark:border-slate-800">
-                <div>
-                  <span className="font-semibold">{d.platform}</span> · {d.deviceName || d.deviceModel || d.providerType}
-                </div>
-                <button
-                  onClick={async () => {
-                    await notificationsApi.removeDevice(d.id);
-                    void load();
-                  }}
-                  className="text-red-600 underline"
-                >
-                  Revoke
-                </button>
-              </div>
-            ))}
-          </div>
+        {(state?.kind === 'on' || state?.kind === 'off') && (
+          <button
+            onClick={() => void toggle()}
+            disabled={busy}
+            className={`shrink-0 rounded-md px-3 py-1.5 font-medium ${
+              state.kind === 'on' ? 'border border-slate-300 text-slate-700 dark:border-slate-700 dark:text-slate-200' : 'bg-indigo-600 text-white'
+            } disabled:opacity-60`}
+          >
+            {busy ? 'Working…' : state.kind === 'on' ? 'Turn off' : 'Turn on'}
+          </button>
         )}
       </div>
+
+      <p className="mt-4 text-xs font-medium text-slate-700 dark:text-slate-300">Signed-in devices ({devices.length})</p>
+      {devices.length === 0 ? (
+        <p className="mt-1 text-xs text-slate-500">No browser or phone is registered for push yet. Turn on notifications in the mobile app or above.</p>
+      ) : (
+        <ul className="mt-2 space-y-2 text-xs">
+          {devices.map((d) => (
+            <li key={d.id} className="flex items-center justify-between gap-3 rounded-lg border p-2.5 dark:border-slate-800">
+              <div className="min-w-0">
+                <p className="truncate font-medium">{d.deviceName || d.deviceModel || (d.platform === 'WEB' ? 'Browser' : d.platform)}</p>
+                <p className="text-slate-500">
+                  {d.platform === 'WEB' ? 'Browser' : d.platform === 'IOS' ? 'iPhone or iPad' : 'Android'}
+                  {d.appVersion ? ` · app ${d.appVersion}` : ''}
+                  {d.environment && d.environment !== 'production' ? ` · ${d.environment}` : ''}
+                  {d.lastSeenAt ? ` · last seen ${formatRelativeTime(d.lastSeenAt)}` : ''}
+                  {d.status && d.status !== 'ACTIVE' ? ` · ${String(d.status).toLowerCase()}` : ''}
+                </p>
+              </div>
+              <button
+                onClick={async () => {
+                  await notificationsApi.removeDevice(d.id).catch(() => undefined);
+                  await onChanged();
+                }}
+                className="shrink-0 text-red-600 hover:underline"
+              >
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function MutedItemsSection({ workspaceId }: { workspaceId?: string }) {
+  const [mutes, setMutes] = useState<NotificationMute[] | null>(null);
+
+  const load = useCallback(async () => {
+    setMutes(await notificationsApi.listMutes(workspaceId).catch(() => []));
+  }, [workspaceId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex items-center gap-2 text-sm font-semibold">
+        <BellOff className="h-4 w-4 text-indigo-600" />
+        Muted items
+      </div>
+      <p className="mt-1 text-xs text-slate-500">
+        Muted tasks, projects and approvals stay quiet. Notifications your workspace marks as required still arrive.
+      </p>
+      {mutes === null ? (
+        <p className="mt-2 text-xs text-slate-500">Loading…</p>
+      ) : mutes.length === 0 ? (
+        <p className="mt-2 text-xs text-slate-500">Nothing is muted. Mute an item from its notification in the inbox.</p>
+      ) : (
+        <ul className="mt-3 space-y-2 text-xs">
+          {mutes.map((m) => (
+            <li key={m.id} className="flex items-center justify-between rounded-lg border p-2.5 dark:border-slate-800">
+              <span>
+                <span className="font-medium">{m.label || 'An item you can no longer open'}</span>
+                <span className="ml-1 text-slate-500 capitalize">{m.resourceType.toLowerCase()} · </span>
+                <span className="text-slate-500">
+                  {m.mutedUntil ? `until ${new Date(m.mutedUntil).toLocaleString()}` : 'until you unmute it'}
+                </span>
+              </span>
+              <button
+                onClick={async () => {
+                  await notificationsApi.unmuteResource(m.id).catch(() => undefined);
+                  void load();
+                }}
+                className="text-indigo-600 hover:underline"
+              >
+                Unmute
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

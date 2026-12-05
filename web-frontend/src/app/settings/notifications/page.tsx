@@ -8,8 +8,12 @@ import { Bell, Shield } from 'lucide-react';
 import Link from 'next/link';
 
 export default function WorkspaceNotificationsSettingsPage() {
-  const { activeWorkspaceId, currentRole } = useWorkspace() as any;
-  const canManage = currentRole === 'OWNER' || currentRole === 'ADMIN';
+  const { activeWorkspaceId, hasPermission } = useWorkspace();
+  const canManage =
+    hasPermission('notifications.manage') ||
+    hasPermission('notifications.rules.manage') ||
+    hasPermission('notifications.templates.manage') ||
+    hasPermission('notifications.logs.view');
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 p-4 md:p-6">

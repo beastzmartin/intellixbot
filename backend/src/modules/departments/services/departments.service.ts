@@ -11,6 +11,7 @@ import { DevFallbackStore } from '../../../core/database/dev-fallback.store';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { AuditService } from '../../audit/audit.service';
 import { ProjectAccessService } from '../../projects/services/project-access.service';
+import { OutboxService } from '../../events/services/outbox.service';
 import {
   CreateDepartmentDto,
   UpdateDepartmentDto,
@@ -21,6 +22,10 @@ import {
 } from '../dto/department.dto';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import { Prisma } from '@prisma/client';
+import {
+  MAX_HIERARCHY_DEPTH,
+  acquireHierarchyLock,
+} from '../../hr/hierarchy-graph.helper';
 
 @Injectable()
 export class DepartmentsService {
@@ -32,14 +37,16 @@ export class DepartmentsService {
     @Inject(forwardRef(() => ProjectAccessService))
     private readonly projectAccess?: ProjectAccessService,
     @Optional() private readonly devStore?: DevFallbackStore,
+    @Optional() private readonly outboxService?: OutboxService,
   ) {}
 
   /**
-   * Helper to verify cycle and calculate nesting depth for departments (max 5 levels).
+   * Helper to verify cycle and calculate nesting depth for departments (cycle-safe, bounded by MAX_HIERARCHY_DEPTH).
    */
   private async calculateDepthAndVerifyNoCycle(
     departmentId: string | null,
     targetParentId: string | null,
+    db: any = this.prisma,
   ): Promise<number> {
     if (!targetParentId) return 1;
 
@@ -52,25 +59,26 @@ export class DepartmentsService {
 
     let depth = 1;
     let currId: string | null = targetParentId;
+    const seen = new Set<string>(departmentId ? [departmentId] : []);
 
     while (currId) {
       depth++;
-      if (depth > 5) {
-        throw new BadRequestException({
-          code: 'DEPARTMENT_MAX_DEPTH_EXCEEDED',
-          message: 'Department hierarchy nesting cannot exceed 5 levels.',
-        });
-      }
-
-      if (departmentId && currId === departmentId) {
+      if (seen.has(currId) || (departmentId && currId === departmentId)) {
         throw new BadRequestException({
           code: 'DEPARTMENT_CYCLE_DETECTED',
           message: 'Circular department hierarchy detected.',
         });
       }
+      if (depth > MAX_HIERARCHY_DEPTH) {
+        throw new BadRequestException({
+          code: 'DEPARTMENT_MAX_DEPTH_EXCEEDED',
+          message: `Department hierarchy nesting cannot exceed ${MAX_HIERARCHY_DEPTH} levels.`,
+        });
+      }
+      seen.add(currId);
 
       const parent: { parentDepartmentId: string | null } | null =
-        await this.prisma.department.findUnique({
+        await db.department.findUnique({
           where: { id: currId },
           select: { parentDepartmentId: true },
         });
@@ -141,13 +149,19 @@ export class DepartmentsService {
     if (dto.parentDepartmentId) {
       const parent = await this.prisma.department.findUnique({
         where: { id: dto.parentDepartmentId },
-        select: { id: true, workspaceId: true, deletedAt: true },
+        select: { id: true, workspaceId: true, status: true, deletedAt: true },
       });
 
       if (!parent || parent.deletedAt || parent.workspaceId !== workspaceId) {
         throw new BadRequestException({
           code: 'INVALID_PARENT_DEPARTMENT',
           message: 'Parent department not found or belongs to another workspace.',
+        });
+      }
+      if (parent.status && parent.status !== 'ACTIVE') {
+        throw new BadRequestException({
+          code: 'DEPARTMENT_NOT_ACTIVE',
+          message: 'Archived or inactive departments cannot be used as a parent department.',
         });
       }
 
@@ -236,6 +250,13 @@ export class DepartmentsService {
       resourceId: department.id,
       metadata: { name: department.name, code: department.code },
     });
+
+    const createdAffected = Array.from(
+      new Set([dto.managerId, ...(dto.memberIds || [])].filter(Boolean) as string[]),
+    );
+    for (const uid of createdAffected) {
+      await this.authz.invalidateAndNotify?.(workspaceId, uid, userId, 'DEPARTMENT_UPDATED', true);
+    }
 
     return department;
     } catch (err: any) {
@@ -589,6 +610,22 @@ export class DepartmentsService {
     }
 
     if (dto.parentDepartmentId) {
+      const parent = await this.prisma.department.findUnique({
+        where: { id: dto.parentDepartmentId },
+        select: { id: true, workspaceId: true, status: true, deletedAt: true },
+      });
+      if (!parent || parent.deletedAt || parent.workspaceId !== dept.workspaceId) {
+        throw new BadRequestException({
+          code: 'INVALID_PARENT_DEPARTMENT',
+          message: 'Parent department not found or belongs to another workspace.',
+        });
+      }
+      if (parent.status && parent.status !== 'ACTIVE') {
+        throw new BadRequestException({
+          code: 'DEPARTMENT_NOT_ACTIVE',
+          message: 'Archived or inactive departments cannot be used as a parent department.',
+        });
+      }
       await this.calculateDepthAndVerifyNoCycle(departmentId, dto.parentDepartmentId);
     }
 
@@ -605,6 +642,10 @@ export class DepartmentsService {
     }
 
     const updated = await this.prisma.$transaction(async (tx) => {
+      await acquireHierarchyLock(tx, dept.workspaceId);
+      if (dto.parentDepartmentId) {
+        await this.calculateDepthAndVerifyNoCycle(departmentId, dto.parentDepartmentId, tx);
+      }
       const res = await tx.department.update({
         where: { id: departmentId },
         data: {
@@ -660,6 +701,28 @@ export class DepartmentsService {
       metadata: { ...dto },
     });
 
+    await this.authz.invalidateAndNotify?.(dept.workspaceId, undefined, userId, 'DEPARTMENT_UPDATED', true);
+
+    if (dto.managerId !== undefined && dto.managerId !== dept.managerId && dto.managerId) {
+      await this.outboxService
+        ?.recordEvent({
+          eventType: 'department.manager.changed',
+          workspaceId: dept.workspaceId,
+          actorId: userId,
+          resourceType: 'department',
+          resourceId: departmentId,
+          resourceVersion: 1,
+          data: {
+            departmentId,
+            departmentName: updated.name,
+            managerId: dto.managerId,
+            previousManagerId: dept.managerId || null,
+            targetUserId: dto.managerId,
+          },
+        })
+        ?.catch?.(() => null);
+    }
+
     return updated;
   }
 
@@ -693,6 +756,8 @@ export class DepartmentsService {
       },
     });
 
+    await this.authz.invalidateAndNotify?.(dept.workspaceId, undefined, userId, 'DEPARTMENT_UPDATED', true);
+
     return updated;
   }
 
@@ -725,6 +790,8 @@ export class DepartmentsService {
         activityType: 'department.restored',
       },
     });
+
+    await this.authz.invalidateAndNotify?.(dept.workspaceId, undefined, userId, 'DEPARTMENT_UPDATED', true);
 
     return updated;
   }
@@ -764,6 +831,8 @@ export class DepartmentsService {
       resourceType: 'department',
       resourceId: departmentId,
     });
+
+    await this.authz.invalidateAndNotify?.(dept.workspaceId, undefined, userId, 'DEPARTMENT_UPDATED', true);
 
     return { success: true, message: 'Department deleted successfully.' };
   }
@@ -933,6 +1002,25 @@ export class DepartmentsService {
     });
 
     await this.projectAccess?.syncProjectsForDepartment(departmentId, userId);
+    await this.authz.invalidateAndNotify?.(dept.workspaceId, undefined, userId, 'DEPARTMENT_UPDATED', true);
+
+    await this.outboxService
+      ?.recordEvent({
+        eventType: 'department.member.added',
+        workspaceId: dept.workspaceId,
+        actorId: userId,
+        resourceType: 'department',
+        resourceId: departmentId,
+        resourceVersion: 1,
+        data: {
+          departmentId,
+          departmentName: dept.name,
+          userId: dto.userId,
+          targetUserId: dto.userId,
+          role: member.departmentRole,
+        },
+      })
+      ?.catch?.(() => null);
 
     return member;
   }
@@ -959,6 +1047,14 @@ export class DepartmentsService {
       });
 
       if (tx.departmentRoleAssignment) await tx.departmentRoleAssignment.deleteMany({ where: { departmentId, userId: targetUserId } });
+      await (tx as any).workspaceMembership?.updateMany?.({
+        where: { workspaceId: dept.workspaceId, userId: targetUserId, departmentId },
+        data: { departmentId: null },
+      });
+      await (tx as any).employee?.updateMany?.({
+        where: { workspaceId: dept.workspaceId, userId: targetUserId, departmentId },
+        data: { departmentId: null },
+      });
       // If removed member was manager, clear managerId
       if (dept.managerId === targetUserId) {
         await tx.department.update({
@@ -979,6 +1075,7 @@ export class DepartmentsService {
     });
 
     await this.projectAccess?.syncProjectsForDepartment(departmentId, userId);
+    await this.authz.invalidateAndNotify?.(dept.workspaceId, undefined, userId, 'DEPARTMENT_UPDATED', true);
 
     return { success: true, message: 'Member removed from department.' };
   }
@@ -1024,6 +1121,8 @@ export class DepartmentsService {
         metadata: JSON.stringify({ userId: targetUserId, newRole: dto.departmentRole }),
       },
     });
+
+    await this.authz.invalidateAndNotify?.(dept.workspaceId, undefined, userId, 'DEPARTMENT_UPDATED', true);
 
     return updated;
   }
@@ -1091,6 +1190,28 @@ export class DepartmentsService {
 
       return res;
     });
+
+    await this.authz.invalidateAndNotify?.(dept.workspaceId, undefined, userId, 'DEPARTMENT_UPDATED', true);
+
+    if (dto.managerId && dto.managerId !== dept.managerId) {
+      await this.outboxService
+        ?.recordEvent({
+          eventType: 'department.manager.changed',
+          workspaceId: dept.workspaceId,
+          actorId: userId,
+          resourceType: 'department',
+          resourceId: departmentId,
+          resourceVersion: 1,
+          data: {
+            departmentId,
+            departmentName: dept.name,
+            managerId: dto.managerId,
+            previousManagerId: dept.managerId || null,
+            targetUserId: dto.managerId,
+          },
+        })
+        ?.catch?.(() => null);
+    }
 
     return updated;
   }

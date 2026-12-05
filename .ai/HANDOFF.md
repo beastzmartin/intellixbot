@@ -1,3 +1,87 @@
+# AI Agent Handoff Brief — 2026-12-05 (Automation Studio Part 1: foundation)
+
+## State
+- Foundation for Automation Studio built and verified; uncommitted on `feat/mobile-app` next to other sessions' uncommitted work (HRMS payroll was being edited at the same time). File list: `.ai/CURRENT_TASK.md` top entry.
+- Read first: `docs/architecture/AUTOMATION_STUDIO_FOUNDATION.md` (evidence table, wallet ownership map, schema v1, registry, envelope, cutover/rollback, commands), DEC-213–216, `.ai/KNOWN_ISSUES.md` §56.
+- Versions: workflow schema v1, registry contract v1, envelope v1. Migration `20261226000000_automation_studio_foundation` (additive); rollback script in `backend/prisma/rollbacks/`.
+- Disposable DBs: `task_management_automation_test` (E2E, truncated by the fixture) and `task_management_automation_rehearsal_test` (schema dropped by the rehearsal spec). Run E2E with `TEST_DATABASE_URL` / `REHEARSAL_DATABASE_URL` pointing at them.
+- **Blocked**: paid steps (no approved Central Wallet Architecture, AUTO-BLK-001); pack Part 5 domain list missing (AUTO-BLK-002).
+- **Next (Part 2)**: draft save/publish endpoints and web + mobile builders on the capability contract; do not expose engine cutover before the Part 3 worker exists.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-05 (HRMS Part 03: Payroll & Compensation Engine)
+
+## Current State
+- **HRMS Part 03 (Payroll & Compensation Engine)** is implemented end-to-end across `backend/`, `web-frontend/`, and `mobile-frontend/` inside the existing subscribed HRMS module, reusing the employee directory, leave ledger, attendance integration, organization hierarchy, centralized approval engine, notification engine, `SecretBoxService`, `PlatformStorageService`, `pdfkit`, `exceljs`, and RBAC infrastructure (zero new packages). Uncommitted on `feat/mobile-app` alongside concurrent sessions' work.
+- Read `DEC-217`–`DEC-220` in `.ai/DECISIONS.md` and `.ai/KNOWN_ISSUES.md` §57.
+- **Database**: `backend/prisma/schema.prisma` extended with 20 Decimal-based payroll/compensation/statutory/expense/loan/benefit models; migration `20261228000000_hrms_payroll_compensation` validated (`prisma validate`/`generate`) and deployed cleanly onto `task_management_hrms_test` (all 46 migrations applied). Remember to run `npx prisma migrate deploy` on `task_management_dev` before launching dev servers.
+- **Verified Checks**:
+  - **Backend**: `tsc -p tsconfig.build.json --noEmit` (filtered to `hrms|approvals|hr|saas|rbac|integrations|notifications|user-context`) -> `HRMS_PAYROLL_TSC_OK` (0 errors); `TS_NODE_TRANSPILE_ONLY=1 npm run openapi:export` -> `contracts/api/openapi.json` updated; `npx jest test/unit/hrms-payroll.spec.ts test/unit/hrms-workforce.spec.ts test/unit/hrms.spec.ts test/unit/modular-pricing.spec.ts --runInBand` -> **4 suites, 54/54 PASS**.
+  - **Web**: filtered `tsc --noEmit` (excluding unrelated `src/app/notifications/page.tsx`) -> `WEB_TSC_OK` (0 errors); `npm test` -> **37 suites, 204/204 PASS** (incl. updated `hrms.test.ts` and new `hrms-payroll.test.ts`).
+  - **Mobile**: `check:permissions-drift` (**281/281 OK**), `check:api-drift` (**OK**), `npx eslint src/features/hrms/ tests/unit/hrms.test.ts` (**0 errors/warnings**), `npx jest tests/unit/hrms.test.ts --runInBand` (**1 suite, 4/4 PASS**), `tsc --noEmit` (`src/`) -> `MOBILE_SRC_TSC_OK` (0 errors).
+- **Unverified / Next**: Live signed-in browser/mobile UI walkthrough, live PostgreSQL HTTP E2E for Part 03 routes, and deploying migration to `task_management_dev`.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-05 (Location Intelligence — Google Maps)
+
+## State
+- Google Maps added to Location Intelligence (backend, web, Super Admin; mobile PROPOSED). Uncommitted on `feat/mobile-app`.
+- Read `docs/product/LOCATION_INTELLIGENCE_REPORT.md` §10, DEC-198–DEC-200, `.ai/KNOWN_ISSUES.md` §53.
+- Migration `20261225000000_location_intel_google_maps` (additive).
+- **Next**: real-key walkthrough (LIG-001); owner decisions on packages and mobile maps.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-05 (Location Intelligence & Workforce Tracking)
+
+## State
+- Built across backend, web and mobile; uncommitted on `feat/mobile-app` alongside other sessions' uncommitted work (HRMS, billing, notifications V2, hierarchy). Do not commit others' files.
+- Read `docs/product/LOCATION_INTELLIGENCE_REPORT.md`, DEC-188–193, `.ai/KNOWN_ISSUES.md` §51.
+- Disposable DB `task_management_location_intel_test` holds seeded walkthrough data (safe to truncate).
+- **Next**: owner decisions (DEC-191, DEC-192); re-run backend checks once the shared tree compiles (LI-003).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-05 (HRMS Part 02: Workforce Management)
+
+## Current State
+- **Part 02 HRMS Workforce Management** has been implemented across `backend/`, `web-frontend/`, and `mobile-frontend/`, extending the Part 01 HRMS foundation without duplicating Attendance tracking, Approvals, Notifications, or Billing.
+- **Database**: `backend/prisma/schema.prisma` extended (`AttendanceRecord`, `LeaveRequest`, plus 13 `Hrms*` workforce models) and migration `20261224000000_hrms_workforce_management` validated and deployed to `task_management_hrms_test`.
+- **Verification**:
+  - Backend: `tsc -p tsconfig.build.json --noEmit` (HRMS & touched modules) -> 0 errors; `npm run openapi:export` -> `contracts/api/openapi.json` updated; `npx jest test/unit/hrms-workforce.spec.ts test/unit/hrms.spec.ts --runInBand` -> **25/25 PASS**.
+  - Web: `tsc --noEmit` (excluding unrelated `src/app/notifications/page.tsx`) -> 0 errors; `npm test` -> **35 suites, 198/198 PASS**.
+  - Mobile: `npx eslint src/features/hrms/ tests/unit/hrms.test.ts` -> 0 errors; `check:permissions-drift` (270/270) & `check:api-drift` -> OK; `tsc --noEmit` (`src/`) -> 0 errors; `npx jest tests/unit/hrms.test.ts --runInBand` -> **3/3 PASS**.
+- **Unverified / Remaining**: Live HTTP PG E2E for new workforce endpoints, interactive browser/mobile walkthrough, and applying `npx prisma migrate deploy` to `task_management_dev` (if not yet applied). Avoid touching concurrent-session unrelated files with TS errors (`web-frontend/src/app/notifications/page.tsx`, `backend/src/modules/tasks/tasks.service.ts:2624`).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-05 (Independent HRMS Module)
+
+## State
+- Implemented end-to-end production HRMS module across `backend/`, `web-frontend/`, and `mobile-frontend/` reusing the existing modular billing engine, `Employee`/`Department` models, `PlatformStorageService`, `SecretBoxService`, RBAC, and Graphite design tokens. Uncommitted on `feat/mobile-app` alongside concurrent sessions' uncommitted work.
+- Read `DEC-183`–`DEC-185` in `.ai/DECISIONS.md` and `.ai/KNOWN_ISSUES.md` §49.
+- **Database**: Migration `20261222000000_hrms_module` validated & deployed cleanly (all 41 migrations) onto disposable PostgreSQL 16 DB `task_management_hrms_test` with zero HRMS schema drift (`prisma migrate diff`). Remember to run `npx prisma migrate deploy` against `task_management_dev` before starting dev servers if not already deployed there.
+- **Verified Checks**:
+  - `backend/`: `prisma validate && prisma generate` OK; `tsc -p tsconfig.build.json --noEmit` 0 errors in all `src/modules/hrms/**` & HRMS-touched files (20 unrelated errors from concurrent session's `AuthorizationService`/`tasks.service.ts` edits); `jest test/unit/hrms.spec.ts` **13/13 PASS**; `jest test/unit/modular-pricing.spec.ts` **13/13 PASS**; `openapi:export` updated `contracts/api/openapi.json`.
+  - `web-frontend/`: `tsc --noEmit` **0 errors**; `npm test` **34/34 suites, 194/194 PASS** (incl. `hrms.test.ts` 4/4).
+  - `mobile-frontend/`: ESLint **0 errors, 0 warnings** on HRMS files; `check:permissions-drift` **259/259 OK**; `generate:api` + `check:api-drift` **OK**; `tsc --noEmit` **0 errors in `src/`**; `jest tests/unit/hrms.test.ts` **3/3 PASS**.
+- **Next**: Signed-in browser walkthrough, PostgreSQL HTTP E2E spec for HRMS endpoints, native device pass once native projects exist, and owner review/commit.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-04 (Notification Engine V2)
+
+## State
+- Uncommitted on `feat/mobile-app` together with other sessions' work. Another session (hierarchy Prompt 4) was editing `backend/` at the same time; its `prompt4-*` tests and `task-write-policy.helper.ts` are not part of this work.
+- Read `docs/product/NOTIFICATION_ENGINE_V2_REPORT.md`, DEC-177–180, `.ai/KNOWN_ISSUES.md` §46.
+- Disposable DB `task_management_notifv2_test` (all migrations) left in place; run the V2 E2E with `TEST_DATABASE_URL=<that url> npx jest --config ./test/jest-e2e.json test/e2e/notification-engine-v2-postgres.e2e-spec.ts` (the fixture truncates the database it is given).
+- Signed-in web walkthrough done (see `.ai/PROGRESS.md`); PostgreSQL on :5432 was found stopped at the end (NV2-012).
+- **Next**: owner review; Firebase credentials and package approval; device tests once native projects exist; NV2-003 items.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-04 (Part 04 integration)
 
 ## State
@@ -13,6 +97,88 @@
 - Uncommitted on `feat/mobile-app` with Part 02 and with another session's in-progress hierarchy work (that work currently breaks backend `tsc` in organizations/projects/workspaces services; leave it to its owner).
 - Read `docs/product/VOICE_ENGINE_REPORT.md`, DEC-171/172, `.ai/KNOWN_ISSUES.md` §43.
 - **Next**: owner decisions on native speech library and whisper.cpp; benchmarks; WhatsApp voice notes.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-05 (Organizational Hierarchy Remediation — Prompt 7 Complete)
+
+## State
+- **Mode**: **Prompts 0–7** complete and verified (`HIER-001`–`HIER-030` implemented across Backend, Web, and Mobile; optional §5 product backlog items deferred). Ready for **Prompt 8** (final full-stack release readiness & rollout decision).
+- **Databases & Redis**: PostgreSQL 16.16 running on `127.0.0.1:5432` with all **42** migrations on `task_management_test`, `task_management_hierarchy_test`, and `task_management_ai_test` (`task_management_dev` awaits `prisma migrate deploy`). Redis (`127.0.0.1:6379`) unavailable (`ECONNREFUSED`).
+- **Verified Post-Final-Edit Checks**:
+  - `web-frontend/`: `npm run typecheck` **0** errors; `npm test` **35/35 suites, 198/198 PASS** (`route-access-prompt7.test.ts` included).
+  - `mobile-frontend/`: `npx tsc --noEmit` **0** errors; `npm run check:permissions-drift` **259/259 OK**; `npm test -- --runInBand --silent` **59 passed (12 live-backend skipped), 1,044 passed / 72 skipped, 0 failed** (`prompt7-parity-cache-offline.test.ts` included).
+  - `backend/` (verified at Prompt 6 close; untouched during Prompt 7): `tsc --noEmit` **0**, unit **58/58 suites (547/547)**, integration **7/7 suites (33/33)**, core PG/HTTP E2E **8/8 suites (43/43)**, `approvals` **53/54**, `tasks-postgres` **8/9**.
+- **Decisions & Notes**: [`PROMPT0_BASELINE_AND_LEDGER.md`](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/audits/organizational-hierarchy/PROMPT0_BASELINE_AND_LEDGER.md), `DEC-204`–`DEC-205`, `.ai/KNOWN_ISSUES.md` §55.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-05 (Organizational Hierarchy Remediation — Prompt 6 Complete)
+
+## State
+- **Mode**: **Prompts 0–6** complete and verified (`HIER-001`–`022`, `025`, `026`, `027` [notifications], `028`, `029`). Stopped cleanly before **Prompt 7** (`HIER-023`, `024`, `027` [web/mobile parity], `030` mobile test fixture TS fixes). Concurrent sessions also have uncommitted HRMS / Location Intelligence / Google Maps / Billing changes in `feat/mobile-app`.
+- **Database & Redis**: PostgreSQL 16.16 running on `127.0.0.1:5432` with all **42** migrations (including `20261224000000_team_workspace_unification`) deployed on `task_management_test`, `task_management_hierarchy_test`, and `task_management_ai_test` (`task_management_dev` left untouched for Prompt 5/6 migrations). Redis (`127.0.0.1:6379`) unavailable (`ECONNREFUSED`).
+- **Verified Post-Final-Edit Checks (`backend/`)**:
+  - `npx tsc --noEmit`: `0` errors
+  - `NODE_OPTIONS="--max-old-space-size=4096" npm run test:unit -- --runInBand --silent`: **58/58 suites, 547/547 PASS** (incl. `prompt6-teams-roles-legacy-approvals.spec.ts` **6/6**)
+  - `NODE_OPTIONS="--max-old-space-size=4096" npm run test:integration -- --runInBand --silent`: **7/7 suites, 33/33 PASS**
+  - PG 16.16 & HTTP E2E (**8/8 suites, 43/43 PASS**): `prompt6-teams-roles-approvals-postgres` **2/2**, `team-access` **14/14**, `prompt5-hierarchy-transitive-postgres` **3/3**, `prompt4-assignment-overrides-automation-postgres` **3/3**, `hierarchy-baseline-postgres` **4/4**, `prompt3-notifications-postgres` **3/3**, `prompt2-lifecycle-postgres` **3/3**, `cross-tenant-security` **11/11** PASS; plus `approvals` **53/54** (v1 carryover tests PASS; line 900 `mia`->`evan` returns 403 instead of 409); `tasks-postgres` **8/9** (unrelated Auth `PHONE_REGISTRATION_ONLY` line 285).
+- **Decisions & Notes**: [`PROMPT0_BASELINE_AND_LEDGER.md`](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/audits/organizational-hierarchy/PROMPT0_BASELINE_AND_LEDGER.md), `DEC-201`–`DEC-203`, `.ai/KNOWN_ISSUES.md` §54.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-05 (Organizational Hierarchy Remediation — Prompt 5 Complete)
+
+## State
+- **Mode**: **Prompts 0–5** complete and verified (`HIER-001`–`008`, `010`–`022`, `026`–`028`, plus reporting-graph portion of `009`). Stopped cleanly before **Prompt 6** (`Team`/`TeamMember` workspace unification, `TEAM_LEADER` templates `HIER-025`, v1 approvals deprecation `HIER-029`). Concurrent sessions also have uncommitted HRMS/Location Intelligence/Billing changes in `feat/mobile-app`; `AuthorizationService` & `TasksService` regressions from earlier concurrent edits have been restored (`tsc` 0 errors).
+- **Database & Redis**: PostgreSQL 16.16 running on `127.0.0.1:5432` with all **41** migrations (including `20261223000000_hierarchy_graph_constraints`) deployed on `task_management_test`, `task_management_hierarchy_test`, and `task_management_ai_test` (`task_management_dev` left untouched for Prompt 5 migration). Redis (`127.0.0.1:6379`) unavailable (`ECONNREFUSED`).
+- **Verified Post-Final-Edit Checks (`backend/`)**:
+  - `npx tsc --noEmit`: `0` errors
+  - `NODE_OPTIONS="--max-old-space-size=4096" npm run test:unit -- --runInBand --silent`: **56/56 suites, 533/533 PASS** (incl. `prompt5-hierarchy-graph-transitive.spec.ts` **10/10**)
+  - `NODE_OPTIONS="--max-old-space-size=4096" npm run test:integration -- --runInBand --silent`: **7/7 suites, 33/33 PASS**
+  - PG 16.16 & HTTP E2E (`--runInBand`): `prompt5-hierarchy-transitive-postgres` **3/3**, `prompt4-assignment-overrides-automation-postgres` **3/3**, `prompt3-notifications-postgres` **3/3**, `prompt2-lifecycle-postgres` **3/3**, `hierarchy-baseline-postgres` **4/4**, `team-access` **14/14**, `cross-tenant-security` **11/11** PASS; `tasks-postgres` **8/9** (pre-existing/unrelated Auth `PHONE_REGISTRATION_ONLY` line 285); `approvals` **53/54** (all gate/reopen/resume cases pass; line 900 `mia` `TASK_ASSIGN: TEAM` -> `evan` returns 403 instead of 409).
+- **Decisions & Notes**: [`PROMPT0_BASELINE_AND_LEDGER.md`](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/audits/organizational-hierarchy/PROMPT0_BASELINE_AND_LEDGER.md), `DEC-166`–`DEC-170`, `DEC-175`–`DEC-176`, `DEC-181`–`DEC-182`, `DEC-194`–`DEC-196`, `.ai/KNOWN_ISSUES.md` §52.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-05 (Organizational Hierarchy Remediation — Prompt 4 Complete)
+
+## State
+- **Mode**: **Prompts 0–4** complete and verified (`HIER-001`, `002`, `003` 1-hop, `004`, `006`–`008`, `010`, `012` cache/PubSub, `013`–`017`, `020`–`022`, `026` bulk removeAssignee, `027` notifications, `028`). Stopped cleanly before **Prompt 5** (`HIER-003` transitive, `005`, `009`, `011`, `012` transitive, `018`, `019`, `026` primary dept).
+- **Database & Redis**: Embedded PG 16.16 running on `127.0.0.1:5432` with all 39 migrations deployed across `task_management_dev`, `task_management_test`, `task_management_hierarchy_test`, and `task_management_ai_test`. Redis (`127.0.0.1:6379`) unavailable (`ECONNREFUSED`).
+- **Verified Post-Edit Checks (`backend/`)**:
+  - `npx tsc --noEmit`: `0` errors
+  - `NODE_OPTIONS="--max-old-space-size=4096" npm run test:unit -- --runInBand --silent`: **53/53 suites, 505/505 PASS**
+  - `npm run test:integration -- --runInBand --silent`: **7/7 suites, 33/33 PASS**
+  - PG 16.16 & HTTP E2E (`--runInBand`): `prompt4-assignment-overrides-automation-postgres` **3/3**, `prompt3-notifications-postgres` **3/3**, `prompt2-lifecycle-postgres` **3/3**, `hierarchy-baseline-postgres` **4/4**, `team-access` **14/14**, `cross-tenant-security` **11/11** PASS; `tasks-postgres` **8/9** (unrelated Auth `PHONE_REGISTRATION_ONLY` line 285); `approvals` **51/54** (`continues after a server stopped between approval and completion` line 703 PASS; 2 x 60s load timeouts lines 683 & 692; line 900 `mia` `TASK_ASSIGN: TEAM` -> `evan` returns 403 instead of 409); `ai-task-creator` timed out (`beforeAll` 180s) under concurrent external `billing-permissions-postgres` contention.
+- **Decisions & Notes**: [`PROMPT0_BASELINE_AND_LEDGER.md`](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/audits/organizational-hierarchy/PROMPT0_BASELINE_AND_LEDGER.md), `DEC-166`–`DEC-170`, `DEC-175`–`DEC-176`, `DEC-181`–`DEC-182`, `.ai/KNOWN_ISSUES.md` §48.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-04 (Organizational Hierarchy Remediation — Prompts 0, 1, 2 & 3 Complete)
+
+## State
+- **Mode**: **Prompts 0–3** complete and verified (`HIER-001`–`004`, `006`–`008`, `012`–`014`, `016`, `020`–`022`, `027`, `028`). Stopped before **Prompt 4** (`HIER-001` write, `010`, `015`, `017`, `026`, `028` write, `TaskCompletionEngineService`).
+- **Database & Redis**: Embedded PG 16.16 running on `127.0.0.1:5432` (`TimeZone=UTC` set on `task_management_test` and `task_management_hierarchy_test`); migration `20261218000000_hierarchy_membership_suspension_reason` deployed on both disposable `_test` DBs. Redis (`127.0.0.1:6379`) unavailable (`ECONNREFUSED`).
+- **Verified Post-Edit Checks (`backend/`)**:
+  - `npx tsc --noEmit`: `0` errors
+  - `npm run test:unit -- --silent`: **50/50 suites, 474/474 PASS**
+  - `npm run test:integration -- --silent`: **7/7 suites, 33/33 PASS**
+  - PG 16.16 & HTTP E2E: `prompt3-notifications-postgres` **3/3**, `prompt2-lifecycle-postgres` **3/3**, `hierarchy-baseline-postgres` **4/4**, `team-access` **14/14**, `cross-tenant-security` **11/11** PASS; `approvals.e2e-spec.ts` **53/54 PASS, 1 FAIL** (pre-existing Prompt 1/4 `continues after a server stopped between approval and completion` line 718; `notifies reviewers and submitters` **PASS**).
+- **Decisions & Notes**: [`PROMPT0_BASELINE_AND_LEDGER.md`](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/audits/organizational-hierarchy/PROMPT0_BASELINE_AND_LEDGER.md), `DEC-166`–`DEC-170`, `DEC-175`–`DEC-176`, `.ai/KNOWN_ISSUES.md` §41–42 & §45 (incl. external channel no-recall / at-least-once limit).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-04 (Organizational Hierarchy Remediation — Prompts 0 & 1 Complete)
+
+## State
+- **Mode**: Stopped cleanly after completing & verifying **Prompt 0** (baseline + PG fixture) and **Prompt 1** (read/detail/file/activity/analytics/HR/directory access hardening) per user instruction ("start from prompt 0-1 after that i will tell you further").
+- **Database & Redis**: Embedded PostgreSQL 16.16 running at `127.0.0.1:5432` (`~/.atmp-postgres/`), disposable DB `task_management_hierarchy_test` migrated (`35` migrations). Redis (`127.0.0.1:6379`) is NOT available (`ECONNREFUSED`).
+- **Verified Post-Edit Checks**:
+  - `backend/` `tsc --noEmit`: `0` errors; `npm run test:unit -- --silent`: **45/45 suites, 435/435 PASS** (incl. `prompt1-read-access-fallback.spec.ts` 3/3); `npm run test:integration -- --silent`: **7/7 suites, 33/33 PASS**.
+  - Live PG 16.16 E2E: `hierarchy-baseline-postgres.e2e-spec.ts` **4/4 PASS**, `team-access.e2e-spec.ts` **14/14 PASS**, `cross-tenant-security.e2e-spec.ts` **11/11 PASS**.
+- **Decisions & Notes**: See [`docs/audits/organizational-hierarchy/PROMPT0_BASELINE_AND_LEDGER.md`](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/audits/organizational-hierarchy/PROMPT0_BASELINE_AND_LEDGER.md), `DEC-166`–`DEC-168`, and `.ai/KNOWN_ISSUES.md` §41.
+- **Next**: Do not start **Prompt 2** until the user directs next prompt (`HIER-007`, `008`, `012`, `013`, `020`, `021`).
 
 ---
 
@@ -294,6 +460,9 @@
 
 ## State
 - **Status**: `COMPLETED` & `VERIFIED` (`mobile-frontend/` untouched `.gitkeep` / `ISSUE-002` `BLOCKED`; mobile-ready REST API + `POST /auth/google/native` + OpenAPI & docs delivered).
+- **Running Local Daemons**:
+  - Backend API (`task-5458`, `node dist/main`) running on `http://127.0.0.1:4000/api/v1` with PostgreSQL connected (`PrismaService`).
+  - Web Frontend (`task-5459`, `next start`) running on `http://localhost:3000`.
 - **Local Daemons (Stopped)**:
   - Stopped Backend API (`:4000`, previously `task-5458`) and Web Frontend (`:3000`, previously `task-5459`) cleanly per user request (`lsof -i :3000 -i :4000` empty, `No background tasks are currently running`).
 - **Changed / Added**:

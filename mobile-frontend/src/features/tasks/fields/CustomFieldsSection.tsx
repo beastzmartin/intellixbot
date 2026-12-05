@@ -247,7 +247,7 @@ function FieldControl({field, value, canEdit, tokens, onChange}: {
       <TextInput
         style={{fontSize: 13, color: value ? tokens.textPrimary : tokens.textDisabled}}
         placeholder={spec.placeholder}
-        placeholderTextColor={tokens.textDisabled}
+        placeholderTextColor={tokens.textMuted}
         value={value}
         onChangeText={onChange}
         editable={canEdit}
@@ -267,7 +267,7 @@ function FieldControl({field, value, canEdit, tokens, onChange}: {
         minHeight: spec.multiline ? 60 : undefined,
       }}
       placeholder={field.placeholder ?? spec.placeholder}
-      placeholderTextColor={tokens.textDisabled}
+      placeholderTextColor={tokens.textMuted}
       value={value}
       onChangeText={onChange}
       editable={canEdit}

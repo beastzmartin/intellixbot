@@ -12,8 +12,8 @@ import {getPersistentStorage} from './storageAdapter';
 
 const CACHE_PREFIX = '@atmp/offline_cache/v1/';
 /** Everything under these prefixes is removed on sign-out / lock (repo unit 14 adds recent searches and My Work). */
-export const ACCOUNT_DATA_PREFIXES = {recentSearch: '@atmp/recent_search/v1/', myWork: '@atmp/my_work/v1/'} as const;
-const WIPE_PREFIXES = [CACHE_PREFIX, '@atmp/idea_drafts/v1/', '@atmp/ai_drafts/v1/', '@atmp/leave_drafts/v1/', ACCOUNT_DATA_PREFIXES.recentSearch, ACCOUNT_DATA_PREFIXES.myWork];
+export const ACCOUNT_DATA_PREFIXES = {recentSearch: '@atmp/recent_search/v1/', myWork: '@atmp/my_work/v1/', locationBuffer: '@atmp/location_buffer/v1/'} as const;
+const WIPE_PREFIXES = [CACHE_PREFIX, '@atmp/idea_drafts/v1/', '@atmp/ai_drafts/v1/', '@atmp/leave_drafts/v1/', ACCOUNT_DATA_PREFIXES.recentSearch, ACCOUNT_DATA_PREFIXES.myWork, ACCOUNT_DATA_PREFIXES.locationBuffer];
 
 export interface CachedEnvelope<T> {
   readonly savedAt: number;
@@ -72,6 +72,16 @@ export async function readScopedCache<T>(
 
 export async function removeScopedCache(scope: ConfirmedScope, namespace: string): Promise<void> {
   await getPersistentStorage().removeItem(buildKey(scope, namespace));
+}
+
+export async function clearWorkspaceCache(accountId: string, workspaceId: string): Promise<void> {
+  const storage = getPersistentStorage();
+  const prefix = `${CACHE_PREFIX}${accountId}/${workspaceId}/`;
+  const keys = await storage.getAllKeys();
+  const matching = keys.filter(k => k.startsWith(prefix));
+  if (matching.length > 0) {
+    await storage.multiRemove(matching);
+  }
 }
 
 export async function clearAllOfflineCache(): Promise<void> {

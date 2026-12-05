@@ -32,6 +32,7 @@ export type ApprovalSyncExecutor = (
 export type KindSyncExecutor = (scope: ConfirmedScope, mutation: OutboxMutation) => Promise<SyncHandlerOutcome>;
 
 export type ScopeRevalidator = (scope: ConfirmedScope) => Promise<boolean>;
+export type MutationCapabilityChecker = (kind: OutboxMutationKind, scope: ConfirmedScope) => boolean;
 
 type SyncListener = (summary: {syncing: boolean; lastRunAt: number | null}) => void;
 
@@ -39,6 +40,7 @@ class OfflineSyncEngineImpl {
   private executor: ApprovalSyncExecutor | null = null;
   private readonly kindExecutors = new Map<OutboxMutationKind, KindSyncExecutor>();
   private revalidator: ScopeRevalidator | null = null;
+  private capabilityChecker: MutationCapabilityChecker | null = null;
   private inFlight: Promise<void> | null = null;
   private unsubscribeNetInfo: (() => void) | null = null;
   private syncing = false;
@@ -48,9 +50,11 @@ class OfflineSyncEngineImpl {
   configure(config: {
     executor: ApprovalSyncExecutor;
     revalidator: ScopeRevalidator;
+    canExecuteKind?: MutationCapabilityChecker;
   }): void {
     this.executor = config.executor;
     this.revalidator = config.revalidator;
+    this.capabilityChecker = config.canExecuteKind ?? null;
   }
 
   /** Registers the executor for one non-approval kind. Revalidation still comes from `configure`. */
@@ -132,6 +136,13 @@ class OfflineSyncEngineImpl {
       }
 
       for (const item of pending) {
+        if (this.capabilityChecker != null && !this.capabilityChecker(item.kind, scope)) {
+          await outboxQueue.updateStatus(item.localMutationId, 'failed', {
+            conflictCode: 'PERMISSION_REVOKED',
+            lastError: 'Your permission for this action changed before it could sync.',
+          });
+          continue;
+        }
         await outboxQueue.updateStatus(item.localMutationId, 'syncing');
         const executor = this.executorFor(item.kind);
         if (executor == null) {

@@ -37,6 +37,7 @@ export default function WorkspacesPage() {
   const {
     workspaces,
     activeWorkspaceId,
+    hasPermission,
     pendingInvitations,
     switchWorkspace,
     refreshContext,
@@ -450,7 +451,10 @@ export default function WorkspacesPage() {
                         <span>Settings</span>
                       </Button>
 
-                      {(ws.type || '').toUpperCase() !== 'PERSONAL' && (roleKey === 'OWNER' || roleKey === 'ADMIN') && (
+                      {(ws.type || '').toUpperCase() !== 'PERSONAL' &&
+                        (roleKey === 'OWNER' ||
+                          roleKey === 'ADMIN' ||
+                          (ws.id === activeWorkspaceId && hasPermission('workspaces.create'))) && (
                         <Button
                           size="sm"
                           variant="secondary"
@@ -485,7 +489,11 @@ export default function WorkspacesPage() {
                         </Button>
                       )}
 
-                      {ws.status === 'ACTIVE' && ws.type !== 'PERSONAL' && (roleKey === 'OWNER' || roleKey === 'ADMIN') && (
+                      {ws.status === 'ACTIVE' &&
+                        ws.type !== 'PERSONAL' &&
+                        (roleKey === 'OWNER' ||
+                          roleKey === 'ADMIN' ||
+                          (ws.id === activeWorkspaceId && hasPermission('workspaces.archive'))) && (
                         <Button
                           size="sm"
                           variant="secondary"
@@ -497,7 +505,10 @@ export default function WorkspacesPage() {
                         </Button>
                       )}
 
-                      {ws.status === 'ARCHIVED' && (roleKey === 'OWNER' || roleKey === 'ADMIN') && (
+                      {ws.status === 'ARCHIVED' &&
+                        (roleKey === 'OWNER' ||
+                          roleKey === 'ADMIN' ||
+                          (ws.id === activeWorkspaceId && hasPermission('workspaces.archive'))) && (
                         <Button
                           size="sm"
                           onClick={() => handleRestore(ws)}

@@ -1,5 +1,99 @@
 # Active Task Specification
 
+## Completed (2026-12-05): Automation Studio Part 1 — audit, wallet compatibility and foundation
+
+- **Status**: `COMPLETED` (foundation), `BLOCKED` for paid execution (AUTO-BLK-001). Uncommitted on `feat/mobile-app` (other sessions' files are also uncommitted there; commit only the paths listed below).
+- **Deliverables**: `backend/src/modules/automations/foundation/` (`workflow-definition.ts`, `capability-registry.ts`, `definition-validator.ts`, `legacy-adapter.ts`, `core-capabilities.ts`, `core-capabilities.registrar.ts`, `automation-event-envelope.ts`, `automation-foundation.service.ts`, `automation-foundation.controller.ts`, `automation-foundation.dto.ts`, `automation-foundation.module.ts`), `backend/src/modules/ai/automation/ai-automation-capabilities.ts`, edits in `automations.service.ts`, `automations.module.ts`, `ai.module.ts`, `app.module.ts`, `prisma/schema.prisma` (Automation* models only), migration `20261226000000_automation_studio_foundation`, `prisma/rollbacks/20261226000000_automation_studio_foundation.down.sql`, tests `test/unit/automation-studio-foundation.spec.ts`, `test/e2e/automation-studio-foundation-postgres.e2e-spec.ts`, `test/e2e/automation-studio-migration-rehearsal-postgres.e2e-spec.ts`; `contracts/api/openapi.json`; web `src/lib/automations/contract.ts`, `src/lib/api/automations.api.ts`, `src/app/automations/page.tsx`, `tests/unit/automation-contract.test.ts`; mobile `src/features/automations/types/capabilities.ts`, `api/automationsApi.ts`, `index.ts`, `src/config/api.ts`, `src/api/generated/openapi.ts`, `tests/unit/automation-capabilities.test.ts`; `docs/architecture/AUTOMATION_STUDIO_FOUNDATION.md`.
+- **Verification**: see `.ai/PROGRESS.md` (same date) and the doc §8.
+
+---
+
+## Completed (2026-12-05): HRMS Part 03 — Payroll & Compensation Engine (`backend/` + `web-frontend/` + `mobile-frontend/`)
+- **Status**: `COMPLETED` in code, `PARTIALLY VERIFIED` (live signed-in browser/device walkthrough, live HTTP PG E2E for Part 03 routes, and deploying migration to `task_management_dev` deferred). See `DEC-217`–`DEC-220` and `.ai/KNOWN_ISSUES.md` §57.
+- **Deliverables**:
+  - Prisma schema + PostgreSQL migration `20261228000000_hrms_payroll_compensation` (20 Decimal-based payroll, compensation, statutory, expense, loan, and benefit models).
+  - Domain engine (`payroll-calculator.ts`), DTOs (`hrms-payroll.dto.ts`), 5 backend services (`hrms-statutory`, `hrms-compensation`, `hrms-expenses-benefits`, `hrms-payroll-runs`, `hrms-payroll-pdf`), `hrms-payroll.controller.ts`, RBAC salary isolation (11 permissions), SaaS features (`hrms_payroll`, `hrms_expenses`, `hrms_payslips`), private storage guards (`HRMS_PAYSLIP`, `HRMS_PAYROLL_RECEIPT`), Outbox coordinator integration, notifications, navigation registry, and OpenAPI contract export.
+  - 7 Web screens (`/hrms/payroll`, `/structures`, `/compensation`, `/runs`, `/expenses`, `/payslips`, `/settings`) + longest-prefix route access isolation (`route-access.ts`), and Mobile parity (`HrmsPayslipsScreen`, `HrmsExpensesScreen`, capabilities, API paths & Zod schemas).
+- **Verification**: Prisma `validate`/`generate`/`migrate deploy` (46 migrations on `task_management_hrms_test`) exit 0; backend touched-module `tsc` -> `HRMS_PAYROLL_TSC_OK`, Jest (`hrms-payroll`, `hrms-workforce`, `hrms`, `modular-pricing`) **4 suites, 54/54 PASS**; web filtered `tsc` -> `WEB_TSC_OK`, `npm test` **37 suites, 204/204 PASS**; mobile `check:permissions-drift` (281/281) & `check:api-drift` OK, ESLint 0 errors, `hrms.test.ts` **4/4 PASS**, `src/` `tsc` -> `MOBILE_SRC_TSC_OK`.
+
+## Completed (2026-12-05): HRMS Part 02 — Advanced Workforce Management (`backend/` + `web-frontend/` + `mobile-frontend/`)
+- **Status**: `COMPLETED` in code, `PARTIALLY VERIFIED` (live signed-in browser/device walkthrough and live HTTP PG E2E for new workforce endpoints deferred). See DEC-206–DEC-208 and `.ai/KNOWN_ISSUES.md` §50.
+- **Deliverables**:
+  - Prisma schema + PostgreSQL migration `20261224000000_hrms_workforce_management` (13 new `Hrms*` models + `AttendanceRecord`/`LeaveRequest` extensions).
+  - Domain calculator (`workforce-calculator.ts`), DTOs (`hrms-workforce.dto.ts`), services (`hrms-leave.service.ts`, `hrms-shifts-holidays.service.ts`, `hrms-policies.service.ts`, `hrms-workforce-coordinator.service.ts`), controller routes (`hrms.controller.ts`), RBAC permissions, SaaS features, Outbox + `ApprovalEngineService` integration, Notification events, and OpenAPI contract export.
+  - Web pages (`/hrms/leave`, `/hrms/shifts`, `/hrms/holidays`, `/hrms/policies`, `/hrms/approvals`) and Mobile screens (`HrmsLeaveScreen`, `HrmsShiftsScreen`, `HrmsPoliciesScreen`, `HrmsApprovalsScreen`).
+- **Verification**: Prisma `validate`/`generate`/`migrate deploy` (on `task_management_hrms_test`) exit 0; backend `tsc` 0 errors on touched modules, Jest `hrms-workforce.spec.ts` + `hrms.spec.ts` **25/25 PASS**; web filtered `tsc` 0 errors, `npm test` **35 suites, 198/198 PASS**; mobile ESLint 0 errors, `check:permissions-drift` (270/270) & `check:api-drift` OK, `src/` `tsc` 0 errors, `hrms.test.ts` **3/3 PASS**.
+
+## Completed (2026-12-05): Google Maps integration for Location Intelligence
+
+- **Status**: `COMPLETED` in code, `PARTIALLY VERIFIED` (no real Google key). See `docs/product/LOCATION_INTELLIGENCE_REPORT.md` §10, DEC-198–DEC-200, known issues §53.
+
+## Completed (2026-12-05): Location Intelligence & Workforce Tracking
+
+- **Status**: `COMPLETED` in code, `PARTIALLY VERIFIED`, not committed. See `docs/product/LOCATION_INTELLIGENCE_REPORT.md` and `.ai/PROGRESS.md`.
+- **Owner decisions needed**: PostGIS / partitioning / MapLibre / routing (DEC-191) and the native background location module (DEC-192, LI-001).
+
+## Completed (2026-12-05): Independent HRMS Module (`backend/` + `web-frontend/` + `mobile-frontend/`)
+
+- **Status**: `COMPLETED` in code, `PARTIALLY VERIFIED`. Uncommitted on `feat/mobile-app`.
+- **Deliverables**:
+  - Schema & migration: `backend/prisma/schema.prisma` (in-place `Employee` extension + 13 `Hrms*` models), `backend/prisma/migrations/20261222000000_hrms_module/migration.sql`.
+  - Modular billing, RBAC & storage isolation: `saas/core/catalog.ts`, `saas/core/saas-seed.service.ts`, `saas/core/entitlements.service.ts`, `saas/core/platform-settings.service.ts`, `saas/modular/modular-admin.service.ts`, `rbac/constants/permissions.constant.ts`, `rbac/services/rbac-seed.service.ts`, `user-context/constants/navigation-registry.constant.ts`, `integrations/platform-storage.service.ts`, `integrations/files.controller.ts`.
+  - Backend HRMS module: `backend/src/modules/hrms/` (`hrms.constants.ts`, `hrms.dto.ts`, `hrms-audit.service.ts`, `hrms-access.service.ts`, `hrms-employees.service.ts`, `hrms-org.service.ts`, `hrms-documents.service.ts`, `hrms-settings.service.ts`, `hrms.controller.ts`, `hrms.module.ts`), registered in `app.module.ts`, unit tests `backend/test/unit/hrms.spec.ts`, updated `contracts/api/openapi.json`.
+  - Web UI: `web-frontend/src/lib/api/hrms.api.ts`, `src/components/hrms/HrmsShell.tsx`, `src/app/hrms/{layout,page,directory/page,employees/[employeeId]/page,org-chart/page,documents/page,settings/page}.tsx`, module switcher/sidebar/nav updates, Admin Billing `hrmsExpiredPolicy` setting, unit tests `web-frontend/tests/unit/hrms.test.ts`.
+  - Mobile UI: `mobile-frontend/src/features/hrms/{api.ts,screens/{HrmsHomeScreen,HrmsDirectoryScreen,HrmsEmployeeProfileScreen,HrmsOrgChartScreen,HrmsDocumentsScreen}.tsx}`, capabilities/routes/navigation wiring, synced `permissionKeys.generated.ts` (259 keys) and `openapi.ts`, unit tests `mobile-frontend/tests/unit/hrms.test.ts`.
+- **Verification**: Prisma validate/generate + PG16 `migrate deploy` (41 migrations on `task_management_hrms_test`) + zero HRMS schema drift; backend `tsc` 0 errors in all HRMS/touched files, `hrms.spec.ts` 13/13, `modular-pricing.spec.ts` 13/13; web `tsc` 0, `npm test` 194/194; mobile ESLint 0 errors/warnings on HRMS files, `tsc` 0 errors in `src/`, `check:permissions-drift` 259/259, `check:api-drift` OK, `hrms.test.ts` 3/3.
+- **Not verified**: Signed-in web browser walkthrough, native mobile device run, PG HTTP E2E for HRMS routes (see `.ai/KNOWN_ISSUES.md` §49).
+
+---
+
+## Completed (2026-12-04): Notification Engine V2 (partial scope)
+
+- **Status**: `PARTIALLY COMPLETE`. Not committed. See `docs/product/NOTIFICATION_ENGINE_V2_REPORT.md` §8 and `.ai/KNOWN_ISSUES.md` §46 for what is not done.
+- **Deliverables**: `notification-audience.ts`, `notification-audience.service.ts`, recipient/delivery/device/provider/push-transport/inbox service changes, controllers (audience options/preview, acknowledge, mutes, push receipts, test push), migration `20261220000000_notification_engine_v2`; web `app/notifications/page.tsx`, `lib/notifications/*`, `public/notification-sw.js`, `NotificationAudienceBuilder.tsx`, preferences tab, Firebase admin panel; mobile `firebaseAdapter.ts`, `firebaseBootstrap.ts`, inbox, push registration; `mobile-frontend/docs/NOTIFICATIONS_PUSH_SETUP.md`.
+- Backend: `tsc --noEmit` 0 errors in `src/` (errors only in the other session's `prompt4-*` test files); unit 52 suites, **494/495** (new `notification-engine-v2.spec.ts` 21/21; the failure and the non-compiling suite are Prompt 4 files, NV2-009); integration **7/7, 33/33**; PostgreSQL 16 E2E on disposable `task_management_notifv2_test`: new `notification-engine-v2-postgres` **12/12**, `prompt3-notifications-postgres`, `notification-management`, `cross-tenant-security` **19/19**; migration deployed from scratch and `prisma migrate diff` shows no notification drift.
+- Web: `tsc` 0; `npm test` **185/185** (new `notification-center-v2.test.ts` 5/5); ESLint not configured in `web-frontend` (NV2-008).
+- Mobile: `tsc` 6 errors, all the pre-existing test-fixture baseline; `jest` **1025 passed / 72 skipped** (new `notifications-v2/firebase-push.test.ts` 7/7, updated `part13/notifications.test.ts`); ESLint 0 errors on changed files; `check:api-drift` OK after `generate:api`; `check:permissions-drift` reports drift from backend permission changes made by the Prompt 4 session (not this work).
+- Not verified: signed-in browser or device walkthrough, live FCM/Web Push/SMTP/WhatsApp, native push (no native projects).
+
+---
+
+## Completed (2026-12-05): Organizational Hierarchy Remediation — Prompts 0–7
+
+- **Status**: `COMPLETED` for Prompts 0–7 (`web-frontend/` route/module/loading/switch/settings permission hardening; `mobile-frontend/` test fixture TS fixes -> 0 errors, permission drift 259/259, deep-link capability gating, revocation cache wipe, offline replay reauthorization, `POST /notifications/:id/open` wiring, and parity matrix; stopped cleanly before Prompt 8). Uncommitted on `feat/mobile-app`.
+- **Prompt 7 Deliverables**: `web-frontend/src/lib/workspace/route-access.ts`, `WorkspaceContext.tsx`, `RouteAccessGate.tsx`, `settings/notifications/page.tsx`, `settings/locations/page.tsx`, `workspaces/page.tsx`, `notifications.api.ts`, `NotificationsPopover.tsx`, `notifications/page.tsx`, `tests/unit/route-access-prompt7.test.ts`; `mobile-frontend/src/config/api.ts`, `features/notifications/{schemas,api,screens/InboxScreen}`, `infrastructure/offline/{cacheStore,syncEngine}`, `features/workspaces/{contextStore,index}`, `navigation/TenantNavigator.tsx`, `tests/unit/part8/{ai,approvals,infrastructure}.test.ts`, `tasks/idempotency.test.ts`, `hrms.test.ts`, `location/tracking-engine.test.ts`, `prompt7-parity-cache-offline.test.ts`.
+- **Verification**: Web `tsc` (**0**), `npm test` (**35/35 suites, 198/198 PASS**); Mobile `tsc` (**0**), `check:permissions-drift` (**259/259 OK**), Jest (**59/71 suites passed, 12 live skipped; 1044 passed / 72 skipped**).
+- **Remaining Queue**: **Prompt 8** (`HIER-001`–`HIER-030` end-to-end release readiness verification across PostgreSQL 16.16 + Redis + rollout/rollback sign-off).
+
+---
+
+## Completed (2026-12-05): Organizational Hierarchy Remediation — Prompts 0–6
+
+- **Status**: `COMPLETED` for Prompts 0–6 (`Team`/`TeamMember` workspace & department binding, backfill/rollback tooling, `PRIVATE` visibility, strict two-teams-in-one-department isolation via `resolveLedWorkspaceTeamMemberIds`, `TEAM_LEADER` role evaluation `COVERED_WITHOUT_DUPLICATION`, `WORKSPACE_ROLE_PERMISSIONS` `TEAM_*` least-privilege grants, and `GET approvals/legacy-inventory` + idempotent `adoptLegacy`; stopped cleanly before Prompt 7). Uncommitted on `feat/mobile-app`.
+- **Prompt 6 Deliverables**: `backend/prisma/schema.prisma`, additive migration `20261224000000_team_workspace_unification`, `hierarchy-graph.helper.ts` (`TEAM_AND_DEPARTMENT_SCOPE_MATRIX`, `ROLE_TEMPLATE_EVALUATION`, `resolveLedWorkspaceTeamMemberIds`), `TeamsDto`/`TeamsService`/`TeamsController`, `RbacController.getRoleEvaluation`, `permissions.constant.ts`, `employee-scope.helper.ts`, `task-read-policy.helper.ts`, `task-write-policy.helper.ts`, `TasksService`, `AuthorizationService`, `ReportScopeService`, `ReportQueryEngineService`, `NotificationRecipientService`, `ApprovalRulesService`/`ApprovalRulesController`/`ApprovalEngineService`, plus `prompt6-teams-roles-legacy-approvals.spec.ts` (**6/6**) & `prompt6-teams-roles-approvals-postgres.e2e-spec.ts` (**2/2**).
+- **Verification (`backend/`)**: `npx tsc --noEmit` (**0**), unit **58/58 suites (547/547)**, integration **7/7 suites (33/33)**, live PG 16.16 & HTTP E2E (**8/8 suites, 43/43 PASS**: `prompt6` **2/2**, `team-access` **14/14**, `prompt5` **3/3**, `prompt4` **3/3**, `hierarchy-baseline-postgres` **4/4**, `prompt3` **3/3**, `prompt2` **3/3**, `cross-tenant-security` **11/11**; `approvals` **53/54**, line 900 `mia`->`evan` 403 TEAM scope; `tasks-postgres` **8/9**, unrelated Auth line 285). Redis `UNAVAILABLE` (`127.0.0.1:6379 ECONNREFUSED`).
+- **Remaining Queue**: `HIER-023` (WhatsApp/mobile roadmap parity), `HIER-024` (Web route permissions & gating), `HIER-027` (mobile/web notification/deep-link parity), `HIER-030` (mobile test fixture TS fixes), plus full PG + Redis release gate — Prompts 7–8.
+
+---
+
+## Completed (2026-12-05): Organizational Hierarchy Remediation — Prompts 0–5
+
+- **Status**: `COMPLETED` for Prompts 0–5 (`backend/` hierarchy graph repair, PG `CHECK`/same-workspace FK constraints, deep department tree `depth <= 64`, transitive primary reporting `A->B->C->D`, unambiguous `resolvePrimaryDepartmentId`, multi-hop cache invalidation, and `consistency-report`; stopped cleanly before Prompt 6). Uncommitted on `feat/mobile-app`.
+- **Prompt 5 Deliverables**: `backend/src/modules/hr/hierarchy-graph.helper.ts`, additive migration `20261223000000_hierarchy_graph_constraints`, `HierarchyController` (`GET workspaces/:workspaceId/hierarchy/consistency-report`), `HierarchyService`, `EmployeesService`, `HrmsEmployeesService`, `AccountProvisioningService`, `InvitationsService`, `DepartmentsService`, `employee-scope.helper.ts`, `HrmsAccessService`, `task-read-policy.helper.ts`, `TasksService`, `ActivityFeedService`, `AuthorizationService`, `ReportScopeService`, `ReportQueryEngineService`, `ApproverResolverService`, plus `prompt5-hierarchy-graph-transitive.spec.ts` (**10/10**) & `prompt5-hierarchy-transitive-postgres.e2e-spec.ts` (**3/3**).
+- **Verification (`backend/`)**: `npx tsc --noEmit` (0), unit **56/56 suites (533/533)**, integration **7/7 suites (33/33)**, live PG 16.16 E2E (`prompt5` **3/3**, `prompt4` **3/3**, `prompt3` **3/3**, `prompt2` **3/3**, `hierarchy-baseline-postgres` **4/4**, `team-access` **14/14**, `cross-tenant-security` **11/11**; `tasks-postgres` **8/9**, unrelated Auth line 285; `approvals` **53/54**, line 900 `mia`->`evan` 403 TEAM scope). Redis `UNAVAILABLE` (`127.0.0.1:6379 ECONNREFUSED`).
+- **Remaining Queue**: `HIER-009` (`Team`/`TeamMember` workspace-linked model unification), `HIER-023`, `HIER-024`, `HIER-025`, `HIER-027` (mobile/web parity), `HIER-029` (v1 approvals deprecation/retirement), `HIER-030` (mobile test fixture TS fixes) — Prompts 6–8.
+
+---
+
+## Completed (2026-12-05): Organizational Hierarchy Remediation — Prompts 0, 1, 2, 3 & 4
+
+- **Status**: `COMPLETED` for Prompts 0–4 (`backend/` write/assignment/subtask/bulk unification, AI/Voice/MCP parity, 12-action project workspace RBAC ceilings & override validation, automation principal/round-robin hardening, proof/location independence & `skipPermissionCheck` post-completion view; stopped cleanly before Prompt 5). Uncommitted on `feat/mobile-app`.
+- **Prompt 4 Deliverables**: `task-write-policy.helper.ts`, `TasksService` (write/subtask/assign/removeAssignee/bulk/devStore parity), `TaskUnifiedService.assertDraftAssignmentsAllowed`, `AiTaskCreatorService.validate`, `ProjectAccessService` & `ProjectCollaborationService` (12-action `ALL_PROJECT_ACTIONS`/`PROJECT_ACTION_WORKSPACE_CEILINGS` + `updateMemberPermissions` validation), `TaskCompletionEngineService` (`resolveCompletedTaskView`, `reviewCompletionProof`, `reviewLocationException`), `TaskLocationService.reviewException`, `AutomationsModule` + `AutomationsService`, plus `prompt4-assignment-overrides-automation.spec.ts` & `prompt4-assignment-overrides-automation-postgres.e2e-spec.ts`.
+- **Verification (`backend/`)**: `npx tsc --noEmit` (0), unit **53/53 suites (505/505)**, integration **7/7 suites (33/33)**, live PG 16.16 E2E (`prompt4` **3/3**, `prompt3` **3/3**, `prompt2` **3/3**, `hierarchy-baseline-postgres` **4/4**, `team-access` **14/14**, `cross-tenant-security` **11/11**; `tasks-postgres` **8/9**, unrelated Auth line 285; `approvals` **51/54**, line 703 PASS, 2x60s load timeouts, line 900 `mia`->`evan` 403 TEAM scope; `ai-task-creator` timed out in `beforeAll` under concurrent external `billing-permissions-postgres` load). Redis `UNAVAILABLE` (`127.0.0.1:6379 ECONNREFUSED`).
+- **Remaining Queue**: `HIER-003` (transitive), `005`, `009`, `011`, `012` (transitive cache invalidation), `018`, `019`, `023`–`025`, `026` (primary department consistency), `027` (mobile/web parity), `029`, `030` (Prompts 5–8).
+
+---
+
 ## Completed (2026-12-04): Part 04 — UI/UX, Super Admin AI Controls & Integration
 
 - **Status**: `COMPLETED` for the scoped changes, `PARTIALLY VERIFIED`. Not committed.
@@ -17,6 +111,15 @@
 
 ---
 
+
+## Completed (2026-12-04): Organizational Hierarchy Remediation — Prompts 0 & 1 (`HIER-001`–`004`, `014`, `016`, `021`, `028`)
+
+- **Status**: `COMPLETED` for Prompts 0 & 1 (`backend/` fixes + live PG E2E + unit/integration verified; awaiting user instruction before Prompt 2). Uncommitted on `feat/mobile-app`.
+- **Deliverables**: `docs/audits/organizational-hierarchy/PROMPT0_BASELINE_AND_LEDGER.md`, `backend/test/fixtures/hierarchy-rbac.fixture.ts`, `backend/test/e2e/hierarchy-baseline-postgres.e2e-spec.ts`, `backend/test/unit/prompt1-read-access-fallback.spec.ts`, `backend/src/modules/tasks/services/task-read-policy.helper.ts`, `backend/src/modules/hr/services/employee-scope.helper.ts`, and read-access fixes in `TasksService`, `TaskCompletionEngineService`, `ChecklistsService`, `ActivityFeedService`, `ActivityModule`, `ProjectAccessService`, `AnalyticsService`, `EmployeesService`, `AttendanceService`, `HierarchyService`, `WorkspacesController`, `WorkspacesService`, `FilesController`, `PeopleDirectoryService`, and `DashboardStatisticsService`.
+- **Verification**: Backend `tsc --noEmit` (0), unit **45/45 suites (435/435)**, integration **7/7 suites (33/33)**, live PG 16.16 E2E (`hierarchy-baseline-postgres` **4/4**, `team-access` **14/14**, `cross-tenant-security` **11/11**). Redis `UNAVAILABLE` (`127.0.0.1:6379 ECONNREFUSED`).
+- **Remaining Queue**: `HIER-005`–`HIER-013`, `HIER-015`, `HIER-017`–`HIER-020`, `HIER-022`–`HIER-027`, `HIER-029`–`HIER-030` + write/notif/transitive follow-ups under `HIER-001`/`003`/`014`/`021`/`028` (Prompts 2–8).
+
+---
 
 ## Completed (2026-12-04): Unified Advanced Task Creation Engine (Part 02)
 

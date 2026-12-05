@@ -86,7 +86,7 @@ export class LoginService {
     private readonly limiter: RateLimiterService,
     @Optional() @Inject(PlatformSettingsService) private readonly settings?: PlatformSettingsService,
     @Optional() private readonly phones?: PhoneService,
-  ) {}
+  ) { }
 
   assertAccountActive(user: User): void {
     if (user.status !== 'ACTIVE' || user.deletedAt) {

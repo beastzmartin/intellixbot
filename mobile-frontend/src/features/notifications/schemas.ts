@@ -24,6 +24,9 @@ export const NotificationSchema = z.object({
   body: nstr,
   priority: nstr,
   isMandatory: z.boolean().optional(),
+  requiresAck: z.boolean().optional(),
+  acknowledgedAt: nstr,
+  deepLink: nstr,
   readAt: nstr,
   archivedAt: nstr,
   snoozedUntil: nstr,
@@ -80,7 +83,7 @@ export const ConsentSchema = z.object({workspaceId: nstr, channel: str, category
 export const ConsentsSchema = z.array(ConsentSchema);
 export type Consent = z.infer<typeof ConsentSchema>;
 
-export const PushStatusSchema = z.object({webPushEnabled: z.boolean(), mobilePushEnabled: z.boolean()});
+export const PushStatusSchema = z.object({webPushEnabled: z.boolean(), mobilePushEnabled: z.boolean(), vapidPublicKey: z.string().nullable().optional()});
 export type PushStatus = z.infer<typeof PushStatusSchema>;
 
 export const DeviceSchema = z.object({
@@ -91,6 +94,7 @@ export const DeviceSchema = z.object({
   deviceModel: nstr,
   osVersion: nstr,
   appVersion: nstr,
+  environment: nstr,
   status: str,
   lastSeenAt: nstr,
   createdAt: str,
@@ -106,3 +110,26 @@ export const AnnouncementPrefsSchema = z.array(z.object({channel: str, category:
 export type AnnouncementPrefs = z.infer<typeof AnnouncementPrefsSchema>;
 
 export const AckSchema = z.unknown();
+
+export const MuteSchema = z.object({
+  id: str,
+  workspaceId: str,
+  resourceType: str,
+  resourceId: str,
+  mutedUntil: nstr,
+  createdAt: str,
+  label: nstr,
+});
+export const MutesSchema = z.array(MuteSchema);
+export type Mute = z.infer<typeof MuteSchema>;
+
+export const PushReceiptSchema = z.object({confirmed: z.boolean(), status: str});
+
+export const NotificationOpenSchema = z.object({
+  authorized: z.boolean().optional(),
+  deepLink: nstr,
+  workspaceId: nstr,
+  resourceType: nstr,
+  resourceId: nstr,
+});
+export type NotificationOpenResult = z.infer<typeof NotificationOpenSchema>;

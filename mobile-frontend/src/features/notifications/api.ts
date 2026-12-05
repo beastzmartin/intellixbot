@@ -23,7 +23,11 @@ import {
   ConsentsSchema,
   DeviceSchema,
   DevicesSchema,
+  MuteSchema,
+  MutesSchema,
+  NotificationOpenSchema,
   NotificationPageSchema,
+  PushReceiptSchema,
   NotificationSchema,
   PreferencesSchema,
   PushStatusSchema,
@@ -33,6 +37,8 @@ import {
   UnreadCountSchema,
   type AnnouncementPrefs,
   type Device,
+  type Mute,
+  type NotificationOpenResult,
   type NotificationPage,
   type Preferences,
   type PushStatus,
@@ -59,7 +65,11 @@ const req = (method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, 
 // ------------------------------------------------------------ inbox
 
 /** Server filters (NotificationQueryDto); the inbox tabs map onto these. */
+export type InboxView = 'all' | 'unread' | 'mentions' | 'important' | 'needs_ack';
+
 export interface InboxQuery {
+  /** Server-side views (Engine V2); `all` is sent as no view. */
+  view?: InboxView;
   unreadOnly?: boolean;
   isArchived?: boolean;
   category?: string;
@@ -70,7 +80,20 @@ export interface InboxQuery {
 }
 
 export async function loadInbox(q: InboxQuery, signal?: AbortSignal): Promise<ApiResult<NotificationPage>> {
-  return parseResult(await req('GET', withQuery(API_PATHS.NOTIFICATIONS, {...q, unreadOnly: q.unreadOnly === true ? true : undefined, isArchived: q.isArchived === true ? true : undefined}), undefined, signal), NotificationPageSchema);
+  return parseResult(
+    await req(
+      'GET',
+      withQuery(API_PATHS.NOTIFICATIONS, {
+        ...q,
+        view: q.view != null && q.view !== 'all' ? q.view : undefined,
+        unreadOnly: q.unreadOnly === true ? true : undefined,
+        isArchived: q.isArchived === true ? true : undefined,
+      }),
+      undefined,
+      signal,
+    ),
+    NotificationPageSchema,
+  );
 }
 
 export async function loadUnreadCount(workspaceId?: string, signal?: AbortSignal): Promise<ApiResult<number>> {
@@ -94,6 +117,36 @@ export async function snoozeNotification(id: string, until: Date | null): Promis
   }
   const body: Schemas['SnoozeNotificationDto'] = {snoozedUntil: until.toISOString()};
   return parseResult(await req('POST', apiPaths.notificationAction(id, 'snooze'), body), NotificationSchema);
+}
+
+export async function acknowledgeNotification(id: string): Promise<ApiResult<unknown>> {
+  return parseResult(await req('POST', apiPaths.notificationAction(id, 'acknowledge')), NotificationSchema);
+}
+
+export async function openNotification(id: string): Promise<ApiResult<NotificationOpenResult>> {
+  return parseResult(await req('POST', apiPaths.notificationAction(id, 'open')), NotificationOpenSchema);
+}
+
+export async function loadMutes(workspaceId?: string): Promise<ApiResult<Mute[]>> {
+  return parseResult(await req('GET', withQuery(API_PATHS.NOTIFICATIONS_MUTES, {workspaceId})), MutesSchema);
+}
+
+export type MutableResourceType = Schemas['CreateNotificationMuteDto']['resourceType'];
+export const MUTABLE_RESOURCE_TYPES: ReadonlyArray<MutableResourceType> = ['TASK', 'PROJECT', 'APPROVAL', 'IDEA', 'DEPARTMENT'];
+
+export async function muteItem(input: {workspaceId: string; resourceType: MutableResourceType; resourceId: string}): Promise<ApiResult<Mute>> {
+  const body: Schemas['CreateNotificationMuteDto'] = input;
+  return parseResult(await req('POST', API_PATHS.NOTIFICATIONS_MUTES, body), MuteSchema);
+}
+
+export async function unmuteItem(muteId: string): Promise<ApiResult<unknown>> {
+  return parseResult(await req('DELETE', apiPaths.notificationMute(muteId)), AckSchema);
+}
+
+/** App receipt: the only thing that marks a push as delivered on the server. */
+export async function confirmPushReceipt(deliveryId: string): Promise<ApiResult<{confirmed: boolean; status: string}>> {
+  const body: Schemas['PushReceiptDto'] = {deliveryId};
+  return parseResult(await req('POST', API_PATHS.NOTIFICATIONS_PUSH_RECEIPTS, body), PushReceiptSchema);
 }
 
 export async function markAllRead(workspaceId?: string): Promise<ApiResult<{count: number}>> {
@@ -140,7 +193,16 @@ export async function loadDevices(): Promise<ApiResult<Device[]>> {
   return parseResult(await req('GET', API_PATHS.NOTIFICATIONS_DEVICES), DevicesSchema);
 }
 
-export async function registerDevice(input: {platform: 'IOS' | 'ANDROID'; providerType: 'FCM' | 'APNS'; token: string; deviceName?: string; osVersion?: string; appVersion?: string}): Promise<ApiResult<Device>> {
+export async function registerDevice(input: {
+  platform: 'IOS' | 'ANDROID';
+  providerType: 'FCM' | 'APNS';
+  token: string;
+  deviceName?: string;
+  osVersion?: string;
+  appVersion?: string;
+  installationId?: string;
+  environment?: 'development' | 'staging' | 'production';
+}): Promise<ApiResult<Device>> {
   const body: Schemas['RegisterDeviceTokenDto'] = input;
   return parseResult(await req('POST', API_PATHS.NOTIFICATIONS_DEVICES, body), DeviceSchema);
 }

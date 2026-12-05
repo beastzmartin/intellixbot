@@ -261,7 +261,7 @@ export class LeaveService {
         throw new NotFoundException('Leave request not found.');
       }
 
-      if (visibleUserIds && !visibleUserIds.includes(leave.userId)) {
+      if (visibleUserIds && (!leave.userId || !visibleUserIds.includes(leave.userId))) {
         throw new ForbiddenException('You do not have authority to approve this leave request.');
       }
 
@@ -293,8 +293,8 @@ export class LeaveService {
           eventKey: 'leave.decided',
           workspaceId,
           actorId,
-          targetUserId: leave.userId,
-          recipientUserIds: [leave.userId],
+          targetUserId: leave.userId || undefined,
+          recipientUserIds: leave.userId ? [leave.userId] : [],
           resourceType: 'LEAVE',
           resourceId: leaveId,
           variables: {
@@ -344,7 +344,7 @@ export class LeaveService {
         throw new NotFoundException('Leave request not found.');
       }
 
-      if (visibleUserIds && !visibleUserIds.includes(leave.userId)) {
+      if (visibleUserIds && (!leave.userId || !visibleUserIds.includes(leave.userId))) {
         throw new ForbiddenException('You do not have authority to reject this leave request.');
       }
 
@@ -376,8 +376,8 @@ export class LeaveService {
           eventKey: 'leave.decided',
           workspaceId,
           actorId,
-          targetUserId: leave.userId,
-          recipientUserIds: [leave.userId],
+          targetUserId: leave.userId || undefined,
+          recipientUserIds: leave.userId ? [leave.userId] : [],
           resourceType: 'LEAVE',
           resourceId: leaveId,
           variables: {

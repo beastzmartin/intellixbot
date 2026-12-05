@@ -5,6 +5,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>ATMP Mobile — Localhost React Native Web Preview</title>
     <style>
+      /*
+       * Preview only: the native app ships IBM Plex Sans / JetBrains Mono (see
+       * assets/fonts/FONTS.md). The browser has neither, so map the family names
+       * the components use to installed faces instead of a serif fallback.
+       */
+      @font-face { font-family: 'IBMPlexSans-Regular'; src: local('IBM Plex Sans'), local('IBMPlexSans'), local('Helvetica Neue'), local('Arial'); font-weight: 400; }
+      @font-face { font-family: 'IBMPlexSans-Medium'; src: local('IBM Plex Sans Medium'), local('IBMPlexSans-Medium'), local('HelveticaNeue-Medium'), local('Arial'); font-weight: 400; }
+      @font-face { font-family: 'IBMPlexSans-SemiBold'; src: local('IBM Plex Sans SemiBold'), local('IBMPlexSans-SemiBold'), local('HelveticaNeue-Bold'), local('Arial Bold'); font-weight: 400; }
+      @font-face { font-family: 'IBMPlexSans-Bold'; src: local('IBM Plex Sans Bold'), local('IBMPlexSans-Bold'), local('HelveticaNeue-Bold'), local('Arial Bold'); font-weight: 400; }
+      @font-face { font-family: 'JetBrainsMono-Regular'; src: local('JetBrains Mono'), local('JetBrainsMono-Regular'), local('Menlo-Regular'), local('Courier New'); font-weight: 400; }
+      @font-face { font-family: 'JetBrainsMono-Medium'; src: local('JetBrains Mono Medium'), local('JetBrainsMono-Medium'), local('Menlo-Bold'), local('Courier New'); font-weight: 400; }
       html, body {
         margin: 0;
         padding: 0;

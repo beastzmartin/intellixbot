@@ -13,6 +13,11 @@ import {
 } from '../constants/notification.types';
 import { NotificationAuditService } from './notification-audit.service';
 import { NotificationRecipientService } from './notification-recipient.service';
+import {
+  getEquivalentNotificationEventKeys,
+  normalizeNotificationEventKey,
+} from '../constants/notification-event-registry';
+import { AudienceSpec, normalizeAudienceSpec } from '../constants/notification-audience';
 
 export interface RuleActor {
   userId?: string | null;
@@ -31,6 +36,7 @@ export interface RuleActionInput {
   recipientTypes: NotificationRecipientType[];
   specificUserIds?: string[];
   specificRoleKeys?: string[];
+  audience?: AudienceSpec | Record<string, any> | null;
   channels: NotificationChannelType[];
   deliveryTiming?: string;
   delayMinutes?: number;
@@ -89,6 +95,7 @@ export class NotificationRuleService {
         recipientTypes: this.safeJson<NotificationRecipientType[]>(a.recipientTypesJson, []),
         specificUserIds: this.safeJson<string[]>(a.specificUserIdsJson, []),
         specificRoleKeys: this.safeJson<string[]>(a.specificRoleKeysJson, []),
+        audience: normalizeAudienceSpec(a.audienceJson),
         channels: this.safeJson<NotificationChannelType[]>(a.channelsJson, ['IN_APP']),
         deliveryTiming: a.deliveryTiming,
         delayMinutes: a.delayMinutes,
@@ -104,7 +111,10 @@ export class NotificationRuleService {
 
   async listRules(workspaceId: string, filter?: { eventKey?: string; status?: string }) {
     const where: any = { workspaceId };
-    if (filter?.eventKey) where.eventKey = filter.eventKey;
+    if (filter?.eventKey) {
+      const equiv = getEquivalentNotificationEventKeys(filter.eventKey);
+      where.eventKey = equiv.length > 1 ? { in: equiv } : equiv[0] || filter.eventKey;
+    }
     if (filter?.status) where.status = filter.status;
     else where.status = { not: 'ARCHIVED' };
 
@@ -145,7 +155,7 @@ export class NotificationRuleService {
           workspaceId,
           name: input.name.trim(),
           description: input.description || null,
-          eventKey: input.eventKey.trim(),
+          eventKey: normalizeNotificationEventKey(input.eventKey.trim()),
           logicalOperator: input.logicalOperator === 'OR' ? 'OR' : 'AND',
           priorityOrder: input.priorityOrder ?? 100,
           status: input.status || 'ACTIVE',
@@ -176,6 +186,7 @@ export class NotificationRuleService {
           recipientTypesJson: JSON.stringify(a.recipientTypes || []),
           specificUserIdsJson: JSON.stringify(a.specificUserIds || []),
           specificRoleKeysJson: JSON.stringify(a.specificRoleKeys || []),
+          audienceJson: JSON.stringify(normalizeAudienceSpec(a.audience)),
           channelsJson: JSON.stringify(a.channels?.length ? a.channels : ['IN_APP']),
           deliveryTiming: a.deliveryTiming || 'IMMEDIATE',
           delayMinutes: Number(a.delayMinutes || 0),
@@ -221,7 +232,7 @@ export class NotificationRuleService {
         data: {
           name: input.name !== undefined ? input.name.trim() : before.name,
           description: input.description !== undefined ? input.description : before.description,
-          eventKey: input.eventKey !== undefined ? input.eventKey.trim() : before.eventKey,
+          eventKey: input.eventKey !== undefined ? normalizeNotificationEventKey(input.eventKey.trim()) : before.eventKey,
           logicalOperator: input.logicalOperator !== undefined ? input.logicalOperator : before.logicalOperator,
           priorityOrder: input.priorityOrder !== undefined ? input.priorityOrder : before.priorityOrder,
           status: input.status !== undefined ? input.status : before.status,
@@ -259,6 +270,7 @@ export class NotificationRuleService {
             recipientTypesJson: JSON.stringify(a.recipientTypes || []),
             specificUserIdsJson: JSON.stringify(a.specificUserIds || []),
             specificRoleKeysJson: JSON.stringify(a.specificRoleKeys || []),
+          audienceJson: JSON.stringify(normalizeAudienceSpec(a.audience)),
             channelsJson: JSON.stringify(a.channels?.length ? a.channels : ['IN_APP']),
             deliveryTiming: a.deliveryTiming || 'IMMEDIATE',
             delayMinutes: Number(a.delayMinutes || 0),
@@ -445,11 +457,12 @@ export class NotificationRuleService {
       actions: any[];
     }>;
   }> {
+    const equivalentKeys = Array.from(new Set([...getEquivalentNotificationEventKeys(params.eventKey), '*']));
     const activeRules = await this.prisma.notificationRule.findMany({
       where: {
         workspaceId: params.workspaceId,
         status: 'ACTIVE',
-        eventKey: { in: [params.eventKey, '*'] },
+        eventKey: { in: equivalentKeys },
       },
       orderBy: [{ priorityOrder: 'asc' }, { createdAt: 'asc' }],
       include: {
@@ -538,6 +551,7 @@ export class NotificationRuleService {
         recipientTypes: firstAction.recipientTypes || [],
         specificUserIds: firstAction.specificUserIds,
         specificRoleKeys: firstAction.specificRoleKeys,
+        audience: normalizeAudienceSpec(firstAction.audience),
         resourceType: dto.resourceType || 'TASK',
         resourceId: dto.resourceId || String(dto.sampleFacts?.resourceId || ''),
         departmentId: dto.sampleFacts?.departmentId || null,

@@ -228,7 +228,7 @@ export function OverviewTab({
             <Text>%</Text>
           </View>
           <Segmented options={PROGRESS_STATUSES.slice(1, 5).map(v => ({value: v, label: label(v)}))} value={progressStatus as (typeof PROGRESS_STATUSES)[number]} onChange={setProgressStatus} />
-          <TextInput value={note} onChangeText={setNote} placeholder="Note (optional)" placeholderTextColor={tokens.textDisabled} maxLength={1000} accessibilityLabel="Progress note" style={input} />
+          <TextInput value={note} onChangeText={setNote} placeholder="Note (optional)" placeholderTextColor={tokens.textMuted} maxLength={1000} accessibilityLabel="Progress note" style={input} />
           <Button label="Save progress" size="sm" loading={busy === 'progress'} disabled={!online || busy != null} onPress={saveProgress} />
         </View>
       )}

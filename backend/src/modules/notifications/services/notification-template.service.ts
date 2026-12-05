@@ -10,6 +10,10 @@ import { PrismaService } from '../../../core/database/prisma.service';
 import { PlatformSettingsService } from '../../saas/core/platform-settings.service';
 import { NotificationAuditService } from './notification-audit.service';
 import { NotificationRegistryService } from './notification-registry.service';
+import {
+  getEquivalentNotificationEventKeys,
+  normalizeNotificationEventKey,
+} from '../constants/notification-event-registry';
 
 export interface RenderedTemplate {
   templateId?: string;
@@ -117,7 +121,11 @@ export class NotificationTemplateService {
     const rows = await this.prisma.notificationTemplate.findMany({
       where: {
         scopeKey: { in: scopeKeys },
-        ...(params.eventKey ? { eventKey: params.eventKey } : {}),
+        ...(params.eventKey
+          ? {
+              eventKey: { in: getEquivalentNotificationEventKeys(params.eventKey) },
+            }
+          : {}),
         ...(params.channel ? { channel: params.channel } : {}),
         ...(params.language ? { language: params.language } : {}),
       },
@@ -180,7 +188,8 @@ export class NotificationTemplateService {
       changeReason?: string;
     },
   ) {
-    const event = await this.registry.getEvent(input.eventKey);
+    const canonicalKey = normalizeNotificationEventKey(input.eventKey);
+    const event = await this.registry.getEvent(canonicalKey);
     if (!event) {
       throw new BadRequestException({ code: 'UNKNOWN_EVENT_KEY', message: `Unknown notification event "${input.eventKey}".` });
     }
@@ -191,7 +200,12 @@ export class NotificationTemplateService {
     if (input.channel === 'WHATSAPP' && input.workspaceId && !actor.isPlatformAdmin) {
       // Workspace owners may NOT create/modify approved WhatsApp template text locally
       const existingPlatform = await this.prisma.notificationTemplate.findFirst({
-        where: { scopeKey: 'PLATFORM', eventKey: input.eventKey, channel: 'WHATSAPP', language },
+        where: {
+          scopeKey: 'PLATFORM',
+          eventKey: { in: getEquivalentNotificationEventKeys(canonicalKey) },
+          channel: 'WHATSAPP',
+          language,
+        },
       });
       if (
         input.providerTemplateName &&
@@ -211,7 +225,7 @@ export class NotificationTemplateService {
       }
     }
 
-    const usedVars = this.validateTemplateVariables(input.eventKey, [
+    const usedVars = this.validateTemplateVariables(canonicalKey, [
       input.subject,
       input.htmlBody,
       input.textBody,
@@ -226,7 +240,7 @@ export class NotificationTemplateService {
       where: {
         scopeKey_eventKey_channel_language: {
           scopeKey,
-          eventKey: input.eventKey,
+          eventKey: canonicalKey,
           channel: input.channel,
           language,
         },
@@ -239,7 +253,7 @@ export class NotificationTemplateService {
     const dataPayload = {
       scopeKey,
       workspaceId: input.workspaceId || null,
-      eventKey: input.eventKey,
+      eventKey: canonicalKey,
       channel: input.channel,
       language,
       name: input.name.trim(),
@@ -345,10 +359,12 @@ export class NotificationTemplateService {
     }
 
     const lang = params.language || 'en';
+    const canonicalKey = normalizeNotificationEventKey(params.eventKey);
+    const equivalentKeys = getEquivalentNotificationEventKeys(canonicalKey);
     const candidates = await this.prisma.notificationTemplate
       .findMany({
         where: {
-          eventKey: params.eventKey,
+          eventKey: equivalentKeys.length > 1 ? { in: equivalentKeys } : canonicalKey,
           channel: params.channel,
           isActive: true,
           scopeKey: { in: params.workspaceId ? [params.workspaceId, 'PLATFORM'] : ['PLATFORM'] },
@@ -357,12 +373,14 @@ export class NotificationTemplateService {
       })
       .catch(() => []);
 
-    // Precedence: Workspace+Lang -> Workspace+en -> Platform+Lang -> Platform+en
+    // Precedence: Canonical/Workspace+Lang -> Canonical/Workspace+en -> Legacy alias fallbacks
+    const rankCandidate = (c: any) => (c.eventKey === canonicalKey ? 0 : 1);
+    const sorted = [...candidates].sort((a, b) => rankCandidate(a) - rankCandidate(b));
     const pick =
-      candidates.find((c) => c.scopeKey === params.workspaceId && c.language === lang) ||
-      candidates.find((c) => c.scopeKey === params.workspaceId && c.language === 'en') ||
-      candidates.find((c) => c.scopeKey === 'PLATFORM' && c.language === lang) ||
-      candidates.find((c) => c.scopeKey === 'PLATFORM' && c.language === 'en');
+      sorted.find((c) => c.scopeKey === params.workspaceId && c.language === lang) ||
+      sorted.find((c) => c.scopeKey === params.workspaceId && c.language === 'en') ||
+      sorted.find((c) => c.scopeKey === 'PLATFORM' && c.language === lang) ||
+      sorted.find((c) => c.scopeKey === 'PLATFORM' && c.language === 'en');
 
     return pick ? this.hydrate(pick) : null;
   }
