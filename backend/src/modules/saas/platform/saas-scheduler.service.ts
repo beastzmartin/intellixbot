@@ -48,10 +48,11 @@ export class SaasSchedulerService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Renewal invoices ahead of period ends, lapsing unpaid manual orders, and seats of people who left. */
-  async billingJobs(now = new Date()): Promise<{ renewals: number; expired: number; released: number }> {
-    const out = { renewals: 0, expired: 0, released: 0 };
+  async billingJobs(now = new Date()): Promise<{ renewals: number; allowanceRenewals: number; expired: number; released: number }> {
+    const out = { renewals: 0, allowanceRenewals: 0, expired: 0, released: 0 };
     for (const [k, job] of [
       ['renewals', () => this.modularBilling.issueRenewals(now)],
+      ['allowanceRenewals', () => this.modularBilling.issueAllowanceRenewals(now)],
       ['expired', () => this.modularBilling.expireOrders(now)],
       ['released', () => this.modular.releaseInactive()],
     ] as const) {

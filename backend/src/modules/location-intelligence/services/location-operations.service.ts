@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 import { AttendanceService } from '../../hr/services/attendance.service';
+import { AttendanceReconciliationService } from '../../hr/services/attendance-reconciliation.service';
 import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import { csvField, neutraliseFormula } from '../../reports/center/report-exporters';
@@ -39,6 +40,7 @@ export class LocationOperationsService {
     private readonly insights: LocationInsightsService,
     private readonly audit: AuditService,
     @Optional() private readonly attendance?: AttendanceService,
+    @Optional() private readonly attendanceReconciliation?: AttendanceReconciliationService,
     @Optional() private readonly taskLocation?: TaskLocationService,
     @Optional() private readonly notifications?: NotificationEngineService,
   ) {}
@@ -394,13 +396,6 @@ export class LocationOperationsService {
     if (Number.isNaN(recordedAt.getTime()) || age > 300 || age < -LI_BOUNDS.futureToleranceSeconds) {
       throw new BadRequestException({ code: 'STALE_READING', message: 'Take a fresh location reading (less than 5 minutes old).' });
     }
-    const record: any =
-      phase === 'CHECK_IN'
-        ? await this.attendance.checkIn(userId, workspaceId, { notes: dto.notes })
-        : await this.attendance.checkOut(userId, workspaceId, { notes: dto.notes });
-    const recordId = record?.id ?? record?.record?.id;
-    if (!recordId) return { attendance: record, stamp: null };
-
     // Nearest active place: inside wins, otherwise the closest within 5 km
     const config = await this.access.workspaceConfig(workspaceId);
     const places = await this.prisma.workspaceLocation.findMany({ where: { workspaceId, archivedAt: null }, take: 2000 });
@@ -415,6 +410,24 @@ export class LocationOperationsService {
       if (score < bestScore && (inside || distance <= 5000)) best = { place, distance, inside };
     }
     const flags = [acc > config.maxAccuracyMeters ? 'LOW_ACCURACY' : null, dto.isMocked ? 'MOCKED' : null].filter(Boolean).join(',') || null;
+
+    const record: any =
+      phase === 'CHECK_IN'
+        ? await this.attendance.checkIn(userId, workspaceId, {
+            notes: dto.notes,
+            insidePlace: best ? best.inside ?? undefined : undefined,
+            locationFlags: flags ?? undefined,
+          })
+        : await this.attendance.checkOut(userId, workspaceId, {
+            notes: dto.notes,
+            insidePlace: best ? best.inside ?? undefined : undefined,
+            locationFlags: flags ?? undefined,
+          });
+    const recordId = record?.id ?? record?.record?.id;
+    const employeeId = record?.employeeId ?? record?.record?.employeeId;
+    const recordDate = record?.date ?? record?.record?.date;
+    if (!recordId) return { attendance: record, stamp: null };
+
     const stamp = await this.prisma.locationAttendanceStamp.upsert({
       where: { attendanceRecordId_phase: { attendanceRecordId: recordId, phase } },
       create: {
@@ -432,9 +445,41 @@ export class LocationOperationsService {
         distanceMeters: best ? Math.round(best.distance) : null,
         flags,
       },
-      update: {},
+      update: {
+        latitude: lat,
+        longitude: lng,
+        accuracyMeters: acc,
+        recordedAt,
+        placeId: best?.place.id ?? null,
+        placeName: best?.place.name ?? null,
+        insidePlace: best ? best.inside : null,
+        distanceMeters: best ? Math.round(best.distance) : null,
+        flags,
+      },
     });
-    return { attendance: record, stamp };
+
+    await this.prisma.attendanceSession
+      .updateMany({
+        where: { workspaceId, attendanceRecordId: recordId, endedAt: phase === 'CHECK_IN' ? null : undefined },
+        data: {
+          locationStampId: stamp.id,
+          geofenceStatus: best ? (best.inside ? 'INSIDE' : 'OUTSIDE') : 'UNVERIFIED',
+          distanceMeters: stamp.distanceMeters,
+          locationFlags: flags,
+        },
+      })
+      .catch(() => null);
+
+    let recalculatedRecord = record;
+    if (this.attendanceReconciliation && employeeId && recordDate) {
+      const dk = new Date(recordDate).toISOString().slice(0, 10);
+      const res = await this.attendanceReconciliation.recalculateEmployeeDay(workspaceId, employeeId, dk, {
+        actorId: userId,
+      });
+      if (res?.record) recalculatedRecord = res.record;
+    }
+
+    return { attendance: recalculatedRecord, stamp };
   }
 
   // ------------------------------------------------------------- task visits

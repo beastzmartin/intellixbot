@@ -16,6 +16,7 @@ import { OutboxService } from '../../events/services/outbox.service';
 import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
 import { HrmsAccessService } from './hrms-access.service';
 import { HrmsAuditService } from './hrms-audit.service';
+import { AttendanceReconciliationService } from '../../hr/services/attendance-reconciliation.service';
 import {
   ApprovalChainRuleConfig,
   DEFAULT_LEAVE_TYPES,
@@ -54,6 +55,7 @@ export class HrmsLeaveService {
     private readonly approvalRules: ApprovalRulesService,
     @Optional() private readonly outbox?: OutboxService,
     @Optional() private readonly notifications?: NotificationEngineService,
+    @Optional() private readonly attendanceReconciliation?: AttendanceReconciliationService,
   ) {}
 
   /** Idempotently ensures default leave types & baseline workspace policies exist for an organization workspace. */
@@ -1465,31 +1467,11 @@ export class HrmsLeaveService {
       });
     });
 
-    // Reconcile AttendanceRecord & Shift Roster entries outside lock cleanly
+    // Reconcile AttendanceRecord & Shift Roster entries outside lock cleanly without overwriting raw punches
+    const days = eachDateKey(leave.startDate.toISOString().slice(0, 10), leave.endDate.toISOString().slice(0, 10));
     if (outcome === 'APPROVED') {
-      const days = eachDateKey(leave.startDate.toISOString().slice(0, 10), leave.endDate.toISOString().slice(0, 10));
       for (const dk of days) {
         const dt = dateKeyToUtcDate(dk);
-        await this.prisma.attendanceRecord.upsert({
-          where: {
-            workspaceId_employeeId_date: { workspaceId: leave.workspaceId, employeeId: leave.employeeId, date: dt },
-          },
-          create: {
-            workspaceId: leave.workspaceId,
-            employeeId: leave.employeeId,
-            userId: leave.userId || null,
-            date: dt,
-            status: leave.durationMode === 'HALF_DAY' ? 'HALF_DAY' : 'ON_LEAVE',
-            source: 'LEAVE_SYNC',
-            reconciledLeaveId: leave.id,
-            notes: `Approved ${leave.leaveType}`,
-          },
-          update: {
-            status: leave.durationMode === 'HALF_DAY' ? 'HALF_DAY' : 'ON_LEAVE',
-            source: 'LEAVE_SYNC',
-            reconciledLeaveId: leave.id,
-          },
-        });
         await this.prisma.hrmsShiftRosterEntry.upsert({
           where: {
             workspaceId_employeeId_date: { workspaceId: leave.workspaceId, employeeId: leave.employeeId, date: dt },
@@ -1504,11 +1486,62 @@ export class HrmsLeaveService {
           },
           update: { status: 'LEAVE', updatedById: actorId || null },
         });
+        if (this.attendanceReconciliation) {
+          await this.attendanceReconciliation.recalculateEmployeeDay(leave.workspaceId, leave.employeeId, dk, {
+            actorId,
+            createIfMissing: true,
+            reason: `Approved ${leave.leaveType}`,
+          });
+        } else {
+          await this.prisma.attendanceRecord.upsert({
+            where: {
+              workspaceId_employeeId_date: { workspaceId: leave.workspaceId, employeeId: leave.employeeId, date: dt },
+            },
+            create: {
+              workspaceId: leave.workspaceId,
+              employeeId: leave.employeeId,
+              userId: leave.userId || null,
+              date: dt,
+              status: leave.durationMode === 'HALF_DAY' ? 'HALF_DAY' : 'ON_LEAVE',
+              source: 'LEAVE_SYNC',
+              reconciledLeaveId: leave.id,
+              notes: `Approved ${leave.leaveType}`,
+            },
+            update: {
+              status: leave.durationMode === 'HALF_DAY' ? 'HALF_DAY' : 'ON_LEAVE',
+              source: 'LEAVE_SYNC',
+              reconciledLeaveId: leave.id,
+            },
+          });
+        }
       }
     } else {
-      await this.prisma.attendanceRecord.deleteMany({
-        where: { workspaceId: leave.workspaceId, employeeId: leave.employeeId, reconciledLeaveId: leave.id, source: 'LEAVE_SYNC' },
-      });
+      for (const dk of days) {
+        const dt = dateKeyToUtcDate(dk);
+        await this.prisma.hrmsShiftRosterEntry
+          .updateMany({
+            where: { workspaceId: leave.workspaceId, employeeId: leave.employeeId, date: dt, status: 'LEAVE' },
+            data: { status: 'SCHEDULED', updatedById: actorId || null },
+          })
+          .catch(() => null);
+        if (this.attendanceReconciliation) {
+          await this.attendanceReconciliation.recalculateEmployeeDay(leave.workspaceId, leave.employeeId, dk, {
+            actorId,
+            reason: `Leave ${outcome.toLowerCase()} (${leave.leaveType})`,
+          });
+        } else {
+          await this.prisma.attendanceRecord.deleteMany({
+            where: {
+              workspaceId: leave.workspaceId,
+              employeeId: leave.employeeId,
+              date: dt,
+              reconciledLeaveId: leave.id,
+              source: 'LEAVE_SYNC',
+              rawCheckInAt: null,
+            },
+          });
+        }
+      }
     }
 
     if (leave.userId) {

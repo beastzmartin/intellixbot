@@ -30,6 +30,14 @@ export interface HrmsSubscriptionState {
     payroll?: boolean;
     expenses?: boolean;
     payslips?: boolean;
+    recruitment?: boolean;
+    onboarding?: boolean;
+    performance?: boolean;
+    learning?: boolean;
+    assets?: boolean;
+    helpdesk?: boolean;
+    offboarding?: boolean;
+    tasksModuleSubscribed?: boolean;
   };
   reason: string | null;
 }
@@ -748,5 +756,39 @@ export const hrmsApi = {
     apiClient<any>(`/workspaces/${workspaceId}/hrms/policies/${policyId}/acknowledge`, {
       method: 'POST',
       body: JSON.stringify({ note }),
+    }),
+
+  // --- Deep Attendance & Payroll Cut-off Reconciliation ---
+
+  getEmployeeAttendanceSummary: (workspaceId: string, employeeId: string, days = 30) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/employees/${employeeId}/attendance-summary?days=${days}`),
+
+  getPayrollAttendanceReconciliation: (workspaceId: string, runId: string) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/payroll/runs/${runId}/attendance-reconciliation`),
+
+  reconcilePayrollAttendance: (
+    workspaceId: string,
+    runId: string,
+    body?: { waiveOpenDiscrepancies?: boolean; note?: string },
+  ) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/payroll/runs/${runId}/reconcile-attendance`, {
+      method: 'POST',
+      body: JSON.stringify(body || {}),
+    }),
+
+  listPayrollRetroAdjustments: (workspaceId: string, status?: string) =>
+    apiClient<any[]>(
+      `/workspaces/${workspaceId}/hrms/payroll/retro-adjustments${status ? `?status=${encodeURIComponent(status)}` : ''}`,
+    ),
+
+  decidePayrollRetroAdjustment: (
+    workspaceId: string,
+    adjustmentId: string,
+    decision: 'APPROVE' | 'REJECT',
+    note?: string,
+  ) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/payroll/retro-adjustments/${adjustmentId}/decide`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, note }),
     }),
 };

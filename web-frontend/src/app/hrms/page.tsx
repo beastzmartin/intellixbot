@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowRight,
+  BarChart3,
   Building2,
   CreditCard,
   FileWarning,
@@ -13,6 +14,7 @@ import {
   UserCheck,
   UserPlus,
   Users,
+  UsersRound,
 } from 'lucide-react';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { hrmsApi, type HrmsDashboardResponse, type HrmsSubscriptionState } from '@/lib/api/hrms.api';
@@ -294,14 +296,17 @@ export default function HrmsDashboardPage() {
 
             {/* Quick navigation panel */}
             <section className="rounded-xl border border-border bg-surface p-6">
-              <h2 className="text-sm font-medium text-foreground">Workspaces modules & shortcuts</h2>
-              <p className="mt-0.5 text-xs text-muted-foreground">Direct entry to core HRMS sections</p>
+              <h2 className="text-sm font-medium text-foreground">HRMS portals & shortcuts</h2>
+              <p className="mt-0.5 text-xs text-muted-foreground">Direct entry to self-service, manager, analytics, and admin modules</p>
               <div className="mt-4 divide-y divide-border">
                 {[
+                  { href: '/hrms/me', label: 'My HR Portal', desc: 'Profile, leave, payslips, tax & tickets', Icon: UserCheck },
+                  { href: '/hrms/team', label: 'Manager Hub', desc: 'Team availability, approvals & transfers', Icon: UsersRound },
+                  { href: '/hrms/analytics', label: 'HR Analytics', desc: 'Workforce KPIs, reports & exports', Icon: BarChart3 },
                   { href: '/hrms/directory', label: 'People Directory', desc: 'Grid, list, table views & bulk ops', Icon: Users },
                   { href: '/hrms/org-chart', label: 'Organization Chart', desc: 'Reporting lines, branches & grades', Icon: Network },
                   { href: '/hrms/documents', label: 'Employee Documents', desc: 'Templates, versions & expiry alerts', Icon: FileWarning },
-                  { href: '/hrms/settings', label: 'HR Settings', desc: 'Roles, custom fields & audit logs', Icon: SlidersHorizontal },
+                  { href: '/hrms/settings', label: 'HR Settings', desc: 'Feature toggles, permissions & automation', Icon: SlidersHorizontal },
                   { href: '/billing', label: 'Subscription & Seats', desc: 'Manage HRMS seats & invoices', Icon: CreditCard },
                 ].map(({ href, label, desc, Icon }) => (
                   <Link
@@ -452,6 +457,53 @@ export default function HrmsDashboardPage() {
                   <div>
                     <p className="text-sm font-medium text-foreground">Payslips</p>
                     <p className="text-xs text-muted-foreground">Branded PDF payslips and salary statements</p>
+                  </div>
+                  <ArrowRight className="h-4 w-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" strokeWidth={1.5} />
+                </Link>
+              )}
+            </div>
+          )}
+
+          {(hasPermission('hrms.recruitment.view') ||
+            hasPermission('hrms.onboarding.view') ||
+            hasPermission('hrms.performance.view') ||
+            hasPermission('hrms.learning.view') ||
+            hasPermission('hrms.assets.view') ||
+            hasPermission('hrms.helpdesk.submit') ||
+            hasPermission('hrms.offboarding.view')) && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {hasPermission('hrms.recruitment.view') && (
+                <Link href="/hrms/recruitment" className="group flex items-center justify-between rounded-xl border border-border bg-surface px-4 py-3.5 transition-colors hover:bg-surface-hover">
+                  <div>
+                    <p className="text-sm font-medium text-foreground">Recruitment &amp; ATS</p>
+                    <p className="text-xs text-muted-foreground">Pipeline, interviews, offers &amp; careers</p>
+                  </div>
+                  <ArrowRight className="h-4 w-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" strokeWidth={1.5} />
+                </Link>
+              )}
+              {hasPermission('hrms.onboarding.view') && (
+                <Link href="/hrms/onboarding" className="group flex items-center justify-between rounded-xl border border-border bg-surface px-4 py-3.5 transition-colors hover:bg-surface-hover">
+                  <div>
+                    <p className="text-sm font-medium text-foreground">Onboarding &amp; probation</p>
+                    <p className="text-xs text-muted-foreground">Checklists, pre-joining &amp; confirmations</p>
+                  </div>
+                  <ArrowRight className="h-4 w-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" strokeWidth={1.5} />
+                </Link>
+              )}
+              {hasPermission('hrms.performance.view') && (
+                <Link href="/hrms/performance" className="group flex items-center justify-between rounded-xl border border-border bg-surface px-4 py-3.5 transition-colors hover:bg-surface-hover">
+                  <div>
+                    <p className="text-sm font-medium text-foreground">Performance &amp; OKRs</p>
+                    <p className="text-xs text-muted-foreground">Goals, 360 reviews, PIPs &amp; appraisals</p>
+                  </div>
+                  <ArrowRight className="h-4 w-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" strokeWidth={1.5} />
+                </Link>
+              )}
+              {(hasPermission('hrms.learning.view') || hasPermission('hrms.assets.view') || hasPermission('hrms.helpdesk.submit') || hasPermission('hrms.offboarding.view')) && (
+                <Link href={hasPermission('hrms.learning.view') ? '/hrms/learning' : hasPermission('hrms.assets.view') ? '/hrms/assets' : hasPermission('hrms.helpdesk.submit') ? '/hrms/helpdesk' : '/hrms/offboarding'} className="group flex items-center justify-between rounded-xl border border-border bg-surface px-4 py-3.5 transition-colors hover:bg-surface-hover">
+                  <div>
+                    <p className="text-sm font-medium text-foreground">Learning, assets &amp; exit</p>
+                    <p className="text-xs text-muted-foreground">Skills, equipment, helpdesk &amp; offboarding</p>
                   </div>
                   <ArrowRight className="h-4 w-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" strokeWidth={1.5} />
                 </Link>

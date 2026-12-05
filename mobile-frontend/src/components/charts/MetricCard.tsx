@@ -3,8 +3,8 @@ import {Pressable, StyleSheet, View} from 'react-native';
 
 import {Text} from '../../design/components/Text';
 import {hairlineWidth, radius, spacing, useTheme} from '../../design/theme';
-import {InPanelContext} from '../Panel';
 import {fontFamilies} from '../../design/typography';
+import {InPanelContext} from '../Panel';
 
 export type MetricTone = 'default' | 'danger' | 'success' | 'warning';
 

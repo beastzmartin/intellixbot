@@ -3,23 +3,19 @@
   "configurations": [
     {
       "name": "web-frontend",
-      "runtimeExecutable": "npm",
+      "runtimeExecutable": "sh",
       "runtimeArgs": [
-        "run",
-        "dev",
-        "--prefix",
-        "web-frontend"
+        "-c",
+        "cd '/Users/muzammil/Documents/Task Management System /web-frontend' && npm run dev"
       ],
       "port": 3000
     },
     {
       "name": "backend",
-      "runtimeExecutable": "npm",
+      "runtimeExecutable": "sh",
       "runtimeArgs": [
-        "run",
-        "start:dev",
-        "--prefix",
-        "backend"
+        "-c",
+        "cd '/Users/muzammil/Documents/Task Management System /backend' && npm run start:dev"
       ],
       "port": 4000
     },

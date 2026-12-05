@@ -173,6 +173,8 @@ export class UpsertShiftDefinitionDto {
   @ApiPropertyOptional() @IsOptional() @IsString() color?: string;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() isDefault?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() isActive?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) shiftAllowanceAmount?: number;
+  @ApiPropertyOptional({ enum: ['NONE', 'PER_DAY', 'PER_MONTH', 'OVERNIGHT_BONUS'] }) @IsOptional() @IsString() shiftAllowanceMode?: string;
 }
 
 export class CreateShiftAssignmentDto {

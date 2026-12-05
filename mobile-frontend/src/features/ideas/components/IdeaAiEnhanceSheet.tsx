@@ -8,10 +8,10 @@
  */
 
 import React, {useCallback, useState} from 'react';
-import {Pressable, ScrollView, StyleSheet, TextInput, View, } from 'react-native';
+import {Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
-import {Modal} from '../../../design/components/Modal';
 import {Button} from '../../../design/components/Button';
+import {Modal} from '../../../design/components/Modal';
 import {Text} from '../../../design/components/Text';
 import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';

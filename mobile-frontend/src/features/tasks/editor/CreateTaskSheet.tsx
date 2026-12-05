@@ -18,15 +18,15 @@
  */
 
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, } from 'react-native';
+import {ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery} from '../../../api/scoped';
+import {Button} from '../../../design/components/Button';
 import {Chip} from '../../../design/components/Chip';
 import {Icon} from '../../../design/components/Icon';
 import {Modal} from '../../../design/components/Modal';
-import {Button} from '../../../design/components/Button';
 import {useTheme, spacing, radius} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
 import {generateAiTaskDrafts} from '../../ai/api/aiApi';

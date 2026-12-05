@@ -534,6 +534,8 @@ model Workspace {
   hrmsPayrollRuns              HrmsPayrollRun[]
   hrmsPayrollRunItems          HrmsPayrollRunItem[]
   hrmsPayrollAdjustments       HrmsPayrollAdjustment[]
+  hrmsPayrollRetroAdjustments  HrmsPayrollRetroAdjustment[]
+  attendanceSessions           AttendanceSession[]
   hrmsPayslips                 HrmsPayslip[]
   hrmsPayslipAccessLogs        HrmsPayslipAccessLog[]
   hrmsBankExportBatches        HrmsBankExportBatch[]
@@ -543,6 +545,39 @@ model Workspace {
   hrmsLoanRepayments           HrmsLoanRepayment[]
   hrmsBenefitPlans             HrmsBenefitPlan[]
   hrmsBenefitEnrollments       HrmsEmployeeBenefitEnrollment[]
+  hrmsJobRequisitions          HrmsJobRequisition[]
+  hrmsJobOpenings              HrmsJobOpening[]
+  hrmsCandidates               HrmsCandidate[]
+  hrmsCandidateApplications    HrmsCandidateApplication[]
+  hrmsInterviews               HrmsInterview[]
+  hrmsCandidateOffers          HrmsCandidateOffer[]
+  hrmsOnboardingTemplates      HrmsOnboardingTemplate[]
+  hrmsOnboardingPlans          HrmsOnboardingPlan[]
+  hrmsOnboardingTasks          HrmsOnboardingTask[]
+  hrmsPerformanceCycles        HrmsPerformanceCycle[]
+  hrmsEmployeeGoals            HrmsEmployeeGoal[]
+  hrmsPerformanceReviews       HrmsPerformanceReview[]
+  hrmsPerformancePips          HrmsPerformancePip[]
+  hrmsSkills                   HrmsSkill[]
+  hrmsRoleCompetencies         HrmsRoleCompetency[]
+  hrmsEmployeeSkills           HrmsEmployeeSkill[]
+  hrmsTrainingPrograms         HrmsTrainingProgram[]
+  hrmsTrainingEnrollments      HrmsTrainingEnrollment[]
+  hrmsEmployeeCertifications   HrmsEmployeeCertification[]
+  hrmsSuccessionPlans          HrmsSuccessionPlan[]
+  hrmsAssets                   HrmsAsset[]
+  hrmsAssetAssignments         HrmsAssetAssignment[]
+  hrmsHelpdeskTickets          HrmsHelpdeskTicket[]
+  hrmsGrievances               HrmsGrievance[]
+  hrmsOffboardingCases         HrmsOffboardingCase[]
+  hrmsOffboardingClearances    HrmsOffboardingClearanceItem[]
+  hrmsProfileCorrections       HrmsProfileCorrectionRequest[]
+  hrmsTaxDeclarations          HrmsTaxDeclaration[]
+  hrmsCustomForms              HrmsCustomForm[]
+  hrmsCustomFormSubmissions    HrmsCustomFormSubmission[]
+  hrmsPolicyExceptions         HrmsPolicyException[]
+  hrmsTeamTransferRequests     HrmsTeamTransferRequest[]
+  hrmsAutomationRunLogs        HrmsAutomationRunLog[]
   attendanceRecords            AttendanceRecord[]
   leaveRequests                LeaveRequest[]
   clients                      Client[]
@@ -2347,27 +2382,27 @@ model CommentReaction {
 
 /// Automation Rules defining no-code event-driven business workflows
 model AutomationRule {
-  id              String    @id @default(uuid())
-  organizationId  String?   @map("organization_id")
-  workspaceId     String    @map("workspace_id")
-  scopeType       String    @default("WORKSPACE") @map("scope_type") // WORKSPACE, PROJECT, DEPARTMENT
-  scopeId         String?   @map("scope_id")
-  name            String
-  description     String?
-  status          String    @default("ACTIVE") // DRAFT, ACTIVE, PAUSED, DISABLED, ARCHIVED
-  executionPolicy String    @default("STOP_ON_FAILURE") @map("execution_policy") // STOP_ON_FAILURE, CONTINUE_INDEPENDENT
-  activeVersion   Int       @default(1) @map("active_version")
-  createdById     String    @map("created_by_id")
-  createdAt       DateTime  @default(now()) @map("created_at")
-  updatedAt       DateTime  @updatedAt @map("updated_at")
-  archivedAt      DateTime? @map("archived_at")
+  id               String    @id @default(uuid())
+  organizationId   String?   @map("organization_id")
+  workspaceId      String    @map("workspace_id")
+  scopeType        String    @default("WORKSPACE") @map("scope_type") // WORKSPACE, PROJECT, DEPARTMENT
+  scopeId          String?   @map("scope_id")
+  name             String
+  description      String?
+  status           String    @default("ACTIVE") // DRAFT, ACTIVE, PAUSED, DISABLED, ARCHIVED
+  executionPolicy  String    @default("STOP_ON_FAILURE") @map("execution_policy") // STOP_ON_FAILURE, CONTINUE_INDEPENDENT
+  activeVersion    Int       @default(1) @map("active_version")
+  createdById      String    @map("created_by_id")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+  archivedAt       DateTime? @map("archived_at")
   /// Which worker runs the rule: LEGACY (AutomationsService) or STUDIO_V1. CHECK constraint; one engine per rule.
-  engine          String    @default("LEGACY")
+  engine           String    @default("LEGACY")
   /// Automation Studio draft (schema v1 JSON). Mutable; published versions are immutable rows.
-  draftDefinition Json?     @map("draft_definition")
-  draftRevision   Int       @default(0) @map("draft_revision")
-  draftUpdatedAt  DateTime? @map("draft_updated_at")
-  draftUpdatedById String?  @map("draft_updated_by_id")
+  draftDefinition  Json?     @map("draft_definition")
+  draftRevision    Int       @default(0) @map("draft_revision")
+  draftUpdatedAt   DateTime? @map("draft_updated_at")
+  draftUpdatedById String?   @map("draft_updated_by_id")
 
   workspace  Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   creator    User                    @relation("AutomationRuleCreator", fields: [createdById], references: [id], onDelete: Cascade)
@@ -3477,22 +3512,22 @@ model Employee {
   updatedAt                  DateTime  @updatedAt @map("updated_at")
   deletedAt                  DateTime? @map("deleted_at")
 
-  workspace                Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  user                     User?                   @relation(fields: [userId], references: [id], onDelete: SetNull)
-  membership               WorkspaceMembership?    @relation(fields: [membershipId], references: [id], onDelete: SetNull)
-  department               Department?             @relation(fields: [departmentId], references: [id], onDelete: SetNull)
-  designationRef           HrmsDesignation?        @relation(fields: [designationId], references: [id], onDelete: SetNull)
-  jobGrade                 HrmsJobGrade?           @relation(fields: [jobGradeId], references: [id], onDelete: SetNull)
-  branch                   HrmsBranch?             @relation("BranchEmployees", fields: [branchId], references: [id], onDelete: SetNull)
-  legalEntity              HrmsLegalEntity?        @relation(fields: [legalEntityId], references: [id], onDelete: SetNull)
-  team                     HrmsTeam?               @relation("TeamEmployees", fields: [teamId], references: [id], onDelete: SetNull)
-  category                 HrmsEmployeeCategory?   @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  primaryManagerEmployee   Employee?               @relation("EmployeePrimaryManager", fields: [primaryManagerEmployeeId], references: [id], onDelete: SetNull)
-  directReportEmployees    Employee[]              @relation("EmployeePrimaryManager")
-  secondaryManagerEmployee Employee?               @relation("EmployeeSecondaryManager", fields: [secondaryManagerEmployeeId], references: [id], onDelete: SetNull)
-  secondaryReportEmployees Employee[]              @relation("EmployeeSecondaryManager")
-  headedBranches           HrmsBranch[]            @relation("BranchHead")
-  ledTeams                 HrmsTeam[]              @relation("TeamLead")
+  workspace                Workspace                       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user                     User?                           @relation(fields: [userId], references: [id], onDelete: SetNull)
+  membership               WorkspaceMembership?            @relation(fields: [membershipId], references: [id], onDelete: SetNull)
+  department               Department?                     @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  designationRef           HrmsDesignation?                @relation(fields: [designationId], references: [id], onDelete: SetNull)
+  jobGrade                 HrmsJobGrade?                   @relation(fields: [jobGradeId], references: [id], onDelete: SetNull)
+  branch                   HrmsBranch?                     @relation("BranchEmployees", fields: [branchId], references: [id], onDelete: SetNull)
+  legalEntity              HrmsLegalEntity?                @relation(fields: [legalEntityId], references: [id], onDelete: SetNull)
+  team                     HrmsTeam?                       @relation("TeamEmployees", fields: [teamId], references: [id], onDelete: SetNull)
+  category                 HrmsEmployeeCategory?           @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  primaryManagerEmployee   Employee?                       @relation("EmployeePrimaryManager", fields: [primaryManagerEmployeeId], references: [id], onDelete: SetNull)
+  directReportEmployees    Employee[]                      @relation("EmployeePrimaryManager")
+  secondaryManagerEmployee Employee?                       @relation("EmployeeSecondaryManager", fields: [secondaryManagerEmployeeId], references: [id], onDelete: SetNull)
+  secondaryReportEmployees Employee[]                      @relation("EmployeeSecondaryManager")
+  headedBranches           HrmsBranch[]                    @relation("BranchHead")
+  ledTeams                 HrmsTeam[]                      @relation("TeamLead")
   attendanceRecords        AttendanceRecord[]
   leaveRequests            LeaveRequest[]
   employmentHistory        HrmsEmploymentHistory[]
@@ -3503,8 +3538,8 @@ model Employee {
   leaveLedgers             HrmsLeaveLedger[]
   shiftAssignments         HrmsShiftAssignment[]
   shiftRosterEntries       HrmsShiftRosterEntry[]
-  workforceRequests        HrmsWorkforceRequest[]   @relation("WorkforceRequester")
-  swapTargetRequests       HrmsWorkforceRequest[]   @relation("WorkforceSwapTarget")
+  workforceRequests        HrmsWorkforceRequest[]          @relation("WorkforceRequester")
+  swapTargetRequests       HrmsWorkforceRequest[]          @relation("WorkforceSwapTarget")
   policyAcknowledgments    HrmsPolicyAcknowledgment[]
   salaryTemplates          HrmsSalaryTemplate[]
   compensations            HrmsEmployeeCompensation[]
@@ -3513,12 +3548,34 @@ model Employee {
   payrollInputs            HrmsPayrollInput[]
   payrollRunItems          HrmsPayrollRunItem[]
   payrollAdjustments       HrmsPayrollAdjustment[]
+  payrollRetroAdjustments  HrmsPayrollRetroAdjustment[]
+  attendanceSessions       AttendanceSession[]
   payslips                 HrmsPayslip[]
   payslipAccessLogs        HrmsPayslipAccessLog[]
   expenseClaims            HrmsExpenseClaim[]
   loanAdvances             HrmsLoanAdvance[]
   loanRepayments           HrmsLoanRepayment[]
   benefitEnrollments       HrmsEmployeeBenefitEnrollment[]
+  onboardingPlans          HrmsOnboardingPlan[]
+  onboardingTasks          HrmsOnboardingTask[]
+  goals                    HrmsEmployeeGoal[]
+  performanceReviews       HrmsPerformanceReview[]         @relation("PerformanceReviewEmployee")
+  reviewsConducted         HrmsPerformanceReview[]         @relation("PerformanceReviewReviewer")
+  performancePips          HrmsPerformancePip[]            @relation("PipEmployee")
+  skills                   HrmsEmployeeSkill[]
+  trainingEnrollments      HrmsTrainingEnrollment[]
+  certifications           HrmsEmployeeCertification[]
+  assignedAssets           HrmsAsset[]                     @relation("AssetCurrentEmployee")
+  assetAssignments         HrmsAssetAssignment[]
+  helpdeskTickets          HrmsHelpdeskTicket[]
+  grievancesFiled          HrmsGrievance[]                 @relation("GrievanceComplainant")
+  grievancesAgainst        HrmsGrievance[]                 @relation("GrievanceAgainst")
+  offboardingCases         HrmsOffboardingCase[]
+  profileCorrections       HrmsProfileCorrectionRequest[]
+  taxDeclarations          HrmsTaxDeclaration[]
+  customFormSubmissions    HrmsCustomFormSubmission[]
+  policyExceptions         HrmsPolicyException[]
+  teamTransferRequests     HrmsTeamTransferRequest[]
 
   @@unique([workspaceId, userId])
   @@unique([workspaceId, employeeCode])
@@ -3531,43 +3588,100 @@ model Employee {
   @@index([reportingManagerId])
   @@index([primaryManagerEmployeeId])
   @@index([secondaryManagerEmployeeId])
+  @@index([workspaceId, joiningDate])
+  @@index([workspaceId, exitDate])
   @@map("employees")
 }
 
 /// Workspace-scoped Attendance Records
 model AttendanceRecord {
-  id                String    @id @default(uuid())
-  workspaceId       String    @map("workspace_id")
-  employeeId        String    @map("employee_id")
-  userId            String?   @map("user_id")
-  date              DateTime // Normalized UTC date (YYYY-MM-DDT00:00:00.000Z)
-  status            String    @default("PRESENT") // PRESENT, LATE, HALF_DAY, ABSENT, ON_LEAVE, HOLIDAY, WEEKLY_OFF, REMOTE
-  checkInAt         DateTime? @map("check_in_at")
-  checkOutAt        DateTime? @map("check_out_at")
-  workMinutes       Int       @default(0) @map("work_minutes")
-  lateMinutes       Int       @default(0) @map("late_minutes")
-  earlyLeaveMinutes Int       @default(0) @map("early_leave_minutes")
-  overtimeMinutes   Int       @default(0) @map("overtime_minutes")
-  shiftId           String?   @map("shift_id")
-  workMode          String    @default("ON_SITE") @map("work_mode") // ON_SITE, REMOTE, HYBRID
-  source            String    @default("TRACKER") @map("source") // TRACKER, MANUAL, IMPORT, LEAVE_SYNC, HOLIDAY_SYNC, REGULARIZATION
-  reconciledLeaveId String?   @map("reconciled_leave_id")
-  notes             String?
-  approvedById      String?   @map("approved_by_id")
-  approvedAt        DateTime? @map("approved_at")
-  createdAt         DateTime  @default(now()) @map("created_at")
-  updatedAt         DateTime  @updatedAt @map("updated_at")
+  id                        String    @id @default(uuid())
+  workspaceId               String    @map("workspace_id")
+  employeeId                String    @map("employee_id")
+  userId                    String?   @map("user_id")
+  date                      DateTime // Normalized UTC date (YYYY-MM-DDT00:00:00.000Z)
+  status                    String    @default("PRESENT") // PRESENT, LATE, HALF_DAY, ABSENT, ON_LEAVE, HOLIDAY, WEEKLY_OFF, REMOTE
+  checkInAt                 DateTime? @map("check_in_at")
+  checkOutAt                DateTime? @map("check_out_at")
+  rawCheckInAt              DateTime? @map("raw_check_in_at")
+  rawCheckOutAt             DateTime? @map("raw_check_out_at")
+  rawSource                 String?   @map("raw_source")
+  rawEvidence               Json?     @map("raw_evidence")
+  workMinutes               Int       @default(0) @map("work_minutes")
+  breakMinutes              Int       @default(0) @map("break_minutes")
+  lateMinutes               Int       @default(0) @map("late_minutes")
+  earlyLeaveMinutes         Int       @default(0) @map("early_leave_minutes")
+  overtimeMinutes           Int       @default(0) @map("overtime_minutes")
+  paidLeaveMinutes          Int       @default(0) @map("paid_leave_minutes")
+  unpaidLeaveMinutes        Int       @default(0) @map("unpaid_leave_minutes")
+  payableUnits              Float     @default(1) @map("payable_units")
+  isHoliday                 Boolean   @default(false) @map("is_holiday")
+  isWeeklyOff               Boolean   @default(false) @map("is_weekly_off")
+  isWfh                     Boolean   @default(false) @map("is_wfh")
+  shiftId                   String?   @map("shift_id")
+  workMode                  String    @default("ON_SITE") @map("work_mode") // ON_SITE, REMOTE, HYBRID, FIELD
+  source                    String    @default("TRACKER") @map("source") // TRACKER, MANUAL, IMPORT, LEAVE_SYNC, HOLIDAY_SYNC, REGULARIZATION
+  reconciledLeaveId         String?   @map("reconciled_leave_id")
+  discrepancyCode           String?   @map("discrepancy_code")
+  discrepancyStatus         String    @default("NONE") @map("discrepancy_status") // NONE, OPEN, RESOLVED, WAIVED
+  discrepancyResolutionNote String?   @map("discrepancy_resolution_note")
+  resolvedById              String?   @map("resolved_by_id")
+  resolvedAt                DateTime? @map("resolved_at")
+  calculationVersion        Int       @default(1) @map("calculation_version")
+  calculatedAt              DateTime? @map("calculated_at")
+  calculationMeta           Json?     @map("calculation_meta")
+  payrollRunId              String?   @map("payroll_run_id")
+  payrollLockedAt           DateTime? @map("payroll_locked_at")
+  notes                     String?
+  approvedById              String?   @map("approved_by_id")
+  approvedAt                DateTime? @map("approved_at")
+  createdAt                 DateTime  @default(now()) @map("created_at")
+  updatedAt                 DateTime  @updatedAt @map("updated_at")
 
   workspace Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   employee  Employee             @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   user      User?                @relation(fields: [userId], references: [id], onDelete: Cascade)
   shift     HrmsShiftDefinition? @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+  sessions  AttendanceSession[]
 
   @@unique([workspaceId, userId, date])
   @@unique([workspaceId, employeeId, date])
   @@index([workspaceId, date])
   @@index([employeeId, date])
+  @@index([workspaceId, discrepancyStatus])
+  @@index([workspaceId, payrollRunId])
   @@map("attendance_records")
+}
+
+/// Multi-segment work, break, field, and geofence-tagged attendance sessions per day
+model AttendanceSession {
+  id                 String    @id @default(uuid())
+  workspaceId        String    @map("workspace_id")
+  attendanceRecordId String    @map("attendance_record_id")
+  employeeId         String    @map("employee_id")
+  userId             String?   @map("user_id")
+  sessionType        String    @default("WORK") @map("session_type") // WORK, BREAK, REMOTE, FIELD
+  startedAt          DateTime  @map("started_at")
+  endedAt            DateTime? @map("ended_at")
+  durationMinutes    Int       @default(0) @map("duration_minutes")
+  workMode           String    @default("ON_SITE") @map("work_mode")
+  source             String    @default("TRACKER") @map("source")
+  locationStampId    String?   @map("location_stamp_id")
+  geofenceStatus     String?   @map("geofence_status") // INSIDE, OUTSIDE, UNVERIFIED
+  distanceMeters     Float?    @map("distance_meters")
+  locationFlags      String?   @map("location_flags")
+  notes              String?
+  isManual           Boolean   @default(false) @map("is_manual")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  workspace        Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  attendanceRecord AttendanceRecord @relation(fields: [attendanceRecordId], references: [id], onDelete: Cascade)
+  employee         Employee         @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, attendanceRecordId])
+  @@index([employeeId, startedAt])
+  @@map("attendance_sessions")
 }
 
 /// Workspace-scoped Leave Requests
@@ -3606,12 +3720,12 @@ model LeaveRequest {
   createdAt          DateTime  @default(now()) @map("created_at")
   updatedAt          DateTime  @updatedAt @map("updated_at")
 
-  workspace      Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  employee       Employee       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  user           User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  workspace       Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  employee        Employee       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  user            User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
   leaveTypeConfig HrmsLeaveType? @relation(fields: [leaveTypeId], references: [id], onDelete: SetNull)
-  extendedFrom   LeaveRequest?  @relation("LeaveExtension", fields: [extendedFromId], references: [id], onDelete: SetNull)
-  extensions     LeaveRequest[] @relation("LeaveExtension")
+  extendedFrom    LeaveRequest?  @relation("LeaveExtension", fields: [extendedFromId], references: [id], onDelete: SetNull)
+  extensions      LeaveRequest[] @relation("LeaveExtension")
 
   @@index([workspaceId, status])
   @@index([employeeId, status])
@@ -6386,6 +6500,30 @@ model SubscriptionItem {
   @@map("subscription_items")
 }
 
+/// Extra workspaces (per owner) and extra members (per workspace) beyond the platform's free allowance.
+/// A ledger: purchases and admin adjustments add rows (an admin may subtract with a negative quantity).
+model PlatformAllowanceGrant {
+  id          String    @id @default(uuid())
+  kind        String // WORKSPACE (userId = owner) or MEMBER (workspaceId)
+  userId      String?   @map("user_id")
+  /// MEMBER: the workspace the slots belong to. WORKSPACE: the workspace that pays for the owner's slots.
+  workspaceId String?   @map("workspace_id")
+  quantity    Int
+  source      String // PURCHASE or ADMIN
+  paymentId   String?   @unique @map("payment_id")
+  reason      String?
+  createdBy   String?   @map("created_by")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  /// Purchased slots are billed monthly: they count from startsAt until expiresAt. Admin grants have no expiry.
+  startsAt    DateTime  @default(now()) @map("starts_at")
+  expiresAt   DateTime? @map("expires_at")
+
+  @@index([kind, userId])
+  @@index([kind, workspaceId])
+  @@index([source, expiresAt])
+  @@map("platform_allowance_grants")
+}
+
 model ModuleSeatAssignment {
   id          String   @id @default(uuid())
   workspaceId String   @map("workspace_id")
@@ -7302,10 +7440,10 @@ model HrmsBranch {
   updatedAt      DateTime  @updatedAt @map("updated_at")
   deletedAt      DateTime? @map("deleted_at")
 
-  workspace        Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  legalEntity      HrmsLegalEntity? @relation(fields: [legalEntityId], references: [id], onDelete: SetNull)
-  headEmployee     Employee?        @relation("BranchHead", fields: [headEmployeeId], references: [id], onDelete: SetNull)
-  employees        Employee[]       @relation("BranchEmployees")
+  workspace        Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  legalEntity      HrmsLegalEntity?      @relation(fields: [legalEntityId], references: [id], onDelete: SetNull)
+  headEmployee     Employee?             @relation("BranchHead", fields: [headEmployeeId], references: [id], onDelete: SetNull)
+  employees        Employee[]            @relation("BranchEmployees")
   teams            HrmsTeam[]
   leavePolicies    HrmsLeavePolicy[]
   blackoutDates    HrmsBlackoutDate[]
@@ -7556,6 +7694,14 @@ model HrmsWorkspaceSettings {
   autoLinkMembersByContact       Boolean  @default(true) @map("auto_link_members_by_contact")
   fieldPermissions               Json?    @map("field_permissions") // Role -> section -> { view, edit }
   documentPermissions            Json?    @map("document_permissions") // Category -> { rolesAllowed, employeeSelfView, managerView }
+  careersPortalEnabled           Boolean  @default(false) @map("careers_portal_enabled")
+  careersConfig                  Json?    @map("careers_config")
+  employeeRetentionMonths        Int      @default(84) @map("employee_retention_months")
+  workspaceFeatureToggles        Json?    @map("workspace_feature_toggles")
+  numberingFormats               Json?    @map("numbering_formats")
+  notificationPreferences        Json?    @map("notification_preferences")
+  approvalWorkflowConfig         Json?    @map("approval_workflow_config")
+  retentionAndExportPolicy       Json?    @map("retention_and_export_policy")
   updatedById                    String?  @map("updated_by_id")
   createdAt                      DateTime @default(now()) @map("created_at")
   updatedAt                      DateTime @updatedAt @map("updated_at")
@@ -7594,29 +7740,29 @@ model HrmsAuditLog {
 // ---------------------------------------------------------------- HRMS Workforce Management (Part 02)
 
 model HrmsLeaveType {
-  id                         String    @id @default(uuid())
-  workspaceId                String    @map("workspace_id")
-  code                       String
-  name                       String
-  category                   String    @default("CUSTOM") // CASUAL, SICK, EARNED, PAID, UNPAID, COMPENSATORY, MATERNITY, PATERNITY, ANNUAL, CUSTOM
-  description                String?
-  isPaid                     Boolean   @default(true) @map("is_paid")
-  isSystem                   Boolean   @default(false) @map("is_system")
-  allowHalfDay               Boolean   @default(true) @map("allow_half_day")
-  allowHourly                Boolean   @default(false) @map("allow_hourly")
-  requiresDocument           Boolean   @default(false) @map("requires_document")
-  documentRequiredAfterDays  Float?    @map("document_required_after_days")
-  negativeBalanceAllowed     Boolean   @default(false) @map("negative_balance_allowed")
-  maxNegativeBalance         Float     @default(0) @map("max_negative_balance")
-  sandwichRuleEnabled        Boolean   @default(false) @map("sandwich_rule_enabled")
-  includeHolidaysInCount     Boolean   @default(false) @map("include_holidays_in_count")
-  includeWeeklyOffsInCount   Boolean   @default(false) @map("include_weekly_offs_in_count")
-  color                      String    @default("#3b82f6")
-  sortOrder                  Int       @default(0) @map("sort_order")
-  isActive                   Boolean   @default(true) @map("is_active")
-  createdAt                  DateTime  @default(now()) @map("created_at")
-  updatedAt                  DateTime  @updatedAt @map("updated_at")
-  deletedAt                  DateTime? @map("deleted_at")
+  id                        String    @id @default(uuid())
+  workspaceId               String    @map("workspace_id")
+  code                      String
+  name                      String
+  category                  String    @default("CUSTOM") // CASUAL, SICK, EARNED, PAID, UNPAID, COMPENSATORY, MATERNITY, PATERNITY, ANNUAL, CUSTOM
+  description               String?
+  isPaid                    Boolean   @default(true) @map("is_paid")
+  isSystem                  Boolean   @default(false) @map("is_system")
+  allowHalfDay              Boolean   @default(true) @map("allow_half_day")
+  allowHourly               Boolean   @default(false) @map("allow_hourly")
+  requiresDocument          Boolean   @default(false) @map("requires_document")
+  documentRequiredAfterDays Float?    @map("document_required_after_days")
+  negativeBalanceAllowed    Boolean   @default(false) @map("negative_balance_allowed")
+  maxNegativeBalance        Float     @default(0) @map("max_negative_balance")
+  sandwichRuleEnabled       Boolean   @default(false) @map("sandwich_rule_enabled")
+  includeHolidaysInCount    Boolean   @default(false) @map("include_holidays_in_count")
+  includeWeeklyOffsInCount  Boolean   @default(false) @map("include_weekly_offs_in_count")
+  color                     String    @default("#3b82f6")
+  sortOrder                 Int       @default(0) @map("sort_order")
+  isActive                  Boolean   @default(true) @map("is_active")
+  createdAt                 DateTime  @default(now()) @map("created_at")
+  updatedAt                 DateTime  @updatedAt @map("updated_at")
+  deletedAt                 DateTime? @map("deleted_at")
 
   workspace     Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   policies      HrmsLeavePolicy[]
@@ -7630,43 +7776,43 @@ model HrmsLeaveType {
 }
 
 model HrmsLeavePolicy {
-  id                       String    @id @default(uuid())
-  workspaceId              String    @map("workspace_id")
-  leaveTypeId              String    @map("leave_type_id")
-  name                     String
-  description              String?
-  scopeType                String    @default("WORKSPACE") @map("scope_type") // WORKSPACE, DEPARTMENT, BRANCH, DESIGNATION, EMPLOYMENT_TYPE, SENIORITY, EMPLOYEE
-  departmentId             String?   @map("department_id")
-  branchId                 String?   @map("branch_id")
-  designationId            String?   @map("designation_id")
-  employmentType           String?   @map("employment_type")
-  employeeId               String?   @map("employee_id")
-  minTenureMonths          Int?      @map("min_tenure_months")
-  maxTenureMonths          Int?      @map("max_tenure_months")
-  priority                 Int       @default(100)
-  annualQuotaDays          Float     @default(12) @map("annual_quota_days")
-  accrualFrequency         String    @default("MONTHLY") @map("accrual_frequency") // MONTHLY, QUARTERLY, YEARLY, UPFRONT, NONE
-  accrualDayOfMonth        Int       @default(1) @map("accrual_day_of_month")
-  prorateOnJoin            Boolean   @default(true) @map("prorate_on_join")
-  probationAllowed         Boolean   @default(true) @map("probation_allowed")
-  probationWaitDays        Int       @default(0) @map("probation_wait_days")
-  carryForwardEnabled      Boolean   @default(true) @map("carry_forward_enabled")
-  maxCarryForwardDays      Float     @default(5) @map("max_carry_forward_days")
-  carryForwardExpiryDays   Int?      @map("carry_forward_expiry_days")
-  encashmentEnabled        Boolean   @default(false) @map("encashment_enabled")
-  maxEncashmentDays        Float     @default(0) @map("max_encashment_days")
-  maxConsecutiveDays       Float?    @map("max_consecutive_days")
-  noticeDaysRequired       Int       @default(0) @map("notice_days_required")
-  allowCancellation        Boolean   @default(true) @map("allow_cancellation")
-  allowExtension           Boolean   @default(true) @map("allow_extension")
-  approvalWorkflowId       String?   @map("approval_workflow_id")
-  approvalChainConfig      Json?     @map("approval_chain_config") // Levels + conditional rules by duration/leaveType/category/department
-  isActive                 Boolean   @default(true) @map("is_active")
-  effectiveFrom            DateTime? @map("effective_from")
-  effectiveTo              DateTime? @map("effective_to")
-  createdAt                DateTime  @default(now()) @map("created_at")
-  updatedAt                DateTime  @updatedAt @map("updated_at")
-  deletedAt                DateTime? @map("deleted_at")
+  id                     String    @id @default(uuid())
+  workspaceId            String    @map("workspace_id")
+  leaveTypeId            String    @map("leave_type_id")
+  name                   String
+  description            String?
+  scopeType              String    @default("WORKSPACE") @map("scope_type") // WORKSPACE, DEPARTMENT, BRANCH, DESIGNATION, EMPLOYMENT_TYPE, SENIORITY, EMPLOYEE
+  departmentId           String?   @map("department_id")
+  branchId               String?   @map("branch_id")
+  designationId          String?   @map("designation_id")
+  employmentType         String?   @map("employment_type")
+  employeeId             String?   @map("employee_id")
+  minTenureMonths        Int?      @map("min_tenure_months")
+  maxTenureMonths        Int?      @map("max_tenure_months")
+  priority               Int       @default(100)
+  annualQuotaDays        Float     @default(12) @map("annual_quota_days")
+  accrualFrequency       String    @default("MONTHLY") @map("accrual_frequency") // MONTHLY, QUARTERLY, YEARLY, UPFRONT, NONE
+  accrualDayOfMonth      Int       @default(1) @map("accrual_day_of_month")
+  prorateOnJoin          Boolean   @default(true) @map("prorate_on_join")
+  probationAllowed       Boolean   @default(true) @map("probation_allowed")
+  probationWaitDays      Int       @default(0) @map("probation_wait_days")
+  carryForwardEnabled    Boolean   @default(true) @map("carry_forward_enabled")
+  maxCarryForwardDays    Float     @default(5) @map("max_carry_forward_days")
+  carryForwardExpiryDays Int?      @map("carry_forward_expiry_days")
+  encashmentEnabled      Boolean   @default(false) @map("encashment_enabled")
+  maxEncashmentDays      Float     @default(0) @map("max_encashment_days")
+  maxConsecutiveDays     Float?    @map("max_consecutive_days")
+  noticeDaysRequired     Int       @default(0) @map("notice_days_required")
+  allowCancellation      Boolean   @default(true) @map("allow_cancellation")
+  allowExtension         Boolean   @default(true) @map("allow_extension")
+  approvalWorkflowId     String?   @map("approval_workflow_id")
+  approvalChainConfig    Json?     @map("approval_chain_config") // Levels + conditional rules by duration/leaveType/category/department
+  isActive               Boolean   @default(true) @map("is_active")
+  effectiveFrom          DateTime? @map("effective_from")
+  effectiveTo            DateTime? @map("effective_to")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
+  deletedAt              DateTime? @map("deleted_at")
 
   workspace   Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   leaveType   HrmsLeaveType    @relation(fields: [leaveTypeId], references: [id], onDelete: Cascade)
@@ -7681,23 +7827,23 @@ model HrmsLeavePolicy {
 }
 
 model HrmsLeaveBalance {
-  id             String   @id @default(uuid())
-  workspaceId    String   @map("workspace_id")
-  employeeId     String   @map("employee_id")
-  leaveTypeId    String   @map("leave_type_id")
+  id             String    @id @default(uuid())
+  workspaceId    String    @map("workspace_id")
+  employeeId     String    @map("employee_id")
+  leaveTypeId    String    @map("leave_type_id")
   year           Int
-  allocated      Float    @default(0)
-  accrued        Float    @default(0)
-  carriedForward Float    @default(0) @map("carried_forward")
-  adjusted       Float    @default(0)
-  encashed       Float    @default(0)
-  used           Float    @default(0)
-  pending        Float    @default(0)
-  expired        Float    @default(0)
-  version        Int      @default(0)
+  allocated      Float     @default(0)
+  accrued        Float     @default(0)
+  carriedForward Float     @default(0) @map("carried_forward")
+  adjusted       Float     @default(0)
+  encashed       Float     @default(0)
+  used           Float     @default(0)
+  pending        Float     @default(0)
+  expired        Float     @default(0)
+  version        Int       @default(0)
   lastAccruedAt  DateTime? @map("last_accrued_at")
-  createdAt      DateTime @default(now()) @map("created_at")
-  updatedAt      DateTime @updatedAt @map("updated_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
 
   workspace Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   employee  Employee      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
@@ -7710,22 +7856,22 @@ model HrmsLeaveBalance {
 }
 
 model HrmsLeaveLedger {
-  id            String   @id @default(uuid())
-  workspaceId   String   @map("workspace_id")
-  employeeId    String   @map("employee_id")
-  leaveTypeId   String   @map("leave_type_id")
-  year          Int
-  entryType     String   @map("entry_type") // ALLOCATION, ACCRUAL, CARRY_FORWARD, DEBIT_HOLD, DEBIT_FINAL, RELEASE_HOLD, REVERSAL, ADJUSTMENT, ENCASHMENT, EXPIRY, COMP_OFF_CREDIT, EXTENSION
-  deltaDays     Float    @map("delta_days")
-  balanceAfter  Float    @map("balance_after")
-  referenceType String?  @map("reference_type") // LEAVE_REQUEST, POLICY_ACCRUAL, WORKFORCE_REQUEST, MANUAL
-  referenceId   String?  @map("reference_id")
-  idempotencyKey String? @map("idempotency_key")
-  actorId       String?  @map("actor_id")
-  effectiveDate DateTime @default(now()) @map("effective_date")
-  note          String?
-  metadata      Json?
-  createdAt     DateTime @default(now()) @map("created_at")
+  id             String   @id @default(uuid())
+  workspaceId    String   @map("workspace_id")
+  employeeId     String   @map("employee_id")
+  leaveTypeId    String   @map("leave_type_id")
+  year           Int
+  entryType      String   @map("entry_type") // ALLOCATION, ACCRUAL, CARRY_FORWARD, DEBIT_HOLD, DEBIT_FINAL, RELEASE_HOLD, REVERSAL, ADJUSTMENT, ENCASHMENT, EXPIRY, COMP_OFF_CREDIT, EXTENSION
+  deltaDays      Float    @map("delta_days")
+  balanceAfter   Float    @map("balance_after")
+  referenceType  String?  @map("reference_type") // LEAVE_REQUEST, POLICY_ACCRUAL, WORKFORCE_REQUEST, MANUAL
+  referenceId    String?  @map("reference_id")
+  idempotencyKey String?  @map("idempotency_key")
+  actorId        String?  @map("actor_id")
+  effectiveDate  DateTime @default(now()) @map("effective_date")
+  note           String?
+  metadata       Json?
+  createdAt      DateTime @default(now()) @map("created_at")
 
   workspace Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   employee  Employee      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
@@ -7738,19 +7884,19 @@ model HrmsLeaveLedger {
 }
 
 model HrmsBlackoutDate {
-  id           String    @id @default(uuid())
-  workspaceId  String    @map("workspace_id")
+  id           String   @id @default(uuid())
+  workspaceId  String   @map("workspace_id")
   name         String
-  startDate    DateTime  @map("start_date")
-  endDate      DateTime  @map("end_date")
-  branchId     String?   @map("branch_id")
-  departmentId String?   @map("department_id")
-  leaveTypeIds Json?     @map("leave_type_ids") // Optional subset of leaveType IDs; null/empty = all leave types
-  enforcement  String    @default("BLOCK") // BLOCK, REQUIRE_OVERRIDE
+  startDate    DateTime @map("start_date")
+  endDate      DateTime @map("end_date")
+  branchId     String?  @map("branch_id")
+  departmentId String?  @map("department_id")
+  leaveTypeIds Json?    @map("leave_type_ids") // Optional subset of leaveType IDs; null/empty = all leave types
+  enforcement  String   @default("BLOCK") // BLOCK, REQUIRE_OVERRIDE
   reason       String?
-  isActive     Boolean   @default(true) @map("is_active")
-  createdAt    DateTime  @default(now()) @map("created_at")
-  updatedAt    DateTime  @updatedAt @map("updated_at")
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
 
   workspace  Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   branch     HrmsBranch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
@@ -7829,6 +7975,8 @@ model HrmsShiftDefinition {
   minWorkMinutes           Int       @default(480) @map("min_work_minutes")
   overtimeThresholdMinutes Int       @default(480) @map("overtime_threshold_minutes")
   weeklyOffDays            Json      @default("[6,7]") @map("weekly_off_days")
+  shiftAllowanceAmount     Decimal   @default(0) @map("shift_allowance_amount") @db.Decimal(12, 2)
+  shiftAllowanceMode       String    @default("NONE") @map("shift_allowance_mode") // NONE, PER_DAY, PER_MONTH, OVERNIGHT_BONUS
   timezone                 String    @default("UTC")
   color                    String    @default("#2563eb")
   isDefault                Boolean   @default(false) @map("is_default")
@@ -7837,7 +7985,7 @@ model HrmsShiftDefinition {
   updatedAt                DateTime  @updatedAt @map("updated_at")
   deletedAt                DateTime? @map("deleted_at")
 
-  workspace         Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace         Workspace              @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   assignments       HrmsShiftAssignment[]
   rosterEntries     HrmsShiftRosterEntry[]
   attendanceRecords AttendanceRecord[]
@@ -7880,17 +8028,17 @@ model HrmsShiftAssignment {
 }
 
 model HrmsShiftRosterEntry {
-  id           String   @id @default(uuid())
-  workspaceId  String   @map("workspace_id")
-  employeeId   String   @map("employee_id")
-  shiftId      String?  @map("shift_id")
-  date         DateTime // Normalized YYYY-MM-DDT00:00:00.000Z
-  status       String   @default("SCHEDULED") // SCHEDULED, OFF, SWAPPED, LEAVE, HOLIDAY, REMOTE
-  workMode     String   @default("ON_SITE") @map("work_mode") // ON_SITE, REMOTE, HYBRID
-  notes        String?
-  updatedById  String?  @map("updated_by_id")
-  createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @updatedAt @map("updated_at")
+  id          String   @id @default(uuid())
+  workspaceId String   @map("workspace_id")
+  employeeId  String   @map("employee_id")
+  shiftId     String?  @map("shift_id")
+  date        DateTime // Normalized YYYY-MM-DDT00:00:00.000Z
+  status      String   @default("SCHEDULED") // SCHEDULED, OFF, SWAPPED, LEAVE, HOLIDAY, REMOTE
+  workMode    String   @default("ON_SITE") @map("work_mode") // ON_SITE, REMOTE, HYBRID
+  notes       String?
+  updatedById String?  @map("updated_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
 
   workspace Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   employee  Employee             @relation(fields: [employeeId], references: [id], onDelete: Cascade)
@@ -8247,8 +8395,12 @@ model HrmsPayrollRun {
   periodKey              String    @map("period_key") // YYYY-MM
   periodStart            DateTime  @map("period_start")
   periodEnd              DateTime  @map("period_end")
-  cutoffDate             DateTime? @map("cutoff_date")
-  payDate                DateTime? @map("pay_date")
+  cutoffDate                 DateTime? @map("cutoff_date")
+  attendanceCutoffAt         DateTime? @map("attendance_cutoff_at")
+  attendanceReconciledAt     DateTime? @map("attendance_reconciled_at")
+  attendanceReconciledById   String?   @map("attendance_reconciled_by_id")
+  unresolvedDiscrepancyCount Int       @default(0) @map("unresolved_discrepancy_count")
+  payDate                    DateTime? @map("pay_date")
   legalEntityId          String?   @map("legal_entity_id")
   branchId               String?   @map("branch_id")
   departmentId           String?   @map("department_id")
@@ -8291,8 +8443,9 @@ model HrmsPayrollRun {
   workspace         Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   items             HrmsPayrollRunItem[]
   adjustments       HrmsPayrollAdjustment[]
-  payslips          HrmsPayslip[]
-  bankExportBatches HrmsBankExportBatch[]
+  payslips                HrmsPayslip[]
+  bankExportBatches       HrmsBankExportBatch[]
+  retroAdjustmentsApplied HrmsPayrollRetroAdjustment[]
 
   @@unique([workspaceId, runNumber])
   @@unique([workspaceId, idempotencyKey])
@@ -8302,52 +8455,52 @@ model HrmsPayrollRun {
 }
 
 model HrmsPayrollRunItem {
-  id                    String    @id @default(uuid())
-  workspaceId           String    @map("workspace_id")
-  payrollRunId          String    @map("payroll_run_id")
-  employeeId            String    @map("employee_id")
-  departmentId          String?   @map("department_id")
-  branchId              String?   @map("branch_id")
-  designationId         String?   @map("designation_id")
-  compensationId        String?   @map("compensation_id")
-  wageType              String    @default("MONTHLY") @map("wage_type")
-  calendarDays          Decimal   @default(30) @map("calendar_days") @db.Decimal(6, 2)
-  workingDays           Decimal   @default(26) @map("working_days") @db.Decimal(6, 2)
-  payableDays           Decimal   @default(30) @map("payable_days") @db.Decimal(6, 2)
-  lopDays               Decimal   @default(0) @map("lop_days") @db.Decimal(6, 2)
-  paidLeaveDays         Decimal   @default(0) @map("paid_leave_days") @db.Decimal(6, 2)
-  paidHours             Decimal   @default(0) @map("paid_hours") @db.Decimal(8, 2)
-  overtimeHours         Decimal   @default(0) @map("overtime_hours") @db.Decimal(8, 2)
-  attendanceSource      String    @default("ATTENDANCE_MODULE") @map("attendance_source")
-  basicPay              Decimal   @default(0) @map("basic_pay") @db.Decimal(14, 2)
-  grossPay              Decimal   @default(0) @map("gross_pay") @db.Decimal(14, 2)
-  totalEarnings         Decimal   @default(0) @map("total_earnings") @db.Decimal(14, 2)
-  pfEmployee            Decimal   @default(0) @map("pf_employee") @db.Decimal(14, 2)
-  pfEmployer            Decimal   @default(0) @map("pf_employer") @db.Decimal(14, 2)
-  esiEmployee           Decimal   @default(0) @map("esi_employee") @db.Decimal(14, 2)
-  esiEmployer           Decimal   @default(0) @map("esi_employer") @db.Decimal(14, 2)
-  ptDeduction           Decimal   @default(0) @map("pt_deduction") @db.Decimal(14, 2)
-  tdsDeduction          Decimal   @default(0) @map("tds_deduction") @db.Decimal(14, 2)
-  otherDeductions       Decimal   @default(0) @map("other_deductions") @db.Decimal(14, 2)
-  loanRecovery          Decimal   @default(0) @map("loan_recovery") @db.Decimal(14, 2)
-  reimbursements        Decimal   @default(0) @map("reimbursements") @db.Decimal(14, 2)
-  arrearsAmount         Decimal   @default(0) @map("arrears_amount") @db.Decimal(14, 2)
-  leaveEncashmentAmount Decimal   @default(0) @map("leave_encashment_amount") @db.Decimal(14, 2)
-  totalDeductions       Decimal   @default(0) @map("total_deductions") @db.Decimal(14, 2)
-  employerContributions Decimal   @default(0) @map("employer_contributions") @db.Decimal(14, 2)
-  netPay                Decimal   @default(0) @map("net_pay") @db.Decimal(14, 2)
-  ctcForPeriod          Decimal   @default(0) @map("ctc_for_period") @db.Decimal(14, 2)
-  breakdownEncrypted    String    @map("breakdown_encrypted") // AES-256-GCM sealed itemized breakdown
-  exceptions            Json?
-  exceptionResolved     Boolean   @default(false) @map("exception_resolved")
-  exceptionResolutionNote String? @map("exception_resolution_note")
-  isImmutable           Boolean   @default(false) @map("is_immutable")
-  disbursementStatus    String    @default("PENDING") @map("disbursement_status") // PENDING, EXPORTED, PAID_RECONCILED, FAILED, HELD
-  paymentReference      String?   @map("payment_reference")
-  paidAt                DateTime? @map("paid_at")
-  reconciledById        String?   @map("reconciled_by_id")
-  createdAt             DateTime  @default(now()) @map("created_at")
-  updatedAt             DateTime  @updatedAt @map("updated_at")
+  id                      String    @id @default(uuid())
+  workspaceId             String    @map("workspace_id")
+  payrollRunId            String    @map("payroll_run_id")
+  employeeId              String    @map("employee_id")
+  departmentId            String?   @map("department_id")
+  branchId                String?   @map("branch_id")
+  designationId           String?   @map("designation_id")
+  compensationId          String?   @map("compensation_id")
+  wageType                String    @default("MONTHLY") @map("wage_type")
+  calendarDays            Decimal   @default(30) @map("calendar_days") @db.Decimal(6, 2)
+  workingDays             Decimal   @default(26) @map("working_days") @db.Decimal(6, 2)
+  payableDays             Decimal   @default(30) @map("payable_days") @db.Decimal(6, 2)
+  lopDays                 Decimal   @default(0) @map("lop_days") @db.Decimal(6, 2)
+  paidLeaveDays           Decimal   @default(0) @map("paid_leave_days") @db.Decimal(6, 2)
+  paidHours               Decimal   @default(0) @map("paid_hours") @db.Decimal(8, 2)
+  overtimeHours           Decimal   @default(0) @map("overtime_hours") @db.Decimal(8, 2)
+  attendanceSource        String    @default("ATTENDANCE_MODULE") @map("attendance_source")
+  basicPay                Decimal   @default(0) @map("basic_pay") @db.Decimal(14, 2)
+  grossPay                Decimal   @default(0) @map("gross_pay") @db.Decimal(14, 2)
+  totalEarnings           Decimal   @default(0) @map("total_earnings") @db.Decimal(14, 2)
+  pfEmployee              Decimal   @default(0) @map("pf_employee") @db.Decimal(14, 2)
+  pfEmployer              Decimal   @default(0) @map("pf_employer") @db.Decimal(14, 2)
+  esiEmployee             Decimal   @default(0) @map("esi_employee") @db.Decimal(14, 2)
+  esiEmployer             Decimal   @default(0) @map("esi_employer") @db.Decimal(14, 2)
+  ptDeduction             Decimal   @default(0) @map("pt_deduction") @db.Decimal(14, 2)
+  tdsDeduction            Decimal   @default(0) @map("tds_deduction") @db.Decimal(14, 2)
+  otherDeductions         Decimal   @default(0) @map("other_deductions") @db.Decimal(14, 2)
+  loanRecovery            Decimal   @default(0) @map("loan_recovery") @db.Decimal(14, 2)
+  reimbursements          Decimal   @default(0) @map("reimbursements") @db.Decimal(14, 2)
+  arrearsAmount           Decimal   @default(0) @map("arrears_amount") @db.Decimal(14, 2)
+  leaveEncashmentAmount   Decimal   @default(0) @map("leave_encashment_amount") @db.Decimal(14, 2)
+  totalDeductions         Decimal   @default(0) @map("total_deductions") @db.Decimal(14, 2)
+  employerContributions   Decimal   @default(0) @map("employer_contributions") @db.Decimal(14, 2)
+  netPay                  Decimal   @default(0) @map("net_pay") @db.Decimal(14, 2)
+  ctcForPeriod            Decimal   @default(0) @map("ctc_for_period") @db.Decimal(14, 2)
+  breakdownEncrypted      String    @map("breakdown_encrypted") // AES-256-GCM sealed itemized breakdown
+  exceptions              Json?
+  exceptionResolved       Boolean   @default(false) @map("exception_resolved")
+  exceptionResolutionNote String?   @map("exception_resolution_note")
+  isImmutable             Boolean   @default(false) @map("is_immutable")
+  disbursementStatus      String    @default("PENDING") @map("disbursement_status") // PENDING, EXPORTED, PAID_RECONCILED, FAILED, HELD
+  paymentReference        String?   @map("payment_reference")
+  paidAt                  DateTime? @map("paid_at")
+  reconciledById          String?   @map("reconciled_by_id")
+  createdAt               DateTime  @default(now()) @map("created_at")
+  updatedAt               DateTime  @updatedAt @map("updated_at")
 
   workspace   Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   payrollRun  HrmsPayrollRun          @relation(fields: [payrollRunId], references: [id], onDelete: Cascade)
@@ -8383,6 +8536,38 @@ model HrmsPayrollAdjustment {
   @@index([workspaceId, payrollRunId])
   @@index([runItemId])
   @@map("hrms_payroll_adjustments")
+}
+
+/// Authorized retro payroll adjustments generated when attendance/leave corrections land after payroll finalization
+model HrmsPayrollRetroAdjustment {
+  id                       String    @id @default(uuid())
+  workspaceId              String    @map("workspace_id")
+  employeeId               String    @map("employee_id")
+  sourceAttendanceRecordId String?   @map("source_attendance_record_id")
+  sourceRequestId          String?   @map("source_request_id")
+  sourceRunId              String?   @map("source_run_id")
+  targetPeriodKey          String    @map("target_period_key")
+  deltaPayableDays         Float     @default(0) @map("delta_payable_days")
+  deltaLopDays             Float     @default(0) @map("delta_lop_days")
+  deltaOvertimeHours       Float     @default(0) @map("delta_overtime_hours")
+  deltaAmount              Decimal   @default(0) @map("delta_amount") @db.Decimal(14, 2)
+  reason                   String
+  status                   String    @default("PENDING_REVIEW") @map("status") // PENDING_REVIEW, APPROVED, APPLIED, REJECTED
+  appliedRunId             String?   @map("applied_run_id")
+  approvedById             String?   @map("approved_by_id")
+  approvedAt               DateTime? @map("approved_at")
+  createdById              String?   @map("created_by_id")
+  createdAt                DateTime  @default(now()) @map("created_at")
+  updatedAt                DateTime  @updatedAt @map("updated_at")
+
+  workspace  Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  employee   Employee        @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  appliedRun HrmsPayrollRun? @relation(fields: [appliedRunId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, status])
+  @@index([workspaceId, employeeId, targetPeriodKey])
+  @@index([appliedRunId])
+  @@map("hrms_payroll_retro_adjustments")
 }
 
 model HrmsPayslip {
@@ -8641,4 +8826,888 @@ model HrmsEmployeeBenefitEnrollment {
   @@unique([benefitPlanId, employeeId])
   @@index([workspaceId, employeeId, status])
   @@map("hrms_employee_benefit_enrollments")
+}
+
+// ============================================================================
+// HRMS Part 04 — Employee Lifecycle & Talent Management
+// ============================================================================
+
+model HrmsJobRequisition {
+  id                      String    @id @default(uuid())
+  workspaceId             String    @map("workspace_id")
+  requisitionNumber       String    @map("requisition_number")
+  title                   String
+  departmentId            String?   @map("department_id")
+  branchId                String?   @map("branch_id")
+  designationId           String?   @map("designation_id")
+  jobGradeId              String?   @map("job_grade_id")
+  employmentType          String    @default("FULL_TIME") @map("employment_type")
+  workMode                String    @default("ON_SITE") @map("work_mode")
+  vacancyCount            Int       @default(1) @map("vacancy_count")
+  filledCount             Int       @default(0) @map("filled_count")
+  minSalary               Decimal?  @map("min_salary") @db.Decimal(14, 2)
+  maxSalary               Decimal?  @map("max_salary") @db.Decimal(14, 2)
+  currency                String    @default("INR")
+  hiringManagerEmployeeId String?   @map("hiring_manager_employee_id")
+  justification           String?
+  status                  String    @default("DRAFT") // DRAFT, PENDING_APPROVAL, APPROVED, REJECTED, CLOSED
+  approvalRequestId       String?   @map("approval_request_id")
+  requestedById           String    @map("requested_by_id")
+  approvedById            String?   @map("approved_by_id")
+  approvedAt              DateTime? @map("approved_at")
+  createdAt               DateTime  @default(now()) @map("created_at")
+  updatedAt               DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  openings  HrmsJobOpening[]
+
+  @@unique([workspaceId, requisitionNumber])
+  @@index([workspaceId, status])
+  @@map("hrms_job_requisitions")
+}
+
+model HrmsJobOpening {
+  id                      String    @id @default(uuid())
+  workspaceId             String    @map("workspace_id")
+  openingCode             String    @map("opening_code")
+  requisitionId           String?   @map("requisition_id")
+  title                   String
+  departmentId            String?   @map("department_id")
+  branchId                String?   @map("branch_id")
+  designationId           String?   @map("designation_id")
+  employmentType          String    @default("FULL_TIME") @map("employment_type")
+  workMode                String    @default("ON_SITE") @map("work_mode")
+  locationText            String?   @map("location_text")
+  description             String
+  requirements            String?
+  vacancyCount            Int       @default(1) @map("vacancy_count")
+  filledCount             Int       @default(0) @map("filled_count")
+  minSalary               Decimal?  @map("min_salary") @db.Decimal(14, 2)
+  maxSalary               Decimal?  @map("max_salary") @db.Decimal(14, 2)
+  currency                String    @default("INR")
+  showSalaryPublicly      Boolean   @default(false) @map("show_salary_publicly")
+  isPublic                Boolean   @default(false) @map("is_public")
+  publicSlug              String?   @map("public_slug")
+  pipelineStages          Json      @map("pipeline_stages")
+  applicationQuestions    Json?     @map("application_questions")
+  hiringManagerEmployeeId String?   @map("hiring_manager_employee_id")
+  status                  String    @default("DRAFT") // DRAFT, OPEN, PAUSED, CLOSED, FILLED
+  publishedAt             DateTime? @map("published_at")
+  closedAt                DateTime? @map("closed_at")
+  createdById             String    @map("created_by_id")
+  createdAt               DateTime  @default(now()) @map("created_at")
+  updatedAt               DateTime  @updatedAt @map("updated_at")
+
+  workspace    Workspace                  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  requisition  HrmsJobRequisition?        @relation(fields: [requisitionId], references: [id], onDelete: SetNull)
+  applications HrmsCandidateApplication[]
+
+  @@unique([workspaceId, openingCode])
+  @@index([workspaceId, status, isPublic])
+  @@map("hrms_job_openings")
+}
+
+model HrmsCandidate {
+  id                 String   @id @default(uuid())
+  workspaceId        String   @map("workspace_id")
+  fullName           String   @map("full_name")
+  email              String
+  phone              String?
+  currentCompany     String?  @map("current_company")
+  currentDesignation String?  @map("current_designation")
+  experienceYears    Decimal? @map("experience_years") @db.Decimal(5, 2)
+  location           String?
+  source             String   @default("DIRECT") // CAREERS_PORTAL, REFERRAL, LINKEDIN, AGENCY, DIRECT, INTERNAL
+  skills             Json?
+  tags               Json?
+  resumeAssetId      String?  @map("resume_asset_id")
+  portfolioUrl       String?  @map("portfolio_url")
+  communicationLog   Json?    @map("communication_log")
+  notes              String?
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  workspace    Workspace                  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  applications HrmsCandidateApplication[]
+
+  @@unique([workspaceId, email])
+  @@index([workspaceId, source])
+  @@map("hrms_candidates")
+}
+
+model HrmsCandidateApplication {
+  id                  String   @id @default(uuid())
+  workspaceId         String   @map("workspace_id")
+  openingId           String   @map("opening_id")
+  candidateId         String   @map("candidate_id")
+  currentStage        String   @default("APPLIED") @map("current_stage")
+  stageOrder          Int      @default(0) @map("stage_order")
+  status              String   @default("ACTIVE") // ACTIVE, OFFERED, HIRED, REJECTED, WITHDRAWN
+  answersJson         Json?    @map("answers_json")
+  overallRating       Decimal? @map("overall_rating") @db.Decimal(4, 2)
+  stageHistory        Json?    @map("stage_history")
+  rejectionReason     String?  @map("rejection_reason")
+  convertedEmployeeId String?  @unique @map("converted_employee_id")
+  appliedAt           DateTime @default(now()) @map("applied_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  workspace  Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  opening    HrmsJobOpening       @relation(fields: [openingId], references: [id], onDelete: Cascade)
+  candidate  HrmsCandidate        @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  interviews HrmsInterview[]
+  offers     HrmsCandidateOffer[]
+
+  @@unique([openingId, candidateId])
+  @@index([workspaceId, openingId, currentStage])
+  @@index([workspaceId, status])
+  @@map("hrms_candidate_applications")
+}
+
+model HrmsInterview {
+  id                     String   @id @default(uuid())
+  workspaceId            String   @map("workspace_id")
+  applicationId          String   @map("application_id")
+  stageKey               String   @map("stage_key")
+  title                  String
+  interviewType          String   @default("VIDEO") @map("interview_type") // PHONE, VIDEO, ONSITE, TECHNICAL, PANEL, CULTURAL
+  scheduledAt            DateTime @map("scheduled_at")
+  durationMinutes        Int      @default(45) @map("duration_minutes")
+  meetingLinkOrLocation  String?  @map("meeting_link_or_location")
+  interviewerEmployeeIds Json     @map("interviewer_employee_ids")
+  status                 String   @default("SCHEDULED") // SCHEDULED, COMPLETED, CANCELLED, NO_SHOW
+  feedbackEntries        Json?    @map("feedback_entries")
+  createdById            String   @map("created_by_id")
+  createdAt              DateTime @default(now()) @map("created_at")
+  updatedAt              DateTime @updatedAt @map("updated_at")
+
+  workspace   Workspace                @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  application HrmsCandidateApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, applicationId])
+  @@index([workspaceId, scheduledAt])
+  @@map("hrms_interviews")
+}
+
+model HrmsCandidateOffer {
+  id                  String    @id @default(uuid())
+  workspaceId         String    @map("workspace_id")
+  offerNumber         String    @map("offer_number")
+  applicationId       String    @map("application_id")
+  templateId          String?   @map("template_id")
+  designationId       String?   @map("designation_id")
+  departmentId        String?   @map("department_id")
+  branchId            String?   @map("branch_id")
+  proposedJoiningDate DateTime  @map("proposed_joining_date")
+  annualCtc           Decimal   @map("annual_ctc") @db.Decimal(14, 2)
+  currency            String    @default("INR")
+  salaryBreakdownJson Json?     @map("salary_breakdown_json")
+  letterContent       String    @map("letter_content")
+  documentAssetId     String?   @map("document_asset_id")
+  approvalRequestId   String?   @map("approval_request_id")
+  status              String    @default("DRAFT") // DRAFT, PENDING_APPROVAL, APPROVED, SENT, ACCEPTED, DECLINED, EXPIRED, CONVERTED
+  sentAt              DateTime? @map("sent_at")
+  respondedAt         DateTime? @map("responded_at")
+  declineReason       String?   @map("decline_reason")
+  createdById         String    @map("created_by_id")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  workspace   Workspace                @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  application HrmsCandidateApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, offerNumber])
+  @@index([workspaceId, applicationId, status])
+  @@map("hrms_candidate_offers")
+}
+
+model HrmsOnboardingTemplate {
+  id             String   @id @default(uuid())
+  workspaceId    String   @map("workspace_id")
+  code           String
+  name           String
+  scopeType      String   @default("WORKSPACE") @map("scope_type") // WORKSPACE, DEPARTMENT, DESIGNATION, BRANCH, EMPLOYMENT_TYPE
+  departmentId   String?  @map("department_id")
+  designationId  String?  @map("designation_id")
+  branchId       String?  @map("branch_id")
+  employmentType String?  @map("employment_type")
+  itemsJson      Json     @map("items_json")
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  workspace Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  plans     HrmsOnboardingPlan[]
+
+  @@unique([workspaceId, code])
+  @@index([workspaceId, scopeType, isActive])
+  @@map("hrms_onboarding_templates")
+}
+
+model HrmsOnboardingPlan {
+  id                   String    @id @default(uuid())
+  workspaceId          String    @map("workspace_id")
+  employeeId           String    @map("employee_id")
+  templateId           String?   @map("template_id")
+  status               String    @default("PRE_JOINING") // PRE_JOINING, IN_PROGRESS, COMPLETED, CANCELLED
+  startDate            DateTime  @map("start_date")
+  targetCompletionDate DateTime? @map("target_completion_date")
+  completedAt          DateTime? @map("completed_at")
+  preJoiningFormJson   Json?     @map("pre_joining_form_json")
+  progressPct          Int       @default(0) @map("progress_pct")
+  probationStatus      String    @default("IN_PROBATION") @map("probation_status") // IN_PROBATION, PENDING_REVIEW, CONFIRMED, EXTENDED, TERMINATED
+  probationEndDate     DateTime? @map("probation_end_date")
+  probationReviewJson  Json?     @map("probation_review_json")
+  approvalRequestId    String?   @map("approval_request_id")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  employee  Employee                @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  template  HrmsOnboardingTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  tasks     HrmsOnboardingTask[]
+
+  @@index([workspaceId, employeeId, status])
+  @@index([workspaceId, probationStatus])
+  @@map("hrms_onboarding_plans")
+}
+
+model HrmsOnboardingTask {
+  id                      String    @id @default(uuid())
+  workspaceId             String    @map("workspace_id")
+  planId                  String    @map("plan_id")
+  employeeId              String    @map("employee_id")
+  title                   String
+  description             String?
+  phase                   String    @default("DAY_ONE") // PRE_JOINING, DAY_ONE, FIRST_WEEK, FIRST_MONTH, PROBATION
+  assigneeRole            String    @default("HR") @map("assignee_role") // EMPLOYEE, MANAGER, HR, IT, FINANCE, ADMIN
+  assignedToUserId        String?   @map("assigned_to_user_id")
+  dueDate                 DateTime? @map("due_date")
+  status                  String    @default("PENDING") // PENDING, IN_PROGRESS, COMPLETED, SKIPPED
+  linkedTaskId            String?   @map("linked_task_id")
+  linkedDocumentId        String?   @map("linked_document_id")
+  linkedPolicyId          String?   @map("linked_policy_id")
+  linkedTrainingProgramId String?   @map("linked_training_program_id")
+  completedAt             DateTime? @map("completed_at")
+  completedById           String?   @map("completed_by_id")
+  notes                   String?
+  sortOrder               Int       @default(0) @map("sort_order")
+  createdAt               DateTime  @default(now()) @map("created_at")
+  updatedAt               DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  plan      HrmsOnboardingPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  employee  Employee           @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, planId, status])
+  @@index([workspaceId, assignedToUserId])
+  @@map("hrms_onboarding_tasks")
+}
+
+model HrmsPerformanceCycle {
+  id                    String    @id @default(uuid())
+  workspaceId           String    @map("workspace_id")
+  code                  String
+  name                  String
+  cycleType             String    @default("QUARTERLY") @map("cycle_type") // MONTHLY, QUARTERLY, SEMI_ANNUAL, ANNUAL, PROBATION
+  periodStart           DateTime  @map("period_start")
+  periodEnd             DateTime  @map("period_end")
+  selfReviewDueDate     DateTime? @map("self_review_due_date")
+  managerReviewDueDate  DateTime? @map("manager_review_due_date")
+  status                String    @default("DRAFT") // DRAFT, ACTIVE, CALIBRATION, COMPLETED, ARCHIVED
+  ratingScaleJson       Json      @map("rating_scale_json")
+  criteriaTemplateJson  Json      @map("criteria_template_json")
+  enable360PeerFeedback Boolean   @default(true) @map("enable_360_peer_feedback")
+  includeTaskInsights   Boolean   @default(true) @map("include_task_insights")
+  createdById           String    @map("created_by_id")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  goals     HrmsEmployeeGoal[]
+  reviews   HrmsPerformanceReview[]
+
+  @@unique([workspaceId, code])
+  @@index([workspaceId, status])
+  @@map("hrms_performance_cycles")
+}
+
+model HrmsEmployeeGoal {
+  id           String    @id @default(uuid())
+  workspaceId  String    @map("workspace_id")
+  employeeId   String    @map("employee_id")
+  cycleId      String?   @map("cycle_id")
+  goalType     String    @default("OKR") @map("goal_type") // OKR, KPI, KRA, DEVELOPMENT
+  title        String
+  description  String?
+  weightPct    Decimal   @default(0) @map("weight_pct") @db.Decimal(5, 2)
+  targetMetric String?   @map("target_metric")
+  targetValue  Decimal?  @map("target_value") @db.Decimal(14, 2)
+  currentValue Decimal?  @map("current_value") @db.Decimal(14, 2)
+  unit         String?
+  progressPct  Decimal   @default(0) @map("progress_pct") @db.Decimal(5, 2)
+  dueDate      DateTime? @map("due_date")
+  status       String    @default("ON_TRACK") // NOT_STARTED, ON_TRACK, AT_RISK, COMPLETED, CANCELLED
+  createdById  String    @map("created_by_id")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  employee  Employee              @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  cycle     HrmsPerformanceCycle? @relation(fields: [cycleId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, employeeId, status])
+  @@index([workspaceId, cycleId])
+  @@map("hrms_employee_goals")
+}
+
+model HrmsPerformanceReview {
+  id                        String    @id @default(uuid())
+  workspaceId               String    @map("workspace_id")
+  cycleId                   String    @map("cycle_id")
+  employeeId                String    @map("employee_id")
+  reviewerEmployeeId        String?   @map("reviewer_employee_id")
+  status                    String    @default("PENDING_SELF") // PENDING_SELF, PENDING_MANAGER, PENDING_CALIBRATION, PUBLISHED, ACKNOWLEDGED
+  selfAssessmentJson        Json?     @map("self_assessment_json")
+  managerAssessmentJson     Json?     @map("manager_assessment_json")
+  peerFeedbackJson          Json?     @map("peer_feedback_json")
+  finalRating               Decimal?  @map("final_rating") @db.Decimal(4, 2)
+  recommendationType        String    @default("NONE") @map("recommendation_type") // NONE, PROMOTION, INCREMENT, PROMOTION_AND_INCREMENT, ROLE_CHANGE, PIP
+  recommendationPayloadJson Json?     @map("recommendation_payload_json")
+  recommendationStatus      String    @default("NONE") @map("recommendation_status") // NONE, PENDING_APPROVAL, APPROVED, REJECTED, APPLIED
+  recommendationApprovalId  String?   @map("recommendation_approval_id")
+  publishedAt               DateTime? @map("published_at")
+  employeeAcknowledgedAt    DateTime? @map("employee_acknowledged_at")
+  employeeComments          String?   @map("employee_comments")
+  createdAt                 DateTime  @default(now()) @map("created_at")
+  updatedAt                 DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  cycle     HrmsPerformanceCycle @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  employee  Employee             @relation("PerformanceReviewEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  reviewer  Employee?            @relation("PerformanceReviewReviewer", fields: [reviewerEmployeeId], references: [id], onDelete: SetNull)
+
+  @@unique([cycleId, employeeId])
+  @@index([workspaceId, cycleId, status])
+  @@index([workspaceId, employeeId])
+  @@map("hrms_performance_reviews")
+}
+
+model HrmsPerformancePip {
+  id              String   @id @default(uuid())
+  workspaceId     String   @map("workspace_id")
+  employeeId      String   @map("employee_id")
+  reviewId        String?  @map("review_id")
+  ownerEmployeeId String?  @map("owner_employee_id")
+  title           String
+  reason          String
+  startDate       DateTime @map("start_date")
+  endDate         DateTime @map("end_date")
+  objectivesJson  Json     @map("objectives_json")
+  checkInsJson    Json?    @map("check_ins_json")
+  status          String   @default("ACTIVE") // ACTIVE, COMPLETED_SUCCESS, EXTENDED, ESCALATED, CANCELLED
+  outcomeNotes    String?  @map("outcome_notes")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  employee  Employee  @relation("PipEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, employeeId, status])
+  @@map("hrms_performance_pips")
+}
+
+model HrmsSkill {
+  id          String   @id @default(uuid())
+  workspaceId String   @map("workspace_id")
+  code        String
+  name        String
+  category    String   @default("TECHNICAL") // TECHNICAL, DOMAIN, LEADERSHIP, COMPLIANCE, TOOL
+  description String?
+  maxLevel    Int      @default(5) @map("max_level")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  workspace        Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  roleCompetencies HrmsRoleCompetency[]
+  employeeSkills   HrmsEmployeeSkill[]
+
+  @@unique([workspaceId, code])
+  @@index([workspaceId, category])
+  @@map("hrms_skills")
+}
+
+model HrmsRoleCompetency {
+  id            String   @id @default(uuid())
+  workspaceId   String   @map("workspace_id")
+  skillId       String   @map("skill_id")
+  departmentId  String?  @map("department_id")
+  designationId String?  @map("designation_id")
+  requiredLevel Int      @map("required_level")
+  isMandatory   Boolean  @default(true) @map("is_mandatory")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  skill     HrmsSkill @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, departmentId, designationId])
+  @@map("hrms_role_competencies")
+}
+
+model HrmsEmployeeSkill {
+  id                   String   @id @default(uuid())
+  workspaceId          String   @map("workspace_id")
+  employeeId           String   @map("employee_id")
+  skillId              String   @map("skill_id")
+  selfLevel            Int      @default(1) @map("self_level")
+  assessedLevel        Int?     @map("assessed_level")
+  targetLevel          Int?     @map("target_level")
+  assessedByEmployeeId String?  @map("assessed_by_employee_id")
+  notes                String?
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  employee  Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  skill     HrmsSkill @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, skillId])
+  @@index([workspaceId, employeeId])
+  @@map("hrms_employee_skills")
+}
+
+model HrmsTrainingProgram {
+  id               String   @id @default(uuid())
+  workspaceId      String   @map("workspace_id")
+  code             String
+  title            String
+  description      String?
+  category         String   @default("TECHNICAL")
+  deliveryMode     String   @default("SELF_PACED") @map("delivery_mode") // SELF_PACED, INSTRUCTOR_LED, WORKSHOP, EXTERNAL, COMPLIANCE
+  provider         String?
+  durationHours    Decimal  @default(1) @map("duration_hours") @db.Decimal(6, 2)
+  isMandatory      Boolean  @default(false) @map("is_mandatory")
+  recurrenceMonths Int?     @map("recurrence_months")
+  linkedSkillIds   Json?    @map("linked_skill_ids")
+  status           String   @default("ACTIVE") // DRAFT, ACTIVE, ARCHIVED
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  workspace   Workspace                @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  enrollments HrmsTrainingEnrollment[]
+
+  @@unique([workspaceId, code])
+  @@index([workspaceId, status])
+  @@map("hrms_training_programs")
+}
+
+model HrmsTrainingEnrollment {
+  id                    String    @id @default(uuid())
+  workspaceId           String    @map("workspace_id")
+  programId             String    @map("program_id")
+  employeeId            String    @map("employee_id")
+  assignedById          String    @map("assigned_by_id")
+  isMandatory           Boolean   @default(false) @map("is_mandatory")
+  dueDate               DateTime? @map("due_date")
+  status                String    @default("ASSIGNED") // ASSIGNED, IN_PROGRESS, COMPLETED, OVERDUE, WAIVED
+  progressPct           Int       @default(0) @map("progress_pct")
+  score                 Decimal?  @db.Decimal(5, 2)
+  completedAt           DateTime? @map("completed_at")
+  certificateDocumentId String?   @map("certificate_document_id")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  program   HrmsTrainingProgram @relation(fields: [programId], references: [id], onDelete: Cascade)
+  employee  Employee            @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([programId, employeeId])
+  @@index([workspaceId, employeeId, status])
+  @@map("hrms_training_enrollments")
+}
+
+model HrmsEmployeeCertification {
+  id                  String    @id @default(uuid())
+  workspaceId         String    @map("workspace_id")
+  employeeId          String    @map("employee_id")
+  name                String
+  issuingAuthority    String    @map("issuing_authority")
+  credentialId        String?   @map("credential_id")
+  issueDate           DateTime  @map("issue_date")
+  expiryDate          DateTime? @map("expiry_date")
+  renewalReminderDays Int       @default(30) @map("renewal_reminder_days")
+  status              String    @default("ACTIVE") // ACTIVE, EXPIRING_SOON, EXPIRED, RENEWED
+  documentId          String?   @map("document_id")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  employee  Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, employeeId, expiryDate])
+  @@map("hrms_employee_certifications")
+}
+
+model HrmsSuccessionPlan {
+  id                  String   @id @default(uuid())
+  workspaceId         String   @map("workspace_id")
+  criticalRoleTitle   String   @map("critical_role_title")
+  designationId       String?  @map("designation_id")
+  departmentId        String?  @map("department_id")
+  incumbentEmployeeId String?  @map("incumbent_employee_id")
+  riskOfLoss          String   @default("MEDIUM") @map("risk_of_loss") // LOW, MEDIUM, HIGH
+  impactOfLoss        String   @default("HIGH") @map("impact_of_loss") // LOW, MEDIUM, HIGH
+  candidatesJson      Json     @map("candidates_json")
+  notes               String?
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, departmentId])
+  @@map("hrms_succession_plans")
+}
+
+model HrmsAsset {
+  id                String    @id @default(uuid())
+  workspaceId       String    @map("workspace_id")
+  assetTag          String    @map("asset_tag")
+  name              String
+  category          String    @default("LAPTOP") // LAPTOP, DESKTOP, MOBILE_DEVICE, MONITOR, ID_CARD, ACCESS_CARD, VEHICLE, SOFTWARE_LICENSE, EQUIPMENT, OTHER
+  brand             String?
+  model             String?
+  serialNumber      String?   @map("serial_number")
+  purchaseDate      DateTime? @map("purchase_date")
+  warrantyExpiry    DateTime? @map("warranty_expiry")
+  valueAmount       Decimal?  @map("value_amount") @db.Decimal(14, 2)
+  currency          String    @default("INR")
+  condition         String    @default("GOOD") // NEW, GOOD, FAIR, DAMAGED, RETIRED
+  status            String    @default("AVAILABLE") // AVAILABLE, ASSIGNED, IN_MAINTENANCE, LOST, RETIRED
+  currentEmployeeId String?   @map("current_employee_id")
+  branchId          String?   @map("branch_id")
+  notes             String?
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  workspace       Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  currentEmployee Employee?             @relation("AssetCurrentEmployee", fields: [currentEmployeeId], references: [id], onDelete: SetNull)
+  assignments     HrmsAssetAssignment[]
+
+  @@unique([workspaceId, assetTag])
+  @@index([workspaceId, status, category])
+  @@index([workspaceId, currentEmployeeId])
+  @@map("hrms_assets")
+}
+
+model HrmsAssetAssignment {
+  id                 String    @id @default(uuid())
+  workspaceId        String    @map("workspace_id")
+  assetId            String    @map("asset_id")
+  employeeId         String    @map("employee_id")
+  actionType         String    @default("ASSIGNED") @map("action_type") // ASSIGNED, TRANSFERRED, RETURNED
+  assignedAt         DateTime  @default(now()) @map("assigned_at")
+  expectedReturnDate DateTime? @map("expected_return_date")
+  returnedAt         DateTime? @map("returned_at")
+  assignedCondition  String    @default("GOOD") @map("assigned_condition")
+  returnedCondition  String?   @map("returned_condition")
+  damageNotes        String?   @map("damage_notes")
+  assignedById       String    @map("assigned_by_id")
+  receivedById       String?   @map("received_by_id")
+  acknowledgedAt     DateTime? @map("acknowledged_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  asset     HrmsAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  employee  Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, assetId, assignedAt])
+  @@index([workspaceId, employeeId])
+  @@map("hrms_asset_assignments")
+}
+
+model HrmsHelpdeskTicket {
+  id               String    @id @default(uuid())
+  workspaceId      String    @map("workspace_id")
+  ticketNumber     String    @map("ticket_number")
+  employeeId       String    @map("employee_id")
+  category         String    @default("HR_QUERY") // IT_ASSET, HR_QUERY, PAYROLL_QUERY, ADDRESS_BANK_UPDATE, LETTER_REQUEST, BENEFITS, FACILITIES, OTHER
+  subject          String
+  description      String
+  priority         String    @default("MEDIUM") // LOW, MEDIUM, HIGH, URGENT
+  isConfidential   Boolean   @default(false) @map("is_confidential")
+  assignedToUserId String?   @map("assigned_to_user_id")
+  status           String    @default("OPEN") // OPEN, IN_PROGRESS, WAITING_ON_EMPLOYEE, RESOLVED, CLOSED
+  slaDueAt         DateTime? @map("sla_due_at")
+  resolvedAt       DateTime? @map("resolved_at")
+  resolutionNotes  String?   @map("resolution_notes")
+  messagesJson     Json?     @map("messages_json")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  employee  Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, ticketNumber])
+  @@index([workspaceId, status, isConfidential])
+  @@index([workspaceId, employeeId])
+  @@map("hrms_helpdesk_tickets")
+}
+
+model HrmsGrievance {
+  id                          String    @id @default(uuid())
+  workspaceId                 String    @map("workspace_id")
+  caseNumber                  String    @map("case_number")
+  complainantEmployeeId       String?   @map("complainant_employee_id")
+  againstEmployeeId           String?   @map("against_employee_id")
+  isAnonymous                 Boolean   @default(false) @map("is_anonymous")
+  category                    String    @default("WORKPLACE_CONDUCT")
+  severity                    String    @default("MEDIUM") // LOW, MEDIUM, HIGH, CRITICAL
+  descriptionEncrypted        String    @map("description_encrypted")
+  investigationNotesEncrypted String?   @map("investigation_notes_encrypted")
+  resolutionSummaryEncrypted  String?   @map("resolution_summary_encrypted")
+  status                      String    @default("SUBMITTED") // SUBMITTED, UNDER_INVESTIGATION, ESCALATED, RESOLVED, CLOSED
+  escalationLevel             Int       @default(1) @map("escalation_level")
+  assignedInvestigatorUserId  String?   @map("assigned_investigator_user_id")
+  escalatedToUserId           String?   @map("escalated_to_user_id")
+  attachmentAssetIds          Json?     @map("attachment_asset_ids")
+  resolvedAt                  DateTime? @map("resolved_at")
+  createdAt                   DateTime  @default(now()) @map("created_at")
+  updatedAt                   DateTime  @updatedAt @map("updated_at")
+
+  workspace           Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  complainantEmployee Employee? @relation("GrievanceComplainant", fields: [complainantEmployeeId], references: [id], onDelete: SetNull)
+  againstEmployee     Employee? @relation("GrievanceAgainst", fields: [againstEmployeeId], references: [id], onDelete: SetNull)
+
+  @@unique([workspaceId, caseNumber])
+  @@index([workspaceId, status, severity])
+  @@map("hrms_grievances")
+}
+
+model HrmsOffboardingCase {
+  id                       String    @id @default(uuid())
+  workspaceId              String    @map("workspace_id")
+  caseNumber               String    @map("case_number")
+  employeeId               String    @map("employee_id")
+  separationType           String    @default("RESIGNATION") @map("separation_type") // RESIGNATION, TERMINATION, END_OF_CONTRACT, RETIREMENT, ABSCONDING, MUTUAL_SEPARATION
+  initiatedById            String    @map("initiated_by_id")
+  resignationDate          DateTime  @map("resignation_date")
+  noticePeriodDays         Int       @default(30) @map("notice_period_days")
+  requestedLastWorkingDate DateTime  @map("requested_last_working_date")
+  approvedLastWorkingDate  DateTime? @map("approved_last_working_date")
+  noticeBuyoutDays         Int       @default(0) @map("notice_buyout_days")
+  reasonCategory           String?   @map("reason_category")
+  reasonDetails            String?   @map("reason_details")
+  status                   String    @default("SUBMITTED") // SUBMITTED, PENDING_APPROVAL, NOTICE_PERIOD, CLEARANCE_IN_PROGRESS, READY_FOR_FNF, COMPLETED, WITHDRAWN, REJECTED
+  approvalRequestId        String?   @map("approval_request_id")
+  exitInterviewCompletedAt DateTime? @map("exit_interview_completed_at")
+  exitInterviewJson        Json?     @map("exit_interview_json")
+  tasksReassignedToUserId  String?   @map("tasks_reassigned_to_user_id")
+  tasksReassignedCount     Int       @default(0) @map("tasks_reassigned_count")
+  accessRevokedAt          DateTime? @map("access_revoked_at")
+  fnfPayrollRunId          String?   @map("fnf_payroll_run_id")
+  relievingLetterDocId     String?   @map("relieving_letter_doc_id")
+  experienceLetterDocId    String?   @map("experience_letter_doc_id")
+  retentionUntilDate       DateTime? @map("retention_until_date")
+  createdAt                DateTime  @default(now()) @map("created_at")
+  updatedAt                DateTime  @updatedAt @map("updated_at")
+
+  workspace      Workspace                      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  employee       Employee                       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  clearanceItems HrmsOffboardingClearanceItem[]
+
+  @@unique([workspaceId, caseNumber])
+  @@index([workspaceId, employeeId, status])
+  @@map("hrms_offboarding_cases")
+}
+
+model HrmsOffboardingClearanceItem {
+  id               String    @id @default(uuid())
+  workspaceId      String    @map("workspace_id")
+  caseId           String    @map("case_id")
+  departmentType   String    @default("HR") @map("department_type") // MANAGER, IT_ASSETS, HR, FINANCE, ADMIN, SECURITY
+  title            String
+  assignedToUserId String?   @map("assigned_to_user_id")
+  linkedAssetId    String?   @map("linked_asset_id")
+  status           String    @default("PENDING") // PENDING, CLEARED, ISSUE_FLAGGED, WAIVED
+  clearedById      String?   @map("cleared_by_id")
+  clearedAt        DateTime? @map("cleared_at")
+  notes            String?
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  workspace       Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  offboardingCase HrmsOffboardingCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, caseId, status])
+  @@map("hrms_offboarding_clearance_items")
+}
+
+// ---------------------------------------------------------------- HRMS Part 05: Self-Service, Administration, Analytics & Automation
+
+model HrmsProfileCorrectionRequest {
+  id                   String    @id @default(uuid())
+  workspaceId          String    @map("workspace_id")
+  requestNumber        String    @map("request_number")
+  employeeId           String    @map("employee_id")
+  section              String    @default("EMPLOYMENT") // EMPLOYMENT, PERSONAL, BANK, CONFIDENTIAL, TAX
+  requestedChangesJson Json?     @map("requested_changes_json")
+  encryptedPayload     String?   @map("encrypted_payload")
+  reason               String
+  supportingAssetId    String?   @map("supporting_asset_id")
+  status               String    @default("PENDING") // PENDING, APPROVED, REJECTED, CANCELLED
+  approvalRequestId    String?   @map("approval_request_id")
+  reviewedById         String?   @map("reviewed_by_id")
+  reviewedAt           DateTime? @map("reviewed_at")
+  reviewNotes          String?   @map("review_notes")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  employee  Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, requestNumber])
+  @@index([workspaceId, status, createdAt])
+  @@index([workspaceId, employeeId])
+  @@map("hrms_profile_correction_requests")
+}
+
+model HrmsTaxDeclaration {
+  id                  String    @id @default(uuid())
+  workspaceId         String    @map("workspace_id")
+  employeeId          String    @map("employee_id")
+  fiscalYear          String    @map("fiscal_year")
+  taxRegime           String    @default("NEW_REGIME") @map("tax_regime") // NEW_REGIME, OLD_REGIME
+  declarationsJson    Json      @default("{}") @map("declarations_json")
+  totalDeclaredAmount Decimal   @default(0) @db.Decimal(14, 2) @map("total_declared_amount")
+  verifiedAmount      Decimal?  @db.Decimal(14, 2) @map("verified_amount")
+  proofAssetIds       Json?     @map("proof_asset_ids")
+  status              String    @default("DRAFT") // DRAFT, SUBMITTED, VERIFIED, REJECTED
+  verifiedById        String?   @map("verified_by_id")
+  verifiedAt          DateTime? @map("verified_at")
+  reviewerNotes       String?   @map("reviewer_notes")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  employee  Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, employeeId, fiscalYear])
+  @@index([workspaceId, fiscalYear, status])
+  @@map("hrms_tax_declarations")
+}
+
+model HrmsCustomForm {
+  id                  String   @id @default(uuid())
+  workspaceId         String   @map("workspace_id")
+  code                String
+  title               String
+  description         String?
+  formType            String   @default("GENERAL") @map("form_type") // ONBOARDING, EXIT, SURVEY, DECLARATION, GENERAL
+  fieldsJson          Json     @default("[]") @map("fields_json")
+  targetDepartmentIds Json?    @map("target_department_ids")
+  isMandatory         Boolean  @default(false) @map("is_mandatory")
+  isActive            Boolean  @default(true) @map("is_active")
+  createdById         String?  @map("created_by_id")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  workspace   Workspace                  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  submissions HrmsCustomFormSubmission[]
+
+  @@unique([workspaceId, code])
+  @@index([workspaceId, formType, isActive])
+  @@map("hrms_custom_forms")
+}
+
+model HrmsCustomFormSubmission {
+  id            String   @id @default(uuid())
+  workspaceId   String   @map("workspace_id")
+  formId        String   @map("form_id")
+  employeeId    String   @map("employee_id")
+  responsesJson Json     @default("{}") @map("responses_json")
+  submittedById String?  @map("submitted_by_id")
+  submittedAt   DateTime @default(now()) @map("submitted_at")
+
+  workspace Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  form      HrmsCustomForm @relation(fields: [formId], references: [id], onDelete: Cascade)
+  employee  Employee       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, formId])
+  @@index([workspaceId, employeeId])
+  @@map("hrms_custom_form_submissions")
+}
+
+model HrmsPolicyException {
+  id                String    @id @default(uuid())
+  workspaceId       String    @map("workspace_id")
+  code              String
+  title             String
+  policyArea        String    @default("CUSTOM") @map("policy_area") // LEAVE, ATTENDANCE, SHIFT, PROBATION, EXPENSE, NOTICE_PERIOD, DOCUMENT, CUSTOM
+  scopeType         String    @default("EMPLOYEE") @map("scope_type") // DEPARTMENT, EMPLOYEE
+  departmentId      String?   @map("department_id")
+  employeeId        String?   @map("employee_id")
+  overrideRulesJson Json      @default("{}") @map("override_rules_json")
+  reason            String
+  effectiveFrom     DateTime  @map("effective_from")
+  effectiveTo       DateTime? @map("effective_to")
+  status            String    @default("ACTIVE") // ACTIVE, EXPIRED, REVOKED
+  approvedById      String?   @map("approved_by_id")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  employee  Employee? @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+
+  @@unique([workspaceId, code])
+  @@index([workspaceId, policyArea, status])
+  @@map("hrms_policy_exceptions")
+}
+
+model HrmsTeamTransferRequest {
+  id                      String    @id @default(uuid())
+  workspaceId             String    @map("workspace_id")
+  requestNumber           String    @map("request_number")
+  employeeId              String    @map("employee_id")
+  requestedById           String    @map("requested_by_id")
+  targetDepartmentId      String?   @map("target_department_id")
+  targetBranchId          String?   @map("target_branch_id")
+  targetTeamId            String?   @map("target_team_id")
+  targetDesignationId     String?   @map("target_designation_id")
+  targetManagerEmployeeId String?   @map("target_manager_employee_id")
+  effectiveDate           DateTime  @map("effective_date")
+  reason                  String
+  status                  String    @default("PENDING_APPROVAL") // PENDING_APPROVAL, APPROVED, REJECTED, CANCELLED
+  approvalRequestId       String?   @map("approval_request_id")
+  decidedById             String?   @map("decided_by_id")
+  decidedAt               DateTime? @map("decided_at")
+  decisionNotes           String?   @map("decision_notes")
+  createdAt               DateTime  @default(now()) @map("created_at")
+  updatedAt               DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  employee  Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, requestNumber])
+  @@index([workspaceId, status])
+  @@index([workspaceId, employeeId])
+  @@map("hrms_team_transfer_requests")
+}
+
+model HrmsAutomationRunLog {
+  id                    String   @id @default(uuid())
+  workspaceId           String   @map("workspace_id")
+  triggerMode           String   @default("SCHEDULED") @map("trigger_mode") // SCHEDULED, MANUAL
+  triggeredById         String?  @map("triggered_by_id")
+  eventsEvaluated       Int      @default(0) @map("events_evaluated")
+  notificationsDispatched Int    @default(0) @map("notifications_dispatched")
+  deduplicatedSkips     Int      @default(0) @map("deduplicated_skips")
+  errorsCount           Int      @default(0) @map("errors_count")
+  summaryJson           Json?    @map("summary_json")
+  durationMs            Int      @default(0) @map("duration_ms")
+  createdAt             DateTime @default(now()) @map("created_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, createdAt])
+  @@map("hrms_automation_run_logs")
 }

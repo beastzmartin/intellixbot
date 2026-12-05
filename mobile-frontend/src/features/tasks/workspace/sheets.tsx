@@ -4,11 +4,12 @@
  */
 
 import React, {useState} from 'react';
-import {ActivityIndicator, Pressable, StyleSheet, View} from 'react-native';
+import {ActivityIndicator, StyleSheet, View} from 'react-native';
 
 import {Button} from '../../../design/components/Button';
+import {Chip} from '../../../design/components/Chip';
 import {Text} from '../../../design/components/Text';
-import {radius, spacing, useTheme} from '../../../design/theme';
+import {spacing} from '../../../design/theme';
 import type {ConfirmedScope} from '../../workspaces/types';
 import type {TaskRow, TaskStatus} from '../api/schemas';
 import {memberOptions, projectOptions} from '../collab/pickerState';
@@ -34,30 +35,15 @@ import {Sheet, SheetRow} from './ui';
 import type {useTaskActions} from './useTaskActions';
 
 function Choices<T extends string>({label, options, selected, onPress}: {label: string; options: ReadonlyArray<{value: T; label: string}>; selected: ReadonlyArray<T>; onPress: (v: T) => void}): React.JSX.Element {
-  const tokens = useTheme();
   return (
     <View style={styles.block}>
-      <Text variant="caption" color="muted">
+      <Text variant="labelSm" color="secondary">
         {label}
       </Text>
       <View style={styles.chips}>
-        {options.map(o => {
-          const on = selected.includes(o.value);
-          return (
-            <Pressable
-              key={o.value}
-              onPress={() => onPress(o.value)}
-              accessibilityRole="button"
-              accessibilityState={{selected: on}}
-              accessibilityLabel={`${label}: ${o.label}`}
-              style={[styles.chip, {borderColor: on ? tokens.brandPrimary : tokens.borderDefault, backgroundColor: on ? tokens.brandPrimary : 'transparent'}]}
-            >
-              <Text variant="labelSm" color={on ? 'onBrand' : 'secondary'}>
-                {o.label}
-              </Text>
-            </Pressable>
-          );
-        })}
+        {options.map(o => (
+          <Chip key={o.value} label={o.label} selected={selected.includes(o.value)} accessibilityLabel={`${label}: ${o.label}`} onPress={() => onPress(o.value)} />
+        ))}
       </View>
     </View>
   );
@@ -250,8 +236,7 @@ export function QuickActionsSheet({
 
 const styles = StyleSheet.create({
   block: {paddingHorizontal: spacing.base, paddingVertical: spacing.sm, gap: spacing.sm},
-  chips: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm},
-  chip: {minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 1, justifyContent: 'center'},
+  chips: {flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.sm},
   footer: {flexDirection: 'row', gap: spacing.sm, paddingHorizontal: spacing.base, paddingTop: spacing.sm},
   apply: {flex: 1},
   heading: {paddingHorizontal: spacing.base, paddingTop: spacing.md},

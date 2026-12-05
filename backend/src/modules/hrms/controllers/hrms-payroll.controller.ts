@@ -395,6 +395,50 @@ export class HrmsPayrollController {
     return this.runs.lockRun(userId, workspaceId, runId);
   }
 
+  @Get('runs/:runId/attendance-reconciliation')
+  @ApiOperation({ summary: 'Get attendance cut-off reconciliation status & open discrepancies for a payroll run' })
+  getAttendanceCutoffStatus(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('runId') runId: string,
+  ) {
+    return this.runs.getAttendanceCutoffStatus(userId, workspaceId, runId);
+  }
+
+  @Post('runs/:runId/reconcile-attendance')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Run attendance reconciliation and stamp payroll cut-off readiness' })
+  reconcileAttendanceForRun(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('runId') runId: string,
+    @Body() body?: { waiveOpenDiscrepancies?: boolean; note?: string },
+  ) {
+    return this.runs.reconcileAttendanceForRun(userId, workspaceId, runId, body);
+  }
+
+  @Get('retro-adjustments')
+  @ApiOperation({ summary: 'List post-finalization attendance retro payroll adjustments' })
+  listRetroAdjustments(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query('status') status?: string,
+  ) {
+    return this.runs.listRetroAdjustments(userId, workspaceId, status);
+  }
+
+  @Post('retro-adjustments/:adjustmentId/decide')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Approve or reject a post-finalization retro payroll adjustment' })
+  decideRetroAdjustment(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('adjustmentId') adjustmentId: string,
+    @Body() body: { decision: 'APPROVE' | 'REJECT'; note?: string },
+  ) {
+    return this.runs.decideRetroAdjustment(userId, workspaceId, adjustmentId, body.decision, body.note);
+  }
+
   @Post('runs/:runId/finalize')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Idempotently finalize a payroll run, freeze immutable snapshots, and generate payslips' })

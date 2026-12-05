@@ -41,8 +41,9 @@ export function leaveTypeLabel(type: string): string {
 
 export const LeaveRequestSchema = z.object({
   id: z.string(),
-  userId: z.string(),
+  userId: nstr,
   leaveType: z.string(),
+  durationMode: nstr,
   startDate: z.string(),
   endDate: z.string(),
   totalDays: z.number(),

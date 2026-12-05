@@ -3,7 +3,33 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 
-export type HrmsAuditCategory = 'PROFILE' | 'CONFIDENTIAL' | 'BANK' | 'DOCUMENT' | 'ORG' | 'BULK' | 'SETTINGS' | 'LEAVE' | 'SHIFT' | 'POLICY' | 'PAYROLL' | 'COMPENSATION' | 'EXPENSE';
+export type HrmsAuditCategory =
+  | 'PROFILE'
+  | 'CONFIDENTIAL'
+  | 'BANK'
+  | 'DOCUMENT'
+  | 'ORG'
+  | 'BULK'
+  | 'SETTINGS'
+  | 'LEAVE'
+  | 'SHIFT'
+  | 'POLICY'
+  | 'PAYROLL'
+  | 'COMPENSATION'
+  | 'EXPENSE'
+  | 'RECRUITMENT'
+  | 'ONBOARDING'
+  | 'PERFORMANCE'
+  | 'LEARNING'
+  | 'ASSET'
+  | 'HELPDESK'
+  | 'GRIEVANCE'
+  | 'OFFBOARDING'
+  | 'SELF_SERVICE'
+  | 'TAX'
+  | 'ANALYTICS'
+  | 'AUTOMATION'
+  | 'TRANSFER';
 
 export interface LogHrmsAuditInput {
   workspaceId: string;

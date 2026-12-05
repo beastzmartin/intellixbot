@@ -1,5 +1,27 @@
 # Prioritized Next Steps Queue
 
+## Deep Integration Follow-Ups (2026-12-05)
+1. **Interactive Web & Mobile QA**: Signed-in walkthrough across `/attendance`, `/attendance/settings`, `/attendance/corrections`, `/attendance/devices`, `/hrms/employees/[employeeId]` (`Attendance & shifts` tab), `/hrms/payroll/runs` (`Attendance cut-off` tab), and Mobile `AttendanceHomeScreen` / `HrmsEmployeeProfileScreen` in light & dark themes.
+2. **Optional Biometric Push Webhook**: If physical biometric hardware integration is prioritized later, add an authenticated ingestion webhook mapped into `AttendanceService` / `AttendanceSession` (`source: 'BIOMETRIC'`).
+
+## HRMS Part 04 & Upcoming Part 05 (2026-12-05)
+1. **Proceed with HRMS Part 05**: Implement advanced employee self-service, manager self-service, centralized HR settings & customization, analytics/automation, and end-to-end production hardening across Parts 01–04 once the user sends the Part 05 prompt.
+2. **Deploy HRMS Migrations to Dev DB**: Run `npx prisma migrate deploy` against `task_management_dev` so `20261229000000_hrms_lifecycle_talent` (and prior HRMS migrations) are active locally.
+3. **Add Live PostgreSQL HTTP E2E Coverage**: Build `backend/test/e2e/hrms-lifecycle-postgres.e2e-spec.ts` exercising public careers portal, candidate-to-employee conversion, Tasks-linked onboarding, performance cycle + recommendation approvals, confidential grievance encryption & conflict-of-interest exclusion, and offboarding clearance/F&F/PDF generation.
+4. **Interactive Web & Mobile QA**: Walk through `/hrms/recruitment`, `/onboarding`, `/performance`, `/learning`, `/assets`, `/helpdesk`, `/offboarding`, `/careers/[workspaceSlug]`, and the 4 mobile lifecycle screens in light/dark themes.
+
+## Mobile premium UI/UX (2026-12-05)
+1. Owner: approve or decline `react-native-svg` + `lucide-react-native`/`phosphor-react-native` (DEC-226); then swap `design/components/Icon.tsx` to SVG.
+2. Bundle IBM Plex Sans / JetBrains Mono (assets/fonts/FONTS.md) once native projects exist.
+3. Per-screen redesign: task detail, edit task, AI task creator/voice, approval and idea detail, projects tabs, reports (UIX-003); move remaining raw `fontSize` to variants (UIX-004).
+4. Device pass: VoiceOver/TalkBack, largest text, Reduce Motion, dark mode (UIX-007).
+
+
+## Platform allowances & Billing & Plan (2026-12-05)
+1. Owner: set the extra-workspace and extra-member prices in Super Admin → Billing → Settings (both 0 = not for sale), (per month).
+2. Signed-in walkthrough: `/billing?tab=limits` buy flow → admin verification → slot granted → create 6th workspace / invite 4th member; Super Admin drawer "Adjust".
+3. Mobile: show the Billing & Plan allowance view (read-only) once mobile billing screens are in scope.
+
 ## HRMS Part 03: Payroll & Compensation Engine (2026-12-05)
 1. **Deploy Migration to Dev DB**: Run `npx prisma migrate deploy` against `task_management_dev` so `20261228000000_hrms_payroll_compensation` (and prior HRMS migrations) are active locally.
 2. **Add Live PostgreSQL HTTP E2E Coverage**: Build `backend/test/e2e/hrms-payroll-postgres.e2e-spec.ts` covering statutory draft -> verify gate, full payroll run lifecycle, maker-checker enforcement, ordinary admin `403` isolation, payslip PDF generation + `HrmsPayslipAccessLog`, bank transfer CSV export, UTR reconciliation, and expense/loan payroll settlement.
@@ -347,3 +369,8 @@
    - Connect production payment gateway & live IntellixAPI / SMTP credentials when ready for automated billing and external messaging.
 3. **Mobile Application Development (Phase 9)**:
    - Blocked pending delivery of Mobile Master Prompt per `AGENTS.md`.
+
+## After HRMS Part 05
+1. Fix the notifications page syntax errors and TenantNavigator import order (owners of those sessions).
+2. Run full backend Jest and `next build` as a release gate.
+3. OTP provider remains BLOCKED pending documentation.

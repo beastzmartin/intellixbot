@@ -34,6 +34,7 @@ export const DOC_CATEGORY_LABELS: Record<string, string> = {
   APPOINTMENT_LETTER: 'Appointment letter',
   CONTRACT: 'Contract',
   EXPERIENCE_LETTER: 'Experience letter',
+  RELIEVING_LETTER: 'Relieving letter',
   NDA: 'NDA',
   CERTIFICATE: 'Certificate',
   IDENTITY: 'Identity',
@@ -174,6 +175,28 @@ export function HrmsPageHeader({
         {subtitle && <p className="text-sm text-muted-foreground">{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+    </div>
+  );
+}
+
+export function HrmsShell({
+  title,
+  subtitle,
+  actions,
+  subscriptionState,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  actions?: React.ReactNode;
+  subscriptionState?: HrmsSubscriptionState | null;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="mx-auto max-w-7xl space-y-6 p-6">
+      <HrmsPageHeader title={title} subtitle={subtitle} actions={actions} />
+      {subscriptionState && <HrmsAccessBanner state={subscriptionState} />}
+      {children}
     </div>
   );
 }

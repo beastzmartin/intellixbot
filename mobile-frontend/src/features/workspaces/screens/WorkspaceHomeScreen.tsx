@@ -11,10 +11,10 @@ import type {WorkspaceStackParamList} from '../../../navigation/types';
 import {ActionCenterPanel} from '../../daily/screens/ActionCenterPanel';
 import {HomeDashboard, type HomeNavigation} from '../../dashboards/components/HomeDashboard';
 import {useHomeDashboard} from '../../dashboards/useHomeDashboard';
+import {useTrackingSnapshot} from '../../location-intel/useLocationTracking';
 import {AnnouncementsCard} from '../../notifications/AnnouncementsCard';
 import {notificationCenter} from '../../notifications/notificationCenter';
 import {ChecklistCard} from '../../onboarding/ChecklistCard';
-import {useTrackingSnapshot} from '../../location-intel/useLocationTracking';
 import {useScope, useShellState} from '../index';
 
 import {scopeKindLabel} from './WorkspaceHeaderTitle';

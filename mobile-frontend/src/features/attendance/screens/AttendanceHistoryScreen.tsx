@@ -78,13 +78,18 @@ export function AttendanceHistoryScreen(): React.JSX.Element {
           <ScreenState kind="empty" message="No attendance records this month." />
         )
       }
-      renderItem={({item}) => (
-        <ListRow
-          title={formatDayKey(serverDayKey(item.date))}
-          subtitle={`In ${formatTime(item.checkInAt)} · Out ${formatTime(item.checkOutAt)} · ${item.checkOutAt != null ? formatMinutes(item.workMinutes) : 'open'}`}
-          trailing={<StatusTag label={attendanceStatusLabel(item.status)} semantic={attendanceStatusSemantic(item.status)} />}
-        />
-      )}
+      renderItem={({item}) => {
+        const shiftText = item.shift ? ` · ${item.shift.name}` : '';
+        const breakText = item.breakMinutes ? ` · ${item.breakMinutes}m break` : '';
+        const flagText = item.discrepancyStatus === 'OPEN' && item.discrepancyCode ? ` · ${item.discrepancyCode}` : '';
+        return (
+          <ListRow
+            title={formatDayKey(serverDayKey(item.date))}
+            subtitle={`In ${formatTime(item.checkInAt)} · Out ${formatTime(item.checkOutAt)} · ${item.checkOutAt != null ? formatMinutes(item.workMinutes) : 'open'}${shiftText}${breakText}${flagText}`}
+            trailing={<StatusTag label={attendanceStatusLabel(item.status)} semantic={attendanceStatusSemantic(item.status)} />}
+          />
+        );
+      }}
     />
   );
 }

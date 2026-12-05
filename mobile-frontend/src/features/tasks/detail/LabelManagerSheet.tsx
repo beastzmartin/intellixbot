@@ -9,8 +9,8 @@ import React, {useCallback, useState} from 'react';
 import {Alert, FlatList, Pressable, StyleSheet, TextInput, View} from 'react-native';
 
 import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
-import {Modal} from '../../../design/components/Modal';
 import {Button} from '../../../design/components/Button';
+import {Modal} from '../../../design/components/Modal';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
 import {radius, spacing, useTheme} from '../../../design/theme';

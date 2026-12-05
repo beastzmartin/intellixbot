@@ -1,7 +1,6 @@
 import React, {createContext} from 'react';
 import {Pressable, StyleSheet, View} from 'react-native';
 
-import {RowPlacementContext} from '../design/components/ListRow';
 import {Text} from '../design/components/Text';
 import {hairlineWidth, radius, spacing, useTheme} from '../design/theme';
 
@@ -41,9 +40,7 @@ export function Panel({
           )}
         </View>
       )}
-      <InPanelContext.Provider value>
-        <RowPlacementContext.Provider value="inset">{children}</RowPlacementContext.Provider>
-      </InPanelContext.Provider>
+      <InPanelContext.Provider value>{children}</InPanelContext.Provider>
     </View>
   );
 }

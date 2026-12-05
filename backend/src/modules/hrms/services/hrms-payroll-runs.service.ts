@@ -41,6 +41,9 @@ import { HrmsAccessService } from './hrms-access.service';
 import { HrmsAuditService } from './hrms-audit.service';
 import { HrmsCompensationService } from './hrms-compensation.service';
 import { HrmsStatutoryService } from './hrms-statutory.service';
+import { AttendanceReconciliationService } from '../../hr/services/attendance-reconciliation.service';
+import { resolveAttendancePolicy } from '../../hr/domain/attendance-calculator';
+import { eachDateKey } from '../domain/workforce-calculator';
 
 @Injectable()
 export class HrmsPayrollRunsService {
@@ -55,6 +58,7 @@ export class HrmsPayrollRunsService {
     @Inject(forwardRef(() => ApprovalEngineService))
     private readonly approvalEngine?: ApprovalEngineService,
     @Optional() private readonly notifications?: NotificationEngineService,
+    @Optional() private readonly attendanceReconciliation?: AttendanceReconciliationService,
   ) {}
 
   private sealPayroll(workspaceId: string, kind: 'run_item' | 'payslip', id: string, value: unknown): string {
@@ -616,13 +620,27 @@ export class HrmsPayrollRunsService {
       dueLoanRepayments,
       activeLoans,
       pendingArrears,
-      benefitEnrollments,
+      approvedRetroAdjustments,
+      workforcePolicies,
+      wsSettingsRow,
       existingItems,
       existingAdjustments,
       prevFinalizedRun,
     ] = await Promise.all([
       this.prisma.attendanceRecord.findMany({
         where: { workspaceId, employeeId: { in: empIds }, date: { gte: periodStart, lte: periodEnd } },
+        include: {
+          shift: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              shiftAllowanceAmount: true,
+              shiftAllowanceMode: true,
+              minWorkMinutes: true,
+            },
+          },
+        },
       }),
       this.prisma.leaveRequest.findMany({
         where: {
@@ -657,8 +675,21 @@ export class HrmsPayrollRunsService {
       this.prisma.hrmsPayrollArrear.findMany({
         where: { workspaceId, employeeId: { in: empIds }, status: 'PENDING_PAYOUT' },
       }),
-      this.prisma.hrmsEmployeeBenefitEnrollment.findMany({
-        where: { workspaceId, employeeId: { in: empIds }, status: 'ENROLLED', effectiveFrom: { lte: periodEnd } },
+      this.prisma.hrmsPayrollRetroAdjustment.findMany({
+        where: {
+          workspaceId,
+          employeeId: { in: empIds },
+          status: 'APPROVED',
+          appliedRunId: null,
+          targetPeriodKey: { lte: run.periodKey },
+        },
+      }),
+      this.prisma.hrmsWorkforcePolicy.findMany({
+        where: { workspaceId, status: 'ACTIVE', category: { in: ['ATTENDANCE', 'OVERTIME'] } },
+      }),
+      this.prisma.workspaceSettings.findUnique({
+        where: { workspaceId },
+        select: { workStartTime: true, workEndTime: true, attendanceRules: true },
       }),
       this.prisma.hrmsPayrollRunItem.findMany({ where: { payrollRunId: run.id } }),
       this.prisma.hrmsPayrollAdjustment.findMany({ where: { payrollRunId: run.id } }),
@@ -676,6 +707,10 @@ export class HrmsPayrollRunsService {
         },
       }),
     ]);
+
+    const benefitEnrollments = await this.prisma.hrmsEmployeeBenefitEnrollment.findMany({
+      where: { workspaceId, employeeId: { in: empIds }, status: 'ENROLLED', effectiveFrom: { lte: periodEnd } },
+    });
 
     // YTD taxable & TDS from earlier finalized runs in current fiscal year
     const fyStartMonth = settings.fiscalYearStartMonth || 4;
@@ -717,6 +752,7 @@ export class HrmsPayrollRunsService {
       let totalNetPay = D(0);
       let totalCtcCost = D(0);
       let exceptionCount = 0;
+      let unresolvedDiscrepancyCount = 0;
 
       const allExceptions: Array<{ employeeId: string; employeeCode: string; fullName: string; severity: string; code: string; message: string }> = [];
       const currentForVariance: Array<{ employeeId: string; employeeCode: string; fullName: string; grossPay: Prisma.Decimal; netPay: Prisma.Decimal; totalDeductions: Prisma.Decimal }> = [];
@@ -730,6 +766,7 @@ export class HrmsPayrollRunsService {
         const empExp = approvedExpenses.filter((e) => e.employeeId === emp.id);
         const empRepayments = dueLoanRepayments.filter((r) => r.employeeId === emp.id);
         const empArrears = pendingArrears.filter((a) => a.employeeId === emp.id);
+        const empRetro = approvedRetroAdjustments.filter((r) => r.employeeId === emp.id);
         const empBenefits = benefitEnrollments.filter((b) => b.employeeId === emp.id);
         const empAdj = existingAdjustments.filter((a) => a.employeeId === emp.id);
 
@@ -757,7 +794,14 @@ export class HrmsPayrollRunsService {
           });
         }
 
-        // Attendance, Leave & Mid-month proration resolution
+        // Attendance, Leave & Mid-month proration resolution (deduplicated single-source aggregation)
+        const effPolicy = resolveAttendancePolicy({
+          employee: emp,
+          policies: workforcePolicies,
+          workspaceSettings: wsSettingsRow,
+          referenceDate: periodEnd,
+        });
+
         let lopDays = D(0);
         let paidLeaveDays = D(0);
         let paidHours = D(0);
@@ -785,20 +829,92 @@ export class HrmsPayrollRunsService {
           });
         }
 
-        for (const lr of empLeaves) {
-          const isPaid = lr.leaveTypeConfig ? lr.leaveTypeConfig.isPaid : lr.leaveType !== 'UNPAID';
-          if (isPaid) paidLeaveDays = paidLeaveDays.plus(D(lr.totalDays));
-          else lopDays = lopDays.plus(D(lr.totalDays));
+        const periodStartKey = periodStart.toISOString().slice(0, 10);
+        const periodEndKey = periodEnd.toISOString().slice(0, 10);
+        const attByDateKey = new Map<string, (typeof empAtt)[number]>();
+        for (const a of empAtt) {
+          attByDateKey.set(a.date.toISOString().slice(0, 10), a);
         }
 
         let attWorkMins = 0;
         let attOtMins = 0;
+        let lateIncidents = 0;
+        let openEmpDiscrepancies = 0;
+        let shiftAllowanceAmt = D(0);
+        const monthlyAllowanceSeen = new Set<string>();
+
         for (const a of empAtt) {
           attWorkMins += a.workMinutes || 0;
           attOtMins += a.overtimeMinutes || 0;
-          if (a.status === 'ABSENT') lopDays = lopDays.plus(D(1));
-          else if (a.status === 'HALF_DAY') lopDays = lopDays.plus(D('0.5'));
+          const baseDayMins = a.shift?.minWorkMinutes || Number(settings.standardDailyHours || 8) * 60 || 480;
+          if ((a.paidLeaveMinutes || 0) > 0) {
+            paidLeaveDays = paidLeaveDays.plus(D(a.paidLeaveMinutes / baseDayMins).toDecimalPlaces(2));
+          }
+          const units = Number(a.payableUnits ?? (a.status === 'ABSENT' ? 0 : a.status === 'HALF_DAY' ? 0.5 : 1));
+          if (units < 1) {
+            lopDays = lopDays.plus(D(1 - units).toDecimalPlaces(2));
+          }
+          if (effPolicy.lateDeduction.enabled && (a.lateMinutes || 0) >= effPolicy.lateDeduction.thresholdMinutes) {
+            lateIncidents++;
+          }
+          if (a.discrepancyStatus === 'OPEN') {
+            openEmpDiscrepancies++;
+          }
+          if (a.shift && Number(a.shift.shiftAllowanceAmount || 0) > 0 && ['PRESENT', 'LATE', 'REMOTE', 'HALF_DAY'].includes(a.status)) {
+            const sAmt = D(a.shift.shiftAllowanceAmount);
+            if (a.shift.shiftAllowanceMode === 'PER_DAY' || a.shift.shiftAllowanceMode === 'OVERNIGHT_BONUS') {
+              shiftAllowanceAmt = shiftAllowanceAmt.plus(a.status === 'HALF_DAY' ? sAmt.dividedBy(2) : sAmt);
+            } else if (a.shift.shiftAllowanceMode === 'PER_MONTH' && !monthlyAllowanceSeen.has(a.shift.id)) {
+              monthlyAllowanceSeen.add(a.shift.id);
+              shiftAllowanceAmt = shiftAllowanceAmt.plus(sAmt);
+            }
+          }
         }
+
+        // Only fold in approved LeaveRequest days that do NOT already have a reconciled AttendanceRecord row (prevents double-counting!)
+        for (const lr of empLeaves) {
+          const isPaid = lr.leaveTypeConfig ? lr.leaveTypeConfig.isPaid : lr.leaveType !== 'UNPAID';
+          const lStart = lr.startDate.toISOString().slice(0, 10);
+          const lEnd = lr.endDate.toISOString().slice(0, 10);
+          const boundedStart = lStart < periodStartKey ? periodStartKey : lStart;
+          const boundedEnd = lEnd > periodEndKey ? periodEndKey : lEnd;
+          const keys = eachDateKey(boundedStart, boundedEnd, 45);
+          const weightPerDay = lr.durationMode === 'HALF_DAY' ? 0.5 : lr.durationMode === 'HOURLY' ? Math.min(1, (lr.totalHours || 2) / (Number(settings.standardDailyHours || 8))) : 1;
+          for (const dk of keys) {
+            if (!attByDateKey.has(dk)) {
+              if (isPaid) paidLeaveDays = paidLeaveDays.plus(D(weightPerDay));
+              else lopDays = lopDays.plus(D(weightPerDay));
+            }
+          }
+        }
+
+        // Policy-driven late arrival LOP deduction
+        if (effPolicy.lateDeduction.enabled && lateIncidents > 0) {
+          const fullThresh = Math.max(1, effPolicy.lateDeduction.latesPerFullDay);
+          const halfThresh = Math.max(1, effPolicy.lateDeduction.latesPerHalfDay);
+          const fullFromLate = Math.floor(lateIncidents / fullThresh);
+          const rem = lateIncidents % fullThresh;
+          const halfFromLate = Math.floor(rem / halfThresh) * 0.5;
+          const lateLop = D(fullFromLate + halfFromLate);
+          if (lateLop.greaterThan(0)) {
+            lopDays = lopDays.plus(lateLop);
+            itemExceptions.push({
+              code: 'POLICY_LATE_DEDUCTION',
+              severity: 'WARNING',
+              message: `${lateIncidents} late arrival(s) triggered ${lateLop.toString()} LOP day(s) under attendance policy.`,
+            });
+          }
+        }
+
+        if (openEmpDiscrepancies > 0) {
+          unresolvedDiscrepancyCount += openEmpDiscrepancies;
+          itemExceptions.push({
+            code: 'ATTENDANCE_DISCREPANCIES_OPEN',
+            severity: 'WARNING',
+            message: `${openEmpDiscrepancies} unresolved attendance discrepancy record(s) (missing punch, leave conflict, or geofence flag).`,
+          });
+        }
+
         for (const ot of empOt) {
           attOtMins += ot.requestedMinutes || 0;
         }
@@ -806,6 +922,25 @@ export class HrmsPayrollRunsService {
         overtimeHours = D(attOtMins).dividedBy(60).toDecimalPlaces(2);
 
         let payableDays = Decimal.max(D(activeDaysInPeriod).minus(lopDays), D(0));
+
+        // Retro adjustments carried forward from post-finalization corrections on earlier closed runs
+        let retroEarningAmt = D(0);
+        if (empRetro.length > 0 && comp) {
+          const perDayGross = D(comp.monthlyGross).dividedBy(D(settings.standardWorkingDays || 26));
+          for (const ra of empRetro) {
+            if (Number(ra.deltaAmount || 0) !== 0) {
+              retroEarningAmt = retroEarningAmt.plus(D(ra.deltaAmount));
+            } else {
+              const dayVal = perDayGross.times(D(ra.deltaPayableDays || 0));
+              const otRate = comp.hourlyRate
+                ? D(comp.hourlyRate).times(D(comp.overtimeHourlyMultiplier || 1.5))
+                : perDayGross.dividedBy(D(settings.standardDailyHours || 8)).times(D(comp.overtimeHourlyMultiplier || 1.5));
+              const otVal = otRate.times(D(ra.deltaOvertimeHours || 0));
+              retroEarningAmt = retroEarningAmt.plus(dayVal).plus(otVal);
+            }
+          }
+          retroEarningAmt = roundMoney(retroEarningAmt, (settings.roundingMode as any) || 'NEAREST_UNIT');
+        }
 
         // Overlay authorized payroll inputs (required when Attendance module is unsubscribed or for manual overrides)
         if (empInput) {
@@ -904,12 +1039,22 @@ export class HrmsPayrollRunsService {
               loanRecovery: loanRecoveryAmt,
               benefitEmployerCost: benefitErCost,
               benefitEmployeeDeduction: benefitEmpDed,
-              adjustments: empAdj.map((a) => ({
-                adjustmentType: a.adjustmentType,
-                label: a.label,
-                amount: a.amount,
-                isTaxable: a.isTaxable,
-              })),
+              adjustments: [
+                ...empAdj.map((a) => ({
+                  adjustmentType: a.adjustmentType,
+                  label: a.label,
+                  amount: a.amount,
+                  isTaxable: a.isTaxable,
+                })),
+                ...(shiftAllowanceAmt.greaterThan(0)
+                  ? [{ adjustmentType: 'EARNING', label: 'Shift Allowance', amount: shiftAllowanceAmt, isTaxable: true }]
+                  : []),
+                ...(retroEarningAmt.greaterThan(0)
+                  ? [{ adjustmentType: 'EARNING', label: 'Attendance Retro Adjustment', amount: retroEarningAmt, isTaxable: true }]
+                  : retroEarningAmt.isNegative()
+                    ? [{ adjustmentType: 'DEDUCTION', label: 'Attendance Retro Recovery', amount: retroEarningAmt.abs(), isTaxable: false }]
+                    : []),
+              ],
               statutoryEnabled: settings.statutoryEnabled,
               calendarMonth: month,
               branchState: emp.branch?.state || null,
@@ -942,6 +1087,9 @@ export class HrmsPayrollRunsService {
           consumedExpenseClaimIds: empExp.map((e) => e.id),
           consumedLoanRepaymentIds: empRepayments.map((r) => r.id),
           consumedArrearIds: empArrears.map((a) => a.id),
+          consumedRetroAdjustmentIds: empRetro.map((r) => r.id),
+          shiftAllowanceAmount: shiftAllowanceAmt.toString(),
+          retroAdjustmentAmount: retroEarningAmt.toString(),
         };
         const sealedBreakdown = this.sealPayroll(workspaceId, 'run_item', itemId, breakdownPayload);
 
@@ -1042,6 +1190,7 @@ export class HrmsPayrollRunsService {
           status: 'CALCULATED',
           employeeCount: employees.length,
           exceptionCount,
+          unresolvedDiscrepancyCount,
           totalGross: roundMoney(totalGross, 'TWO_DECIMALS'),
           totalEarnings: roundMoney(totalEarnings, 'TWO_DECIMALS'),
           totalDeductions: roundMoney(totalDeductions, 'TWO_DECIMALS'),
@@ -1389,8 +1538,26 @@ export class HrmsPayrollRunsService {
         });
       }
 
-      // Enforce verified statutory rules before finalization
+      // Enforce verified statutory rules & attendance cut-off reconciliation before finalization
       await this.statutory.resolveEffectiveStatutoryRules(workspaceId, run.periodEnd, true);
+
+      const authState = await this.access.getSubscriptionState(workspaceId);
+      if (authState.features.attendanceModuleSubscribed && !run.attendanceReconciledAt) {
+        const openDiscrepancyCount = await tx.attendanceRecord.count({
+          where: {
+            workspaceId,
+            date: { gte: run.periodStart, lte: run.periodEnd },
+            discrepancyStatus: 'OPEN',
+          },
+        });
+        if (openDiscrepancyCount > 0) {
+          throw new ConflictException({
+            code: 'ATTENDANCE_CUTOFF_RECONCILIATION_REQUIRED',
+            message: `${openDiscrepancyCount} unresolved attendance discrepancy record(s) exist for ${run.periodKey}. Complete Attendance Cut-off Reconciliation before finalizing payroll.`,
+            openDiscrepancyCount,
+          });
+        }
+      }
 
       const [settings, workspace, wsSettings] = await Promise.all([
         this.statutory.ensureSettings(workspaceId),
@@ -1532,6 +1699,17 @@ export class HrmsPayrollRunsService {
           });
         }
 
+        // Mark consumed retro payroll adjustments as APPLIED
+        const retroIds: string[] = Array.isArray(breakdown.consumedRetroAdjustmentIds)
+          ? breakdown.consumedRetroAdjustmentIds
+          : [];
+        if (retroIds.length > 0) {
+          await tx.hrmsPayrollRetroAdjustment.updateMany({
+            where: { id: { in: retroIds }, workspaceId, status: 'APPROVED', appliedRunId: null },
+            data: { status: 'APPLIED', appliedRunId: run.id },
+          });
+        }
+
         // Settle consumed loan repayments & decrement outstanding loan balance
         const repIds: string[] = Array.isArray(breakdown.consumedLoanRepaymentIds) ? breakdown.consumedLoanRepaymentIds : [];
         if (repIds.length > 0) {
@@ -1567,6 +1745,23 @@ export class HrmsPayrollRunsService {
         itemHashes.push({ itemId: item.id, employeeId: item.employeeId, netPay: toMoneyString(item.netPay), hash: pHash });
       }
 
+      // Lock attendance records covered by this finalized payroll run so post-finalization edits emit retro adjustments instead of silently rewriting history
+      const finalizedEmpIds = run.items.map((i) => i.employeeId);
+      if (finalizedEmpIds.length > 0) {
+        await tx.attendanceRecord.updateMany({
+          where: {
+            workspaceId,
+            employeeId: { in: finalizedEmpIds },
+            date: { gte: run.periodStart, lte: run.periodEnd },
+            payrollLockedAt: null,
+          },
+          data: {
+            payrollRunId: run.id,
+            payrollLockedAt: new Date(),
+          },
+        });
+      }
+
       const runHash = computeSnapshotHash({ runId: run.id, runNumber: run.runNumber, periodKey: run.periodKey, itemHashes });
 
       return tx.hrmsPayrollRun.update({
@@ -1593,6 +1788,189 @@ export class HrmsPayrollRunsService {
     });
 
     return this.serializeRunSummary(finalized);
+  }
+
+  /**
+   * Returns attendance cut-off readiness, unresolved discrepancies, pending leaves/regularizations,
+   * and approved/pending retro adjustments for a payroll run.
+   */
+  async getAttendanceCutoffStatus(actorId: string, workspaceId: string, runId: string) {
+    const auth = await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_VIEW, PermissionKey.HRMS_PAYROLL_PREPARE],
+      { feature: 'hrms_payroll' },
+    );
+    const run = await this.prisma.hrmsPayrollRun.findFirst({ where: { id: runId, workspaceId } });
+    if (!run) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
+
+    const [openDiscrepancies, pendingLeaves, pendingRequests, retroAdjustments] = await Promise.all([
+      this.prisma.attendanceRecord.findMany({
+        where: { workspaceId, date: { gte: run.periodStart, lte: run.periodEnd }, discrepancyStatus: 'OPEN' },
+        include: { employee: { select: { id: true, employeeCode: true, fullName: true } } },
+        orderBy: { date: 'asc' },
+      }),
+      this.prisma.leaveRequest.findMany({
+        where: { workspaceId, status: 'PENDING', startDate: { lte: run.periodEnd }, endDate: { gte: run.periodStart } },
+        include: { employee: { select: { id: true, employeeCode: true, fullName: true } } },
+      }),
+      this.prisma.hrmsWorkforceRequest.findMany({
+        where: {
+          workspaceId,
+          status: 'PENDING',
+          requestType: { in: ['ATTENDANCE_REGULARIZATION', 'OVERTIME', 'WORK_FROM_HOME'] },
+          targetDate: { gte: run.periodStart, lte: run.periodEnd },
+        },
+        include: { employee: { select: { id: true, employeeCode: true, fullName: true } } },
+      }),
+      this.prisma.hrmsPayrollRetroAdjustment.findMany({
+        where: { workspaceId, status: { in: ['PENDING_REVIEW', 'APPROVED'] }, targetPeriodKey: { lte: run.periodKey } },
+        include: { employee: { select: { id: true, employeeCode: true, fullName: true } } },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ]);
+
+    return {
+      runId: run.id,
+      periodKey: run.periodKey,
+      attendanceModuleSubscribed: auth.state.features.attendanceModuleSubscribed,
+      attendanceCutoffAt: run.attendanceCutoffAt,
+      attendanceReconciledAt: run.attendanceReconciledAt,
+      attendanceReconciledById: run.attendanceReconciledById,
+      openDiscrepancies,
+      pendingLeaves,
+      pendingWorkforceRequests: pendingRequests,
+      retroAdjustments,
+      readyForFinalization:
+        !auth.state.features.attendanceModuleSubscribed ||
+        Boolean(run.attendanceReconciledAt) ||
+        openDiscrepancies.length === 0,
+    };
+  }
+
+  /**
+   * Executes attendance reconciliation up to the payroll cut-off, optionally waiving remaining open
+   * discrepancies with an audit note, and stamps attendanceReconciledAt so payroll can finalize cleanly.
+   */
+  async reconcileAttendanceForRun(
+    actorId: string,
+    workspaceId: string,
+    runId: string,
+    options?: { waiveOpenDiscrepancies?: boolean; note?: string },
+  ) {
+    await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_PREPARE, PermissionKey.HRMS_PAYROLL_APPROVE],
+      { write: true, feature: 'hrms_payroll' },
+    );
+    const run = await this.prisma.hrmsPayrollRun.findFirst({ where: { id: runId, workspaceId } });
+    if (!run) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
+    if (run.status === 'FINALIZED' || run.status === 'REVERSED') {
+      throw new ConflictException({ code: 'RUN_FINALIZED', message: 'Cannot re-reconcile a finalized payroll run.' });
+    }
+
+    const fromKey = run.periodStart.toISOString().slice(0, 10);
+    const toKey = run.periodEnd.toISOString().slice(0, 10);
+    if (this.attendanceReconciliation) {
+      await this.attendanceReconciliation.reconcileWorkspaceRange(workspaceId, fromKey, toKey, {
+        actorId,
+        createHolidayAndLeaveRows: false,
+      });
+    }
+
+    if (options?.waiveOpenDiscrepancies) {
+      await this.prisma.attendanceRecord.updateMany({
+        where: { workspaceId, date: { gte: run.periodStart, lte: run.periodEnd }, discrepancyStatus: 'OPEN' },
+        data: {
+          discrepancyStatus: 'WAIVED',
+          discrepancyResolutionNote: options.note || `Waived during payroll cut-off reconciliation (${run.runNumber})`,
+          resolvedById: actorId,
+          resolvedAt: new Date(),
+        },
+      });
+    }
+
+    const remainingOpen = await this.prisma.attendanceRecord.count({
+      where: { workspaceId, date: { gte: run.periodStart, lte: run.periodEnd }, discrepancyStatus: 'OPEN' },
+    });
+
+    if (remainingOpen > 0 && !options?.waiveOpenDiscrepancies) {
+      throw new ConflictException({
+        code: 'OPEN_DISCREPANCIES_REMAIN',
+        message: `${remainingOpen} attendance discrepancy record(s) remain OPEN. Resolve them or confirm waiveOpenDiscrepancies with a reason.`,
+        remainingOpen,
+      });
+    }
+
+    const now = new Date();
+    const updated = await this.prisma.hrmsPayrollRun.update({
+      where: { id: run.id },
+      data: {
+        attendanceCutoffAt: now,
+        attendanceReconciledAt: now,
+        attendanceReconciledById: actorId,
+        unresolvedDiscrepancyCount: remainingOpen,
+      },
+    });
+
+    await this.audit.log({
+      workspaceId,
+      actorId,
+      category: 'PAYROLL',
+      action: 'PAYROLL_ATTENDANCE_CUTOFF_RECONCILED',
+      resourceType: 'HrmsPayrollRun',
+      resourceId: run.id,
+      summary: `Reconciled attendance cut-off for ${run.runNumber} (waived=${Boolean(options?.waiveOpenDiscrepancies)})`,
+    });
+
+    return this.getAttendanceCutoffStatus(actorId, workspaceId, updated.id);
+  }
+
+  async listRetroAdjustments(actorId: string, workspaceId: string, status?: string) {
+    await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_VIEW, PermissionKey.HRMS_PAYROLL_PREPARE],
+      { feature: 'hrms_payroll' },
+    );
+    return this.prisma.hrmsPayrollRetroAdjustment.findMany({
+      where: {
+        workspaceId,
+        ...(status && status !== 'ALL' ? { status: status.toUpperCase() } : {}),
+      },
+      include: {
+        employee: { select: { id: true, employeeCode: true, fullName: true, department: { select: { name: true } } } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async decideRetroAdjustment(
+    actorId: string,
+    workspaceId: string,
+    adjustmentId: string,
+    decision: 'APPROVE' | 'REJECT',
+    note?: string,
+  ) {
+    await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_APPROVE, PermissionKey.HRMS_PAYROLL_PREPARE],
+      { write: true, feature: 'hrms_payroll' },
+    );
+    const adj = await this.prisma.hrmsPayrollRetroAdjustment.findFirst({ where: { id: adjustmentId, workspaceId } });
+    if (!adj) throw new NotFoundException({ code: 'RETRO_ADJUSTMENT_NOT_FOUND', message: 'Retro adjustment not found.' });
+    if (adj.status !== 'PENDING_REVIEW') return adj;
+    return this.prisma.hrmsPayrollRetroAdjustment.update({
+      where: { id: adj.id },
+      data: {
+        status: decision === 'APPROVE' ? 'APPROVED' : 'REJECTED',
+        approvedById: actorId,
+        approvedAt: new Date(),
+        reason: note ? `${adj.reason} | Review: ${note}` : adj.reason,
+      },
+    });
   }
 
   /**
@@ -1709,6 +2087,16 @@ export class HrmsPayrollRunsService {
       await tx.hrmsPayrollArrear.updateMany({
         where: { workspaceId, appliedPayrollRunId: original.id, status: 'APPLIED' },
         data: { status: 'PENDING_PAYOUT', appliedPayrollRunId: null },
+      });
+
+      await tx.hrmsPayrollRetroAdjustment.updateMany({
+        where: { workspaceId, appliedRunId: original.id, status: 'APPLIED' },
+        data: { status: 'APPROVED', appliedRunId: null },
+      });
+
+      await tx.attendanceRecord.updateMany({
+        where: { workspaceId, payrollRunId: original.id },
+        data: { payrollRunId: null, payrollLockedAt: null },
       });
 
       const deductedReps = await tx.hrmsLoanRepayment.findMany({

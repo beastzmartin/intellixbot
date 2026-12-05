@@ -1,295 +1,381 @@
 'use client';
 
-import React, { useState } from 'react';
-import {
-  SlidersHorizontal,
-  Clock,
-  Calendar,
-  AlertCircle,
-  Save,
-  CheckCircle2,
-  Shield,
-  Fingerprint,
-} from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { SlidersHorizontal, ArrowLeft, Check, AlertCircle } from 'lucide-react';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
+import { hrApi, AttendanceSettingsData } from '@/lib/api/hr.api';
 import { Button } from '@/components/ui/Button';
-import { Badge } from '@/components/ui/Badge';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 
-export default function AttendanceSettingsPage() {
-  const { activeWorkspace } = useWorkspace();
-  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+const WEEKDAYS = [
+  { num: 1, label: 'Mon' },
+  { num: 2, label: 'Tue' },
+  { num: 3, label: 'Wed' },
+  { num: 4, label: 'Thu' },
+  { num: 5, label: 'Fri' },
+  { num: 6, label: 'Sat' },
+  { num: 7, label: 'Sun' },
+];
 
-  const [settings, setSettings] = useState({
-    shiftStartTime: '09:00',
-    shiftEndTime: '18:00',
+export default function AttendanceSettingsPage() {
+  const { activeWorkspaceId, activeWorkspace, hasPermission } = useWorkspace();
+  const canManage = hasPermission('attendance.manage');
+  const hasHrms = Boolean(activeWorkspace?.enabledModules?.includes('hrms'));
+
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [form, setForm] = useState<AttendanceSettingsData>({
+    workspaceId: '',
+    timezone: 'UTC',
+    workStartTime: '09:00',
+    workEndTime: '18:00',
+    workingDays: [1, 2, 3, 4, 5],
+    weeklyHolidays: [6, 7],
     graceMinutes: 15,
-    halfDayHours: 4,
-    minOvertimeMinutes: 60,
-    overtimeMultiplier: 1.5,
-    weekendDays: ['SATURDAY', 'SUNDAY'],
-    autoSyncIntervalMinutes: 15,
-    allowMobilePunch: true,
-    requireLocationForMobilePunch: false,
+    halfDayThresholdRatio: 0.55,
+    overtimeEnabled: true,
+    overtimeRequiresApproval: true,
+    overtimeThresholdMinutes: null,
+    requireCheckoutAfterHours: 14,
+    geofenceEnforcement: 'FLAG_DISCREPANCY',
+    allowRemoteCheckIn: true,
+    allowWfh: true,
+    lateDeduction: {
+      enabled: false,
+      thresholdMinutes: 15,
+      latesPerHalfDay: 3,
+      latesPerFullDay: 6,
+    },
+    activePolicyVersion: null,
   });
 
-  const handleSave = (e: React.FormEvent) => {
-    e.preventDefault();
-    setSavedNotice('Attendance and shift policies updated successfully.');
-    setTimeout(() => setSavedNotice(null), 3500);
+  useEffect(() => {
+    if (!activeWorkspaceId) return;
+    let cancelled = false;
+    setLoading(true);
+    hrApi
+      .getAttendanceSettings(activeWorkspaceId)
+      .then((data) => {
+        if (!cancelled && data) setForm(data);
+      })
+      .catch((err: any) => {
+        if (!cancelled) setNotice({ type: 'error', text: err?.message || 'Unable to load attendance settings.' });
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeWorkspaceId]);
+
+  const toggleWorkday = (dayNum: number) => {
+    setForm((prev) => {
+      const nextWorking = prev.workingDays.includes(dayNum)
+        ? prev.workingDays.filter((d) => d !== dayNum)
+        : [...prev.workingDays, dayNum].sort((a, b) => a - b);
+      const nextOff = WEEKDAYS.map((w) => w.num).filter((n) => !nextWorking.includes(n));
+      return { ...prev, workingDays: nextWorking, weeklyHolidays: nextOff };
+    });
   };
 
-  const toggleWeekend = (day: string) => {
-    setSettings((prev) => ({
-      ...prev,
-      weekendDays: prev.weekendDays.includes(day)
-        ? prev.weekendDays.filter((d) => d !== day)
-        : [...prev.weekendDays, day],
-    }));
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeWorkspaceId || !canManage) return;
+    try {
+      setSaving(true);
+      const saved = await hrApi.updateAttendanceSettings(activeWorkspaceId, form);
+      setForm(saved);
+      setNotice({ type: 'success', text: 'Attendance rules saved to workspace configuration.' });
+    } catch (err: any) {
+      setNotice({ type: 'error', text: err?.message || 'Failed to save attendance settings.' });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
-    <div className="space-y-6 max-w-4xl">
-      {/* Header */}
+    <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-extrabold text-foreground tracking-tight flex items-center gap-2.5">
-              <SlidersHorizontal className="w-6 h-6 text-primary" />
-              <span>Attendance & Shift Policies</span>
-            </h1>
-            <Badge variant="outline" className="text-[10px] font-semibold text-primary border-primary/30 bg-primary/10">
-              Workspace Scope
-            </Badge>
+          <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
+            <Link href="/attendance" className="hover:text-foreground inline-flex items-center gap-1">
+              <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
+              <span>Attendance Dashboard</span>
+            </Link>
+            <span>/</span>
+            <span className="text-foreground">Settings</span>
           </div>
+          <h1 className="text-2xl font-bold text-foreground tracking-tight flex items-center gap-2.5">
+            <SlidersHorizontal className="w-5 h-5 text-muted-foreground" strokeWidth={1.5} />
+            <span>Attendance & Shift Policy Settings</span>
+          </h1>
           <p className="text-xs text-muted-foreground mt-1">
-            Configure default working hours, grace periods, overtime rules, and weekend definitions for {activeWorkspace?.name || 'this workspace'}.
+            Configure working hours, grace periods, geofence rules, and payroll late deduction policies for{' '}
+            {activeWorkspace?.name || 'your workspace'} ({form.timezone}).
           </p>
         </div>
 
-        <Button size="sm" onClick={handleSave} className="gap-1.5 text-xs font-semibold self-start sm:self-auto">
-          <Save className="w-4 h-4" />
-          <span>Save Changes</span>
-        </Button>
+        {hasHrms && (
+          <Link
+            href="/hrms/policies"
+            className="text-xs font-medium px-3 py-1.5 rounded-lg border border-border bg-surface text-foreground hover:bg-surface-hover self-start"
+          >
+            Open Scoped HRMS Policies
+          </Link>
+        )}
       </div>
 
-      {savedNotice && (
-        <div className="p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-xs text-emerald-600 dark:text-emerald-400 font-medium flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{savedNotice}</span>
+      {notice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`p-3 rounded-lg border text-xs flex items-center gap-2 ${
+            notice.type === 'success'
+              ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-700 dark:text-emerald-400'
+              : 'bg-destructive/10 border-destructive/20 text-destructive'
+          }`}
+        >
+          {notice.type === 'success' ? (
+            <Check className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+          ) : (
+            <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+          )}
+          <span>{notice.text}</span>
         </div>
       )}
 
-      <form onSubmit={handleSave} className="space-y-6">
-        {/* Working Hours & Shift Rules */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base flex items-center gap-2">
-              <Clock className="w-4 h-4 text-primary" />
-              <span>Standard Shift & Hours</span>
-            </CardTitle>
-            <CardDescription className="text-xs">
-              Default daily work shift applied to all employees without a custom shift assignment.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-foreground mb-1">Shift Start Time</label>
-                <Input
-                  type="time"
-                  value={settings.shiftStartTime}
-                  onChange={(e) => setSettings({ ...settings, shiftStartTime: e.target.value })}
-                  required
-                />
-              </div>
+      {loading ? (
+        <Card className="p-8 text-center text-xs text-muted-foreground">Loading attendance rules...</Card>
+      ) : (
+        <form onSubmit={handleSave} className="space-y-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Standard Shift & Working Days</CardTitle>
+                <CardDescription className="text-xs">
+                  Fallback workspace schedule used whenever an employee has no explicit HRMS shift assignment.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4 text-xs">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="work-start-time" className="block font-medium text-foreground mb-1">
+                      Work Start Time
+                    </label>
+                    <Input
+                      id="work-start-time"
+                      type="time"
+                      value={form.workStartTime}
+                      disabled={!canManage}
+                      onChange={(e) => setForm({ ...form, workStartTime: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="work-end-time" className="block font-medium text-foreground mb-1">
+                      Work End Time
+                    </label>
+                    <Input
+                      id="work-end-time"
+                      type="time"
+                      value={form.workEndTime}
+                      disabled={!canManage}
+                      onChange={(e) => setForm({ ...form, workEndTime: e.target.value })}
+                    />
+                  </div>
+                </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-foreground mb-1">Shift End Time</label>
-                <Input
-                  type="time"
-                  value={settings.shiftEndTime}
-                  onChange={(e) => setSettings({ ...settings, shiftEndTime: e.target.value })}
-                  required
-                />
-              </div>
-            </div>
+                <div>
+                  <span className="block font-medium text-foreground mb-2">Working Days</span>
+                  <div className="flex flex-wrap gap-2">
+                    {WEEKDAYS.map((day) => {
+                      const active = form.workingDays.includes(day.num);
+                      return (
+                        <button
+                          key={day.num}
+                          type="button"
+                          disabled={!canManage}
+                          onClick={() => toggleWorkday(day.num)}
+                          aria-pressed={active}
+                          className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
+                            active
+                              ? 'border-foreground bg-foreground text-background'
+                              : 'border-border bg-surface text-muted-foreground hover:text-foreground'
+                          }`}
+                        >
+                          {day.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-border">
-              <div>
-                <label className="block text-xs font-semibold text-foreground mb-1">
-                  Grace Period for Late Arrival (Minutes)
-                </label>
-                <Input
-                  type="number"
-                  min="0"
-                  max="60"
-                  value={settings.graceMinutes}
-                  onChange={(e) => setSettings({ ...settings, graceMinutes: Number(e.target.value) })}
-                  required
-                />
-                <p className="text-[11px] text-muted-foreground mt-1">
-                  Punches within {settings.graceMinutes} minutes after shift start are counted as on-time.
-                </p>
-              </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="grace-minutes" className="block font-medium text-foreground mb-1">
+                      Grace Period (mins)
+                    </label>
+                    <Input
+                      id="grace-minutes"
+                      type="number"
+                      min={0}
+                      max={180}
+                      disabled={!canManage}
+                      value={form.graceMinutes}
+                      onChange={(e) => setForm({ ...form, graceMinutes: Number(e.target.value) })}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="missing-punch-hrs" className="block font-medium text-foreground mb-1">
+                      Missing Check-Out Flag (hrs)
+                    </label>
+                    <Input
+                      id="missing-punch-hrs"
+                      type="number"
+                      min={4}
+                      max={24}
+                      disabled={!canManage}
+                      value={form.requireCheckoutAfterHours}
+                      onChange={(e) => setForm({ ...form, requireCheckoutAfterHours: Number(e.target.value) })}
+                    />
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
 
-              <div>
-                <label className="block text-xs font-semibold text-foreground mb-1">
-                  Half-Day Threshold (Minimum Hours)
-                </label>
-                <Input
-                  type="number"
-                  min="1"
-                  max="8"
-                  value={settings.halfDayHours}
-                  onChange={(e) => setSettings({ ...settings, halfDayHours: Number(e.target.value) })}
-                  required
-                />
-                <p className="text-[11px] text-muted-foreground mt-1">
-                  Employees working less than {settings.halfDayHours} hours will be marked as Half Day.
-                </p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Overtime Policy */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 text-primary" />
-              <span>Overtime Policy</span>
-            </CardTitle>
-            <CardDescription className="text-xs">
-              Determine how extra hours beyond standard shifts are audited and rewarded.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-foreground mb-1">
-                  Minimum Overtime Duration (Minutes)
-                </label>
-                <Input
-                  type="number"
-                  min="15"
-                  step="15"
-                  value={settings.minOvertimeMinutes}
-                  onChange={(e) => setSettings({ ...settings, minOvertimeMinutes: Number(e.target.value) })}
-                  required
-                />
-                <p className="text-[11px] text-muted-foreground mt-1">
-                  Minimum extra time required after shift end before overtime starts accruing.
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-foreground mb-1">
-                  Overtime Pay Multiplier (Rate)
-                </label>
-                <Input
-                  type="number"
-                  min="1.0"
-                  max="3.0"
-                  step="0.1"
-                  value={settings.overtimeMultiplier}
-                  onChange={(e) => setSettings({ ...settings, overtimeMultiplier: Number(e.target.value) })}
-                  required
-                />
-                <p className="text-[11px] text-muted-foreground mt-1">
-                  Rate applied to calculated overtime hours in HR & payroll reports (e.g. 1.5x).
-                </p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Weekend Definitions */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base flex items-center gap-2">
-              <Calendar className="w-4 h-4 text-primary" />
-              <span>Weekend & Non-Working Days</span>
-            </CardTitle>
-            <CardDescription className="text-xs">
-              Select days considered official weekly off-days for this workspace.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="flex flex-wrap gap-2">
-              {['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'].map((day) => {
-                const isSelected = settings.weekendDays.includes(day);
-                return (
-                  <button
-                    key={day}
-                    type="button"
-                    onClick={() => toggleWeekend(day)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                      isSelected
-                        ? 'bg-primary text-primary-foreground shadow-xs'
-                        : 'bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground'
-                    }`}
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Geofencing, Overtime & Late Deductions</CardTitle>
+                <CardDescription className="text-xs">
+                  Controls Location Intelligence enforcement, remote check-ins, and payroll late LOP triggers.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4 text-xs">
+                <div>
+                  <label htmlFor="geofence-mode" className="block font-medium text-foreground mb-1">
+                    Geofence Enforcement Mode
+                  </label>
+                  <select
+                    id="geofence-mode"
+                    disabled={!canManage}
+                    value={form.geofenceEnforcement}
+                    onChange={(e) =>
+                      setForm({ ...form, geofenceEnforcement: e.target.value as 'WARN' | 'BLOCK' | 'FLAG_DISCREPANCY' })
+                    }
+                    className="w-full h-9 rounded-lg border border-border bg-input px-3 text-xs text-foreground"
                   >
-                    {day.charAt(0) + day.slice(1).toLowerCase()}
-                  </button>
-                );
-              })}
-            </div>
-            <p className="text-[11px] text-muted-foreground mt-2">
-              Punches on selected weekend days will be flagged as Weekend Overtime in monthly reports.
-            </p>
-          </CardContent>
-        </Card>
+                    <option value="FLAG_DISCREPANCY">Allow Punch & Flag Discrepancy for Payroll Cut-off</option>
+                    <option value="BLOCK">Block Check-In Outside Approved Geofence</option>
+                    <option value="WARN">Warn Only (Audit Stamp)</option>
+                  </select>
+                </div>
 
-        {/* Biometric Integration Settings */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base flex items-center gap-2">
-              <Fingerprint className="w-4 h-4 text-primary" />
-              <span>Biometric Sync & Punch Options</span>
-            </CardTitle>
-            <CardDescription className="text-xs">
-              Hardware device communication and self-service punch permissions.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-foreground mb-1">
-                Hardware Auto-Sync Interval (Minutes)
-              </label>
-              <Input
-                type="number"
-                min="5"
-                max="120"
-                value={settings.autoSyncIntervalMinutes}
-                onChange={(e) => setSettings({ ...settings, autoSyncIntervalMinutes: Number(e.target.value) })}
-                required
-              />
-            </div>
+                <div className="space-y-2.5 pt-1">
+                  <label className="flex items-center justify-between gap-3 cursor-pointer">
+                    <span className="font-medium text-foreground">Allow Remote / Field Check-In</span>
+                    <input
+                      type="checkbox"
+                      disabled={!canManage}
+                      checked={form.allowRemoteCheckIn}
+                      onChange={(e) => setForm({ ...form, allowRemoteCheckIn: e.target.checked })}
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-3 cursor-pointer">
+                    <span className="font-medium text-foreground">Calculate Overtime Above Shift Threshold</span>
+                    <input
+                      type="checkbox"
+                      disabled={!canManage}
+                      checked={form.overtimeEnabled}
+                      onChange={(e) => setForm({ ...form, overtimeEnabled: e.target.checked })}
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-3 cursor-pointer">
+                    <span className="font-medium text-foreground">Apply Policy Late Arrival LOP Deduction</span>
+                    <input
+                      type="checkbox"
+                      disabled={!canManage}
+                      checked={form.lateDeduction.enabled}
+                      onChange={(e) =>
+                        setForm({ ...form, lateDeduction: { ...form.lateDeduction, enabled: e.target.checked } })
+                      }
+                    />
+                  </label>
+                </div>
 
-            <div className="flex items-center gap-3 pt-2 border-t border-border">
-              <input
-                type="checkbox"
-                id="allowMobilePunch"
-                checked={settings.allowMobilePunch}
-                onChange={(e) => setSettings({ ...settings, allowMobilePunch: e.target.checked })}
-                className="w-4 h-4 rounded text-primary focus:ring-primary border-border"
-              />
-              <label htmlFor="allowMobilePunch" className="text-xs font-semibold text-foreground cursor-pointer">
-                Allow Web & Mobile Portal Self-Punch (Check-in / Check-out button)
-              </label>
-            </div>
-          </CardContent>
-        </Card>
+                {form.lateDeduction.enabled && (
+                  <div className="grid grid-cols-3 gap-2 pt-2 border-t border-border">
+                    <div>
+                      <label htmlFor="late-thresh" className="block text-[11px] text-muted-foreground mb-1">
+                        Min Late (mins)
+                      </label>
+                      <Input
+                        id="late-thresh"
+                        type="number"
+                        min={1}
+                        disabled={!canManage}
+                        value={form.lateDeduction.thresholdMinutes}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            lateDeduction: { ...form.lateDeduction, thresholdMinutes: Number(e.target.value) },
+                          })
+                        }
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="lates-half" className="block text-[11px] text-muted-foreground mb-1">
+                        Lates / Half-Day
+                      </label>
+                      <Input
+                        id="lates-half"
+                        type="number"
+                        min={1}
+                        disabled={!canManage}
+                        value={form.lateDeduction.latesPerHalfDay}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            lateDeduction: { ...form.lateDeduction, latesPerHalfDay: Number(e.target.value) },
+                          })
+                        }
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="lates-full" className="block text-[11px] text-muted-foreground mb-1">
+                        Lates / Full-Day
+                      </label>
+                      <Input
+                        id="lates-full"
+                        type="number"
+                        min={1}
+                        disabled={!canManage}
+                        value={form.lateDeduction.latesPerFullDay}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            lateDeduction: { ...form.lateDeduction, latesPerFullDay: Number(e.target.value) },
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </div>
 
-        <div className="flex items-center justify-end gap-3 pt-2">
-          <Button type="submit" size="md" className="font-semibold gap-1.5">
-            <Save className="w-4 h-4" />
-            <span>Save All Policies</span>
-          </Button>
-        </div>
-      </form>
+          {canManage && (
+            <div className="flex justify-end">
+              <Button type="submit" size="sm" loading={saving}>
+                Save Attendance Policy Settings
+              </Button>
+            </div>
+          )}
+        </form>
+      )}
     </div>
   );
 }

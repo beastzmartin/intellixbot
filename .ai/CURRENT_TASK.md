@@ -1,5 +1,33 @@
 # Active Task Specification
 
+## Completed (2026-12-05): Deep Integration — Existing Attendance Module with HRMS (`backend/` + `web-frontend/` + `mobile-frontend/`)
+- **Status**: `COMPLETED` in code & verified via PG16 E2E + unit suites + Web/Mobile typecheck & tests (signed-in browser/device visual walkthrough deferred, §61). Report: `docs/product/HRMS_ATTENDANCE_DEEP_INTEGRATION_REPORT.md`; `DEC-232`–`DEC-234`.
+- **Deliverables**:
+  - Schema & migration `20261231010000_hrms_attendance_deep_integration` (`rollback.sql` included) applied to `task_management_dev` and `task_management_hierarchy_test`.
+  - Pure `hr/domain/attendance-calculator.ts` & `hr/services/attendance-reconciliation.service.ts`; unified `AttendanceService`, `LeaveService`, `LocationOperationsService`, `HrmsLeaveService`, `HrmsShiftsHolidaysService`, `HrmsEmployeesService`, `HrmsOffboardingService`, `HrmsPayrollRunsService`, `HrmsAccessService`, `DashboardStatisticsService`.
+  - Web APIs/pages (`/attendance`, `/attendance/settings`, `/attendance/corrections`, `/attendance/devices`, `/attendance/reports`, `/leave`, `/hrms/employees/[employeeId]`, `/hrms/payroll/runs`) & Mobile APIs/screens (`AttendanceHomeScreen`, `AttendanceHistoryScreen`, `HrmsEmployeeProfileScreen`, `leave/api.ts`).
+  - Unit tests (`backend/test/unit/hr/attendance-calculator.spec.ts`) and PG16 E2E suite (`backend/test/e2e/hrms-attendance-deep-integration.e2e-spec.ts`).
+
+## Completed (2026-12-05): HRMS Part 04 — Employee Lifecycle & Talent Management Platform (`backend/` + `web-frontend/` + `mobile-frontend/`)
+- **Status**: `COMPLETED` in code, `PARTIALLY VERIFIED` (live signed-in browser/device walkthrough, live HTTP PG E2E for Part 04 routes, and deploying migration to `task_management_dev` deferred). See `DEC-228`–`DEC-231` and `.ai/KNOWN_ISSUES.md` §60.
+- **Deliverables**:
+  - Prisma schema + PostgreSQL migration `20261229000000_hrms_lifecycle_talent` (26 lifecycle/talent models + `HrmsWorkspaceSettings` careers/retention fields).
+  - DTOs (`hrms-lifecycle.dto.ts`), 6 backend services (`hrms-recruitment`, `hrms-onboarding`, `hrms-performance`, `hrms-learning`, `hrms-assets-helpdesk`, `hrms-offboarding`), `hrms-lifecycle.controller.ts`, `hrms-public-careers.controller.ts`, RBAC grievance isolation (16 new permissions), 7 SaaS sub-features, private storage guards (`HRMS_CANDIDATE_RESUME`, `HRMS_GRIEVANCE_ATTACHMENT`), AI feature flags (`hrms.ai_*` with mandatory human review), 8 notification events, Outbox coordinator wiring, navigation registry, and OpenAPI contract export.
+  - 7 authenticated Web screens (`/hrms/recruitment`, `/onboarding`, `/performance`, `/learning`, `/assets`, `/helpdesk`, `/offboarding`), 1 public careers portal (`/careers/[workspaceSlug]`), longest-prefix `route-access.ts` guards, and 4 Mobile parity screens (`HrmsOnboardingScreen`, `HrmsPerformanceScreen`, `HrmsLearningAssetsScreen`, `HrmsHelpdeskScreen`) with 9 new `notInPersonal` capabilities.
+- **Verification**: Prisma `validate`/`generate`/`migrate deploy` (47 migrations on `task_management_hrms_test`) exit 0; backend touched-module `tsc` -> `HRMS_LIFECYCLE_TSC_OK`, Jest (`hrms-lifecycle`, `hrms-payroll`, `hrms-workforce`, `hrms`) **4 suites, 56/56 PASS**; web filtered `tsc` -> `WEB_TSC_OK`, `npm test` **37 suites, 205/205 PASS**; mobile `check:permissions-drift` (297/297) & `check:api-drift` OK, ESLint 0 errors, `hrms.test.ts` **5/5 PASS**, `src/` `tsc` -> `MOBILE_SRC_TSC_OK`.
+
+## Completed (2026-12-05): Mobile premium UI/UX transformation
+
+- **Status**: `COMPLETED` (system + shell + Tasks/Location/Home), `PARTIALLY VERIFIED` (no device). Commit only the mobile design/UI paths listed in `mobile-frontend/docs/PREMIUM_UI_UX_IMPLEMENTATION_REPORT.md` §8.
+- **Remaining**: per-screen passes for task detail, edit, AI creator, approvals/ideas detail, projects, reports (UIX-003); SVG icons after approval (DEC-226).
+
+
+## Completed (2026-12-05): Platform allowances, Billing & Plan, integrations split
+
+- **Status**: `COMPLETED` in code, `PARTIALLY VERIFIED` (ALW-004). Uncommitted on `feat/mobile-app`; commit only these paths.
+- **Deliverables**: backend `prisma/schema.prisma` (`PlatformAllowanceGrant` only), migrations `20261230000000_platform_allowances` and `20261230010000_platform_allowance_periods`, `saas/platform/saas-scheduler.service.ts`, `saas/core/allowances.service.ts` (new), `saas/core/saas-core.module.ts`, `saas/core/platform-settings.service.ts`, `saas/core/entitlements.service.ts`, `saas/billing/billing.service.ts`, `saas/modular/{modular-billing,modular-portal,modular-admin}.service.ts`, `saas/modular/modular.controllers.ts`, `workspaces/services/workspaces.service.ts`, seat-limit messages in `invitations/services/invitations.service.ts` and `people/services/account-provisioning.service.ts`, `user-context/constants/navigation-registry.constant.ts`, `test/unit/platform-allowances.spec.ts`; `contracts/api/openapi.json`; web `app/settings/page.tsx`, `app/billing/page.tsx`, `components/billing/ModularBilling.tsx`, `components/admin/pages/billing.tsx`, `lib/api/billing.api.ts`, `lib/navigation/navigation-fallback.ts`, `lib/navigation/navigation-registry.ts`; mobile `src/api/generated/openapi.ts`.
+- **Verification**: see `.ai/PROGRESS.md` (same date).
+
 ## Completed (2026-12-05): Automation Studio Part 1 — audit, wallet compatibility and foundation
 
 - **Status**: `COMPLETED` (foundation), `BLOCKED` for paid execution (AUTO-BLK-001). Uncommitted on `feat/mobile-app` (other sessions' files are also uncommitted there; commit only the paths listed below).
@@ -1180,3 +1208,6 @@
 - **Verification**:
   - Backend: `npx tsc --noEmit` (0 errors), `npx jest` (`26/26` suites, `159/159` PASS including `unified-add-task.spec.ts`), `npm run openapi:export`, `npm run build` (0 errors), live HTTP E2E smoke test on compiled `dist/main.js` passing (`200`/`201`/`400` validation checks).
   - Web Frontend: `npm test` (`11/11` suites, `44/44` PASS including `unified-add-task.test.ts`), `NEXT_DIST_DIR=.next-verify npm run build` (`43/43` routes PASS), and final `npm run typecheck` (0 errors).
+
+## HRMS Part 05 — DONE (2026-12-05)
+Deliverables: ESS `/hrms/me`, Manager hub `/hrms/team`, `/hrms/analytics`, upgraded `/hrms/settings`, automation service, mobile screens, migration 20261231000000. Verification in docs/product/HRMS_ECOSYSTEM_IMPLEMENTATION_REPORT.md.

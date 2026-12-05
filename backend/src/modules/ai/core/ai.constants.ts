@@ -57,6 +57,14 @@ export const AI_FEATURE_GROUPS: Record<
       'reports.ai_analysis': 'Detailed analysis',
     },
   },
+  hrms: {
+    label: 'HRMS AI Assistants (Human Review Required)',
+    features: {
+      'hrms.ai_jd': 'Draft job descriptions & interview criteria',
+      'hrms.ai_resume_summary': 'Summarize candidate profile facts',
+      'hrms.ai_review_draft': 'Polish developmental review feedback',
+    },
+  },
 };
 
 export function featureMatches(rule: string, feature: string): boolean {

@@ -1,10 +1,17 @@
 import {evaluateCapability} from '../../src/access/capabilities';
 import {apiPaths} from '../../src/config/api';
 import {
+  HrmsAnalyticsDashboardSchema,
+  HrmsAssetItemSchema,
   HrmsDashboardSchema,
   HrmsDirectorySchema,
   HrmsDocumentSchema,
+  HrmsEmployeePortalSchema,
   HrmsExpenseClaimSchema,
+  HrmsHelpdeskTicketSchema,
+  HrmsManagerHubSchema,
+  HrmsOffboardingCaseSchema,
+  HrmsOnboardingListSchema,
   HrmsPayslipListSchema,
 } from '../../src/features/hrms/api';
 import type {ConfirmedScope} from '../../src/features/workspaces/types';
@@ -56,6 +63,72 @@ describe('Mobile HRMS capabilities, paths & schemas', () => {
     expect(evaluateCapability('hrms.payslipsSelf', personal, emptyOrg)).toBe('denied');
     expect(evaluateCapability('hrms.expensesApply', personal, emptyOrg)).toBe('denied');
     expect(evaluateCapability('hrms.expensesApprove', personal, emptyOrg)).toBe('denied');
+    expect(evaluateCapability('hrms.recruitment', personal, emptyOrg)).toBe('denied');
+    expect(evaluateCapability('hrms.onboarding', personal, emptyOrg)).toBe('denied');
+    expect(evaluateCapability('hrms.performance', personal, emptyOrg)).toBe('denied');
+    expect(evaluateCapability('hrms.learning', personal, emptyOrg)).toBe('denied');
+    expect(evaluateCapability('hrms.assets', personal, emptyOrg)).toBe('denied');
+    expect(evaluateCapability('hrms.helpdesk', personal, emptyOrg)).toBe('denied');
+    expect(evaluateCapability('hrms.grievancesSubmit', personal, emptyOrg)).toBe('denied');
+    expect(evaluateCapability('hrms.grievancesManage', personal, emptyOrg)).toBe('denied');
+    expect(evaluateCapability('hrms.offboarding', personal, emptyOrg)).toBe('denied');
+    expect(evaluateCapability('hrms.selfService', personal, emptyOrg)).toBe('denied');
+    expect(evaluateCapability('hrms.managerHub', personal, emptyOrg)).toBe('denied');
+    expect(evaluateCapability('hrms.analytics', personal, emptyOrg)).toBe('denied');
+  });
+
+  it('validates Part 05 self-service, manager hub, and analytics capabilities, paths and schemas', () => {
+    const emptyOrg = new Map();
+    const mgrScope = makeScope({
+      grants: new Set(['hrms.view', 'hrms.leave.approve', 'hrms.analytics.view']),
+    });
+    expect(evaluateCapability('hrms.selfService', mgrScope, emptyOrg)).toBe('allowed');
+    expect(evaluateCapability('hrms.managerHub', mgrScope, emptyOrg)).toBe('allowed');
+    expect(evaluateCapability('hrms.analytics', mgrScope, emptyOrg)).toBe('allowed');
+
+    const empScope = makeScope({grants: new Set(['hrms.view'])});
+    expect(evaluateCapability('hrms.selfService', empScope, emptyOrg)).toBe('allowed');
+    expect(evaluateCapability('hrms.managerHub', empScope, emptyOrg)).toBe('denied');
+    expect(evaluateCapability('hrms.analytics', empScope, emptyOrg)).toBe('denied');
+
+    expect(apiPaths.workspaceHrmsMePortal('ws-1')).toBe('/workspaces/ws-1/hrms/me/portal');
+    expect(apiPaths.workspaceHrmsMeCorrections('ws-1')).toBe('/workspaces/ws-1/hrms/me/correction-requests');
+    expect(apiPaths.workspaceHrmsTaxDeclarations('ws-1')).toBe('/workspaces/ws-1/hrms/tax-declarations');
+    expect(apiPaths.workspaceHrmsManagerHub('ws-1')).toBe('/workspaces/ws-1/hrms/manager/hub');
+    expect(apiPaths.workspaceHrmsManagerTransfers('ws-1')).toBe('/workspaces/ws-1/hrms/manager/transfer-requests');
+    expect(apiPaths.workspaceHrmsAnalyticsDashboard('ws-1')).toBe('/workspaces/ws-1/hrms/analytics/dashboard');
+
+    expect(
+      HrmsEmployeePortalSchema.parse({
+        fiscalYear: '2026-27',
+        linkedEmployee: {id: 'e1', employeeCode: 'EMP-0001', fullName: 'Asha Rao', status: 'ACTIVE'},
+      }).linkedEmployee?.employeeCode,
+    ).toBe('EMP-0001');
+    expect(
+      HrmsManagerHubSchema.parse({
+        summary: {teamSize: 5, presentToday: 4, onLeaveToday: 1, wfhToday: 0},
+        availability: [],
+      }).summary?.teamSize,
+    ).toBe(5);
+    expect(
+      HrmsAnalyticsDashboardSchema.parse({
+        workforce: {activeHeadcount: 12, retentionRatePct: 95, departmentDistribution: [{name: 'Engineering', count: 7}]},
+        payroll: {restricted: true, reason: 'RBAC'},
+      }).payroll?.restricted,
+    ).toBe(true);
+  });
+
+  it('isolates grievance investigation capability unless hrms.grievances.manage is explicitly granted', () => {
+    const standard = makeScope();
+    const emptyOrg = new Map();
+    expect(evaluateCapability('hrms.grievancesManage', standard, emptyOrg)).toBe('denied');
+
+    const investigator = makeScope({
+      grants: new Set([...standard.grants, 'hrms.grievances.manage', 'hrms.grievances.submit', 'hrms.onboarding.view']),
+    });
+    expect(evaluateCapability('hrms.grievancesManage', investigator, emptyOrg)).toBe('allowed');
+    expect(evaluateCapability('hrms.grievancesSubmit', investigator, emptyOrg)).toBe('allowed');
+    expect(evaluateCapability('hrms.onboarding', investigator, emptyOrg)).toBe('allowed');
   });
 
   it('isolates payroll capability from ordinary HR Admin unless explicitly granted', () => {
@@ -104,6 +177,13 @@ describe('Mobile HRMS capabilities, paths & schemas', () => {
     expect(apiPaths.workspaceHrmsPayslips('ws-1')).toBe('/workspaces/ws-1/hrms/payroll/payslips');
     expect(apiPaths.workspaceHrmsExpenses('ws-1')).toBe('/workspaces/ws-1/hrms/payroll/expenses');
     expect(apiPaths.workspaceHrmsLoans('ws-1')).toBe('/workspaces/ws-1/hrms/payroll/loans');
+    expect(apiPaths.workspaceHrmsOnboardingPlans('ws-1')).toBe('/workspaces/ws-1/hrms/lifecycle/onboarding/plans');
+    expect(apiPaths.workspaceHrmsReviews('ws-1')).toBe('/workspaces/ws-1/hrms/lifecycle/performance/reviews');
+    expect(apiPaths.workspaceHrmsLearningPrograms('ws-1')).toBe('/workspaces/ws-1/hrms/lifecycle/learning/programs');
+    expect(apiPaths.workspaceHrmsAssets('ws-1')).toBe('/workspaces/ws-1/hrms/lifecycle/assets');
+    expect(apiPaths.workspaceHrmsHelpdeskTickets('ws-1')).toBe('/workspaces/ws-1/hrms/lifecycle/helpdesk/tickets');
+    expect(apiPaths.workspaceHrmsGrievances('ws-1')).toBe('/workspaces/ws-1/hrms/lifecycle/grievances');
+    expect(apiPaths.workspaceHrmsOffboarding('ws-1')).toBe('/workspaces/ws-1/hrms/lifecycle/offboarding/cases');
 
     const dash = HrmsDashboardSchema.parse({
       subscription: {available: true, isPersonal: false, status: 'ACTIVE', access: 'FULL', seatLimit: 20, seatsUsed: 4},
@@ -180,5 +260,50 @@ describe('Mobile HRMS capabilities, paths & schemas', () => {
       status: 'PENDING_APPROVAL',
     });
     expect(claim.claimNumber).toBe('EXP-2026-0001');
+
+    const onboarding = HrmsOnboardingListSchema.parse({
+      tasksModuleSubscribed: true,
+      items: [
+        {
+          id: 'plan-1',
+          status: 'IN_PROGRESS',
+          progressPct: 40,
+          probationStatus: 'IN_PROBATION',
+          tasks: [{id: 't1', title: 'IT Provisioning', phase: 'PRE_JOINING', assigneeRole: 'IT', status: 'PENDING', linkedTaskId: 'task-1'}],
+        },
+      ],
+    });
+    expect(onboarding.items[0]?.tasks[0]?.linkedTaskId).toBe('task-1');
+
+    const asset = HrmsAssetItemSchema.parse({
+      id: 'asset-1',
+      assetTag: 'AST-001',
+      name: 'MacBook Pro 14',
+      category: 'LAPTOP',
+      condition: 'GOOD',
+      status: 'ASSIGNED',
+      assignments: [{id: 'asgn-1', acknowledgedAt: null}],
+    });
+    expect(asset.assetTag).toBe('AST-001');
+
+    const ticket = HrmsHelpdeskTicketSchema.parse({
+      id: 'tkt-1',
+      ticketNumber: 'HRD-2026-0001',
+      category: 'HR_QUERY',
+      subject: 'Address update',
+      priority: 'MEDIUM',
+      status: 'OPEN',
+      isConfidential: false,
+    });
+    expect(ticket.ticketNumber).toBe('HRD-2026-0001');
+
+    const offboarding = HrmsOffboardingCaseSchema.parse({
+      id: 'off-1',
+      caseNumber: 'OFF-2026-0001',
+      separationType: 'RESIGNATION',
+      status: 'CLEARANCE_IN_PROGRESS',
+      requestedLastWorkingDate: '2026-08-31T00:00:00.000Z',
+    });
+    expect(offboarding.caseNumber).toBe('OFF-2026-0001');
   });
 });

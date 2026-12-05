@@ -13,7 +13,7 @@
 import {parsePhoneNumber, isValidPhoneNumber} from 'libphonenumber-js';
 import type {CountryCode} from 'libphonenumber-js';
 import React, {useState, useCallback, useRef} from 'react';
-import {View, TextInput, TouchableOpacity, FlatList, StyleSheet, type StyleProp, type ViewStyle, } from 'react-native';
+import {View, TextInput, TouchableOpacity, FlatList, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 
 import {Modal} from '../../../design/components/Modal';
 import {Text} from '../../../design/components/Text';

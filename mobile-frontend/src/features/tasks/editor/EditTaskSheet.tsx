@@ -20,8 +20,8 @@ import {Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet
 
 import {useCapability} from '../../../access/usePermission';
 import {DateField} from '../../../components/DateField';
-import {Modal} from '../../../design/components/Modal';
 import {Button} from '../../../design/components/Button';
+import {Modal} from '../../../design/components/Modal';
 import {Text} from '../../../design/components/Text';
 import {radius, spacing, useTheme} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';

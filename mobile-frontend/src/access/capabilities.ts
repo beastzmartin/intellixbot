@@ -354,6 +354,18 @@ export const CAPABILITIES = {
   'hrms.payslipsSelf': {scope: 'workspace', all: [], any: ['hrms.payslips.self', 'hrms.payroll.view'], notInPersonal: true, source: 'hrms-payroll-runs.service.ts listPayslips()'},
   'hrms.expensesApply': {scope: 'workspace', all: ['hrms.expenses.apply'], notInPersonal: true, source: 'hrms-expenses-benefits.service.ts createExpenseClaim()'},
   'hrms.expensesApprove': {scope: 'workspace', all: ['hrms.expenses.approve'], notInPersonal: true, source: 'hrms-expenses-benefits.service.ts decideExpenseClaim()'},
+  'hrms.recruitment': {scope: 'workspace', all: [], any: ['hrms.recruitment.view', 'hrms.recruitment.manage'], notInPersonal: true, source: 'hrms-recruitment.service.ts getPipelineBoard()'},
+  'hrms.onboarding': {scope: 'workspace', all: [], any: ['hrms.onboarding.view', 'hrms.onboarding.manage'], notInPersonal: true, source: 'hrms-onboarding.service.ts listPlans()'},
+  'hrms.performance': {scope: 'workspace', all: [], any: ['hrms.performance.view', 'hrms.performance.manage'], notInPersonal: true, source: 'hrms-performance.service.ts listReviews()'},
+  'hrms.learning': {scope: 'workspace', all: [], any: ['hrms.learning.view', 'hrms.learning.manage'], notInPersonal: true, source: 'hrms-learning.service.ts listProgramsAndEnrollments()'},
+  'hrms.assets': {scope: 'workspace', all: [], any: ['hrms.assets.view', 'hrms.assets.manage'], notInPersonal: true, source: 'hrms-assets-helpdesk.service.ts listAssets()'},
+  'hrms.helpdesk': {scope: 'workspace', all: [], any: ['hrms.helpdesk.submit', 'hrms.helpdesk.manage'], notInPersonal: true, source: 'hrms-assets-helpdesk.service.ts listTickets()'},
+  'hrms.grievancesSubmit': {scope: 'workspace', all: [], any: ['hrms.grievances.submit', 'hrms.grievances.manage'], notInPersonal: true, source: 'hrms-assets-helpdesk.service.ts createGrievance()'},
+  'hrms.grievancesManage': {scope: 'workspace', all: ['hrms.grievances.manage'], notInPersonal: true, source: 'hrms-assets-helpdesk.service.ts updateOrEscalateGrievance()'},
+  'hrms.offboarding': {scope: 'workspace', all: [], any: ['hrms.offboarding.view', 'hrms.offboarding.manage'], notInPersonal: true, source: 'hrms-offboarding.service.ts listCases()'},
+  'hrms.selfService': {scope: 'workspace', all: ['hrms.view'], notInPersonal: true, source: 'hrms-self-service.service.ts getEmployeePortalSummary()'},
+  'hrms.managerHub': {scope: 'workspace', all: [], any: ['hrms.leave.approve', 'hrms.workforce.approve', 'hrms.expenses.approve'], notInPersonal: true, source: 'hrms-self-service.service.ts getManagerHubSummary()'},
+  'hrms.analytics': {scope: 'workspace', all: ['hrms.analytics.view'], notInPersonal: true, source: 'hrms-analytics.service.ts getAnalyticsDashboard()'},
 } as const satisfies Record<string, Capability>;
 
 export type CapabilityId = keyof typeof CAPABILITIES;

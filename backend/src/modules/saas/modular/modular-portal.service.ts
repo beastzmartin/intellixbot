@@ -4,6 +4,7 @@ import { generateStructuredPdfUnicode } from '../../reports/services/report-expo
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { BillingService } from '../billing/billing.service';
+import { AllowanceKind, AllowancesService } from '../core/allowances.service';
 import { CATALOG_BY_KEY, parseJson } from '../core/catalog';
 import { EntitlementsService } from '../core/entitlements.service';
 import { PlatformSettingsService } from '../core/platform-settings.service';
@@ -27,6 +28,7 @@ export class ModularPortalService {
     private readonly subscriptions: SubscriptionsService,
     private readonly entitlements: EntitlementsService,
     private readonly settings: PlatformSettingsService,
+    private readonly allowanceService: AllowancesService,
   ) {}
 
   view = (u: string, w: string) => this.authz.assertPermission(u, PermissionKey.BILLING_VIEW, { workspaceId: w });
@@ -159,6 +161,30 @@ export class ModularPortalService {
   async checkout(userId: string, workspaceId: string, d: ModularRequest & { provider: 'MANUAL' | 'ONLINE' }, key?: string) {
     await assertBillingAction(this.authz, userId, workspaceId, 'subscription');
     const intent = await this.modularBilling.quote(workspaceId, d);
+    return this.modularBilling.checkout(userId, workspaceId, intent, { provider: d.provider, idempotencyKey: key });
+  }
+
+  // ------------------------------------------------------------- Allowances
+
+  /** Free and bought workspaces (for the signed-in owner) and member slots (for this workspace). */
+  async allowances(userId: string, workspaceId: string) {
+    await this.view(userId, workspaceId);
+    const [workspaces, members, activeMembers] = await Promise.all([
+      this.allowanceService.workspaces(userId),
+      this.allowanceService.members(workspaceId),
+      this.prisma.workspaceMembership.count({ where: { workspaceId, status: { in: ['ACTIVE', 'INVITED'] } } }),
+    ]);
+    return { workspaces, members: { ...members, used: activeMembers }, overdue: await this.allowanceService.overdue(workspaceId) };
+  }
+
+  async allowanceQuote(userId: string, workspaceId: string, d: { kind: AllowanceKind; quantity: number; mode?: 'ADD' | 'RENEW' }) {
+    await assertBillingAction(this.authz, userId, workspaceId, 'subscription');
+    return this.modularBilling.allowanceQuote(workspaceId, { ...d, mode: d.mode || 'ADD', ownerId: userId });
+  }
+
+  async allowanceCheckout(userId: string, workspaceId: string, d: { kind: AllowanceKind; quantity: number; mode?: 'ADD' | 'RENEW'; provider: 'MANUAL' | 'ONLINE' }, key?: string) {
+    await assertBillingAction(this.authz, userId, workspaceId, 'subscription');
+    const intent = await this.modularBilling.allowanceQuote(workspaceId, { kind: d.kind, quantity: d.quantity, mode: d.mode || 'ADD', ownerId: userId });
     return this.modularBilling.checkout(userId, workspaceId, intent, { provider: d.provider, idempotencyKey: key });
   }
 

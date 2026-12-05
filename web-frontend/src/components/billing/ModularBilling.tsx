@@ -11,6 +11,10 @@ import { label, money, toMinor } from '@/lib/admin/format';
 import { cn } from '@/lib/utils';
 import { AiUsageBilling } from '@/components/settings/AiUsageBilling';
 import {
+  AllowanceKind,
+  AllowanceMode,
+  AllowanceQuote,
+  AllowanceView,
   MarketModule,
   ModularCycle,
   ModularOverview,
@@ -24,7 +28,7 @@ import {
 import { saasApi } from '@/lib/api/saas.api';
 import { ProtectedFile, SeatStrip, Statement, dateOnly, daysUntil } from './parts';
 
-export type BillingTab = 'overview' | 'modules' | 'seats' | 'ai' | 'wallet' | 'payments' | 'details' | 'plans' | 'usage';
+export type BillingTab = 'overview' | 'modules' | 'seats' | 'limits' | 'ai' | 'wallet' | 'payments' | 'details' | 'plans' | 'usage';
 type Tab = BillingTab;
 export type LegacySection = 'plan' | 'usage' | 'wallet' | 'details';
 type Note = { tone: 'success' | 'info' | 'error'; text: string } | null;
@@ -115,6 +119,7 @@ export function ModularBilling({
                 ...(showPlans ? ([['plans', 'Plans']] as Array<[Tab, string]>) : []),
                 ['modules', 'Modules'],
                 ...(hasModules ? ([['seats', 'Seats']] as Array<[Tab, string]>) : []),
+                ['limits', 'Workspaces & members'],
                 ['usage', 'Usage and limits'],
                 ...(billingCan(b, 'ai') || b.permissions?.view || b.canManage ? ([['ai', 'AI credits']] as Array<[Tab, string]>) : []),
                 ['wallet', 'Wallet'],
@@ -155,6 +160,18 @@ export function ModularBilling({
                 }}
               />
             )}
+            {tab === 'limits' && (
+              <Allowances
+                b={b}
+                workspaceId={workspaceId}
+                onError={fail}
+                onOrdered={async (o, provider) => {
+                  if (o.checkoutUrl && provider === 'ONLINE') return window.location.assign(o.checkoutUrl);
+                  await changed(o.status === 'SUCCEEDED' ? 'Added.' : `Order placed. Invoice ${o.invoice?.invoiceNumber || ''} is waiting for payment.`);
+                  if (o.status === 'PENDING') setPaying(o.paymentId);
+                }}
+              />
+            )}
             {tab === 'seats' && <Seats workspaceId={workspaceId} onChanged={() => void load()} onError={fail} />}
             {tab === 'payments' && <Payments b={b} workspaceId={workspaceId} onPay={setPaying} onCancel={async (id) => { try { setB(await billingApi.cancelOrder(workspaceId, id)); setNote({ tone: 'success', text: 'Order cancelled. Its invoice is void.' }); } catch (e) { fail(e); } }} onError={fail} />}
             {tab === 'plans' && legacy('plan')}
@@ -169,6 +186,159 @@ export function ModularBilling({
       {schedule && b && <ScheduleDialog b={b} workspaceId={workspaceId} onClose={() => setSchedule(false)} onSaved={(v) => { setB(v); setNote({ tone: 'success', text: 'Saved. These changes apply from your next renewal.' }); }} />}
       {renew && b && <RenewDialog b={b} workspaceId={workspaceId} onClose={() => setRenew(false)} onOrdered={async (o) => { setRenew(false); if (o.checkoutUrl) return window.location.assign(o.checkoutUrl); await changed('Renewal invoice issued.'); setPaying(o.paymentId); }} />}
     </>
+  );
+}
+
+// ------------------------------------------------------------- Allowances
+
+function Allowances({ b, workspaceId, onOrdered, onError }: { b: ModularOverview; workspaceId: string; onOrdered: (o: import('@/lib/api/billing.api').OrderResult, p: PayProvider) => Promise<void>; onError: (e: unknown) => void }) {
+  const [v, setV] = useState<AllowanceView | null>(null);
+  const [buying, setBuying] = useState<{ kind: AllowanceKind; mode: AllowanceMode; quantity: number } | null>(null);
+  const reload = useCallback(() => billingApi.allowances(workspaceId).then(setV, onError), [workspaceId, onError]);
+  useEffect(() => {
+    void reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspaceId]);
+  if (!v) return <p className="text-sm text-muted-foreground">Loading…</p>;
+  const cards = [
+    { kind: 'WORKSPACE' as const, title: 'Workspaces you own', used: v.workspaces.owned, a: v.workspaces, text: 'Counts every business workspace you own. Your personal space is not counted.', unit: 'workspace' },
+    { kind: 'MEMBER' as const, title: 'Members in this workspace', used: v.members.used, a: v.members, text: 'Active and invited members of this workspace.', unit: 'member slot' },
+  ];
+  return (
+    <div className="space-y-4">
+      {v.overdue && (
+        <Notice>
+          {v.overdue === 'MEMBERS'
+            ? 'This workspace is read-only: its extra member slots were not renewed. Renew them, or remove members down to the allowance.'
+            : 'This workspace is read-only: your extra workspaces were not renewed. Renew them to reopen it.'}
+        </Notice>
+      )}
+      <div className="grid gap-4 md:grid-cols-2">
+        {cards.map(({ kind, title, used, a, text, unit }) => {
+          const full = a.limit !== null && used >= a.limit;
+          const ends = a.periodEnd ? new Date(a.periodEnd) : null;
+          const running = Boolean(ends && ends > new Date() && a.paid > 0);
+          return (
+            <section key={kind} className="space-y-3 rounded-2xl border border-border bg-surface p-5">
+              <div className="flex items-baseline justify-between gap-3">
+                <h2 className="text-sm font-semibold">{title}</h2>
+                <span className={cn('font-mono text-lg tabular-nums', full && 'text-amber-600 dark:text-amber-400')}>
+                  {used}
+                  <span className="text-sm text-muted-foreground"> / {a.limit === null ? 'unlimited' : a.limit}</span>
+                </span>
+              </div>
+              <p className="text-xs text-muted-foreground">{text}</p>
+              {a.free !== null && (
+                <p className="text-xs text-muted-foreground">
+                  {a.free} free{a.extra > 0 ? ` + ${a.extra} extra` : ''}
+                  {a.priceMinor > 0 ? ` · each extra ${unit} ${money(a.priceMinor, a.currency)} per month` : ''}
+                </p>
+              )}
+              {running && ends && (
+                <p className="text-xs text-muted-foreground">
+                  {a.paid} paid monthly · renews on {dateOnly(ends.toISOString())}. A renewal invoice is issued before that date.
+                </p>
+              )}
+              {!running && ends && a.paid === 0 && <p className="text-xs text-amber-600 dark:text-amber-400">Paid slots ended on {dateOnly(ends.toISOString())}.</p>}
+              {a.free !== null &&
+                (a.priceMinor > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" variant={full ? 'primary' : 'secondary'} onClick={() => setBuying({ kind, mode: 'ADD', quantity: 1 })} disabled={!b.canManage}>
+                      Add {unit}s
+                    </Button>
+                    {ends && (
+                      <Button size="sm" variant="ghost" onClick={() => setBuying({ kind, mode: 'RENEW', quantity: Math.max(1, a.paid || a.extra) })} disabled={!b.canManage}>
+                        {running ? 'Renew now or change' : 'Renew'}
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  full && <p className="text-xs text-muted-foreground">Contact the platform administrator for more.</p>
+                ))}
+            </section>
+          );
+        })}
+      </div>
+      {buying && (
+        <AllowanceDialog
+          b={b}
+          workspaceId={workspaceId}
+          kind={buying.kind}
+          mode={buying.mode}
+          initial={buying.quantity}
+          onClose={() => setBuying(null)}
+          onOrdered={async (o, p) => {
+            setBuying(null);
+            await onOrdered(o, p);
+            void reload();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function AllowanceDialog({ b, workspaceId, kind, mode, initial, onClose, onOrdered }: { b: ModularOverview; workspaceId: string; kind: AllowanceKind; mode: AllowanceMode; initial: number; onClose: () => void; onOrdered: (o: import('@/lib/api/billing.api').OrderResult, p: PayProvider) => Promise<void> }) {
+  const options: Array<[PayProvider, string]> = [
+    ...(b.paymentOptions.manual ? ([['MANUAL', 'UPI or bank transfer']] as Array<[PayProvider, string]>) : []),
+    ...(b.paymentOptions.online ? ([['ONLINE', 'Card or netbanking (online)']] as Array<[PayProvider, string]>) : []),
+  ];
+  const [provider, setProvider] = useState<PayProvider>(options[0]?.[0] || 'MANUAL');
+  const [quantity, setQuantity] = useState(String(initial));
+  const [q, setQ] = useState<AllowanceQuote | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [key] = useState(() => crypto.randomUUID());
+  const n = Number(quantity);
+  const valid = Number.isInteger(n) && n >= 1 && n <= 1000;
+  useEffect(() => {
+    if (!valid) return setQ(null);
+    let live = true;
+    billingApi.allowanceQuote(workspaceId, { kind, quantity: n, mode }).then(
+      (r) => live && (setQ(r), setErr(null)),
+      (e) => live && setErr((e as Error).message),
+    );
+    return () => {
+      live = false;
+    };
+  }, [workspaceId, kind, mode, n, valid]);
+  const noun = kind === 'WORKSPACE' ? 'workspaces' : 'member slots';
+  return (
+    <Modal
+      title={mode === 'RENEW' ? `Renew ${noun}` : `Add ${noun}`}
+      description={
+        mode === 'RENEW'
+          ? 'Pays for the next month. Choose fewer to drop slots from then on.'
+          : 'Billed monthly. New slots join your current period, so you pay only for the days left in it. Added once the payment is confirmed.'
+      }
+      onClose={() => !busy && onClose()}
+    >
+      <div className="space-y-4">
+        <Field name={mode === 'RENEW' ? 'Slots for next month' : 'How many'} type="number" value={quantity} onChange={setQuantity} hint={valid ? undefined : 'Enter 1 to 1000.'} />
+        {q && <Statement heading="Order" meta={`${dateOnly(q.allowance.periodStart)} – ${dateOnly(q.allowance.periodEnd)}`} lines={q.lines} currency={q.currency} subtotalMinor={q.subtotalMinor} discountMinor={q.discountMinor} taxDetails={q.taxDetails} totalMinor={q.totalMinor} />}
+        {options.length ? <Choice name="Pay with" value={provider} onChange={(v) => setProvider(v as PayProvider)} options={options} /> : <Notice>No payment method is available yet. Contact support.</Notice>}
+        {err && <Notice>{err}</Notice>}
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={onClose} disabled={busy}>Back</Button>
+          <Button
+            loading={busy}
+            disabled={!q || !valid || !options.length}
+            onClick={async () => {
+              setBusy(true);
+              setErr(null);
+              try {
+                await onOrdered(await billingApi.allowanceCheckout(workspaceId, { kind, quantity: n, mode, provider }, `${key}:${mode}:${n}:${provider}`), provider);
+              } catch (e) {
+                setErr((e as Error).message);
+                setBusy(false);
+              }
+            }}
+          >
+            {provider === 'ONLINE' ? 'Pay online' : 'Place order'}
+          </Button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 

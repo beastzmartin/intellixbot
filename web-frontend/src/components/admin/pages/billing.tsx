@@ -698,6 +698,7 @@ function SettingsForm({ s, catalog, manage, onSaved }: { s: any; catalog: any[];
   const [f, setF] = useState<Record<string, string>>({
     trialDays: String(s.trialDays), trialMemberLimit: String(s.trialMemberLimit), graceDays: String(s.graceDays), orderValidityDays: String(s.orderValidityDays), renewalNoticeDays: String(s.renewalNoticeDays),
     currencies: s.currencies.join(', '), taxMode: s.taxMode, taxRate: String(s.taxRateBps / 100), sellerName: s.sellerName, sellerAddress: s.sellerAddress, sellerTaxId: s.sellerTaxId, sellerStateCode: s.sellerStateCode, sellerCountry: s.sellerCountry, sacCode: s.sacCode, invoicePrefix: s.invoicePrefix, receiptPrefix: s.receiptPrefix, expiredAccess: s.expiredAccess, hrmsExpiredPolicy: s.hrmsExpiredPolicy || 'INHERIT',
+    freeWorkspaces: s.freeWorkspaces == null ? '' : String(s.freeWorkspaces), workspacePrice: fromMinor(s.workspacePriceMinor ?? 0), freeMembers: s.freeMembers == null ? '' : String(s.freeMembers), memberPrice: fromMinor(s.memberPriceMinor ?? 0),
   });
   const [trialEnabled, setTrialEnabled] = useState<boolean>(s.trialEnabled);
   const [manual, setManual] = useState<boolean>(s.manualEnabled);
@@ -721,7 +722,9 @@ function SettingsForm({ s, catalog, manage, onSaved }: { s: any; catalog: any[];
           onSaved(
             await adminSend('PUT', '/billing/settings', {
               trialEnabled, manualEnabled: manual, trialDays: n('trialDays'), trialMemberLimit: n('trialMemberLimit'), trialExcludedFeatures: excluded, graceDays: n('graceDays'), orderValidityDays: n('orderValidityDays'), renewalNoticeDays: n('renewalNoticeDays'),
-              currencies: f.currencies.split(',').map((x) => x.trim().toUpperCase()).filter(Boolean), taxMode: f.taxMode, taxRateBps: Math.round(Number(f.taxRate) * 100), sellerName: f.sellerName, sellerAddress: f.sellerAddress, sellerTaxId: f.sellerTaxId, sellerStateCode: f.sellerStateCode, sellerCountry: f.sellerCountry.toUpperCase(), sacCode: f.sacCode, invoicePrefix: f.invoicePrefix.toUpperCase(), receiptPrefix: f.receiptPrefix.toUpperCase(), expiredAccess: f.expiredAccess, hrmsExpiredPolicy: f.hrmsExpiredPolicy, reason,
+              currencies: f.currencies.split(',').map((x) => x.trim().toUpperCase()).filter(Boolean), taxMode: f.taxMode, taxRateBps: Math.round(Number(f.taxRate) * 100), sellerName: f.sellerName, sellerAddress: f.sellerAddress, sellerTaxId: f.sellerTaxId, sellerStateCode: f.sellerStateCode, sellerCountry: f.sellerCountry.toUpperCase(), sacCode: f.sacCode, invoicePrefix: f.invoicePrefix.toUpperCase(), receiptPrefix: f.receiptPrefix.toUpperCase(), expiredAccess: f.expiredAccess, hrmsExpiredPolicy: f.hrmsExpiredPolicy,
+              freeWorkspaces: f.freeWorkspaces.trim() === '' ? null : n('freeWorkspaces'), workspacePriceMinor: toMinor(f.workspacePrice) ?? 0, freeMembers: f.freeMembers.trim() === '' ? null : n('freeMembers'), memberPriceMinor: toMinor(f.memberPrice) ?? 0,
+              reason,
             }),
           );
           setOk(true);
@@ -742,6 +745,14 @@ function SettingsForm({ s, catalog, manage, onSaved }: { s: any; catalog: any[];
             <legend className="mb-2 text-sm font-medium">Held back during the trial</legend>
             <div className="grid gap-1.5 sm:grid-cols-3">{features.map((c) => <Check key={c.key} name={c.name} checked={excluded.includes(c.key)} disabled={!manage} onChange={(on) => setExcluded(on ? [...excluded, c.key] : excluded.filter((k) => k !== c.key))} />)}</div>
           </fieldset>
+        </div>
+      </Panel>
+      <Panel title="Workspaces and members" hint="Free allowance for every customer. Beyond it, customers pay monthly per extra slot in Billing & Plan. Leave a free count empty for no limit.">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field name="Free workspaces per owner" value={f.freeWorkspaces} onChange={set('freeWorkspaces')} disabled={!manage} hint="Business workspaces; the personal space is not counted" />
+          <Field name="Price per extra workspace, per month" value={f.workspacePrice} onChange={set('workspacePrice')} disabled={!manage} hint="In the first currency. 0 = not for sale" />
+          <Field name="Free members per workspace" value={f.freeMembers} onChange={set('freeMembers')} disabled={!manage} hint="Applies where the plan sets no member limit" />
+          <Field name="Price per extra member, per month" value={f.memberPrice} onChange={set('memberPrice')} disabled={!manage} hint="0 = not for sale. Unpaid slots hold the workspace read-only after the grace period" />
         </div>
       </Panel>
       <Panel title="Renewals and expiry">
@@ -824,6 +835,7 @@ export function ModularAccount({ workspaceId }: { workspaceId: string }) {
               <Button variant="secondary" onClick={() => setDialog('comp')}>Grant complimentary modules</Button>
             </div>
           )}
+          <AllowancePanel workspaceId={workspaceId} ownerId={w.ownerId} manage={manage} />
           <Panel title="History">
             <PlainTable rows={w.events} empty="No changes." columns={[{ key: 'd', name: 'When', render: (e) => when(e.createdAt) }, { key: 't', name: 'Change', render: (e) => label(e.type) }, { key: 's', name: 'Status', render: (e) => e.toStatus ? `${label(e.fromStatus || '—')} → ${label(e.toStatus)}` : '—' }, { key: 'b', name: 'By', render: (e) => label(e.source) }, { key: 'r', name: 'Reason', render: (e) => e.reason || '—' }]} />
           </Panel>
@@ -834,6 +846,55 @@ export function ModularAccount({ workspaceId }: { workspaceId: string }) {
       {dialog && typeof dialog === 'object' && dialog.kind === 'price' && <PriceDialog workspaceId={workspaceId} item={dialog.item} onClose={() => setDialog(null)} onSaved={setData} />}
       {dialog && typeof dialog === 'object' && dialog.kind === 'seats' && <SeatsDialog workspaceId={workspaceId} item={dialog.item} onClose={() => setDialog(null)} onSaved={setData} />}
     </LoadState>
+  );
+}
+
+/** Free and extra workspaces of the owner, and member slots of this workspace, with manual adjustments. */
+function AllowancePanel({ workspaceId, ownerId, manage }: { workspaceId: string; ownerId: string | null; manage: boolean }) {
+  const path = `/billing/allowances?workspaceId=${encodeURIComponent(workspaceId)}${ownerId ? `&userId=${encodeURIComponent(ownerId)}` : ''}`;
+  const { data, error, loading, reload, setData } = useAdmin<any>(path);
+  const [adjust, setAdjust] = useState<null | 'WORKSPACE' | 'MEMBER'>(null);
+  const rows = data
+    ? [
+        ...(data.workspaces ? [{ kind: 'WORKSPACE' as const, name: 'Workspaces (owner)', used: data.workspaces.owned, ...data.workspaces }] : []),
+        { kind: 'MEMBER' as const, name: 'Members (this workspace)', ...data.members },
+      ]
+    : [];
+  return (
+    <Panel title="Workspaces and members">
+      <LoadState error={error} loading={loading} has={Boolean(data)} onRetry={reload}>
+        <ul className="divide-y divide-border">
+          {rows.map((r) => (
+            <li key={r.kind} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+              <span>{r.name}</span>
+              <span className="text-xs tabular-nums text-muted-foreground">
+                {r.used} of {r.limit ?? 'unlimited'}{r.free != null ? ` · ${r.free} free + ${r.extra} extra` : ''}
+                {r.paid > 0 && r.periodEnd ? ` · ${r.paid} paid until ${dateOnly(r.periodEnd)}` : ''}
+              </span>
+              {manage && r.free != null && <Button size="sm" variant="ghost" onClick={() => setAdjust(r.kind)}>Adjust</Button>}
+            </li>
+          ))}
+        </ul>
+      </LoadState>
+      {adjust && <AllowanceDialog kind={adjust} workspaceId={workspaceId} ownerId={ownerId} onClose={() => setAdjust(null)} onSaved={(v) => { setData({ ...data, ...v }); setAdjust(null); }} />}
+    </Panel>
+  );
+}
+
+function AllowanceDialog({ kind, workspaceId, ownerId, onClose, onSaved }: { kind: 'WORKSPACE' | 'MEMBER'; workspaceId: string; ownerId: string | null; onClose: () => void; onSaved: (v: any) => void }) {
+  const [qty, setQty] = useState('1');
+  const n = Number(qty);
+  return (
+    <ActionDialog
+      title={kind === 'WORKSPACE' ? 'Adjust extra workspaces' : 'Adjust extra member slots'}
+      description="Positive adds slots free of charge with no end date; negative removes them. Existing workspaces and members are never removed."
+      confirm="Save"
+      onClose={onClose}
+      disabled={!Number.isInteger(n) || n === 0}
+      onConfirm={async (reason) => onSaved(await adminSend('POST', '/billing/allowances', { kind, quantity: n, reason, ...(kind === 'WORKSPACE' ? { userId: ownerId } : { workspaceId }) }))}
+    >
+      <Field name="Change by" value={qty} onChange={(v) => setQty(v.replace(/[^\d-]/g, ''))} hint="e.g. 2 or -1" />
+    </ActionDialog>
   );
 }
 

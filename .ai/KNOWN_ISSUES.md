@@ -1,3 +1,39 @@
+## 61. Deep Integration: Attendance Module with HRMS (2026-12-05)
+
+- **DEEP-ATT-001** (`INFO` — deferred verification): Interactive signed-in web walkthrough (`/attendance`, `/attendance/settings`, `/attendance/corrections`, `/attendance/devices`, `/hrms/employees/[employeeId]`, `/hrms/payroll/runs`) and native mobile device walkthrough (`AttendanceHomeScreen`, `AttendanceHistoryScreen`, `HrmsEmployeeProfileScreen`) were not executed in a live browser/emulator during this session. Backend calculations, PG16 E2E multi-subscription workflows, Web `tsc` + `npm test`, and Mobile `tsc` + ESLint + Jest are all verified passing.
+- **DEEP-ATT-002** (`INFO` — by design): Physical biometric hardware middleware (`ZKTeco`/`Anviz`/`Hikvision` push listeners) is not part of this deployment; `/attendance/devices` renders live 30-day capture source counts across Web/Mobile, Location GPS geofencing, Leave sync, and HR manual/regularizations while displaying `INTEGRATION_NOT_CONFIGURED` honestly for hardware terminals (`DEC-234`).
+
+## 60. HRMS Part 04 — Employee Lifecycle & Talent Management (2026-12-05)
+
+- **LFC-001** (`INFO` — deferred verification): Live signed-in web browser walkthrough across `/hrms/recruitment`, `/onboarding`, `/performance`, `/learning`, `/assets`, `/helpdesk`, `/offboarding`, and `/careers/[workspaceSlug]`, native mobile device walkthrough (`HrmsOnboardingScreen`, `HrmsPerformanceScreen`, `HrmsLearningAssetsScreen`, `HrmsHelpdeskScreen`), and live PostgreSQL HTTP E2E specs for Part 04 routes have not yet been executed. All core domain safeguards (duplicate-free conversion, AI `humanReviewRequired`, Tasks-subscribed vs standalone onboarding, weighted performance scoring + non-auto-rating insights, skill gap deficits, AES-256-GCM grievance sealing + conflict-of-interest exclusion + RBAC isolation, offboarding asset-recovery lock + Last Owner Rule, web route guards, and mobile capabilities/schemas) are verified by automated unit tests (`56/56` backend, `205/205` web, `5/5` mobile).
+- **LFC-002** (`DEPLOYMENT`): Migration `20261229000000_hrms_lifecycle_talent` is verified on disposable PostgreSQL 16 DB `task_management_hrms_test` (all 47 migrations clean); run `npx prisma migrate deploy` against `task_management_dev` before starting local dev servers.
+- **LFC-003** (`MOBILE`): Mobile resume/grievance binary attachment upload and native PDF viewing for offer/relieving letters remain follow-ups pending approved native document/file-sharing modules (DEC-132 / MOB9-002); mobile currently supports onboarding checklists, goals & published review acknowledgment, training enrollments & asset acknowledgments, and HR helpdesk tickets / confidential or anonymous grievance submission.
+
+## 58. Platform allowances, Billing & Plan, integrations split (2026-12-05)
+
+## 59. Mobile premium UI/UX transformation (2026-12-05)
+
+- **UIX-001** No SVG renderer: icons are View-drawn until DEC-226 is approved.
+- **UIX-002** Fonts not bundled (only `assets/fonts/FONTS.md`); native falls back to system fonts. The web preview maps the names to local faces (`web-preview/index.html`).
+- **UIX-003** Not redesigned screen-by-screen (inherit tokens/components only): task detail, edit task, AI creator, voice, approval/idea detail, idea convert, projects tabs, reports detail, analytics, org chart, onboarding. No Help screen exists.
+- **UIX-004** ~140 raw `fontSize` values and 10 files using RN `Text` directly remain (Tasks detail/editor).
+- **UIX-005** Web preview only: native-stack back arrow invisible, browser focus outline on inputs, frozen tabs miss emulated scheme change until reload.
+- **UIX-006** No haptics (no approved module, DEC-227).
+- **UIX-007** No device/simulator, screen reader or largest-text verification.
+- **UIX-008** QA backend returned 500 for today's attendance on `task_management_location_intel_test` (backend build vs DB; not UI).
+- **UIX-009** Auth logo image fails to load in the preview (branding URL), pre-existing.
+- **UIX-010** Comment reaction emoji are API values and were kept.
+- ESLint: 67 warnings on changed files (inline geometry in `Icon.tsx` like `Glyph.tsx`; rest pre-existing lines).
+
+
+- **ALW-001** (`RESOLVED` — DEC-224): slots are billed monthly with prorated adds, renewal invoices and a read-only hold after the grace period.
+- **ALW-002** (`INFO`): the member allowance only applies where the plan sets no member cap (modular and free). Legacy plans with their own seat limit, and trials (`billing.trial.memberLimit`), keep their limit. Existing members above the new cap are never removed; only new invites/adds are blocked.
+- **ALW-003** (`INFO`): a workspace slot belongs to the buyer (the signed-in owner), paid from the workspace they are in; personal workspaces cannot buy (no subscription).
+- **ALW-004** (`VERIFICATION`): no signed-in browser walkthrough of `/billing?tab=limits`, Settings → Integrations or Super Admin → Billing settings; other sessions' dev servers held :3000/:4000 on an 8 GB machine. Typecheck, unit tests, OpenAPI export, mobile drift and migration deploy are done.
+- **ALW-006** (`INFO`): renewal invoices are always manual (UPI/bank); if manual payments are switched off or no payment method exists, the scheduler logs a warning and the customer must renew from Billing & Plan (online works there). An ADD order paid after its period already ended grants nothing useful; manual orders lapse after `billing.manual.orderValidityDays`, so this needs a very late verification.
+- **ALW-007** (`INFO`): `prisma format` was run on the shared schema; it re-aligned whitespace in other sessions' models (no semantic change, `git diff -w` shows only additions).
+- **ALW-005** (`DEPLOYMENT`): defaults (5 / 3) take effect immediately on deploy; set prices in Super Admin → Billing → Settings before customers hit the limits, otherwise they see "contact the platform administrator".
+
 ## 57. HRMS Part 03 — Payroll & Compensation Engine (2026-12-05)
 
 - **PAY-001** (`INFO` — deferred verification): Live signed-in web browser walkthrough across `/hrms/payroll/*`, native mobile device walkthrough (`HrmsPayslipsScreen`, `HrmsExpensesScreen`), and live PostgreSQL HTTP E2E specs exercising the full payroll run lifecycle (`DRAFT -> CALCULATED -> PENDING_APPROVAL -> APPROVED -> LOCKED -> FINALIZED -> REVERSED`) and PDF binary downloads have not yet been executed. All domain math, statutory calculators, verification gate, maker-checker, RBAC isolation, web route guards, and mobile capability/schema contracts are verified by automated unit tests (`54/54` backend, `204/204` web, `4/4` mobile).
@@ -84,3 +120,8 @@
 - **Default `PUBLIC` project visibility for `MANAGER` (`teamAccess.projects.leads = 'ASSIGNED'`)**: `ProjectAccessService.seesAssignedOnly` intentionally restricts `MANAGER` (`leads`) to `PUBLIC` projects they created, participate in, manage a linked department for, or hold explicit `ProjectMember` rows on — even when `TASK_READ` is `TEAM` scope — preserving project-boundary isolation unless the manager is a member of that project or has a direct task/department link.
 - **Prompt 4 `tasks.service.ts` / `AuthorizationService` restoration**: An external concurrent file overwrite briefly degraded `AuthorizationService` and truncated `tasks.service.ts` (`HRMS-004` above); both files were cleanly reconstructed from `HEAD` + session Prompt 1–5 edits and verified (`npx tsc --noEmit` 0 errors, 56/56 unit suites, 7/7 integration suites, `tasks-postgres` 8/9, `approvals` 53/54, and 7/7 core PG E2E suites).
 - **Deployment reminder (`task_management_dev`)**: Migration `20261223000000_hierarchy_graph_constraints` is deployed on `_test` DBs (`task_management_test`, `task_management_hierarchy_test`, `task_management_ai_test`); run `prisma migrate deploy` against `task_management_dev` before booting local dev API servers.
+
+## §61 HRMS Part 05
+- `web-frontend/src/app/notifications/page.tsx` syntax errors (other session) break plain `tsc`; use the programmatic check excluding it.
+- `mobile-frontend/src/navigation/TenantNavigator.tsx` has 5 pre-existing ESLint import/order errors (location-intel imports).
+- Full backend Jest suite and web production build not re-run after final DTO alignment.

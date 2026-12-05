@@ -18,7 +18,6 @@
 
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Alert, Pressable, StyleSheet, Text, View} from 'react-native';
-
 import {AppState, type AppStateStatus} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';

@@ -487,3 +487,495 @@ export function fetchHrmsLoans(
 ): Promise<ApiResult<HrmsLoanItem[]> | null> {
   return scopedRead(scope, apiPaths.workspaceHrmsLoans(scope.workspaceId), z.array(HrmsLoanItemSchema), {signal});
 }
+
+// ---- Lifecycle & Talent Management (Onboarding, Performance, Learning, Assets, Helpdesk, Offboarding) ----
+
+export const HrmsOnboardingTaskSchema = z
+  .object({
+    id: z.string(),
+    title: z.string(),
+    phase: z.string(),
+    assigneeRole: z.string(),
+    status: z.string(),
+    linkedTaskId: nstr,
+  })
+  .passthrough();
+export type HrmsOnboardingTask = z.infer<typeof HrmsOnboardingTaskSchema>;
+
+export const HrmsOnboardingPlanSchema = z
+  .object({
+    id: z.string(),
+    status: z.string(),
+    progressPct: z.number().default(0),
+    probationStatus: z.string().default('IN_PROBATION'),
+    probationEndDate: nstr,
+    employee: z.object({id: z.string(), employeeCode: z.string(), fullName: z.string()}).nullable().optional(),
+    tasks: z.array(HrmsOnboardingTaskSchema).default([]),
+  })
+  .passthrough();
+export type HrmsOnboardingPlan = z.infer<typeof HrmsOnboardingPlanSchema>;
+
+export const HrmsOnboardingListSchema = z.object({
+  tasksModuleSubscribed: z.boolean().default(false),
+  items: z.array(HrmsOnboardingPlanSchema).default([]),
+});
+export type HrmsOnboardingList = z.infer<typeof HrmsOnboardingListSchema>;
+
+export const HrmsGoalSchema = z
+  .object({
+    id: z.string(),
+    goalType: z.string(),
+    title: z.string(),
+    progressPct: z.union([z.string(), z.number()]).default(0),
+    status: z.string(),
+    employee: z.object({id: z.string(), fullName: z.string()}).nullable().optional(),
+  })
+  .passthrough();
+export type HrmsGoal = z.infer<typeof HrmsGoalSchema>;
+
+export const HrmsReviewSchema = z
+  .object({
+    id: z.string(),
+    status: z.string(),
+    finalRating: z.union([z.string(), z.number()]).nullable().optional(),
+    recommendationType: z.string().default('NONE'),
+    cycle: z.object({id: z.string(), name: z.string()}).nullable().optional(),
+    employee: z.object({id: z.string(), fullName: z.string()}).nullable().optional(),
+  })
+  .passthrough();
+export type HrmsReview = z.infer<typeof HrmsReviewSchema>;
+
+export const HrmsTrainingEnrollmentSchema = z
+  .object({
+    id: z.string(),
+    status: z.string(),
+    progressPct: z.number().default(0),
+    dueDate: nstr,
+    program: z.object({id: z.string(), title: z.string(), category: z.string()}).nullable().optional(),
+  })
+  .passthrough();
+export type HrmsTrainingEnrollment = z.infer<typeof HrmsTrainingEnrollmentSchema>;
+
+export const HrmsAssetItemSchema = z
+  .object({
+    id: z.string(),
+    assetTag: z.string(),
+    name: z.string(),
+    category: z.string(),
+    condition: z.string(),
+    status: z.string(),
+    assignments: z
+      .array(z.object({id: z.string(), acknowledgedAt: nstr}).passthrough())
+      .default([]),
+  })
+  .passthrough();
+export type HrmsAssetItem = z.infer<typeof HrmsAssetItemSchema>;
+
+export const HrmsHelpdeskTicketSchema = z
+  .object({
+    id: z.string(),
+    ticketNumber: z.string(),
+    category: z.string(),
+    subject: z.string(),
+    priority: z.string(),
+    status: z.string(),
+    isConfidential: z.boolean().default(false),
+  })
+  .passthrough();
+export type HrmsHelpdeskTicket = z.infer<typeof HrmsHelpdeskTicketSchema>;
+
+export const HrmsOffboardingCaseSchema = z
+  .object({
+    id: z.string(),
+    caseNumber: z.string(),
+    separationType: z.string(),
+    status: z.string(),
+    requestedLastWorkingDate: z.string(),
+    employee: z.object({id: z.string(), fullName: z.string()}).nullable().optional(),
+  })
+  .passthrough();
+export type HrmsOffboardingCase = z.infer<typeof HrmsOffboardingCaseSchema>;
+
+export function fetchHrmsOnboardingPlans(scope: ConfirmedScope, signal?: AbortSignal): Promise<ApiResult<HrmsOnboardingList> | null> {
+  return scopedRead(scope, apiPaths.workspaceHrmsOnboardingPlans(scope.workspaceId), HrmsOnboardingListSchema, {signal});
+}
+
+export function updateHrmsOnboardingTask(
+  scope: ConfirmedScope,
+  taskId: string,
+  status: 'PENDING' | 'COMPLETED',
+): Promise<ScopedWriteResult<unknown>> {
+  return scopedWrite(scope, apiPaths.workspaceHrmsOnboardingTask(scope.workspaceId, taskId), z.any(), {
+    method: 'PATCH',
+    body: {status},
+  });
+}
+
+export function fetchHrmsGoals(scope: ConfirmedScope, signal?: AbortSignal): Promise<ApiResult<HrmsGoal[]> | null> {
+  return scopedRead(scope, apiPaths.workspaceHrmsGoals(scope.workspaceId), z.array(HrmsGoalSchema), {signal});
+}
+
+export function fetchHrmsReviews(scope: ConfirmedScope, signal?: AbortSignal): Promise<ApiResult<HrmsReview[]> | null> {
+  return scopedRead(scope, apiPaths.workspaceHrmsReviews(scope.workspaceId), z.array(HrmsReviewSchema), {signal});
+}
+
+export function acknowledgeHrmsReview(scope: ConfirmedScope, reviewId: string): Promise<ScopedWriteResult<unknown>> {
+  return scopedWrite(scope, apiPaths.workspaceHrmsReviewAck(scope.workspaceId, reviewId), z.any(), {method: 'POST', body: {}});
+}
+
+export function fetchHrmsTrainingPrograms(
+  scope: ConfirmedScope,
+  signal?: AbortSignal,
+): Promise<ApiResult<{programs: unknown[]; enrollments: HrmsTrainingEnrollment[]}> | null> {
+  return scopedRead(
+    scope,
+    apiPaths.workspaceHrmsLearningPrograms(scope.workspaceId),
+    z.object({programs: z.array(z.any()).default([]), enrollments: z.array(HrmsTrainingEnrollmentSchema).default([])}),
+    {signal},
+  );
+}
+
+export function completeHrmsTrainingEnrollment(scope: ConfirmedScope, enrollmentId: string): Promise<ScopedWriteResult<unknown>> {
+  return scopedWrite(scope, apiPaths.workspaceHrmsLearningEnrollment(scope.workspaceId, enrollmentId), z.any(), {
+    method: 'PATCH',
+    body: {status: 'COMPLETED', progressPct: 100},
+  });
+}
+
+export function fetchHrmsAssets(scope: ConfirmedScope, signal?: AbortSignal): Promise<ApiResult<HrmsAssetItem[]> | null> {
+  return scopedRead(scope, apiPaths.workspaceHrmsAssets(scope.workspaceId), z.array(HrmsAssetItemSchema), {signal});
+}
+
+export function acknowledgeHrmsAsset(scope: ConfirmedScope, assignmentId: string): Promise<ScopedWriteResult<unknown>> {
+  return scopedWrite(scope, apiPaths.workspaceHrmsAssetAck(scope.workspaceId, assignmentId), z.any(), {method: 'POST', body: {}});
+}
+
+export function fetchHrmsTickets(scope: ConfirmedScope, signal?: AbortSignal): Promise<ApiResult<HrmsHelpdeskTicket[]> | null> {
+  return scopedRead(scope, apiPaths.workspaceHrmsHelpdeskTickets(scope.workspaceId), z.array(HrmsHelpdeskTicketSchema), {signal});
+}
+
+export function createHrmsTicket(
+  scope: ConfirmedScope,
+  body: {category: string; subject: string; description: string; isConfidential?: boolean},
+): Promise<ScopedWriteResult<HrmsHelpdeskTicket>> {
+  return scopedWrite(scope, apiPaths.workspaceHrmsHelpdeskTickets(scope.workspaceId), HrmsHelpdeskTicketSchema, {
+    method: 'POST',
+    body,
+  });
+}
+
+export function submitHrmsGrievance(
+  scope: ConfirmedScope,
+  body: {category: string; severity: string; description: string; isAnonymous?: boolean},
+): Promise<ScopedWriteResult<unknown>> {
+  return scopedWrite(scope, apiPaths.workspaceHrmsGrievances(scope.workspaceId), z.any(), {method: 'POST', body});
+}
+
+export function fetchHrmsOffboarding(
+  scope: ConfirmedScope,
+  signal?: AbortSignal,
+): Promise<ApiResult<{items: HrmsOffboardingCase[]}> | null> {
+  return scopedRead(
+    scope,
+    apiPaths.workspaceHrmsOffboarding(scope.workspaceId),
+    z.object({items: z.array(HrmsOffboardingCaseSchema).default([])}).passthrough(),
+    {signal},
+  );
+}
+
+// ============================================================================
+// Part 05 — Self-Service Portal, Manager Hub & HR Analytics
+// ============================================================================
+
+export const HrmsEmployeePortalSchema = z
+  .object({
+    fiscalYear: nstr,
+    message: nstr,
+    linkedEmployee: z
+      .object({
+        id: z.string(),
+        employeeCode: z.string(),
+        fullName: z.string(),
+        designation: nstr,
+        status: z.string(),
+        workEmail: nstr,
+        personalEmail: nstr,
+        phoneNumber: nstr,
+        department: z.object({id: z.string(), name: z.string()}).nullable().optional(),
+        branch: z.object({id: z.string(), name: z.string()}).nullable().optional(),
+        primaryManager: z
+          .object({id: z.string(), employeeCode: z.string(), fullName: z.string(), designation: nstr})
+          .nullable()
+          .optional(),
+      })
+      .nullable()
+      .optional(),
+    actionCounts: z
+      .object({
+        pendingDocuments: z.number().default(0),
+        pendingPolicies: z.number().default(0),
+        unacknowledgedAssets: z.number().default(0),
+        openOnboardingTasks: z.number().default(0),
+        pendingSelfReviews: z.number().default(0),
+        pendingTrainings: z.number().default(0),
+        openCorrectionRequests: z.number().default(0),
+      })
+      .optional(),
+    compensationSummary: z
+      .object({
+        id: z.string(),
+        currency: z.string().default('INR'),
+        masked: z.boolean().default(true),
+        annualCtc: z.string(),
+        monthlyGross: z.string(),
+        monthlyNetEstimate: z.string(),
+      })
+      .nullable()
+      .optional(),
+    payslips: z
+      .array(
+        z
+          .object({
+            id: z.string(),
+            payslipNumber: z.string(),
+            periodKey: z.string(),
+            currency: z.string().default('INR'),
+            netPay: z.union([z.number(), z.string()]),
+          })
+          .passthrough(),
+      )
+      .default([]),
+    taxDeclarations: z
+      .array(
+        z
+          .object({
+            id: z.string(),
+            fiscalYear: z.string(),
+            taxRegime: z.string(),
+            totalDeclaredAmount: z.union([z.number(), z.string()]),
+            status: z.string(),
+          })
+          .passthrough(),
+      )
+      .default([]),
+    correctionRequests: z
+      .array(
+        z
+          .object({
+            id: z.string(),
+            requestNumber: z.string(),
+            section: z.string(),
+            reason: z.string(),
+            status: z.string(),
+          })
+          .passthrough(),
+      )
+      .default([]),
+  })
+  .passthrough();
+export type HrmsEmployeePortal = z.infer<typeof HrmsEmployeePortalSchema>;
+
+export const HrmsManagerHubSchema = z
+  .object({
+    summary: z
+      .object({
+        teamSize: z.number().default(0),
+        directReportsCount: z.number().default(0),
+        presentToday: z.number().default(0),
+        onLeaveToday: z.number().default(0),
+        wfhToday: z.number().default(0),
+        pendingApprovalsCount: z.number().default(0),
+        probationDueCount: z.number().default(0),
+      })
+      .optional(),
+    availability: z
+      .array(
+        z
+          .object({
+            id: z.string(),
+            employeeCode: z.string(),
+            fullName: z.string(),
+            designation: nstr,
+            department: z.object({id: z.string(), name: z.string()}).nullable().optional(),
+            todayStatus: z.string(),
+            status: z.string(),
+          })
+          .passthrough(),
+      )
+      .default([]),
+    probationPlans: z
+      .array(
+        z
+          .object({
+            id: z.string(),
+            probationStatus: z.string(),
+            probationEndDate: nstr,
+            employee: z.object({id: z.string(), fullName: z.string(), employeeCode: z.string()}).optional(),
+          })
+          .passthrough(),
+      )
+      .default([]),
+    transferRequests: z
+      .array(
+        z
+          .object({
+            id: z.string(),
+            requestNumber: z.string(),
+            effectiveDate: z.string(),
+            reason: z.string(),
+            status: z.string(),
+            employee: z.object({id: z.string(), fullName: z.string(), employeeCode: z.string()}).optional(),
+          })
+          .passthrough(),
+      )
+      .default([]),
+  })
+  .passthrough();
+export type HrmsManagerHub = z.infer<typeof HrmsManagerHubSchema>;
+
+export const HrmsAnalyticsDashboardSchema = z
+  .object({
+    scope: nstr,
+    workforce: z
+      .object({
+        activeHeadcount: z.number().default(0),
+        periodHires: z.number().default(0),
+        periodExits: z.number().default(0),
+        netGrowth: z.number().default(0),
+        turnoverRatePct: z.number().default(0),
+        retentionRatePct: z.number().default(100),
+        avgTenureMonths: z.number().default(0),
+        departmentDistribution: z.array(z.object({name: z.string(), count: z.number()})).default([]),
+      })
+      .optional(),
+    leaveAndAttendance: z
+      .object({
+        attendanceRecordsCount: z.number().default(0),
+        absenteeismRatePct: z.number().default(0),
+        lateArrivalsCount: z.number().default(0),
+        totalOvertimeHours: z.number().default(0),
+        approvedLeaveDays: z.number().default(0),
+      })
+      .optional(),
+    payroll: z
+      .object({
+        restricted: z.boolean().default(true),
+        reason: nstr,
+        totalCtcCost: z.number().nullable().optional(),
+        totalNetPay: z.number().nullable().optional(),
+      })
+      .optional(),
+    performanceAndLearning: z
+      .object({
+        trainingCompletionPct: z.number().default(100),
+      })
+      .optional(),
+  })
+  .passthrough();
+export type HrmsAnalyticsDashboard = z.infer<typeof HrmsAnalyticsDashboardSchema>;
+
+export function fetchHrmsEmployeePortal(
+  scope: ConfirmedScope,
+  revealSalary = false,
+  signal?: AbortSignal,
+): Promise<ApiResult<HrmsEmployeePortal> | null> {
+  const path = `${apiPaths.workspaceHrmsMePortal(scope.workspaceId)}${revealSalary ? '?revealSalary=true' : ''}`;
+  return scopedRead(scope, path, HrmsEmployeePortalSchema, {signal});
+}
+
+export function submitHrmsProfileCorrection(
+  scope: ConfirmedScope,
+  body: {
+    section: 'EMPLOYMENT' | 'PERSONAL' | 'BANK' | 'CONFIDENTIAL' | 'TAX';
+    requestedChanges: Record<string, string>;
+    reason: string;
+  },
+): Promise<ScopedWriteResult<unknown>> {
+  return scopedWrite(scope, apiPaths.workspaceHrmsMeCorrections(scope.workspaceId), z.any(), {
+    method: 'POST',
+    body,
+  });
+}
+
+export function upsertHrmsTaxDeclaration(
+  scope: ConfirmedScope,
+  body: {
+    fiscalYear: string;
+    taxRegime: 'NEW_REGIME' | 'OLD_REGIME';
+    declarationsJson: Record<string, number>;
+    submitNow?: boolean;
+  },
+): Promise<ScopedWriteResult<unknown>> {
+  return scopedWrite(scope, apiPaths.workspaceHrmsTaxDeclarations(scope.workspaceId), z.any(), {
+    method: 'POST',
+    body,
+  });
+}
+
+export function fetchHrmsManagerHub(
+  scope: ConfirmedScope,
+  signal?: AbortSignal,
+): Promise<ApiResult<HrmsManagerHub> | null> {
+  return scopedRead(scope, apiPaths.workspaceHrmsManagerHub(scope.workspaceId), HrmsManagerHubSchema, {signal});
+}
+
+export function submitHrmsTeamTransfer(
+  scope: ConfirmedScope,
+  body: {employeeId: string; effectiveDate: string; reason: string},
+): Promise<ScopedWriteResult<unknown>> {
+  return scopedWrite(scope, apiPaths.workspaceHrmsManagerTransfers(scope.workspaceId), z.any(), {
+    method: 'POST',
+    body,
+  });
+}
+
+export function fetchHrmsAnalyticsDashboard(
+  scope: ConfirmedScope,
+  signal?: AbortSignal,
+): Promise<ApiResult<HrmsAnalyticsDashboard> | null> {
+  return scopedRead(
+    scope,
+    apiPaths.workspaceHrmsAnalyticsDashboard(scope.workspaceId),
+    HrmsAnalyticsDashboardSchema,
+    {signal},
+  );
+}
+
+export const HrmsEmployeeAttendanceSummarySchema = z
+  .object({
+    attendanceModuleSubscribed: z.boolean().optional(),
+    activeShift: z
+      .object({
+        name: z.string(),
+        startTime: z.string(),
+        endTime: z.string(),
+      })
+      .nullable()
+      .optional(),
+    summary: z
+      .object({
+        present: z.number(),
+        late: z.number(),
+        halfDay: z.number(),
+        absent: z.number(),
+        onLeave: z.number(),
+        openDiscrepancies: z.number().optional(),
+      })
+      .optional(),
+  })
+  .passthrough();
+
+export type HrmsEmployeeAttendanceSummary = z.infer<typeof HrmsEmployeeAttendanceSummarySchema>;
+
+export function fetchHrmsEmployeeAttendanceSummary(
+  scope: ConfirmedScope,
+  employeeId: string,
+  signal?: AbortSignal,
+): Promise<ApiResult<HrmsEmployeeAttendanceSummary> | null> {
+  return scopedRead(
+    scope,
+    apiPaths.workspaceHrmsEmployeeAttendanceSummary(scope.workspaceId, employeeId),
+    HrmsEmployeeAttendanceSummarySchema,
+    {signal},
+  );
+}

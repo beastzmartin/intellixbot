@@ -45,7 +45,19 @@ export interface HrmsSubscriptionState {
     payroll: boolean;
     expenses: boolean;
     payslips: boolean;
+    recruitment: boolean;
+    onboarding: boolean;
+    performance: boolean;
+    learning: boolean;
+    assets: boolean;
+    helpdesk: boolean;
+    offboarding: boolean;
+    selfService: boolean;
+    analytics: boolean;
+    automation: boolean;
+    tasksModuleSubscribed: boolean;
   };
+  workspaceToggles?: Record<string, boolean>;
   reason: string | null;
 }
 
@@ -104,12 +116,24 @@ export class HrmsAccessService {
           payroll: false,
           expenses: false,
           payslips: false,
+          recruitment: false,
+          onboarding: false,
+          performance: false,
+          learning: false,
+          assets: false,
+          helpdesk: false,
+          offboarding: false,
+          selfService: false,
+          analytics: false,
+          automation: false,
+          tasksModuleSubscribed: false,
         },
+        workspaceToggles: {},
         reason: 'HRMS is designed for organizational workspaces. Personal workspaces remain free and unaffected.',
       };
     }
 
-    const [ent, sub, hrmsItem, seatsUsed, memberSeatsAssigned, expiredPolicySetting] = await Promise.all([
+    const [ent, sub, hrmsItem, seatsUsed, memberSeatsAssigned, expiredPolicySetting, hrmsSettingsRow, wsEnabledRow] = await Promise.all([
       this.entitlements?.forWorkspace(workspaceId) ?? Promise.resolve(null),
       this.prisma.workspaceSubscription.findUnique({ where: { workspaceId } }),
       this.prisma.subscriptionItem.findFirst({
@@ -131,7 +155,21 @@ export class HrmsAccessService {
         },
       }),
       this.settings?.get('billing.hrms.expiredPolicy') ?? Promise.resolve('INHERIT'),
+      this.prisma.hrmsWorkspaceSettings
+        ?.findUnique({ where: { workspaceId }, select: { workspaceFeatureToggles: true } })
+        .catch(() => null) ?? Promise.resolve(null),
+      this.prisma.workspace.findUnique({ where: { id: workspaceId }, select: { enabledModules: true } }),
     ]);
+
+    let wsEnabledSet: Set<string> | null = null;
+    if (wsEnabledRow?.enabledModules) {
+      try {
+        const parsed = JSON.parse(wsEnabledRow.enabledModules);
+        if (Array.isArray(parsed)) wsEnabledSet = new Set(parsed.map((x) => String(x).toLowerCase()));
+      } catch {
+        wsEnabledSet = null;
+      }
+    }
 
     const hrmsModuleGranted = ent ? ent.modules.has('hrms') : true;
     const status = ent?.status || sub?.status || 'ACTIVE';
@@ -161,6 +199,9 @@ export class HrmsAccessService {
         : null;
 
     const hasKey = (k: string) => (ent ? ent.modules.has(k) : true);
+    const toggles = ((hrmsSettingsRow?.workspaceFeatureToggles as Record<string, boolean> | null) || {});
+    const isAllowedFeature = (saasKey: string, toggleKey?: string) =>
+      hrmsModuleGranted && hasKey(saasKey) && (!toggleKey || toggles[toggleKey] !== false);
 
     return {
       available: hrmsModuleGranted,
@@ -174,22 +215,34 @@ export class HrmsAccessService {
       memberSeatsAssigned,
       trialDaysLeft,
       features: {
-        directory: hrmsModuleGranted && hasKey('hrms_directory'),
-        orgStructure: hrmsModuleGranted && hasKey('hrms_org_structure'),
-        documents: hrmsModuleGranted && hasKey('hrms_documents'),
-        customFields: hrmsModuleGranted && hasKey('hrms_custom_fields'),
-        bulkOps: hrmsModuleGranted && hasKey('hrms_bulk_ops'),
-        confidential: hrmsModuleGranted && hasKey('hrms_confidential'),
-        audit: hrmsModuleGranted && hasKey('hrms_audit'),
-        leave: hrmsModuleGranted && hasKey('hrms_leave'),
-        shifts: hrmsModuleGranted && hasKey('hrms_shifts'),
-        policies: hrmsModuleGranted && hasKey('hrms_policies'),
-        attendanceSync: hrmsModuleGranted && hasKey('hrms_attendance_sync'),
-        attendanceModuleSubscribed: hasKey('attendance'),
-        payroll: hrmsModuleGranted && hasKey('hrms_payroll'),
-        expenses: hrmsModuleGranted && hasKey('hrms_expenses'),
-        payslips: hrmsModuleGranted && hasKey('hrms_payslips'),
+        directory: isAllowedFeature('hrms_directory'),
+        orgStructure: isAllowedFeature('hrms_org_structure', 'orgStructure'),
+        documents: isAllowedFeature('hrms_documents', 'documents'),
+        customFields: isAllowedFeature('hrms_custom_fields', 'customFields'),
+        bulkOps: isAllowedFeature('hrms_bulk_ops', 'bulkOps'),
+        confidential: isAllowedFeature('hrms_confidential'),
+        audit: isAllowedFeature('hrms_audit'),
+        leave: isAllowedFeature('hrms_leave', 'leave'),
+        shifts: isAllowedFeature('hrms_shifts', 'shifts'),
+        policies: isAllowedFeature('hrms_policies', 'policies'),
+        attendanceSync: isAllowedFeature('hrms_attendance_sync', 'attendanceSync'),
+        attendanceModuleSubscribed: hasKey('attendance') && (!wsEnabledSet || wsEnabledSet.has('attendance')),
+        payroll: isAllowedFeature('hrms_payroll', 'payroll'),
+        expenses: isAllowedFeature('hrms_expenses', 'expenses'),
+        payslips: isAllowedFeature('hrms_payslips', 'payslips'),
+        recruitment: isAllowedFeature('hrms_recruitment', 'recruitment'),
+        onboarding: isAllowedFeature('hrms_onboarding', 'onboarding'),
+        performance: isAllowedFeature('hrms_performance', 'performance'),
+        learning: isAllowedFeature('hrms_learning', 'learning'),
+        assets: isAllowedFeature('hrms_assets', 'assets'),
+        helpdesk: isAllowedFeature('hrms_helpdesk', 'helpdesk'),
+        offboarding: isAllowedFeature('hrms_offboarding', 'offboarding'),
+        selfService: isAllowedFeature('hrms_self_service', 'selfService'),
+        analytics: isAllowedFeature('hrms_analytics', 'analytics'),
+        automation: isAllowedFeature('hrms_automation', 'automation'),
+        tasksModuleSubscribed: hasKey('tasks'),
       },
+      workspaceToggles: toggles,
       reason: !hrmsModuleGranted
         ? 'HRMS is not active on this workspace subscription. Subscribe to HRMS in Billing to unlock it.'
         : effectiveAccess === 'BLOCKED'
@@ -263,6 +316,7 @@ export class HrmsAccessService {
     if (options?.feature && this.entitlements) {
       await this.entitlements.assertFeature(workspaceId, options.feature);
     }
+    this.assertWorkspaceFeatureToggle(state, options?.feature);
 
     await this.authz.assertPermission(actorId, permission, { workspaceId });
     const [scope, secCtx] = await Promise.all([
@@ -339,6 +393,7 @@ export class HrmsAccessService {
     if (options?.feature && this.entitlements) {
       await this.entitlements.assertFeature(workspaceId, options.feature);
     }
+    this.assertWorkspaceFeatureToggle(state, options?.feature);
 
     let matched: PermissionKey | null = null;
     for (const perm of permissions) {
@@ -392,6 +447,49 @@ export class HrmsAccessService {
       feature: options?.feature || 'hrms_payroll',
       allowSelfServiceWhenRestricted: options?.allowSelfServiceWhenRestricted,
     });
+  }
+
+  async hasPermission(actorId: string, workspaceId: string, permission: PermissionKey): Promise<boolean> {
+    try {
+      return await this.authz.can(actorId, permission, { workspaceId });
+    } catch {
+      return false;
+    }
+  }
+
+  private assertWorkspaceFeatureToggle(state: HrmsSubscriptionState, featureKey?: string): void {
+    if (!featureKey || !state.workspaceToggles) return;
+    const map: Record<string, string> = {
+      hrms_org_structure: 'orgStructure',
+      hrms_documents: 'documents',
+      hrms_custom_fields: 'customFields',
+      hrms_bulk_ops: 'bulkOps',
+      hrms_leave: 'leave',
+      hrms_shifts: 'shifts',
+      hrms_policies: 'policies',
+      hrms_attendance_sync: 'attendanceSync',
+      hrms_payroll: 'payroll',
+      hrms_expenses: 'expenses',
+      hrms_payslips: 'payslips',
+      hrms_recruitment: 'recruitment',
+      hrms_onboarding: 'onboarding',
+      hrms_performance: 'performance',
+      hrms_learning: 'learning',
+      hrms_assets: 'assets',
+      hrms_helpdesk: 'helpdesk',
+      hrms_offboarding: 'offboarding',
+      hrms_self_service: 'selfService',
+      hrms_analytics: 'analytics',
+      hrms_automation: 'automation',
+    };
+    const toggleKey = map[featureKey];
+    if (toggleKey && state.workspaceToggles[toggleKey] === false) {
+      throw new ForbiddenException({
+        code: 'HRMS_FEATURE_DISABLED_BY_ADMIN',
+        message: 'This HRMS feature has been turned off by your workspace HR administrator in HR Settings.',
+        feature: featureKey,
+      });
+    }
   }
 
   /**

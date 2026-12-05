@@ -15,7 +15,9 @@ import {
   acknowledgeHrmsDocument,
   fetchHrmsDocuments,
   fetchHrmsEmployee,
+  fetchHrmsEmployeeAttendanceSummary,
   type HrmsDocument,
+  type HrmsEmployeeAttendanceSummary,
   type HrmsEmployeeItem,
 } from '../api';
 
@@ -26,6 +28,7 @@ export function HrmsEmployeeProfileScreen({route}: Props): React.JSX.Element {
   const tokens = useTheme();
   const canConfidential = useCapability('hrms.confidential') === 'allowed';
   const [employee, setEmployee] = useState<HrmsEmployeeItem | null>(null);
+  const [attSummary, setAttSummary] = useState<HrmsEmployeeAttendanceSummary | null>(null);
   const [docs, setDocs] = useState<HrmsDocument[]>([]);
   const [revealed, setRevealed] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -38,9 +41,10 @@ export function HrmsEmployeeProfileScreen({route}: Props): React.JSX.Element {
       }
       setLoading(true);
       setError(null);
-      const [empRes, docRes] = await Promise.all([
+      const [empRes, docRes, attRes] = await Promise.all([
         fetchHrmsEmployee(scope, route.params.employeeId, reveal),
         fetchHrmsDocuments(scope, {employeeId: route.params.employeeId}),
+        fetchHrmsEmployeeAttendanceSummary(scope, route.params.employeeId),
       ]);
       if (empRes?.ok) {
         setEmployee(empRes.data);
@@ -50,6 +54,9 @@ export function HrmsEmployeeProfileScreen({route}: Props): React.JSX.Element {
       }
       if (docRes?.ok) {
         setDocs(docRes.data);
+      }
+      if (attRes?.ok) {
+        setAttSummary(attRes.data);
       }
       setLoading(false);
     },
@@ -90,6 +97,24 @@ export function HrmsEmployeeProfileScreen({route}: Props): React.JSX.Element {
           <ListRow title="Primary manager" meta={employee.primaryManagerEmployee?.fullName ?? '—'} />
           <ListRow title="Secondary manager" meta={employee.secondaryManagerEmployee?.fullName ?? '—'} />
           <ListRow title="Login account" meta={employee.hasLoginAccount ? 'Linked' : 'Record only'} />
+
+          {attSummary != null && (
+            <>
+              <SectionHeader title="Attendance & shift (30 days)" />
+              <ListRow
+                title="Assigned shift"
+                meta={
+                  attSummary.activeShift
+                    ? `${attSummary.activeShift.name} (${attSummary.activeShift.startTime}–${attSummary.activeShift.endTime})`
+                    : 'Workspace standard'
+                }
+              />
+              <ListRow
+                title="Attendance summary"
+                meta={`Present ${attSummary.summary?.present ?? 0} · Late ${attSummary.summary?.late ?? 0} · Leave ${attSummary.summary?.onLeave ?? 0}`}
+              />
+            </>
+          )}
 
           <SectionHeader title={`Documents (${docs.length})`} />
           {docs.length === 0 ? (

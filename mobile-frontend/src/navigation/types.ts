@@ -108,6 +108,13 @@ export type WorkspaceStackParamList = {
   HrmsApprovals: undefined;
   HrmsPayslips: undefined;
   HrmsExpenses: undefined;
+  HrmsOnboarding: undefined;
+  HrmsPerformance: undefined;
+  HrmsLearningAssets: undefined;
+  HrmsHelpdesk: undefined;
+  HrmsSelfService: undefined;
+  HrmsManagerHub: undefined;
+  HrmsAnalytics: undefined;
 };
 
 export type DirectoryStackParamList = {

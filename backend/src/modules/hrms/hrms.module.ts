@@ -1,27 +1,46 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { ApprovalsModule } from '../approvals/approvals.module';
+import { HrModule } from '../hr/hr.module';
 import { HrmsController } from './controllers/hrms.controller';
+import { HrmsLifecycleController } from './controllers/hrms-lifecycle.controller';
 import { HrmsPayrollController } from './controllers/hrms-payroll.controller';
+import { HrmsPortalAdminController } from './controllers/hrms-portal-admin.controller';
+import { HrmsPublicCareersController } from './controllers/hrms-public-careers.controller';
 import { HrmsAccessService } from './services/hrms-access.service';
+import { HrmsAnalyticsService } from './services/hrms-analytics.service';
+import { HrmsAssetsHelpdeskService } from './services/hrms-assets-helpdesk.service';
 import { HrmsAuditService } from './services/hrms-audit.service';
+import { HrmsAutomationService } from './services/hrms-automation.service';
 import { HrmsCompensationService } from './services/hrms-compensation.service';
 import { HrmsDocumentsService } from './services/hrms-documents.service';
 import { HrmsEmployeesService } from './services/hrms-employees.service';
 import { HrmsExpensesBenefitsService } from './services/hrms-expenses-benefits.service';
+import { HrmsLearningService } from './services/hrms-learning.service';
 import { HrmsLeaveService } from './services/hrms-leave.service';
+import { HrmsOffboardingService } from './services/hrms-offboarding.service';
+import { HrmsOnboardingService } from './services/hrms-onboarding.service';
 import { HrmsOrgService } from './services/hrms-org.service';
 import { HrmsPayrollPdfService } from './services/hrms-payroll-pdf.service';
 import { HrmsPayrollRunsService } from './services/hrms-payroll-runs.service';
+import { HrmsPerformanceService } from './services/hrms-performance.service';
 import { HrmsPoliciesService } from './services/hrms-policies.service';
+import { HrmsRecruitmentService } from './services/hrms-recruitment.service';
+import { HrmsSelfServiceService } from './services/hrms-self-service.service';
 import { HrmsSettingsService } from './services/hrms-settings.service';
 import { HrmsShiftsHolidaysService } from './services/hrms-shifts-holidays.service';
 import { HrmsStatutoryService } from './services/hrms-statutory.service';
 import { HrmsWorkforceCoordinatorService } from './services/hrms-workforce-coordinator.service';
 
 @Module({
-  imports: [AuthModule, forwardRef(() => ApprovalsModule)],
-  controllers: [HrmsController, HrmsPayrollController],
+  imports: [AuthModule, HrModule, forwardRef(() => ApprovalsModule)],
+  controllers: [
+    HrmsController,
+    HrmsPayrollController,
+    HrmsLifecycleController,
+    HrmsPortalAdminController,
+    HrmsPublicCareersController,
+  ],
   providers: [
     HrmsAccessService,
     HrmsAuditService,
@@ -37,6 +56,15 @@ import { HrmsWorkforceCoordinatorService } from './services/hrms-workforce-coord
     HrmsExpensesBenefitsService,
     HrmsPayrollRunsService,
     HrmsPayrollPdfService,
+    HrmsRecruitmentService,
+    HrmsOnboardingService,
+    HrmsPerformanceService,
+    HrmsLearningService,
+    HrmsAssetsHelpdeskService,
+    HrmsOffboardingService,
+    HrmsSelfServiceService,
+    HrmsAnalyticsService,
+    HrmsAutomationService,
     HrmsWorkforceCoordinatorService,
   ],
   exports: [
@@ -54,6 +82,15 @@ import { HrmsWorkforceCoordinatorService } from './services/hrms-workforce-coord
     HrmsExpensesBenefitsService,
     HrmsPayrollRunsService,
     HrmsPayrollPdfService,
+    HrmsRecruitmentService,
+    HrmsOnboardingService,
+    HrmsPerformanceService,
+    HrmsLearningService,
+    HrmsAssetsHelpdeskService,
+    HrmsOffboardingService,
+    HrmsSelfServiceService,
+    HrmsAnalyticsService,
+    HrmsAutomationService,
   ],
 })
 export class HrmsModule {}

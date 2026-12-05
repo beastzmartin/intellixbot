@@ -179,6 +179,32 @@ export interface ModuleChoice {
   seats: number;
 }
 
+export type AllowanceKind = 'WORKSPACE' | 'MEMBER';
+interface AllowancePeriod {
+  /** Slots paid for in the current monthly period. */
+  paid: number;
+  periodEnd: string | null;
+  payerWorkspaceId: string | null;
+}
+export interface AllowanceView {
+  workspaces: AllowancePeriod & { free: number | null; extra: number; limit: number | null; owned: number; priceMinor: number; currency: string };
+  members: AllowancePeriod & { free: number | null; extra: number; limit: number | null; used: number; priceMinor: number; currency: string };
+  /** Set when unpaid monthly slots hold this workspace read-only. */
+  overdue: 'MEMBERS' | 'WORKSPACES' | null;
+}
+export type AllowanceMode = 'ADD' | 'RENEW';
+export interface AllowanceQuote {
+  purpose: 'ALLOWANCE';
+  allowance: { kind: AllowanceKind; quantity: number; mode: AllowanceMode; periodStart: string; periodEnd: string };
+  lines: QuoteLine[];
+  subtotalMinor: number;
+  discountMinor: number;
+  taxMinor: number;
+  totalMinor: number;
+  currency: string;
+  taxDetails: Array<{ name: string; rateBps: number; amountMinor: number }>;
+}
+
 const base = (w: string) => `/workspaces/${w}/billing/modular`;
 const post = <T>(path: string, body: object = {}, key?: string): Promise<T> =>
   apiClient<T>(path, { method: 'POST', body: JSON.stringify(body), headers: key ? { 'Idempotency-Key': key } : undefined });
@@ -192,6 +218,9 @@ export const billingApi = {
   trial: (w: string, modules?: string[]) => post<ModularOverview>(`${base(w)}/trial`, modules?.length ? { modules } : {}),
   schedule: (w: string, d: { cycle?: ModularCycle; modules?: ModuleChoice[]; remove?: string[]; keep?: string[] }) => post<ModularOverview>(`${base(w)}/schedule`, d),
   seats: (w: string) => apiClient<SeatsView>(`${base(w)}/seats`, { method: 'GET' }),
+  allowances: (w: string) => apiClient<AllowanceView>(`${base(w)}/allowances`, { method: 'GET' }),
+  allowanceQuote: (w: string, d: { kind: AllowanceKind; quantity: number; mode?: AllowanceMode }) => post<AllowanceQuote>(`${base(w)}/allowances/quote`, d),
+  allowanceCheckout: (w: string, d: { kind: AllowanceKind; quantity: number; mode?: AllowanceMode; provider: PayProvider }, key: string) => post<OrderResult>(`${base(w)}/allowances/checkout`, d, key),
   assign: (w: string, module: string, userIds: string[], assign: boolean) => post<SeatsView>(`${base(w)}/seats`, { module, userIds, assign }),
   cancelOrder: (w: string, paymentId: string) => post<ModularOverview>(`${base(w)}/orders/${paymentId}/cancel`),
   submit: (w: string, paymentId: string, d: { methodId: string; reference: string; amountMinor: number; paidAt: string; note?: string }, proof?: File | null) => {

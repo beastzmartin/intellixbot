@@ -198,16 +198,24 @@ async function downloadAuthFile(path: string, fallbackName: string, method: 'GET
   return filename;
 }
 
+const http = {
+  get: <T>(url: string) => apiClient.get<T>(url).then((r) => r.data),
+  post: <T>(url: string, body?: unknown) => apiClient.post<T>(url, body).then((r) => r.data),
+  put: <T>(url: string, body?: unknown) => apiClient.put<T>(url, body).then((r) => r.data),
+  patch: <T>(url: string, body?: unknown) => apiClient.patch<T>(url, body).then((r) => r.data),
+  delete: <T>(url: string) => apiClient.delete<T>(url).then((r) => r.data),
+};
+
 const base = (wsId: string) => `/workspaces/${wsId}/hrms/payroll`;
 
 export const hrmsPayrollApi = {
   // Dashboard & Settings
   getDashboard: (wsId: string, reveal = false) =>
-    apiClient.get<PayrollDashboardResponse>(`${base(wsId)}/dashboard${reveal ? '?reveal=true' : ''}`),
+    http.get<PayrollDashboardResponse>(`${base(wsId)}/dashboard${reveal ? '?reveal=true' : ''}`),
   getSettings: (wsId: string) =>
-    apiClient.get<{ settings: PayrollSettings; statutoryReadiness: StatutoryReadiness }>(`${base(wsId)}/settings`),
+    http.get<{ settings: PayrollSettings; statutoryReadiness: StatutoryReadiness }>(`${base(wsId)}/settings`),
   updateSettings: (wsId: string, body: Partial<PayrollSettings>) =>
-    apiClient.put<PayrollSettings>(`${base(wsId)}/settings`, body),
+    http.put<PayrollSettings>(`${base(wsId)}/settings`, body),
 
   // Statutory Rules
   listStatutoryRules: (wsId: string, params?: { jurisdiction?: string; includeSuperseded?: boolean }) => {
@@ -215,25 +223,25 @@ export const hrmsPayrollApi = {
     if (params?.jurisdiction) q.set('jurisdiction', params.jurisdiction);
     if (params?.includeSuperseded) q.set('includeSuperseded', 'true');
     const qs = q.toString();
-    return apiClient.get<{ items: StatutoryRuleSet[]; readiness: StatutoryReadiness }>(`${base(wsId)}/statutory-rules${qs ? `?${qs}` : ''}`);
+    return http.get<{ items: StatutoryRuleSet[]; readiness: StatutoryReadiness }>(`${base(wsId)}/statutory-rules${qs ? `?${qs}` : ''}`);
   },
   seedIndianStatutoryRules: (wsId: string) =>
-    apiClient.post<{ createdCount: number; notice: string }>(`${base(wsId)}/statutory-rules/seed-india`, {}),
+    http.post<{ createdCount: number; notice: string }>(`${base(wsId)}/statutory-rules/seed-india`, {}),
   upsertStatutoryRule: (wsId: string, body: any) =>
-    apiClient.post<StatutoryRuleSet>(`${base(wsId)}/statutory-rules`, body),
+    http.post<StatutoryRuleSet>(`${base(wsId)}/statutory-rules`, body),
   verifyStatutoryRule: (wsId: string, ruleId: string, verificationNotes: string) =>
-    apiClient.post<StatutoryRuleSet>(`${base(wsId)}/statutory-rules/${ruleId}/verify`, { verificationNotes }),
+    http.post<StatutoryRuleSet>(`${base(wsId)}/statutory-rules/${ruleId}/verify`, { verificationNotes }),
 
   // Components, Formula Validator & Templates
-  listComponents: (wsId: string) => apiClient.get<SalaryComponent[]>(`${base(wsId)}/components`),
-  upsertComponent: (wsId: string, body: any) => apiClient.post<SalaryComponent>(`${base(wsId)}/components`, body),
+  listComponents: (wsId: string) => http.get<SalaryComponent[]>(`${base(wsId)}/components`),
+  upsertComponent: (wsId: string, body: any) => http.post<SalaryComponent>(`${base(wsId)}/components`, body),
   previewFormula: (wsId: string, formulaExpression: string, sampleVariables?: Record<string, number>) =>
-    apiClient.post<{ valid: boolean; referencedVariables: string[]; evaluatedResult: string }>(
+    http.post<{ valid: boolean; referencedVariables: string[]; evaluatedResult: string }>(
       `${base(wsId)}/formulas/preview`,
       { formulaExpression, sampleVariables },
     ),
-  listTemplates: (wsId: string) => apiClient.get<SalaryTemplate[]>(`${base(wsId)}/templates`),
-  upsertTemplate: (wsId: string, body: any) => apiClient.post<SalaryTemplate>(`${base(wsId)}/templates`, body),
+  listTemplates: (wsId: string) => http.get<SalaryTemplate[]>(`${base(wsId)}/templates`),
+  upsertTemplate: (wsId: string, body: any) => http.post<SalaryTemplate>(`${base(wsId)}/templates`, body),
 
   // Employee Compensations & Revisions
   listCompensations: (wsId: string, params?: { search?: string; departmentId?: string; wageType?: string; reveal?: boolean }) => {
@@ -243,12 +251,12 @@ export const hrmsPayrollApi = {
     if (params?.wageType && params.wageType !== 'ALL') q.set('wageType', params.wageType);
     if (params?.reveal) q.set('reveal', 'true');
     const qs = q.toString();
-    return apiClient.get<{ masked: boolean; items: any[] }>(`${base(wsId)}/compensations${qs ? `?${qs}` : ''}`);
+    return http.get<{ masked: boolean; items: any[] }>(`${base(wsId)}/compensations${qs ? `?${qs}` : ''}`);
   },
   getEmployeeCompensation: (wsId: string, employeeId: string) =>
-    apiClient.get<any>(`${base(wsId)}/employees/${employeeId}/compensation`),
+    http.get<any>(`${base(wsId)}/employees/${employeeId}/compensation`),
   assignOrReviseCompensation: (wsId: string, body: any) =>
-    apiClient.post<any>(`${base(wsId)}/compensations`, body),
+    http.post<any>(`${base(wsId)}/compensations`, body),
   downloadCompensationLetterPdf: (wsId: string, employeeId: string, compensationId?: string) =>
     downloadAuthFile(
       `${base(wsId)}/employees/${employeeId}/compensation-letter/pdf${compensationId ? `?compensationId=${compensationId}` : ''}`,
@@ -267,39 +275,39 @@ export const hrmsPayrollApi = {
 
   // Payroll Inputs & Runs
   listInputs: (wsId: string, periodKey: string) =>
-    apiClient.get<{ periodKey: string; attendanceModuleSubscribed: boolean; items: any[] }>(
+    http.get<{ periodKey: string; attendanceModuleSubscribed: boolean; items: any[] }>(
       `${base(wsId)}/inputs?periodKey=${encodeURIComponent(periodKey)}`,
     ),
   upsertInputs: (wsId: string, body: { periodKey: string; source?: string; items: any[] }) =>
-    apiClient.post<{ savedCount: number }>(`${base(wsId)}/inputs`, body),
+    http.post<{ savedCount: number }>(`${base(wsId)}/inputs`, body),
   listRuns: (wsId: string, params?: { periodKey?: string; status?: string; runType?: string }) => {
     const q = new URLSearchParams();
     if (params?.periodKey) q.set('periodKey', params.periodKey);
     if (params?.status && params.status !== 'ALL') q.set('status', params.status);
     if (params?.runType && params.runType !== 'ALL') q.set('runType', params.runType);
     const qs = q.toString();
-    return apiClient.get<PayrollRunSummary[]>(`${base(wsId)}/runs${qs ? `?${qs}` : ''}`);
+    return http.get<PayrollRunSummary[]>(`${base(wsId)}/runs${qs ? `?${qs}` : ''}`);
   },
-  createRun: (wsId: string, body: any) => apiClient.post<any>(`${base(wsId)}/runs`, body),
+  createRun: (wsId: string, body: any) => http.post<any>(`${base(wsId)}/runs`, body),
   getRunDetail: (wsId: string, runId: string, reveal = true) =>
-    apiClient.get<any>(`${base(wsId)}/runs/${runId}${reveal ? '?reveal=true' : ''}`),
-  calculateRun: (wsId: string, runId: string) => apiClient.post<any>(`${base(wsId)}/runs/${runId}/calculate`, {}),
+    http.get<any>(`${base(wsId)}/runs/${runId}${reveal ? '?reveal=true' : ''}`),
+  calculateRun: (wsId: string, runId: string) => http.post<any>(`${base(wsId)}/runs/${runId}/calculate`, {}),
   addAdjustment: (wsId: string, runId: string, body: any) =>
-    apiClient.post<any>(`${base(wsId)}/runs/${runId}/adjustments`, body),
+    http.post<any>(`${base(wsId)}/runs/${runId}/adjustments`, body),
   resolveException: (wsId: string, runId: string, runItemId: string, note: string) =>
-    apiClient.post<any>(`${base(wsId)}/runs/${runId}/items/${runItemId}/resolve-exception`, { note }),
+    http.post<any>(`${base(wsId)}/runs/${runId}/items/${runItemId}/resolve-exception`, { note }),
   submitRun: (wsId: string, runId: string, comment?: string) =>
-    apiClient.post<PayrollRunSummary>(`${base(wsId)}/runs/${runId}/submit`, { comment }),
+    http.post<PayrollRunSummary>(`${base(wsId)}/runs/${runId}/submit`, { comment }),
   approveRun: (wsId: string, runId: string, comment?: string) =>
-    apiClient.post<PayrollRunSummary>(`${base(wsId)}/runs/${runId}/approve`, { comment }),
-  lockRun: (wsId: string, runId: string) => apiClient.post<PayrollRunSummary>(`${base(wsId)}/runs/${runId}/lock`, {}),
-  finalizeRun: (wsId: string, runId: string) => apiClient.post<PayrollRunSummary>(`${base(wsId)}/runs/${runId}/finalize`, {}),
+    http.post<PayrollRunSummary>(`${base(wsId)}/runs/${runId}/approve`, { comment }),
+  lockRun: (wsId: string, runId: string) => http.post<PayrollRunSummary>(`${base(wsId)}/runs/${runId}/lock`, {}),
+  finalizeRun: (wsId: string, runId: string) => http.post<PayrollRunSummary>(`${base(wsId)}/runs/${runId}/finalize`, {}),
   reverseRun: (wsId: string, runId: string, reason: string) =>
-    apiClient.post<PayrollRunSummary>(`${base(wsId)}/runs/${runId}/reverse`, { reason }),
+    http.post<PayrollRunSummary>(`${base(wsId)}/runs/${runId}/reverse`, { reason }),
   publishPayslips: (wsId: string, runId: string) =>
-    apiClient.post<{ publishedCount: number }>(`${base(wsId)}/runs/${runId}/publish-payslips`, {}),
+    http.post<{ publishedCount: number }>(`${base(wsId)}/runs/${runId}/publish-payslips`, {}),
   getRunReport: (wsId: string, runId: string, reportType: 'register' | 'department-costs' | 'deductions' | 'reimbursements' | 'variance') =>
-    apiClient.get<any>(`${base(wsId)}/runs/${runId}/reports/${reportType}`),
+    http.get<any>(`${base(wsId)}/runs/${runId}/reports/${reportType}`),
   downloadRunReport: (
     wsId: string,
     runId: string,
@@ -313,7 +321,7 @@ export const hrmsPayrollApi = {
   exportBankTransferAdvice: (wsId: string, runId: string) =>
     downloadAuthFile(`${base(wsId)}/runs/${runId}/bank-export`, `bank-advice-${runId}.csv`, 'POST'),
   reconcilePayments: (wsId: string, runId: string, items: any[]) =>
-    apiClient.post<{ updatedCount: number }>(`${base(wsId)}/runs/${runId}/reconcile-payments`, { items }),
+    http.post<{ updatedCount: number }>(`${base(wsId)}/runs/${runId}/reconcile-payments`, { items }),
 
   // Payslips
   listPayslips: (wsId: string, params?: { employeeId?: string; periodKey?: string; mineOnly?: boolean }) => {
@@ -322,24 +330,24 @@ export const hrmsPayrollApi = {
     if (params?.periodKey) q.set('periodKey', params.periodKey);
     if (params?.mineOnly) q.set('mineOnly', 'true');
     const qs = q.toString();
-    return apiClient.get<{ selfOnly: boolean; items: any[] }>(`${base(wsId)}/payslips${qs ? `?${qs}` : ''}`);
+    return http.get<{ selfOnly: boolean; items: any[] }>(`${base(wsId)}/payslips${qs ? `?${qs}` : ''}`);
   },
-  getPayslipDetail: (wsId: string, payslipId: string) => apiClient.get<any>(`${base(wsId)}/payslips/${payslipId}`),
+  getPayslipDetail: (wsId: string, payslipId: string) => http.get<any>(`${base(wsId)}/payslips/${payslipId}`),
   downloadPayslipPdf: (wsId: string, payslipId: string, payslipNumber?: string) =>
     downloadAuthFile(`${base(wsId)}/payslips/${payslipId}/pdf`, `${payslipNumber || payslipId}.pdf`),
 
   // Expenses, Loans & Benefits
-  listExpenseCategories: (wsId: string) => apiClient.get<any[]>(`${base(wsId)}/expense-categories`),
-  upsertExpenseCategory: (wsId: string, body: any) => apiClient.post<any>(`${base(wsId)}/expense-categories`, body),
+  listExpenseCategories: (wsId: string) => http.get<any[]>(`${base(wsId)}/expense-categories`),
+  upsertExpenseCategory: (wsId: string, body: any) => http.post<any>(`${base(wsId)}/expense-categories`, body),
   listExpenses: (wsId: string, params?: { status?: string; mineOnly?: boolean }) => {
     const q = new URLSearchParams();
     if (params?.status && params.status !== 'ALL') q.set('status', params.status);
     if (params?.mineOnly) q.set('mineOnly', 'true');
     const qs = q.toString();
-    return apiClient.get<any[]>(`${base(wsId)}/expenses${qs ? `?${qs}` : ''}`);
+    return http.get<any[]>(`${base(wsId)}/expenses${qs ? `?${qs}` : ''}`);
   },
   createExpenseClaim: async (wsId: string, data: Record<string, any>, receiptFile?: File | null) => {
-    if (!receiptFile) return apiClient.post<any>(`${base(wsId)}/expenses`, data);
+    if (!receiptFile) return http.post<any>(`${base(wsId)}/expenses`, data);
     const form = new FormData();
     Object.entries(data).forEach(([k, v]) => {
       if (v !== undefined && v !== null) form.append(k, String(v));
@@ -359,13 +367,13 @@ export const hrmsPayrollApi = {
     return res.json();
   },
   decideExpense: (wsId: string, claimId: string, body: { decision: 'APPROVED' | 'REJECTED'; approvedAmount?: number; comment?: string }) =>
-    apiClient.post<any>(`${base(wsId)}/expenses/${claimId}/decide`, body),
+    http.post<any>(`${base(wsId)}/expenses/${claimId}/decide`, body),
   listLoans: (wsId: string, status?: string) =>
-    apiClient.get<any[]>(`${base(wsId)}/loans${status && status !== 'ALL' ? `?status=${status}` : ''}`),
-  createLoan: (wsId: string, body: any) => apiClient.post<any>(`${base(wsId)}/loans`, body),
+    http.get<any[]>(`${base(wsId)}/loans${status && status !== 'ALL' ? `?status=${status}` : ''}`),
+  createLoan: (wsId: string, body: any) => http.post<any>(`${base(wsId)}/loans`, body),
   decideLoan: (wsId: string, loanId: string, body: { decision: 'APPROVED' | 'REJECTED'; comment?: string }) =>
-    apiClient.post<any>(`${base(wsId)}/loans/${loanId}/decide`, body),
-  listBenefits: (wsId: string) => apiClient.get<{ plans: any[]; enrollments: any[] }>(`${base(wsId)}/benefits`),
-  upsertBenefitPlan: (wsId: string, body: any) => apiClient.post<any>(`${base(wsId)}/benefits/plans`, body),
-  enrollBenefit: (wsId: string, body: any) => apiClient.post<any>(`${base(wsId)}/benefits/enrollments`, body),
+    http.post<any>(`${base(wsId)}/loans/${loanId}/decide`, body),
+  listBenefits: (wsId: string) => http.get<{ plans: any[]; enrollments: any[] }>(`${base(wsId)}/benefits`),
+  upsertBenefitPlan: (wsId: string, body: any) => http.post<any>(`${base(wsId)}/benefits/plans`, body),
+  enrollBenefit: (wsId: string, body: any) => http.post<any>(`${base(wsId)}/benefits/enrollments`, body),
 };

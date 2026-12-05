@@ -20,18 +20,35 @@ import type {ConfirmedScope} from '../workspaces/types';
 
 const nstr = z.string().nullable().optional();
 
-export const ATTENDANCE_STATUSES = ['PRESENT', 'LATE', 'HALF_DAY', 'ABSENT', 'ON_LEAVE', 'HOLIDAY'] as const;
+export const ATTENDANCE_STATUSES = ['PRESENT', 'LATE', 'REMOTE', 'HALF_DAY', 'ABSENT', 'ON_LEAVE', 'HOLIDAY', 'WEEKLY_OFF'] as const;
+
+export const AttendanceSessionSchema = z.object({
+  id: z.string(),
+  sessionType: z.string(),
+  startedAt: z.string(),
+  endedAt: nstr,
+  durationMinutes: z.number().optional(),
+});
 
 export const AttendanceRecordSchema = z.object({
   id: z.string(),
-  userId: z.string(),
+  userId: nstr,
   date: z.string(),
   status: z.string(),
+  workMode: nstr,
   checkInAt: nstr,
   checkOutAt: nstr,
   workMinutes: z.number().nullable().optional(),
+  breakMinutes: z.number().nullable().optional(),
+  lateMinutes: z.number().nullable().optional(),
+  overtimeMinutes: z.number().nullable().optional(),
+  payableUnits: z.number().nullable().optional(),
+  discrepancyCode: nstr,
+  discrepancyStatus: nstr,
   notes: nstr,
   approvedAt: nstr,
+  shift: z.object({id: z.string(), name: z.string(), code: nstr, startTime: z.string(), endTime: z.string()}).nullable().optional(),
+  sessions: z.array(AttendanceSessionSchema).optional(),
   employee: z
     .object({
       id: z.string(),
@@ -76,6 +93,20 @@ export function checkIn(scope: ConfirmedScope): Promise<ScopedWriteResult<Attend
 
 export function checkOut(scope: ConfirmedScope): Promise<ScopedWriteResult<AttendanceRecord>> {
   return scopedWrite(scope, apiPaths.workspaceAttendanceCheckOut(scope.workspaceId), AttendanceRecordSchema, {
+    method: 'POST',
+    body: {},
+  });
+}
+
+export function startAttendanceBreak(scope: ConfirmedScope): Promise<ScopedWriteResult<unknown>> {
+  return scopedWrite(scope, apiPaths.workspaceAttendanceBreakStart(scope.workspaceId), z.any(), {
+    method: 'POST',
+    body: {},
+  });
+}
+
+export function endAttendanceBreak(scope: ConfirmedScope): Promise<ScopedWriteResult<unknown>> {
+  return scopedWrite(scope, apiPaths.workspaceAttendanceBreakEnd(scope.workspaceId), z.any(), {
     method: 'POST',
     body: {},
   });
@@ -140,10 +171,12 @@ export function countByStatus(records: ReadonlyArray<Pick<AttendanceRecord, 'sta
 const STATUS_LABELS: Record<string, string> = {
   PRESENT: 'Present',
   LATE: 'Late',
+  REMOTE: 'Remote',
   HALF_DAY: 'Half day',
   ABSENT: 'Absent',
   ON_LEAVE: 'On leave',
   HOLIDAY: 'Holiday',
+  WEEKLY_OFF: 'Weekly off',
 };
 
 export function attendanceStatusLabel(status: string): string {
@@ -153,6 +186,7 @@ export function attendanceStatusLabel(status: string): string {
 export function attendanceStatusSemantic(status: string): 'success' | 'warning' | 'danger' | 'info' | 'neutral' {
   switch (status) {
     case 'PRESENT':
+    case 'REMOTE':
       return 'success';
     case 'LATE':
     case 'HALF_DAY':
@@ -161,6 +195,7 @@ export function attendanceStatusSemantic(status: string): 'success' | 'warning' 
       return 'danger';
     case 'ON_LEAVE':
     case 'HOLIDAY':
+    case 'WEEKLY_OFF':
       return 'info';
     default:
       return 'neutral';

@@ -102,15 +102,6 @@ export default function SettingsPage() {
   const [moduleImpactWarnings, setModuleImpactWarnings] = useState<
     Array<{ moduleKey: string; message: string; impactedModules: string[] }>
   >([]);
-  const [integrations, setIntegrations] = useState({
-    whatsappEnabled: true,
-    whatsappPhoneId: '',
-    emailEnabled: false,
-    smtpFrom: '',
-    googleCalendarSync: false,
-    webhookUrl: '',
-    webhookSecret: '',
-  });
   const [subscriptionData, setSubscriptionData] = useState<any>(null);
   const [wsSaving, setWsSaving] = useState(false);
   const [wsStatusMsg, setWsStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -172,9 +163,6 @@ export default function SettingsPage() {
           ws.enabledModules ||
           WORKSPACE_MODULE_CATALOG.map((m) => m.key);
         setEnabledModules(Array.isArray(mods) ? mods : WORKSPACE_MODULE_CATALOG.map((m) => m.key));
-        if (st.integrationConfigs && typeof st.integrationConfigs === 'object') {
-          setIntegrations((prev) => ({ ...prev, ...st.integrationConfigs }));
-        }
       })
       .catch(() => null);
 
@@ -779,98 +767,30 @@ export default function SettingsPage() {
       {activeTab === 'integrations' && canManageWorkspace && !isPersonalWorkspace && (
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Workspace Integrations (Isolated Per Workspace)</CardTitle>
+            <CardTitle className="text-base">Your own messaging</CardTitle>
             <CardDescription>
-              Configure messaging channels and outbound webhooks scoped strictly to {activeWorkspace?.name || 'this workspace'}.
+              Send {activeWorkspace?.name || 'this workspace'}&apos;s notifications and invitations through your own WhatsApp API
+              or SMTP server. Without them, the platform&apos;s default channels are used.
             </CardDescription>
           </CardHeader>
-          <CardContent className="space-y-4 max-w-2xl">
-            {wsStatusMsg && (
-              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                {wsStatusMsg.text}
+          <CardContent className="space-y-3 max-w-2xl">
+            {[
+              { name: 'WhatsApp Business API', text: 'Your own number, access token and message templates.' },
+              { name: 'SMTP email', text: 'Your own mail server and sender address.' },
+            ].map((c) => (
+              <div key={c.name} className="flex items-center justify-between gap-4 rounded-xl border border-border p-4">
+                <div>
+                  <p className="text-sm font-semibold text-foreground">{c.name}</p>
+                  <p className="text-xs text-muted-foreground">{c.text}</p>
+                </div>
+                <Link href="/integrations" className="shrink-0">
+                  <Button variant="outline" size="sm">Set up</Button>
+                </Link>
               </div>
-            )}
-
-            <div className="space-y-3 rounded-xl border border-border p-4">
-              <label className="flex items-center justify-between text-xs font-semibold cursor-pointer">
-                <span>WhatsApp (IntellixAPI) Workspace Notifications & Invites</span>
-                <input
-                  type="checkbox"
-                  disabled={!canManageWorkspace}
-                  checked={Boolean(integrations.whatsappEnabled)}
-                  onChange={(e) => setIntegrations({ ...integrations, whatsappEnabled: e.target.checked })}
-                />
-              </label>
-              <Input
-                label="WhatsApp Sender ID / Channel Tag (Optional)"
-                value={integrations.whatsappPhoneId}
-                onChange={(e) => setIntegrations({ ...integrations, whatsappPhoneId: e.target.value })}
-                disabled={!canManageWorkspace}
-              />
-            </div>
-
-            <div className="space-y-3 rounded-xl border border-border p-4">
-              <label className="flex items-center justify-between text-xs font-semibold cursor-pointer">
-                <span>Outbound Email Invitations</span>
-                <input
-                  type="checkbox"
-                  disabled={!canManageWorkspace}
-                  checked={Boolean(integrations.emailEnabled)}
-                  onChange={(e) => setIntegrations({ ...integrations, emailEnabled: e.target.checked })}
-                />
-              </label>
-              <Input
-                label="Reply-To / From Email"
-                value={integrations.smtpFrom}
-                onChange={(e) => setIntegrations({ ...integrations, smtpFrom: e.target.value })}
-                disabled={!canManageWorkspace}
-              />
-            </div>
-
-            <div className="space-y-3 rounded-xl border border-border p-4">
-              <label className="flex items-center justify-between text-xs font-semibold cursor-pointer">
-                <span>Google Calendar Integration</span>
-                <input
-                  type="checkbox"
-                  disabled={!canManageWorkspace}
-                  checked={Boolean(integrations.googleCalendarSync)}
-                  onChange={(e) => setIntegrations({ ...integrations, googleCalendarSync: e.target.checked })}
-                />
-              </label>
-              <Input
-                label="Outbound Webhook URL"
-                value={integrations.webhookUrl}
-                onChange={(e) => setIntegrations({ ...integrations, webhookUrl: e.target.value })}
-                disabled={!canManageWorkspace}
-                placeholder="https://hooks.example.com/..."
-              />
-              <Input
-                label="Webhook Signing Secret (Masked when saved)"
-                type="password"
-                value={integrations.webhookSecret}
-                onChange={(e) => setIntegrations({ ...integrations, webhookSecret: e.target.value })}
-                disabled={!canManageWorkspace}
-              />
-            </div>
-
-            {canManageWorkspace && activeWorkspaceId && (
-              <Button
-                loading={wsSaving}
-                onClick={async () => {
-                  try {
-                    setWsSaving(true);
-                    await workspacesApi.updateSettings(activeWorkspaceId, {
-                      integrationConfigs: integrations,
-                    });
-                    setWsStatusMsg({ type: 'success', text: 'Integrations configuration saved cleanly.' });
-                  } finally {
-                    setWsSaving(false);
-                  }
-                }}
-              >
-                Save Integration Settings
-              </Button>
-            )}
+            ))}
+            <p className="text-xs text-muted-foreground">
+              The platform WhatsApp channel, outbound email, Google Calendar and webhooks are managed by the platform administrator.
+            </p>
           </CardContent>
         </Card>
       )}

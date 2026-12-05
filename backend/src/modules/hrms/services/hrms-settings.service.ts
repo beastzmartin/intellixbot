@@ -181,7 +181,7 @@ export class HrmsSettingsService {
       allowSelfServiceWhenRestricted: true,
     });
 
-    const [row, roles] = await Promise.all([
+    const [row, roles, customForms, policyExceptions] = await Promise.all([
       this.prisma.hrmsWorkspaceSettings.findUnique({ where: { workspaceId } }),
       this.prisma.role.findMany({
         where: {
@@ -191,6 +191,16 @@ export class HrmsSettingsService {
         select: { id: true, key: true, name: true, description: true, isSystemRole: true },
         orderBy: [{ isSystemRole: 'desc' }, { name: 'asc' }],
       }),
+      this.prisma.hrmsCustomForm
+        ?.findMany({ where: { workspaceId }, orderBy: [{ isActive: 'desc' }, { updatedAt: 'desc' }] })
+        .catch(() => []) ?? Promise.resolve([]),
+      this.prisma.hrmsPolicyException
+        ?.findMany({
+          where: { workspaceId },
+          include: { employee: { select: { id: true, employeeCode: true, fullName: true } } },
+          orderBy: [{ status: 'asc' }, { effectiveFrom: 'desc' }],
+        })
+        .catch(() => []) ?? Promise.resolve([]),
     ]);
 
     return {
@@ -202,11 +212,74 @@ export class HrmsSettingsService {
         documentExpiryReminderDays: (row?.documentExpiryReminderDays as number[] | null) || [30, 14, 7],
         requireAcknowledgmentContracts: row?.requireAcknowledgmentContracts ?? true,
         autoLinkMembersByContact: row?.autoLinkMembersByContact ?? true,
+        careersPortalEnabled: row?.careersPortalEnabled ?? false,
+        employeeRetentionMonths: row?.employeeRetentionMonths ?? 84,
         fieldPermissions: (row?.fieldPermissions as Record<string, unknown> | null) || defaultFieldPermissions(),
         documentPermissions: (row?.documentPermissions as Record<string, unknown> | null) || defaultDocumentPermissions(),
+        workspaceFeatureToggles: (row?.workspaceFeatureToggles as Record<string, boolean> | null) || {
+          selfServiceProfileEdit: true,
+          leave: true,
+          shifts: true,
+          policies: true,
+          payroll: true,
+          expenses: true,
+          payslips: true,
+          recruitment: true,
+          onboarding: true,
+          performance: true,
+          learning: true,
+          assets: true,
+          helpdesk: true,
+          offboarding: true,
+          analytics: true,
+          automation: true,
+        },
+        numberingFormats: (row?.numberingFormats as Record<string, unknown> | null) || {
+          employeePrefix: row?.employeeCodePrefix || 'EMP-',
+          requisitionPrefix: 'REQ-',
+          offerPrefix: 'OFR-',
+          expensePrefix: 'EXP-',
+          payslipPrefix: 'PS-',
+          helpdeskPrefix: 'HRD-',
+          grievancePrefix: 'GRV-',
+          offboardingPrefix: 'OFF-',
+          correctionPrefix: 'COR-',
+          transferPrefix: 'TRF-',
+        },
+        notificationPreferences: (row?.notificationPreferences as Record<string, unknown> | null) || {
+          probationReminderDays: [14, 7, 1],
+          documentExpiryReminderDays: (row?.documentExpiryReminderDays as number[] | null) || [30, 14, 7],
+          celebrationBirthdaysEnabled: true,
+          celebrationAnniversariesEnabled: true,
+          approvalReminderHours: 48,
+          onboardingOverdueReminders: true,
+          performanceDeadlineReminders: true,
+          recurringTrainingReminders: true,
+          assetReturnReminders: true,
+          policyAckReminders: true,
+          channels: ['IN_APP', 'EMAIL'],
+        },
+        approvalWorkflowConfig: (row?.approvalWorkflowConfig as Record<string, unknown> | null) || {
+          leaveRequireApproval: true,
+          profileCorrectionRequireHrApproval: true,
+          teamTransferRequireHrApproval: true,
+          probationRequireApproval: true,
+          requisitionRequireApproval: true,
+          expenseRequireManagerApproval: true,
+        },
+        retentionAndExportPolicy: (row?.retentionAndExportPolicy as Record<string, unknown> | null) || {
+          employeeRetentionMonths: row?.employeeRetentionMonths ?? 84,
+          auditRetentionMonths: 84,
+          maskConfidentialByDefault: true,
+          allowNonAdminDirectoryExport: false,
+          requireReasonOnConfidentialReveal: false,
+          suppressSmallCohortSalaryStatsBelow: 3,
+        },
       },
       rolePresets: HRMS_ROLE_PRESETS,
       workspaceRoles: roles,
+      customForms,
+      policyExceptions,
     };
   }
 
@@ -227,6 +300,21 @@ export class HrmsSettingsService {
         autoLinkMembersByContact: dto.autoLinkMembersByContact ?? true,
         fieldPermissions: (dto.fieldPermissions ?? defaultFieldPermissions()) as Prisma.InputJsonValue,
         documentPermissions: (dto.documentPermissions ?? defaultDocumentPermissions()) as Prisma.InputJsonValue,
+        careersPortalEnabled: dto.careersPortalEnabled ?? false,
+        employeeRetentionMonths: dto.employeeRetentionMonths ?? 84,
+        ...(dto.workspaceFeatureToggles !== undefined
+          ? { workspaceFeatureToggles: dto.workspaceFeatureToggles as Prisma.InputJsonValue }
+          : {}),
+        ...(dto.numberingFormats !== undefined ? { numberingFormats: dto.numberingFormats as Prisma.InputJsonValue } : {}),
+        ...(dto.notificationPreferences !== undefined
+          ? { notificationPreferences: dto.notificationPreferences as Prisma.InputJsonValue }
+          : {}),
+        ...(dto.approvalWorkflowConfig !== undefined
+          ? { approvalWorkflowConfig: dto.approvalWorkflowConfig as Prisma.InputJsonValue }
+          : {}),
+        ...(dto.retentionAndExportPolicy !== undefined
+          ? { retentionAndExportPolicy: dto.retentionAndExportPolicy as Prisma.InputJsonValue }
+          : {}),
         updatedById: actorId,
       },
       update: {
@@ -243,6 +331,21 @@ export class HrmsSettingsService {
         ...(dto.fieldPermissions !== undefined ? { fieldPermissions: dto.fieldPermissions as Prisma.InputJsonValue } : {}),
         ...(dto.documentPermissions !== undefined
           ? { documentPermissions: dto.documentPermissions as Prisma.InputJsonValue }
+          : {}),
+        ...(dto.careersPortalEnabled !== undefined ? { careersPortalEnabled: dto.careersPortalEnabled } : {}),
+        ...(dto.employeeRetentionMonths !== undefined ? { employeeRetentionMonths: dto.employeeRetentionMonths } : {}),
+        ...(dto.workspaceFeatureToggles !== undefined
+          ? { workspaceFeatureToggles: dto.workspaceFeatureToggles as Prisma.InputJsonValue }
+          : {}),
+        ...(dto.numberingFormats !== undefined ? { numberingFormats: dto.numberingFormats as Prisma.InputJsonValue } : {}),
+        ...(dto.notificationPreferences !== undefined
+          ? { notificationPreferences: dto.notificationPreferences as Prisma.InputJsonValue }
+          : {}),
+        ...(dto.approvalWorkflowConfig !== undefined
+          ? { approvalWorkflowConfig: dto.approvalWorkflowConfig as Prisma.InputJsonValue }
+          : {}),
+        ...(dto.retentionAndExportPolicy !== undefined
+          ? { retentionAndExportPolicy: dto.retentionAndExportPolicy as Prisma.InputJsonValue }
           : {}),
         updatedById: actorId,
       },

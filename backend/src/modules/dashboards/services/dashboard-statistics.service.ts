@@ -1265,13 +1265,16 @@ export class DashboardStatisticsService implements OnModuleInit {
     for (const d of departments) {
       deptAttMap.set(d.id, { id: d.id, name: d.name, employees: 0, present: 0, late: 0 });
     }
-    const recByEmpUser = new Map<string, any>();
-    for (const r of todayRecords) recByEmpUser.set(r.userId, r);
+    const recByEmpKey = new Map<string, any>();
+    for (const r of todayRecords) {
+      if (r.employeeId) recByEmpKey.set(r.employeeId, r);
+      if (r.userId) recByEmpKey.set(r.userId, r);
+    }
     for (const emp of employees) {
       if (emp.departmentId && deptAttMap.has(emp.departmentId)) {
         const entry = deptAttMap.get(emp.departmentId)!;
         entry.employees++;
-        const r = recByEmpUser.get(emp.userId);
+        const r = recByEmpKey.get(emp.id) || (emp.userId ? recByEmpKey.get(emp.userId) : undefined);
         if (r?.status === 'LATE') entry.late++;
         else if (r?.checkInAt) entry.present++;
       }

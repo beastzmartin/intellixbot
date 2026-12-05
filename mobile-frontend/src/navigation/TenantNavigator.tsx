@@ -55,16 +55,23 @@ import {SavedViewsScreen, ViewTasksScreen} from '../features/daily/screens/Saved
 import {SearchScreen} from '../features/daily/screens/SearchScreen';
 import {DepartmentDetailScreen, PersonDetailScreen, TeamDetailScreen} from '../features/directory/screens/DetailScreens';
 import {DirectoryHomeScreen} from '../features/directory/screens/DirectoryHomeScreen';
+import {HrmsAnalyticsScreen} from '../features/hrms/screens/HrmsAnalyticsScreen';
 import {HrmsApprovalsScreen} from '../features/hrms/screens/HrmsApprovalsScreen';
 import {HrmsDirectoryScreen} from '../features/hrms/screens/HrmsDirectoryScreen';
 import {HrmsDocumentsScreen} from '../features/hrms/screens/HrmsDocumentsScreen';
 import {HrmsEmployeeProfileScreen} from '../features/hrms/screens/HrmsEmployeeProfileScreen';
 import {HrmsExpensesScreen} from '../features/hrms/screens/HrmsExpensesScreen';
+import {HrmsHelpdeskScreen} from '../features/hrms/screens/HrmsHelpdeskScreen';
 import {HrmsHomeScreen} from '../features/hrms/screens/HrmsHomeScreen';
+import {HrmsLearningAssetsScreen} from '../features/hrms/screens/HrmsLearningAssetsScreen';
 import {HrmsLeaveScreen} from '../features/hrms/screens/HrmsLeaveScreen';
+import {HrmsManagerHubScreen} from '../features/hrms/screens/HrmsManagerHubScreen';
+import {HrmsOnboardingScreen} from '../features/hrms/screens/HrmsOnboardingScreen';
 import {HrmsOrgChartScreen} from '../features/hrms/screens/HrmsOrgChartScreen';
 import {HrmsPayslipsScreen} from '../features/hrms/screens/HrmsPayslipsScreen';
+import {HrmsPerformanceScreen} from '../features/hrms/screens/HrmsPerformanceScreen';
 import {HrmsPoliciesScreen} from '../features/hrms/screens/HrmsPoliciesScreen';
+import {HrmsSelfServiceScreen} from '../features/hrms/screens/HrmsSelfServiceScreen';
 import {HrmsShiftsScreen} from '../features/hrms/screens/HrmsShiftsScreen';
 import {IdeaConvertScreen} from '../features/ideas/screens/IdeaConvertScreen';
 import {IdeaDetailScreen} from '../features/ideas/screens/IdeaDetailScreen';
@@ -189,6 +196,13 @@ function WorkspaceTabStack(): React.JSX.Element {
       <WorkspaceStack.Screen name="HrmsApprovals" component={HrmsApprovalsScreen} options={{title: 'HRMS approvals'}} />
       <WorkspaceStack.Screen name="HrmsPayslips" component={HrmsPayslipsScreen} options={{title: 'Payslips'}} />
       <WorkspaceStack.Screen name="HrmsExpenses" component={HrmsExpensesScreen} options={{title: 'Expenses & loans'}} />
+      <WorkspaceStack.Screen name="HrmsOnboarding" component={HrmsOnboardingScreen} options={{title: 'Onboarding'}} />
+      <WorkspaceStack.Screen name="HrmsPerformance" component={HrmsPerformanceScreen} options={{title: 'Performance'}} />
+      <WorkspaceStack.Screen name="HrmsLearningAssets" component={HrmsLearningAssetsScreen} options={{title: 'Learning & assets'}} />
+      <WorkspaceStack.Screen name="HrmsHelpdesk" component={HrmsHelpdeskScreen} options={{title: 'HR Helpdesk'}} />
+      <WorkspaceStack.Screen name="HrmsSelfService" component={HrmsSelfServiceScreen} options={{title: 'My HR portal'}} />
+      <WorkspaceStack.Screen name="HrmsManagerHub" component={HrmsManagerHubScreen} options={{title: 'Manager hub'}} />
+      <WorkspaceStack.Screen name="HrmsAnalytics" component={HrmsAnalyticsScreen} options={{title: 'HR analytics'}} />
       <WorkspaceStack.Screen name="Reports" component={ReportsHomeScreen} options={{title: 'Reports'}} />
       <WorkspaceStack.Screen name="Inbox" component={InboxScreen} options={{title: 'Inbox'}} />
       <WorkspaceStack.Screen name="NotificationSettings" component={NotificationSettingsScreen} options={{title: 'Notification settings'}} />

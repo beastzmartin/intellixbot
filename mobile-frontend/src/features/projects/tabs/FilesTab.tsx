@@ -17,8 +17,8 @@ import {ActivityIndicator, Alert, Image, ScrollView, StyleSheet, TextInput, View
 
 import {useCapability} from '../../../access/usePermission';
 import {invalidateScoped, useScopedQuery} from '../../../api/scoped';
-import {Modal} from '../../../design/components/Modal';
 import {Button} from '../../../design/components/Button';
+import {Modal} from '../../../design/components/Modal';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
 import {radius, spacing, useTheme} from '../../../design/theme';

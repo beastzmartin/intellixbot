@@ -9,12 +9,12 @@
  */
 
 import React, {useCallback, useEffect, useState} from 'react';
-import {KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View, } from 'react-native';
+import {KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
 import {useScopedQuery} from '../../../api/scoped';
-import {Modal} from '../../../design/components/Modal';
 import {Button} from '../../../design/components/Button';
+import {Modal} from '../../../design/components/Modal';
 import {Text} from '../../../design/components/Text';
 import {hairlineWidth, radius, spacing, useTheme} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';

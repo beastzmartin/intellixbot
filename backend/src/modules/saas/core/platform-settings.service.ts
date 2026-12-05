@@ -64,6 +64,14 @@ export const SETTING_DEFAULTS = {
   'billing.trial.excludedFeatures': [] as string[],
   /** Granted to every modular workspace with at least one module; needs no seat. */
   'billing.modular.coreKeys': ['employees', 'departments', 'clients', 'integrations', 'advanced_security'] as string[],
+  /** Business workspaces each owner may create free. Empty means no allowance rule (unlimited). */
+  'billing.allowance.freeWorkspaces': 5 as number | null,
+  /** One-time price of each workspace beyond the free ones, in minor units of the first billing currency. */
+  'billing.allowance.workspacePriceMinor': 0,
+  /** Members each business workspace may have free. Empty means no allowance rule. Plans with their own member limit keep it. */
+  'billing.allowance.freeMembers': 3 as number | null,
+  /** One-time price of each member slot beyond the free ones, in minor units. */
+  'billing.allowance.memberPriceMinor': 0,
   'billing.manual.enabled': true,
   'billing.manual.orderValidityDays': 7,
   'billing.renewalNoticeDays': 7,

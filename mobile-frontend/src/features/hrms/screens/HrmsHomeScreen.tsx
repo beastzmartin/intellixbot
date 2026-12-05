@@ -33,6 +33,16 @@ export function HrmsHomeScreen({navigation}: Props): React.JSX.Element {
   const canExpensesApprove = useCapability('hrms.expensesApprove') === 'allowed';
   const canPayroll = useCapability('hrms.payroll') === 'allowed';
   const canExpenses = canExpensesApply || canExpensesApprove || canPayroll;
+  const canOnboarding = useCapability('hrms.onboarding') === 'allowed';
+  const canPerformance = useCapability('hrms.performance') === 'allowed';
+  const canLearning = useCapability('hrms.learning') === 'allowed';
+  const canAssets = useCapability('hrms.assets') === 'allowed';
+  const canHelpdesk = useCapability('hrms.helpdesk') === 'allowed';
+  const canGrievance = useCapability('hrms.grievancesSubmit') === 'allowed';
+  const canOffboarding = useCapability('hrms.offboarding') === 'allowed';
+  const canSelfService = useCapability('hrms.selfService') === 'allowed';
+  const canManagerHub = useCapability('hrms.managerHub') === 'allowed';
+  const canAnalytics = useCapability('hrms.analytics') === 'allowed';
 
   const [status, setStatus] = useState<HrmsSubscriptionState | null>(null);
   const [data, setData] = useState<HrmsDashboard | null>(null);
@@ -123,6 +133,30 @@ export function HrmsHomeScreen({navigation}: Props): React.JSX.Element {
       )}
 
       <SectionHeader title="HRMS sections" />
+      {canSelfService && (
+        <ListRow
+          title="My HR portal"
+          subtitle="Profile, restricted corrections, payslips, tax declarations & tasks"
+          showChevron
+          onPress={(): void => navigation.navigate('HrmsSelfService')}
+        />
+      )}
+      {canManagerHub && (
+        <ListRow
+          title="Manager hub"
+          subtitle="Team availability, direct reports, probations & transfer requests"
+          showChevron
+          onPress={(): void => navigation.navigate('HrmsManagerHub')}
+        />
+      )}
+      {canAnalytics && (
+        <ListRow
+          title="HR analytics"
+          subtitle="Headcount growth, retention, attendance and dataset reports"
+          showChevron
+          onPress={(): void => navigation.navigate('HrmsAnalytics')}
+        />
+      )}
       {canDirectory && (
         <ListRow
           title="People directory"
@@ -196,6 +230,38 @@ export function HrmsHomeScreen({navigation}: Props): React.JSX.Element {
           subtitle="Reimbursement claims, approval actions and active loan balances"
           showChevron
           onPress={(): void => navigation.navigate('HrmsExpenses')}
+        />
+      )}
+      {canOnboarding && (
+        <ListRow
+          title="Onboarding & probation"
+          subtitle="Pre-joining checklists, induction tasks and probation status"
+          showChevron
+          onPress={(): void => navigation.navigate('HrmsOnboarding')}
+        />
+      )}
+      {canPerformance && (
+        <ListRow
+          title="Performance & OKRs"
+          subtitle="Goals progress, review cycles and appraisal acknowledgments"
+          showChevron
+          onPress={(): void => navigation.navigate('HrmsPerformance')}
+        />
+      )}
+      {(canLearning || canAssets) && (
+        <ListRow
+          title="Learning & company assets"
+          subtitle="Assigned trainings, certifications and company hardware"
+          showChevron
+          onPress={(): void => navigation.navigate('HrmsLearningAssets')}
+        />
+      )}
+      {(canHelpdesk || canGrievance || canOffboarding) && (
+        <ListRow
+          title="HR helpdesk & exit"
+          subtitle="Support tickets, encrypted grievances and offboarding status"
+          showChevron
+          onPress={(): void => navigation.navigate('HrmsHelpdesk')}
         />
       )}
 

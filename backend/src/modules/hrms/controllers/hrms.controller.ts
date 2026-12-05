@@ -301,6 +301,17 @@ export class HrmsController {
     return this.employees.restoreEmployee(userId, workspaceId, employeeId);
   }
 
+  @Get('employees/:employeeId/attendance-summary')
+  @ApiOperation({ summary: 'Get Attendance, Shift & Leave Summary for an HRMS Employee' })
+  async getEmployeeAttendanceSummary(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('employeeId') employeeId: string,
+    @Query('days') days?: string,
+  ) {
+    return this.employees.getEmployeeAttendanceSummary(userId, workspaceId, employeeId, days ? Number(days) : 30);
+  }
+
   // --- Organizational Structure & Interactive Org Chart ---
 
   @Get('org/structure')

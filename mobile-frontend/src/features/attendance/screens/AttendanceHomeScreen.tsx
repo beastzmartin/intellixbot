@@ -1,5 +1,5 @@
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
-import React, {useCallback, useMemo} from 'react';
+import React, {useCallback, useMemo, useState} from 'react';
 import {RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
 
 import {useCapability} from '../../../access/usePermission';
@@ -7,6 +7,7 @@ import {LineChart, MetricCard, MetricGrid} from '../../../components/charts';
 import {endOfMonth, formatDayKey, serverDayKey, startOfMonth, toDayKey} from '../../../components/dates';
 import {Panel} from '../../../components/Panel';
 import {SyncNotice} from '../../../components/SyncNotice';
+import {Button} from '../../../design/components/Button';
 import {ListRow} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
@@ -15,7 +16,7 @@ import {useCachedScopedQuery} from '../../../infrastructure/offline/useCachedSco
 import {useIsOnline} from '../../../infrastructure/offline/useConnectivity';
 import type {WorkspaceStackParamList} from '../../../navigation/types';
 import {useScope} from '../../workspaces';
-import {AttendanceListSchema, countByStatus, fetchAttendance} from '../api';
+import {AttendanceListSchema, countByStatus, endAttendanceBreak, fetchAttendance, startAttendanceBreak} from '../api';
 import {TodayAttendanceCard} from '../components/TodayAttendanceCard';
 import {useTodayAttendance} from '../useTodayAttendance';
 
@@ -30,6 +31,7 @@ export function AttendanceHomeScreen({navigation}: Props): React.JSX.Element {
   const canAct = useCapability('attendance.checkIn') === 'allowed';
   const canTeam = useCapability('attendance.team') === 'allowed';
   const today = useTodayAttendance(scope, canView);
+  const [breakBusy, setBreakBusy] = useState(false);
 
   const now = new Date();
   const from = toDayKey(startOfMonth(now));
@@ -78,6 +80,27 @@ export function AttendanceHomeScreen({navigation}: Props): React.JSX.Element {
       </View>
       <Panel>
         <TodayAttendanceCard today={today} canAct={canAct} online={online} />
+        {canAct && online && today.state != null && today.state.kind === 'checked-in' && ((): React.JSX.Element => {
+          const rec = today.state.record;
+          const activeBreak = rec.sessions?.find(s => s.sessionType === 'BREAK' && s.endedAt == null);
+          return (
+            <View style={{marginTop: spacing.sm}}>
+              <Button
+                label={activeBreak ? 'End break' : 'Start break'}
+                variant="secondary"
+                loading={breakBusy}
+                onPress={() => {
+                  setBreakBusy(true);
+                  const op = activeBreak ? endAttendanceBreak(scope) : startAttendanceBreak(scope);
+                  void op.finally(() => {
+                    setBreakBusy(false);
+                    refresh();
+                  });
+                }}
+              />
+            </View>
+          );
+        })()}
       </Panel>
 
       <SyncNotice stale={month.stale} syncedAt={month.syncedAt} offline={!online} />
@@ -109,7 +132,7 @@ export function AttendanceHomeScreen({navigation}: Props): React.JSX.Element {
         {canTeam && <ListRow title="Team attendance" showChevron onPress={() => navigation.navigate('TeamAttendance')} />}
       </View>
       <Text variant="caption" color="muted" style={styles.note}>
-        Breaks and correction requests aren’t available in this workspace’s attendance system yet.
+        Shifts, breaks, leaves, and geofence checks are synced automatically with workspace HR rules.
       </Text>
     </ScrollView>
   );

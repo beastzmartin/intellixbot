@@ -7,7 +7,7 @@ import {MetricCard, MetricGrid} from '../../../components/charts';
 import {Chips, Field} from '../../../components/forms';
 import {Panel} from '../../../components/Panel';
 import {Button} from '../../../design/components/Button';
-import {ListGroup, ListRow} from '../../../design/components/ListRow';
+import {ListGroup, ListRow, RowPlacementContext} from '../../../design/components/ListRow';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Segmented} from '../../../design/components/Segmented';
 import {StatusTag} from '../../../design/components/StatusTag';
@@ -122,11 +122,14 @@ export function MyTrackingScreen(): React.JSX.Element {
           {recording && <Text variant="bodySm" color="secondary">{STATUS_TEXT[me.data.liveStatus] ?? me.data.liveStatus}</Text>}
         </View>
         <Text variant="bodyMd" style={styles.gap}>{recording ? 'Your location is recorded while this app is open.' : blockedOnDevice ? 'Recording is allowed now, but no readings are arriving from your phone. See “This phone” below.' : REASON_TEXT[t.reason ?? ''] ?? 'Not recording'}</Text>
-        <ListRow title="This phone" subtitle={engineText(engine.status, engine.reason)} meta={engine.buffered ? `${engine.buffered} waiting` : null} />
-        <ListRow title="Last reading sent" meta={ago(me.data.lastReading?.recordedAt)} subtitle={me.data.lastReading?.accuracyMeters != null ? `±${Math.round(me.data.lastReading.accuracyMeters)} m` : null} />
-        <ListRow title="Readings, last 24 h" meta={String(me.data.readingsLast24h)} />
-        <ListRow title="Kept for" meta={`${me.data.settings.retentionDays} days`} />
-        <ListRow title="Who can see it" subtitle={me.data.settings.managerVisibility === 'ADMINS_ONLY' ? 'Workspace administrators' : 'Your managers and administrators, within their scope'} />
+        {/* Rows sit inside the panel's padding (not bled to its edges). */}
+        <RowPlacementContext.Provider value="inset">
+          <ListRow title="This phone" subtitle={engineText(engine.status, engine.reason)} meta={engine.buffered ? `${engine.buffered} waiting` : null} />
+          <ListRow title="Last reading sent" meta={ago(me.data.lastReading?.recordedAt)} subtitle={me.data.lastReading?.accuracyMeters != null ? `±${Math.round(me.data.lastReading.accuracyMeters)} m` : null} />
+          <ListRow title="Readings, last 24 h" meta={String(me.data.readingsLast24h)} />
+          <ListRow title="Kept for" meta={`${me.data.settings.retentionDays} days`} />
+          <ListRow title="Who can see it" subtitle={me.data.settings.managerVisibility === 'ADMINS_ONLY' ? 'Workspace administrators' : 'Your managers and administrators, within their scope'} />
+        </RowPlacementContext.Provider>
         <Text variant="caption" color="muted" style={styles.gap}>
           Recording happens only while the app is open on screen. Background recording needs a native component that is not part of this build yet; when you leave the app your manager sees that tracking is unavailable.
         </Text>
@@ -232,9 +235,11 @@ export function MyTrackingScreen(): React.JSX.Element {
           ) : (
             <Button label="Explain a gap" variant="secondary" disabled={!online} onPress={() => setGapOpen(true)} />
           )}
-          {(gaps.data ?? []).map(g => (
-            <ListRow key={g.id} title={GAP_REASONS.find(r => r.value === g.reason)?.label ?? g.reason} subtitle={`${new Date(g.fromAt).toLocaleString()}${g.reviewNote ? ` · ${g.reviewNote}` : ''}`} meta={g.status.toLowerCase()} />
-          ))}
+          <RowPlacementContext.Provider value="inset">
+            {(gaps.data ?? []).map(g => (
+              <ListRow key={g.id} title={GAP_REASONS.find(r => r.value === g.reason)?.label ?? g.reason} subtitle={`${new Date(g.fromAt).toLocaleString()}${g.reviewNote ? ` · ${g.reviewNote}` : ''}`} meta={g.status.toLowerCase()} />
+            ))}
+          </RowPlacementContext.Provider>
         </Panel>
       )}
     </ScrollView>

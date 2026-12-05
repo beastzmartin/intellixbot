@@ -709,7 +709,7 @@ export class InvitationsService {
           if (activeCount >= seatLimit) {
             throw new BadRequestException({
               code: 'SUBSCRIPTION_SEAT_LIMIT_REACHED',
-              message: `Workspace member seat limit (${seatLimit}) reached on ${sub.planName}. Upgrade plan before inviting additional members.`,
+              message: `This workspace allows ${seatLimit} members. Add member slots in Billing & Plan before inviting more people.`,
             });
           }
         }

@@ -1,6 +1,7 @@
 import { PlatformSettingsService } from '../../saas/core/platform-settings.service';
 import { SubscriptionsService } from '../../saas/core/subscriptions.service';
 import { EntitlementsService } from '../../saas/core/entitlements.service';
+import { AllowancesService } from '../../saas/core/allowances.service';
 import { PlatformStorageService } from '../../integrations/platform-storage.service';
 import { OutboxService } from '../../events/services/outbox.service';
 import { ApprovalEngineService } from '../../approvals/services/approval-engine.service';
@@ -45,6 +46,7 @@ export class WorkspacesService {
   @Optional() @Inject(EntitlementsService) private readonly entitlements?: EntitlementsService;
   @Optional() @Inject(SubscriptionsService) private readonly subscriptions?: SubscriptionsService;
   @Optional() @Inject(PlatformSettingsService) private readonly platformSettings?: PlatformSettingsService;
+  @Optional() @Inject(AllowancesService) private readonly allowances?: AllowancesService;
   @Optional() @Inject(PlatformStorageService) private readonly platformStorage?: PlatformStorageService;
   @Optional() @Inject(OutboxService) private readonly outboxService?: OutboxService;
   @Optional() @Inject(ApprovalEngineService) private readonly approvalEngine?: ApprovalEngineService;
@@ -182,6 +184,23 @@ export class WorkspacesService {
         code: 'WORKSPACE_CREATION_DISABLED',
         message: 'Creating new workspaces is turned off right now. You can still join by invitation.',
       });
+    }
+    // Free workspace allowance: beyond it, each workspace needs a bought (or admin-granted) workspace slot
+    if (platform && this.allowances) {
+      const allowance = await this.allowances.workspaces(userId);
+      if (allowance.limit !== null && allowance.owned >= allowance.limit) {
+        throw new ForbiddenException({
+          code: 'WORKSPACE_PAYMENT_REQUIRED',
+          message:
+            allowance.priceMinor > 0
+              ? `You have used all ${allowance.limit} of your workspaces. Buy another workspace in Billing & Plan (${allowance.currency} ${(allowance.priceMinor / 100).toFixed(2)} each) and try again.`
+              : `You have used all ${allowance.limit} of your workspaces. Contact the platform administrator for more.`,
+          limit: allowance.limit,
+          owned: allowance.owned,
+          priceMinor: allowance.priceMinor,
+          currency: allowance.currency,
+        });
+      }
     }
     const maxOwned = platform?.['saas.maxWorkspacesPerOwner'];
     if (maxOwned) {
@@ -1523,6 +1542,14 @@ export class WorkspacesService {
     workspaceId: string,
     dto: UpdateWorkspaceSettingsDto,
   ) {
+    if (dto.integrationConfigs !== undefined) {
+      // WhatsApp (IntellixAPI), outbound email, Google Calendar and webhooks are set by the platform administrator.
+      // A workspace connects its own WhatsApp API and SMTP in the Integrations hub instead.
+      throw new ForbiddenException({
+        code: 'PLATFORM_MANAGED_INTEGRATIONS',
+        message: 'These integrations are managed by the platform administrator. Connect your own WhatsApp API or SMTP under Integrations.',
+      });
+    }
     const isSecurityUpdate =
       dto.invitationPermissions !== undefined ||
       dto.sessionTimeoutMinutes !== undefined ||
@@ -2410,7 +2437,7 @@ export class WorkspacesService {
       if (!seat.allowed) {
         throw new BadRequestException({
           code: 'SUBSCRIPTION_SEAT_LIMIT_REACHED',
-          message: `Your plan allows ${seat.memberLimit} members.`,
+          message: `This workspace allows ${seat.memberLimit} members. Add member slots in Billing & Plan or remove a member first.`,
         });
       }
     }
@@ -2909,7 +2936,7 @@ export class WorkspacesService {
     if (!seatCheck.allowed && membership.status !== 'ACTIVE') {
       throw new BadRequestException({
         code: 'SUBSCRIPTION_SEAT_LIMIT_REACHED',
-        message: `Workspace member limit (${seatCheck.memberLimit}) reached on ${seatCheck.planCode} plan.`,
+        message: `This workspace allows ${seatCheck.memberLimit} members. Add member slots in Billing & Plan or remove a member first.`,
       });
     }
 

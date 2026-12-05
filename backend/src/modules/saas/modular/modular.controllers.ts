@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Headers, HttpCode, Param, Post, Put, Query, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { Transform, Type } from 'class-transformer';
 import {
@@ -35,6 +35,14 @@ class ModularCheckoutDto extends ModularChoiceDto {
   @IsIn(['MANUAL', 'ONLINE']) provider!: 'MANUAL' | 'ONLINE';
 }
 class RenewDto {
+  @IsIn(['MANUAL', 'ONLINE']) provider!: 'MANUAL' | 'ONLINE';
+}
+class AllowanceQuoteDto {
+  @IsIn(['WORKSPACE', 'MEMBER']) kind!: 'WORKSPACE' | 'MEMBER';
+  @IsInt() @Min(1) @Max(1000) quantity!: number;
+  @ApiPropertyOptional({ enum: ['ADD', 'RENEW'], description: 'ADD (default): more slots until the period ends. RENEW: the next month.' }) @IsOptional() @IsIn(['ADD', 'RENEW']) mode?: 'ADD' | 'RENEW';
+}
+class AllowanceCheckoutDto extends AllowanceQuoteDto {
   @IsIn(['MANUAL', 'ONLINE']) provider!: 'MANUAL' | 'ONLINE';
 }
 class TrialModulesDto {
@@ -89,6 +97,13 @@ export class ModularBillingController {
   @Post('renewal') @Throttle({ default: { ttl: 60000, limit: 10 } }) renew(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Body() d: RenewDto, @Headers('idempotency-key') k?: string) { return this.portal.renew(u, w, d.provider, k); }
   @Post('trial') trial(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Body() d: TrialModulesDto) { return this.portal.trial(u, w, d.modules); }
   @Post('schedule') schedule(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Body() d: ScheduleDto) { return this.portal.schedule(u, w, d); }
+
+  @Get('allowances') @ApiOperation({ summary: 'Free and bought workspaces (for you) and member slots (for this workspace)' })
+  allowances(@CurrentUser('id') u: string, @Param('workspaceId') w: string) { return this.portal.allowances(u, w); }
+  @Post('allowances/quote') @HttpCode(200) @ApiOperation({ summary: 'Price extra workspaces or member slots (billed monthly per slot)' })
+  allowanceQuote(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Body() d: AllowanceQuoteDto) { return this.portal.allowanceQuote(u, w, d); }
+  @Post('allowances/checkout') @Throttle({ default: { ttl: 60000, limit: 20 } }) @ApiOperation({ summary: 'Order extra workspaces or member slots; granted once the payment is confirmed' })
+  allowanceCheckout(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Body() d: AllowanceCheckoutDto, @Headers('idempotency-key') k?: string) { return this.portal.allowanceCheckout(u, w, d, k); }
 
   @Get('seats') seats(@CurrentUser('id') u: string, @Param('workspaceId') w: string) { return this.portal.seats(u, w); }
   @Post('seats') @HttpCode(200) assign(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Body() d: SeatAssignDto) { return this.portal.assign(u, w, d.module, d.userIds, d.assign); }
@@ -182,6 +197,10 @@ class SettingsDto extends ReasonOnly {
   @IsOptional() @IsString() @MaxLength(12) sacCode?: string;
   @IsOptional() @IsString() @Matches(/^[A-Z0-9]{2,8}$/) invoicePrefix?: string;
   @IsOptional() @IsString() @Matches(/^[A-Z0-9]{2,8}$/) receiptPrefix?: string;
+  @ApiPropertyOptional({ nullable: true, description: 'Free business workspaces per owner; null = no rule' }) @IsOptional() @IsInt() @Min(0) @Max(10000) freeWorkspaces?: number | null;
+  @IsOptional() @IsInt() @Min(0) @Max(100_000_000) workspacePriceMinor?: number;
+  @ApiPropertyOptional({ nullable: true, description: 'Free members per business workspace; null = no rule' }) @IsOptional() @IsInt() @Min(1) @Max(100000) freeMembers?: number | null;
+  @IsOptional() @IsInt() @Min(0) @Max(100_000_000) memberPriceMinor?: number;
 }
 class QueueQuery {
   @IsOptional() @IsIn(['SUBMITTED', 'APPROVED', 'REJECTED', 'CORRECTION_REQUESTED']) status?: string;
@@ -199,6 +218,16 @@ class CompModuleDto {
 class ComplimentaryDto extends ReasonOnly {
   @IsArray() @ArrayMinSize(1) @ValidateNested({ each: true }) @Type(() => CompModuleDto) modules!: CompModuleDto[];
   @IsDateString() endsAt!: string;
+}
+class AllowanceGrantDto extends ReasonOnly {
+  @IsIn(['WORKSPACE', 'MEMBER']) kind!: 'WORKSPACE' | 'MEMBER';
+  @ApiPropertyOptional({ description: 'Owner user id (kind WORKSPACE)' }) @IsOptional() @IsString() @MaxLength(64) userId?: string;
+  @ApiPropertyOptional({ description: 'Workspace id (kind MEMBER)' }) @IsOptional() @IsString() @MaxLength(64) workspaceId?: string;
+  @ApiPropertyOptional({ description: 'Positive adds slots, negative removes them' }) @IsInt() @Min(-10000) @Max(10000) quantity!: number;
+}
+class AllowanceQuery {
+  @IsOptional() @IsString() @MaxLength(64) userId?: string;
+  @IsOptional() @IsString() @MaxLength(64) workspaceId?: string;
 }
 class ExtendDto extends ReasonOnly {
   @IsInt() @Min(1) @Max(366) days!: number;
@@ -253,6 +282,10 @@ export class PlatformBillingController {
     return d.decision === 'APPROVE' ? this.manual.approve(a, id, d.reason) : this.manual.decline(a, id, d.decision, d.reason);
   }
 
+  @Get('allowances') @Can('subscriptions.read') @ApiOperation({ summary: 'Allowance of one owner (userId) or one workspace (workspaceId), with grant history' })
+  allowances(@Query() q: AllowanceQuery) { return this.admin.allowances(q.userId, q.workspaceId); }
+  @Post('allowances') @Can('subscriptions.manage') @Sensitive() @ApiOperation({ summary: 'Grant or remove extra workspaces (owner) or member slots (workspace)' })
+  grantAllowance(@Admin() a: AdminContext, @Body() d: AllowanceGrantDto) { return this.admin.grantAllowance(a, d); }
   @Get('workspaces/:id') @Can('subscriptions.read') workspace(@Param('id') id: string) { return this.admin.workspace(id); }
   @Post('workspaces/:id/complimentary') @Can('subscriptions.manage') @Sensitive() complimentary(@Admin() a: AdminContext, @Param('id') id: string, @Body() d: ComplimentaryDto) { return this.admin.grantComplimentary(a, id, d); }
   @Post('workspaces/:id/extend') @Can('subscriptions.manage') @Sensitive() extend(@Admin() a: AdminContext, @Param('id') id: string, @Body() d: ExtendDto) { return this.admin.extend(a, id, d.days, d.reason); }

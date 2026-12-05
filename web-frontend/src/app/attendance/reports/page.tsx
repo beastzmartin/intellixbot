@@ -127,15 +127,15 @@ export default function AttendanceReportsPage() {
     >();
 
     const ensureRow = (
-      userId: string,
+      key: string,
       fallback?: { code?: string; name?: string },
     ) => {
-      let row = byUser.get(userId);
+      let row = byUser.get(key);
       if (!row) {
-        const emp = employees.find((e) => e.userId === userId);
+        const emp = employees.find((e) => e.id === key || e.userId === key);
         row = {
-          userId,
-          code: emp?.employeeCode || fallback?.code || userId.slice(0, 8).toUpperCase(),
+          userId: key,
+          code: emp?.employeeCode || fallback?.code || key.slice(0, 8).toUpperCase(),
           name: emp?.fullName || fallback?.name || 'Workspace Member',
           daysPresent: 0,
           onTimeDays: 0,
@@ -145,23 +145,24 @@ export default function AttendanceReportsPage() {
           excessMinutes: 0,
           leaveDays: 0,
         };
-        byUser.set(userId, row);
+        byUser.set(key, row);
       }
       return row;
     };
 
     for (const emp of employees) {
       if (emp.status === 'ACTIVE') {
-        ensureRow(emp.userId, { code: emp.employeeCode, name: emp.fullName });
+        ensureRow(emp.id || emp.userId || '', { code: emp.employeeCode, name: emp.fullName });
       }
     }
 
     for (const rec of attendance) {
-      const row = ensureRow(rec.userId, {
+      const rowKey = rec.employeeId || rec.userId || rec.id;
+      const row = ensureRow(rowKey, {
         code: rec.employee?.employeeCode,
         name: rec.employee?.fullName || rec.user?.displayName || undefined,
       });
-      if (rec.status === 'PRESENT') {
+      if (rec.status === 'PRESENT' || rec.status === 'REMOTE') {
         row.daysPresent += 1;
         row.onTimeDays += 1;
       } else if (rec.status === 'LATE') {
@@ -175,7 +176,10 @@ export default function AttendanceReportsPage() {
       }
       const mins = Math.max(0, Number(rec.workMinutes || 0));
       row.workMinutes += mins;
-      if (mins > 480) {
+      const serverOt = Number(rec.overtimeMinutes || 0);
+      if (serverOt > 0) {
+        row.excessMinutes += serverOt;
+      } else if (mins > 480 && rec.overtimeMinutes === undefined) {
         row.excessMinutes += mins - 480;
       }
     }
@@ -191,7 +195,7 @@ export default function AttendanceReportsPage() {
       const overlapStart = Math.max(startMs, monthStartMs);
       const overlapEnd = Math.min(endMs, monthEndMs);
       const overlapDays = Math.max(1, Math.round((overlapEnd - overlapStart) / 86_400_000) + 1);
-      const row = ensureRow(lv.userId, {
+      const row = ensureRow(lv.employeeId || lv.userId || lv.id, {
         code: lv.employee?.employeeCode,
         name: lv.employee?.fullName || lv.user?.displayName || undefined,
       });
@@ -417,11 +421,10 @@ export default function AttendanceReportsPage() {
               key={tab.id}
               type="button"
               onClick={() => setReportType(tab.id as AttendanceReportTab)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
-                reportType === tab.id
-                  ? 'bg-primary text-primary-foreground shadow-xs'
-                  : 'bg-muted/60 text-muted-foreground hover:text-foreground hover:bg-muted'
-              }`}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${reportType === tab.id
+                ? 'bg-primary text-primary-foreground shadow-xs'
+                : 'bg-muted/60 text-muted-foreground hover:text-foreground hover:bg-muted'
+                }`}
             >
               {tab.label}
             </button>

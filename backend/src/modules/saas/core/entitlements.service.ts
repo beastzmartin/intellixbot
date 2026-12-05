@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger, Optional } from '@nestjs/common';
 import { FeatureFlag } from '@prisma/client';
 import * as crypto from 'crypto';
 import { PrismaService } from '../../../core/database/prisma.service';
@@ -12,6 +12,7 @@ import {
   currentPeriod,
   parseJson,
 } from './catalog';
+import { AllowancesService } from './allowances.service';
 import { PlatformSettingsService } from './platform-settings.service';
 import { PERSONAL_PLAN, SubscriptionsService } from './subscriptions.service';
 
@@ -134,6 +135,38 @@ function featureFor(permission: string): string | null {
   if (permission === 'hrms.payslips.self') {
     return 'hrms_payslips';
   }
+  if (permission === 'hrms.recruitment.view' || permission === 'hrms.recruitment.manage') {
+    return 'hrms_recruitment';
+  }
+  if (permission === 'hrms.onboarding.view' || permission === 'hrms.onboarding.manage') {
+    return 'hrms_onboarding';
+  }
+  if (permission === 'hrms.performance.view' || permission === 'hrms.performance.manage') {
+    return 'hrms_performance';
+  }
+  if (permission === 'hrms.learning.view' || permission === 'hrms.learning.manage') {
+    return 'hrms_learning';
+  }
+  if (permission === 'hrms.assets.view' || permission === 'hrms.assets.manage') {
+    return 'hrms_assets';
+  }
+  if (
+    permission === 'hrms.helpdesk.submit' ||
+    permission === 'hrms.helpdesk.manage' ||
+    permission === 'hrms.grievances.submit' ||
+    permission === 'hrms.grievances.manage'
+  ) {
+    return 'hrms_helpdesk';
+  }
+  if (permission === 'hrms.offboarding.view' || permission === 'hrms.offboarding.manage') {
+    return 'hrms_offboarding';
+  }
+  if (permission === 'hrms.analytics.view' || permission === 'hrms.analytics.export') {
+    return 'hrms_analytics';
+  }
+  if (permission === 'hrms.automation.manage') {
+    return 'hrms_automation';
+  }
   return null;
 }
 
@@ -155,6 +188,7 @@ export class EntitlementsService {
     private readonly prisma: PrismaService,
     private readonly subscriptions: SubscriptionsService,
     private readonly settings: PlatformSettingsService,
+    @Optional() private readonly allowances?: AllowancesService,
   ) {
     this.subscriptions.onChange((id) => this.invalidate(id));
   }
@@ -230,6 +264,11 @@ export class EntitlementsService {
     }
     const limits = { ...terms.limits };
     if (limits.seats !== null && limits.seats !== undefined) limits.seats += extraSeats;
+    // Platform member allowance (free members + bought member slots) applies where the plan sets no member cap
+    if (!isPersonal && (limits.seats === null || limits.seats === undefined) && this.allowances) {
+      const members = await this.allowances.members(workspaceId);
+      if (members.limit !== null) limits.seats = members.limit;
+    }
     Object.assign(limits, overrides.limits || {});
 
     const denied: WorkspaceEntitlements['denied'] = {};
@@ -250,10 +289,12 @@ export class EntitlementsService {
 
     const expiredBlocked =
       (status === 'EXPIRED' || status === 'CANCELLED') && (await this.settings.get('billing.expiredAccess')) === 'BLOCKED';
+    // Monthly extra workspaces / member slots that were not renewed (after the grace period) hold the workspace read-only
+    const allowanceOverdue = !isPersonal && this.allowances ? await this.allowances.overdue(workspaceId) : null;
     const access =
       ws.status === 'SUSPENDED' || status === 'SUSPENDED' || expiredBlocked
         ? 'BLOCKED'
-        : isPersonal || ACTIVE_STATUSES.has(status)
+        : (isPersonal || ACTIVE_STATUSES.has(status)) && !allowanceOverdue
           ? 'FULL'
           : 'READ_ONLY';
     return {

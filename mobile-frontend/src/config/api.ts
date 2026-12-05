@@ -351,6 +351,10 @@ export const apiPaths = {
     `/workspaces/${enc(workspaceId)}/attendance/check-in`,
   workspaceAttendanceCheckOut: (workspaceId: string): string =>
     `/workspaces/${enc(workspaceId)}/attendance/check-out`,
+  workspaceAttendanceBreakStart: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/break-start`,
+  workspaceAttendanceBreakEnd: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/break-end`,
   workspaceLeaveRequests: (workspaceId: string): string =>
     `/workspaces/${enc(workspaceId)}/leave-requests`,
   workspaceLeaveApprove: (workspaceId: string, leaveId: string): string =>
@@ -598,6 +602,8 @@ export const apiPaths = {
   workspaceHrmsDashboard: (w: string): string => `/workspaces/${enc(w)}/hrms/dashboard`,
   workspaceHrmsEmployees: (w: string): string => `/workspaces/${enc(w)}/hrms/employees`,
   workspaceHrmsEmployee: (w: string, employeeId: string): string => `/workspaces/${enc(w)}/hrms/employees/${enc(employeeId)}`,
+  workspaceHrmsEmployeeAttendanceSummary: (w: string, employeeId: string): string =>
+    `/workspaces/${enc(w)}/hrms/employees/${enc(employeeId)}/attendance-summary`,
   workspaceHrmsOrgChart: (w: string): string => `/workspaces/${enc(w)}/hrms/org/chart`,
   workspaceHrmsDocuments: (w: string): string => `/workspaces/${enc(w)}/hrms/documents`,
   workspaceHrmsDocumentAcknowledge: (w: string, documentId: string): string => `/workspaces/${enc(w)}/hrms/documents/${enc(documentId)}/acknowledge`,
@@ -626,4 +632,33 @@ export const apiPaths = {
     `/workspaces/${enc(w)}/hrms/payroll/expenses/${enc(claimId)}/decide`,
   workspaceHrmsLoans: (w: string): string => `/workspaces/${enc(w)}/hrms/payroll/loans`,
   workspaceHrmsBenefits: (w: string): string => `/workspaces/${enc(w)}/hrms/payroll/benefits`,
+  workspaceHrmsOnboardingPlans: (w: string): string => `/workspaces/${enc(w)}/hrms/lifecycle/onboarding/plans`,
+  workspaceHrmsOnboardingTask: (w: string, taskId: string): string =>
+    `/workspaces/${enc(w)}/hrms/lifecycle/onboarding/tasks/${enc(taskId)}`,
+  workspaceHrmsGoals: (w: string): string => `/workspaces/${enc(w)}/hrms/lifecycle/performance/goals`,
+  workspaceHrmsReviews: (w: string): string => `/workspaces/${enc(w)}/hrms/lifecycle/performance/reviews`,
+  workspaceHrmsReviewSelf: (w: string, reviewId: string): string =>
+    `/workspaces/${enc(w)}/hrms/lifecycle/performance/reviews/${enc(reviewId)}/self`,
+  workspaceHrmsReviewAck: (w: string, reviewId: string): string =>
+    `/workspaces/${enc(w)}/hrms/lifecycle/performance/reviews/${enc(reviewId)}/acknowledge`,
+  workspaceHrmsLearningPrograms: (w: string): string => `/workspaces/${enc(w)}/hrms/lifecycle/learning/programs`,
+  workspaceHrmsLearningEnrollment: (w: string, enrollmentId: string): string =>
+    `/workspaces/${enc(w)}/hrms/lifecycle/learning/enrollments/${enc(enrollmentId)}`,
+  workspaceHrmsCertifications: (w: string): string => `/workspaces/${enc(w)}/hrms/lifecycle/learning/certifications`,
+  workspaceHrmsAssets: (w: string): string => `/workspaces/${enc(w)}/hrms/lifecycle/assets`,
+  workspaceHrmsAssetAck: (w: string, assignmentId: string): string =>
+    `/workspaces/${enc(w)}/hrms/lifecycle/assets/assignments/${enc(assignmentId)}/acknowledge`,
+  workspaceHrmsHelpdeskTickets: (w: string): string => `/workspaces/${enc(w)}/hrms/lifecycle/helpdesk/tickets`,
+  workspaceHrmsGrievances: (w: string): string => `/workspaces/${enc(w)}/hrms/lifecycle/grievances`,
+  workspaceHrmsOffboarding: (w: string): string => `/workspaces/${enc(w)}/hrms/lifecycle/offboarding/cases`,
+  workspaceHrmsMePortal: (w: string): string => `/workspaces/${enc(w)}/hrms/me/portal`,
+  workspaceHrmsMeCorrections: (w: string): string => `/workspaces/${enc(w)}/hrms/me/correction-requests`,
+  workspaceHrmsCorrectionRequests: (w: string): string => `/workspaces/${enc(w)}/hrms/correction-requests`,
+  workspaceHrmsTaxDeclarations: (w: string): string => `/workspaces/${enc(w)}/hrms/tax-declarations`,
+  workspaceHrmsManagerHub: (w: string): string => `/workspaces/${enc(w)}/hrms/manager/hub`,
+  workspaceHrmsManagerTransfers: (w: string): string => `/workspaces/${enc(w)}/hrms/manager/transfer-requests`,
+  workspaceHrmsAnalyticsDashboard: (w: string): string => `/workspaces/${enc(w)}/hrms/analytics/dashboard`,
+  workspaceHrmsAnalyticsReport: (w: string): string => `/workspaces/${enc(w)}/hrms/analytics/report`,
+  workspaceHrmsAutomationOverview: (w: string): string => `/workspaces/${enc(w)}/hrms/automation/overview`,
+  workspaceHrmsAutomationRunSweep: (w: string): string => `/workspaces/${enc(w)}/hrms/automation/run-sweep`,
 } as const;

@@ -3,7 +3,12 @@ import { OutboxService } from '../../events/services/outbox.service';
 import { HrmsCompensationService } from './hrms-compensation.service';
 import { HrmsExpensesBenefitsService } from './hrms-expenses-benefits.service';
 import { HrmsLeaveService } from './hrms-leave.service';
+import { HrmsOffboardingService } from './hrms-offboarding.service';
+import { HrmsOnboardingService } from './hrms-onboarding.service';
 import { HrmsPayrollRunsService } from './hrms-payroll-runs.service';
+import { HrmsPerformanceService } from './hrms-performance.service';
+import { HrmsRecruitmentService } from './hrms-recruitment.service';
+import { HrmsSelfServiceService } from './hrms-self-service.service';
 import { HrmsShiftsHolidaysService } from './hrms-shifts-holidays.service';
 
 /**
@@ -22,6 +27,11 @@ export class HrmsWorkforceCoordinatorService implements OnModuleInit {
     @Optional() private readonly payrollRuns?: HrmsPayrollRunsService,
     @Optional() private readonly compensation?: HrmsCompensationService,
     @Optional() private readonly expenses?: HrmsExpensesBenefitsService,
+    @Optional() private readonly recruitment?: HrmsRecruitmentService,
+    @Optional() private readonly onboarding?: HrmsOnboardingService,
+    @Optional() private readonly performance?: HrmsPerformanceService,
+    @Optional() private readonly offboarding?: HrmsOffboardingService,
+    @Optional() private readonly selfService?: HrmsSelfServiceService,
     @Optional() private readonly outbox?: OutboxService,
   ) {}
 
@@ -67,6 +77,20 @@ export class HrmsWorkforceCoordinatorService implements OnModuleInit {
         await this.expenses.reconcileExpenseApproval(entityId, outcome, actorId, comment);
       } else if (entityType === 'HRMS_LOAN_ADVANCE' && this.expenses) {
         await this.expenses.reconcileLoanApproval(entityId, outcome, actorId, comment);
+      } else if (entityType === 'HRMS_JOB_REQUISITION' && this.recruitment) {
+        await this.recruitment.reconcileRequisitionApproval(entityId, outcome, actorId);
+      } else if (entityType === 'HRMS_CANDIDATE_OFFER' && this.recruitment) {
+        await this.recruitment.reconcileOfferApproval(entityId, outcome);
+      } else if (entityType === 'HRMS_PROBATION_REVIEW' && this.onboarding) {
+        await this.onboarding.reconcileProbationApproval(entityId, outcome, actorId);
+      } else if (entityType === 'HRMS_PERFORMANCE_RECOMMENDATION' && this.performance) {
+        await this.performance.reconcileRecommendationApproval(entityId, outcome, actorId);
+      } else if (entityType === 'HRMS_OFFBOARDING' && this.offboarding) {
+        await this.offboarding.reconcileOffboardingApproval(entityId, outcome);
+      } else if (entityType === 'HRMS_PROFILE_CORRECTION' && this.selfService) {
+        await this.selfService.reconcileProfileCorrectionApproval(entityId, outcome, actorId, comment);
+      } else if (entityType === 'HRMS_TRANSFER_REQUEST' && this.selfService) {
+        await this.selfService.reconcileTransferApproval(entityId, outcome, actorId, comment);
       } else if (entityType.startsWith('HRMS_')) {
         await this.shiftsService.reconcileWorkforceRequest(entityId, outcome, actorId, comment);
       }

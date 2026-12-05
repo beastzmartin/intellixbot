@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { BillingModule, ModuleBundle, Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
+import { AllowanceKind, AllowancesService } from '../core/allowances.service';
 import { CATALOG_BY_KEY, parseJson } from '../core/catalog';
 import { EntitlementsService } from '../core/entitlements.service';
 import { MeteringService } from '../core/metering.service';
@@ -60,6 +61,10 @@ export interface BillingSettingsInput {
   sacCode?: string;
   invoicePrefix?: string;
   receiptPrefix?: string;
+  freeWorkspaces?: number | null;
+  workspacePriceMinor?: number;
+  freeMembers?: number | null;
+  memberPriceMinor?: number;
 }
 
 const SETTING_MAP: Record<keyof BillingSettingsInput, SettingKey> = {
@@ -85,6 +90,10 @@ const SETTING_MAP: Record<keyof BillingSettingsInput, SettingKey> = {
   sacCode: 'billing.sacCode',
   invoicePrefix: 'billing.invoicePrefix',
   receiptPrefix: 'billing.receiptPrefix',
+  freeWorkspaces: 'billing.allowance.freeWorkspaces',
+  workspacePriceMinor: 'billing.allowance.workspacePriceMinor',
+  freeMembers: 'billing.allowance.freeMembers',
+  memberPriceMinor: 'billing.allowance.memberPriceMinor',
 };
 
 /** Platform administration of modules, bundles, billing configuration and per-customer terms. */
@@ -98,6 +107,7 @@ export class ModularAdminService {
     private readonly entitlements: EntitlementsService,
     private readonly audit: PlatformAuditService,
     private readonly metering: MeteringService,
+    private readonly allowanceService: AllowancesService,
   ) {}
 
   // ---------------------------------------------------------------- Modules
@@ -267,19 +277,60 @@ export class ModularAdminService {
     return this.billingSettings();
   }
 
+  // ------------------------------------------------------------- Allowances
+
+  async allowances(userId?: string, workspaceId?: string) {
+    if (!userId && !workspaceId) {
+      throw new BadRequestException({ code: 'TARGET_REQUIRED', message: 'Give an owner (userId) or a workspace (workspaceId).' });
+    }
+    const out: Record<string, unknown> = {};
+    if (userId) {
+      out.workspaces = { ...(await this.allowanceService.workspaces(userId)), history: await this.allowanceService.history('WORKSPACE', userId) };
+    }
+    if (workspaceId) {
+      const used = await this.prisma.workspaceMembership.count({ where: { workspaceId, status: { in: ['ACTIVE', 'INVITED'] } } });
+      out.members = { ...(await this.allowanceService.members(workspaceId)), used, history: await this.allowanceService.history('MEMBER', workspaceId) };
+    }
+    return out;
+  }
+
+  async grantAllowance(actor: PlatformActor, d: { kind: AllowanceKind; userId?: string; workspaceId?: string; quantity: number; reason: string }) {
+    if (!d.quantity) throw new BadRequestException({ code: 'INVALID_QUANTITY', message: 'Enter a number other than zero.' });
+    if (d.kind === 'WORKSPACE') {
+      if (!d.userId || !(await this.prisma.user.findUnique({ where: { id: d.userId }, select: { id: true } }))) {
+        throw new NotFoundException({ code: 'USER_NOT_FOUND', message: 'Owner not found.' });
+      }
+    } else if (!d.workspaceId || !(await this.prisma.workspace.findUnique({ where: { id: d.workspaceId }, select: { id: true } }))) {
+      throw new NotFoundException({ code: 'WORKSPACE_NOT_FOUND', message: 'Workspace not found.' });
+    }
+    const id = (d.kind === 'WORKSPACE' ? d.userId : d.workspaceId) as string;
+    const current = await this.allowanceService.extra(d.kind, id);
+    if (current + d.quantity < 0) {
+      throw new BadRequestException({ code: 'BELOW_ZERO', message: `Only ${current} extra slot${current === 1 ? '' : 's'} can be removed.` });
+    }
+    await this.prisma.$transaction(async (tx) => {
+      const g = await this.allowanceService.grant({ kind: d.kind, userId: d.userId, workspaceId: d.workspaceId, quantity: d.quantity, source: 'ADMIN', reason: d.reason, createdBy: actor.userId }, tx);
+      await this.audit.log(actor, { action: 'billing.allowance.granted', targetType: d.kind === 'WORKSPACE' ? 'user' : 'workspace', targetId: id, previous: { extra: current }, updated: { extra: current + d.quantity, grantId: g.id }, reason: d.reason }, tx);
+    });
+    this.entitlements.invalidate(d.workspaceId);
+    return this.allowances(d.kind === 'WORKSPACE' ? d.userId : undefined, d.kind === 'MEMBER' ? d.workspaceId : undefined);
+  }
+
   // ------------------------------------------------------ Customer accounts
 
   async workspace(workspaceId: string) {
     const sub = await this.subscriptions.ensure(workspaceId);
     if (!sub) throw new NotFoundException({ code: 'NO_SUBSCRIPTION', message: 'This workspace has no subscription.' });
-    const [items, seats, payments, invoices, events] = await Promise.all([
+    const [items, seats, payments, invoices, events, ws] = await Promise.all([
       this.prisma.subscriptionItem.findMany({ where: { subscriptionId: sub.id }, orderBy: [{ module: { sortOrder: 'asc' } }, { addedAt: 'asc' }] }),
       this.prisma.moduleSeatAssignment.groupBy({ by: ['moduleCode'], where: { workspaceId }, _count: { _all: true } }),
       this.prisma.payment.findMany({ where: { workspaceId }, orderBy: { createdAt: 'desc' }, take: 20, select: { id: true, purpose: true, provider: true, status: true, amountMinor: true, refundedMinor: true, currency: true, createdAt: true, offlineReference: true } }),
       this.prisma.workspaceInvoice.findMany({ where: { workspaceId }, orderBy: { issuedAt: 'desc' }, take: 20, select: { id: true, invoiceNumber: true, status: true, amountCents: true, currency: true, issuedAt: true } }),
       this.prisma.subscriptionEvent.findMany({ where: { workspaceId }, orderBy: { createdAt: 'desc' }, take: 30 }),
+      this.prisma.workspace.findUnique({ where: { id: workspaceId }, select: { ownerId: true } }),
     ]);
     return {
+      ownerId: ws?.ownerId || null,
       subscription: { ...sub, status: this.subscriptions.effectiveStatus(sub), terms: parseJson(sub.terms, null), pendingChange: parseJson(sub.pendingChange, null) },
       items: items.map((i) => ({ ...i, terms: this.modular.itemTerms(i), agreed: parseJson(i.terms, null), customTerms: parseJson(i.customTerms, null), assigned: seats.find((s) => s.moduleCode === i.moduleCode)?._count._all || 0 })),
       payments,

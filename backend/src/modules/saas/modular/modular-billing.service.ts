@@ -4,6 +4,7 @@ import * as crypto from 'crypto';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { BillingService, Intent } from '../billing/billing.service';
 import { CouponsService } from '../billing/coupons.service';
+import { AllowanceKind, AllowancesService } from '../core/allowances.service';
 import { parseJson } from '../core/catalog';
 import { EntitlementsService } from '../core/entitlements.service';
 import { MeteringService } from '../core/metering.service';
@@ -66,6 +67,7 @@ export class ModularBillingService {
     private readonly entitlements: EntitlementsService,
     private readonly settings: PlatformSettingsService,
     private readonly metering: MeteringService,
+    private readonly allowances: AllowancesService,
   ) {}
 
   // ---------------------------------------------------------------- Catalog
@@ -284,6 +286,94 @@ export class ModularBillingService {
     };
   }
 
+  // ------------------------------------------------------------ Allowances
+
+  /**
+   * Extra workspaces (for an owner) or member slots (for this workspace), billed monthly per slot.
+   * ADD prices new slots until the running period ends (prorated), or a full month if none runs.
+   * RENEW prices the next month for the chosen number of slots, starting when the current period ends.
+   */
+  async allowanceQuote(
+    workspaceId: string,
+    d: { kind: AllowanceKind; quantity: number; mode: 'ADD' | 'RENEW'; ownerId: string },
+    now = new Date(),
+  ): Promise<Intent> {
+    if (!['WORKSPACE', 'MEMBER'].includes(d.kind)) {
+      throw new BadRequestException({ code: 'INVALID_ALLOWANCE', message: 'Choose extra workspaces or extra members.' });
+    }
+    if (!Number.isInteger(d.quantity) || d.quantity < 1 || d.quantity > 1000) {
+      throw new BadRequestException({ code: 'INVALID_QUANTITY', message: 'Choose how many (1 to 1000).' });
+    }
+    const sub = await this.sub(workspaceId);
+    const a = d.kind === 'WORKSPACE' ? await this.allowances.workspaces(d.ownerId) : await this.allowances.members(workspaceId);
+    if (a.free === null) {
+      throw new BadRequestException({ code: 'NO_ALLOWANCE_RULE', message: d.kind === 'WORKSPACE' ? 'Workspaces are not limited, so there is nothing to buy.' : 'Members are not limited, so there is nothing to buy.' });
+    }
+    if (a.priceMinor <= 0) {
+      throw new BadRequestException({ code: 'NOT_FOR_SALE', message: 'Extra slots are not on sale yet. Contact the platform administrator.' });
+    }
+    const noun = d.kind === 'WORKSPACE' ? 'workspace' : 'member slot';
+    const name = `Additional ${noun}${d.quantity === 1 ? '' : 's'}`;
+    const running = a.periodEnd && a.periodEnd > now && a.paid > 0;
+    let start: Date;
+    let end: Date;
+    let lines: PriceLine[];
+    if (d.mode === 'RENEW') {
+      if (!a.periodEnd) throw new BadRequestException({ code: 'NOTHING_TO_RENEW', message: 'Nothing has been bought yet.' });
+      start = a.periodEnd > now ? a.periodEnd : now;
+      end = addCycle(start, 'MONTHLY');
+      lines = [{ kind: 'BASE', description: `${name}, monthly (${start.toISOString().slice(0, 10)} to ${end.toISOString().slice(0, 10)})`, quantity: d.quantity, unitMinor: a.priceMinor, amountMinor: a.priceMinor * d.quantity }];
+    } else if (running) {
+      // Join the running period so every slot renews on the same day
+      start = now;
+      end = a.periodEnd as Date;
+      const days = Math.ceil((end.getTime() - now.getTime()) / 86_400_000);
+      lines = prorate(
+        [{ kind: 'BASE', description: `${name}, monthly`, quantity: d.quantity, unitMinor: a.priceMinor, amountMinor: a.priceMinor * d.quantity }],
+        cycleShare(end, 'MONTHLY', now),
+        `${days} day${days === 1 ? '' : 's'} left in this period`,
+      );
+    } else {
+      start = now;
+      end = addCycle(now, 'MONTHLY');
+      lines = [{ kind: 'BASE', description: `${name}, monthly (${start.toISOString().slice(0, 10)} to ${end.toISOString().slice(0, 10)})`, quantity: d.quantity, unitMinor: a.priceMinor, amountMinor: a.priceMinor * d.quantity }];
+    }
+    const t = totals(lines, 0, await this.taxRule(sub.customerId));
+    return {
+      purpose: 'ALLOWANCE',
+      allowance: { kind: d.kind, quantity: d.quantity, userId: d.kind === 'WORKSPACE' ? d.ownerId : null, workspaceId, mode: d.mode, periodStart: iso(start), periodEnd: iso(end) },
+      lines: lines.map(({ description, quantity, unitMinor, amountMinor }) => ({ description, quantity, unitMinor, amountMinor })),
+      currency: a.currency,
+      couponId: null,
+      ...t,
+    };
+  }
+
+  /** Issues a renewal invoice for monthly slots ending within the renewal notice, once per period. */
+  async issueAllowanceRenewals(now = new Date()): Promise<number> {
+    const s = await this.settings.all();
+    const due = await this.allowances.dueForRenewal(now, s['billing.renewalNoticeDays']);
+    let n = 0;
+    for (const r of due) {
+      const open = await this.prisma.payment.findMany({ where: { workspaceId: r.payerWorkspaceId, purpose: 'ALLOWANCE', status: { in: OPEN_ORDER } }, select: { intent: true } });
+      const invoiced = open.some((p) => {
+        const a = parseJson<Intent | null>(p.intent, null)?.allowance;
+        return a?.mode === 'RENEW' && a.kind === r.kind && (r.kind === 'WORKSPACE' ? a.userId === r.id : a.workspaceId === r.id) && a.periodStart === iso(r.periodEnd);
+      });
+      if (invoiced) continue;
+      try {
+        // Renewal of an owner's workspaces is billed to the workspace that bought them
+        const ownerId = r.kind === 'WORKSPACE' ? r.id : ((await this.prisma.workspace.findUnique({ where: { id: r.id }, select: { ownerId: true } }))?.ownerId as string);
+        const intent = await this.allowanceQuote(r.payerWorkspaceId, { kind: r.kind, quantity: r.quantity, mode: 'RENEW', ownerId }, now);
+        await this.checkout(null, r.payerWorkspaceId, intent, { provider: 'MANUAL' });
+        n++;
+      } catch (err) {
+        this.logger.warn(`Allowance renewal for ${r.kind} ${r.id} not issued: ${(err as Error).message}`);
+      }
+    }
+    return n;
+  }
+
   // --------------------------------------------------------------- Checkout
 
   /**
@@ -311,19 +401,22 @@ export class ModularBillingService {
     }
     const created = await this.prisma.$transaction(
       async (tx) => {
-        // One open order at a time per workspace, so the same purchase can never be paid twice
         await tx.$queryRaw`SELECT 1 FROM "workspace_subscriptions" WHERE "id" = ${sub.id} FOR UPDATE`;
-        const review = await tx.payment.findFirst({ where: { workspaceId, purpose: 'MODULAR', status: 'UNDER_REVIEW' } });
-        if (review) {
-          throw new ConflictException({ code: 'PAYMENT_UNDER_REVIEW', message: 'A payment for this workspace is being verified. Wait for the result before placing another order.' });
+        if (intent.purpose === 'MODULAR') {
+          // One open module order at a time per workspace, so the same purchase can never be paid twice.
+          // Allowance orders (extra workspaces / members) are separate and may be open side by side.
+          const review = await tx.payment.findFirst({ where: { workspaceId, purpose: 'MODULAR', status: 'UNDER_REVIEW' } });
+          if (review) {
+            throw new ConflictException({ code: 'PAYMENT_UNDER_REVIEW', message: 'A payment for this workspace is being verified. Wait for the result before placing another order.' });
+          }
+          await this.closeOpen(tx, workspaceId, 'CANCELLED', 'Replaced by a newer order', undefined, 'MODULAR');
         }
-        await this.closeOpen(tx, workspaceId, 'CANCELLED', 'Replaced by a newer order');
         const expiresAt = new Date(Date.now() + s['billing.manual.orderValidityDays'] * 86_400_000);
         const p = await tx.payment.create({
           data: {
             workspaceId,
             customerId: sub.customerId,
-            purpose: 'MODULAR',
+            purpose: intent.purpose,
             provider: 'MANUAL',
             status: 'PENDING',
             amountMinor: intent.totalMinor,
@@ -359,9 +452,9 @@ export class ModularBillingService {
   }
 
   /** Closes unpaid manual orders (never ones under review) and voids their invoices. */
-  async closeOpen(tx: Tx, workspaceId: string, status: 'CANCELLED' | 'EXPIRED', reason: string, onlyIds?: string[]): Promise<Payment[]> {
+  async closeOpen(tx: Tx, workspaceId: string, status: 'CANCELLED' | 'EXPIRED', reason: string, onlyIds?: string[], purpose?: string): Promise<Payment[]> {
     const open = await tx.payment.findMany({
-      where: { workspaceId, provider: 'MANUAL', status: 'PENDING', fulfilledAt: null, ...(onlyIds ? { id: { in: onlyIds } } : {}) },
+      where: { workspaceId, provider: 'MANUAL', status: 'PENDING', fulfilledAt: null, ...(onlyIds ? { id: { in: onlyIds } } : {}), ...(purpose ? { purpose } : {}) },
     });
     for (const p of open) {
       const r = await tx.payment.updateMany({ where: { id: p.id, status: 'PENDING' }, data: { status, failureMessage: reason, idempotencyKey: null } });

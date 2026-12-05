@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Post,
+  Put,
   Patch,
   Param,
   Body,
@@ -28,6 +29,10 @@ import {
   UpdateEmployeeDto,
   CheckInDto,
   ManualAttendanceDto,
+  UpdateAttendanceSettingsDto,
+  CreateAttendanceCorrectionDto,
+  DecideAttendanceCorrectionDto,
+  ResolveDiscrepancyDto,
   CreateLeaveRequestDto,
   ReviewLeaveRequestDto,
 } from '../dto/hr.dto';
@@ -156,21 +161,25 @@ export class HrController {
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('userId') targetUserId?: string,
+    @Query('employeeId') employeeId?: string,
     @Query('departmentId') departmentId?: string,
     @Query('status') status?: string,
+    @Query('discrepancyStatus') discrepancyStatus?: string,
   ) {
     return this.attendanceService.listAttendance(userId, workspaceId, {
       from,
       to,
       userId: targetUserId,
+      employeeId,
       departmentId,
       status,
+      discrepancyStatus,
     });
   }
 
   @Post('attendance/check-in')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Check In for Today' })
+  @ApiOperation({ summary: 'Check In for Current Shift' })
   async checkIn(
     @CurrentUser('id') userId: string,
     @Param('workspaceId') workspaceId: string,
@@ -181,13 +190,95 @@ export class HrController {
 
   @Post('attendance/check-out')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Check Out for Today' })
+  @ApiOperation({ summary: 'Check Out for Current Shift' })
   async checkOut(
     @CurrentUser('id') userId: string,
     @Param('workspaceId') workspaceId: string,
     @Body() dto?: CheckInDto,
   ) {
     return this.attendanceService.checkOut(userId, workspaceId, dto);
+  }
+
+  @Post('attendance/break-start')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Start Break Session' })
+  async startBreak(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto?: { notes?: string },
+  ) {
+    return this.attendanceService.startBreak(userId, workspaceId, dto?.notes);
+  }
+
+  @Post('attendance/break-end')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'End Active Break Session' })
+  async endBreak(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+  ) {
+    return this.attendanceService.endBreak(userId, workspaceId);
+  }
+
+  @Get('attendance/settings')
+  @ApiOperation({ summary: 'Get Workspace Attendance Rules & Shift Defaults' })
+  async getAttendanceSettings(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+  ) {
+    return this.attendanceService.getAttendanceSettings(userId, workspaceId);
+  }
+
+  @Put('attendance/settings')
+  @ApiOperation({ summary: 'Update Workspace Attendance Rules & Shift Defaults' })
+  async updateAttendanceSettings(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: UpdateAttendanceSettingsDto,
+  ) {
+    return this.attendanceService.updateAttendanceSettings(userId, workspaceId, dto);
+  }
+
+  @Get('attendance/sources')
+  @ApiOperation({ summary: 'Get Active Attendance Capture Sources & Sync Health' })
+  async getAttendanceSources(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+  ) {
+    return this.attendanceService.getAttendanceSources(userId, workspaceId);
+  }
+
+  @Get('attendance/corrections')
+  @ApiOperation({ summary: 'List Attendance Regularization & Correction Requests' })
+  async listCorrections(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query('status') status?: string,
+    @Query('employeeId') employeeId?: string,
+  ) {
+    return this.attendanceService.listCorrections(userId, workspaceId, { status, employeeId });
+  }
+
+  @Post('attendance/corrections')
+  @ApiOperation({ summary: 'Submit Attendance Correction / Regularization Request' })
+  async submitCorrection(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: CreateAttendanceCorrectionDto,
+  ) {
+    return this.attendanceService.submitCorrection(userId, workspaceId, dto);
+  }
+
+  @Post('attendance/corrections/:requestId/decide')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Approve or Reject Attendance Correction Request' })
+  async decideCorrection(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('requestId') requestId: string,
+    @Body() dto: DecideAttendanceCorrectionDto,
+  ) {
+    return this.attendanceService.decideCorrection(userId, workspaceId, requestId, dto);
   }
 
   @Post('attendance/manual')
@@ -199,6 +290,18 @@ export class HrController {
     @Body() dto: ManualAttendanceDto,
   ) {
     return this.attendanceService.upsertManualAttendance(userId, workspaceId, dto);
+  }
+
+  @Post('attendance/:recordId/resolve-discrepancy')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Resolve or Waive an Attendance Discrepancy' })
+  async resolveDiscrepancy(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('recordId') recordId: string,
+    @Body() dto: ResolveDiscrepancyDto,
+  ) {
+    return this.attendanceService.resolveDiscrepancy(userId, workspaceId, recordId, dto);
   }
 
   @Post('attendance/:recordId/approve')

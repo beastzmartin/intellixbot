@@ -98,6 +98,15 @@ export class FilesController {
     if (['HRMS_PAYSLIP', 'HRMS_PAYROLL_RECEIPT'].includes(String(entityType || '').toUpperCase())) {
       throw new ForbiddenException({ code: 'USE_HRMS_PAYROLL', message: 'Open this file from HRMS Payroll.' });
     }
+    if (String(entityType || '').toUpperCase() === 'HRMS_CANDIDATE_RESUME') {
+      throw new ForbiddenException({ code: 'USE_HRMS_RECRUITMENT', message: 'Open this resume from HRMS Recruitment.' });
+    }
+    if (String(entityType || '').toUpperCase() === 'HRMS_GRIEVANCE_ATTACHMENT') {
+      throw new ForbiddenException({ code: 'USE_HRMS_HELPDESK', message: 'Open this attachment from HRMS Confidential Grievances.' });
+    }
+    if (['HRMS_TAX_DECLARATION_PROOF', 'HRMS_PROFILE_CORRECTION_PROOF'].includes(String(entityType || '').toUpperCase())) {
+      throw new ForbiddenException({ code: 'USE_HRMS_SELF_SERVICE', message: 'Open this attachment from HRMS Self-Service.' });
+    }
   }
 
   private denyAsset(): never {

@@ -12,7 +12,7 @@
  */
 
 import React, {useCallback, useEffect, useState} from 'react';
-import {Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, } from 'react-native';
+import {Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 
 import {Modal} from '../../../design/components/Modal';
 import {useTheme, spacing, radius} from '../../../design/theme';

@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import {
   FileSpreadsheet,
   Layers,
+  type LucideIcon,
   PlayCircle,
   Receipt,
   SlidersHorizontal,
@@ -19,7 +20,7 @@ import { cn } from '@/lib/utils';
 interface PayrollNavTab {
   href: string;
   label: string;
-  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  icon: LucideIcon;
   anyPermissions: string[];
 }
 

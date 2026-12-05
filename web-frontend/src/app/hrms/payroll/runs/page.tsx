@@ -14,6 +14,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
+import { hrmsApi } from '@/lib/api/hrms.api';
 import { hrmsPayrollApi, type PayrollRunSummary } from '@/lib/api/hrms-payroll.api';
 import { EmployeeCodeTag, HrmsPageHeader } from '@/components/hrms/HrmsShell';
 import {
@@ -28,7 +29,9 @@ export default function PayrollRunsPage() {
   const [runs, setRuns] = useState<PayrollRunSummary[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [detail, setDetail] = useState<any | null>(null);
-  const [subTab, setSubTab] = useState<'register' | 'exceptions' | 'reports' | 'reconcile'>('register');
+  const [cutoffData, setCutoffData] = useState<any | null>(null);
+  const [retroList, setRetroList] = useState<any[]>([]);
+  const [subTab, setSubTab] = useState<'register' | 'cutoff' | 'exceptions' | 'reports' | 'reconcile'>('register');
   const [reportType, setReportType] = useState<'register' | 'department-costs' | 'deductions' | 'reimbursements' | 'variance'>('register');
   const [reportData, setReportData] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
@@ -105,6 +108,12 @@ export default function PayrollRunsPage() {
   useEffect(() => {
     if (subTab === 'reports' && selectedRunId && activeWorkspaceId) {
       void hrmsPayrollApi.getRunReport(activeWorkspaceId, selectedRunId, reportType).then(setReportData).catch(() => null);
+    }
+    if (subTab === 'cutoff' && selectedRunId && activeWorkspaceId) {
+      void Promise.all([
+        hrmsApi.getPayrollAttendanceReconciliation(activeWorkspaceId, selectedRunId).then(setCutoffData).catch(() => null),
+        hrmsApi.listPayrollRetroAdjustments(activeWorkspaceId).then(setRetroList).catch(() => []),
+      ]);
     }
   }, [subTab, reportType, selectedRunId, activeWorkspaceId]);
 
@@ -362,6 +371,7 @@ export default function PayrollRunsPage() {
               <div className="flex flex-wrap gap-2">
                 {([
                   ['register', `Line items (${(detail.items || []).length})`],
+                  ['cutoff', `Attendance cut-off${detail.unresolvedDiscrepancyCount ? ` (${detail.unresolvedDiscrepancyCount})` : ''}`],
                   ['exceptions', `Exceptions (${detail.exceptionCount || 0})`],
                   ['reports', 'Reports & variance'],
                   ['reconcile', 'Manual UTR reconciliation'],
@@ -421,6 +431,126 @@ export default function PayrollRunsPage() {
                       </tbody>
                     </table>
                   </div>
+                </div>
+              )}
+
+              {subTab === 'cutoff' && (
+                <div className="space-y-4 rounded-xl border border-border bg-surface p-5 text-xs">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-4">
+                    <div>
+                      <h3 className="text-sm font-semibold text-foreground">Attendance Cut-off & Discrepancy Reconciliation</h3>
+                      <p className="text-muted-foreground mt-0.5">
+                        {cutoffData?.attendanceReconciledAt
+                          ? `Reconciled on ${new Date(cutoffData.attendanceReconciledAt).toLocaleString()}`
+                          : cutoffData?.readyForFinalization
+                            ? 'No open discrepancies blocking finalization.'
+                            : 'Open discrepancies must be resolved or waived before finalizing this payroll run.'}
+                      </p>
+                    </div>
+                    {canApprove && detail.status !== 'FINALIZED' && detail.status !== 'REVERSED' && (
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            void runAction(
+                              () => hrmsApi.reconcilePayrollAttendance(activeWorkspaceId!, detail.id, { waiveOpenDiscrepancies: false }),
+                              'Attendance cut-off synchronized cleanly.',
+                            )
+                          }
+                          className="h-8 rounded-lg border border-border px-3 font-medium text-foreground hover:bg-surface-hover"
+                        >
+                          Sync & Verify Cut-off
+                        </button>
+                        {(cutoffData?.openDiscrepancies || []).length > 0 && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              void runAction(
+                                () =>
+                                  hrmsApi.reconcilePayrollAttendance(activeWorkspaceId!, detail.id, {
+                                    waiveOpenDiscrepancies: true,
+                                    note: 'Waived during payroll finalization review',
+                                  }),
+                                'Remaining open discrepancies waived & cut-off stamped.',
+                              )
+                            }
+                            className="h-8 rounded-lg bg-foreground px-3 font-medium text-background"
+                          >
+                            Waive & Stamp Cut-off
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {(cutoffData?.openDiscrepancies || []).length > 0 && (
+                    <div className="space-y-2">
+                      <p className="font-medium text-foreground">Open Discrepancies ({cutoffData.openDiscrepancies.length})</p>
+                      {cutoffData.openDiscrepancies.map((d: any) => (
+                        <div key={d.id} className="flex items-center justify-between rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2">
+                          <div>
+                            <span className="font-mono font-medium text-foreground">{d.employee?.employeeCode}</span>{' '}
+                            <span className="font-medium text-foreground">{d.employee?.fullName}</span>{' '}
+                            <span className="text-muted-foreground">· {String(d.date).slice(0, 10)}</span>
+                          </div>
+                          <span className="font-mono text-amber-600 dark:text-amber-400">{d.discrepancyCode}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {retroList.length > 0 && (
+                    <div className="space-y-2 border-t border-border pt-4">
+                      <p className="font-medium text-foreground">Post-Finalization Retro Adjustments ({retroList.length})</p>
+                      {retroList.map((ra: any) => (
+                        <div key={ra.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-border px-3 py-2">
+                          <div>
+                            <span className="font-medium text-foreground">{ra.employee?.fullName}</span>{' '}
+                            <span className="font-mono text-muted-foreground">({ra.targetPeriodKey})</span>
+                            <p className="text-muted-foreground">
+                              Delta: {ra.deltaPayableDays >= 0 ? `+${ra.deltaPayableDays}` : ra.deltaPayableDays}d payable ·{' '}
+                              {ra.deltaOvertimeHours}h OT — {ra.reason}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="font-mono text-[11px] text-muted-foreground">{ra.status}</span>
+                            {ra.status === 'PENDING_REVIEW' && canApprove && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void runAction(
+                                      () => hrmsApi.decidePayrollRetroAdjustment(activeWorkspaceId!, ra.id, 'APPROVE'),
+                                      'Retro adjustment approved for next payroll calculation.',
+                                    )
+                                  }
+                                  className="h-7 rounded border border-border px-2 text-[11px] font-medium hover:bg-surface-hover"
+                                >
+                                  Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void runAction(
+                                      () => hrmsApi.decidePayrollRetroAdjustment(activeWorkspaceId!, ra.id, 'REJECT'),
+                                      'Retro adjustment rejected.',
+                                    )
+                                  }
+                                  className="h-7 rounded border border-border px-2 text-[11px] text-destructive hover:bg-surface-hover"
+                                >
+                                  Reject
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 

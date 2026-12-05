@@ -34,6 +34,7 @@ import {
 } from '../dto/hrms.dto';
 import { HrmsAccessService } from './hrms-access.service';
 import { HrmsAuditService } from './hrms-audit.service';
+import { AttendanceReconciliationService } from '../../hr/services/attendance-reconciliation.service';
 
 const EMPLOYEE_LIST_INCLUDE = {
   user: { select: { id: true, displayName: true, avatarUrl: true, phoneNumber: true, email: true } },
@@ -93,6 +94,7 @@ export class HrmsEmployeesService {
     private readonly secretBox: SecretBoxService,
     @Optional() private readonly outbox?: OutboxService,
     @Optional() @Inject(forwardRef(() => HierarchyService)) private readonly hierarchy?: HierarchyService,
+    @Optional() private readonly attendanceReconciliation?: AttendanceReconciliationService,
   ) {}
 
   private sealJson(workspaceId: string, employeeId: string, kind: 'bank' | 'conf', value: unknown): string {
@@ -1243,7 +1245,89 @@ export class HrmsEmployeesService {
       );
     }
 
+    if (this.attendanceReconciliation) {
+      const fromKey = effectiveDate.toISOString().slice(0, 10);
+      const todayKey = new Date().toISOString().slice(0, 10);
+      const boundFrom = fromKey < todayKey ? fromKey : todayKey;
+      await this.attendanceReconciliation
+        .reconcileWorkspaceRange(workspaceId, boundFrom, todayKey, {
+          actorId,
+          employeeIds: [updated.id],
+          createHolidayAndLeaveRows: false,
+        })
+        .catch(() => null);
+    }
+
     return this.stripConfidentialFromSummary(updated);
+  }
+
+  /** Gets deep-integrated attendance, shift, and leave summary for an HRMS employee profile. */
+  async getEmployeeAttendanceSummary(actorId: string, workspaceId: string, employeeId: string, days = 30) {
+    const { scope, state } = await this.access.assertAccess(
+      actorId,
+      workspaceId,
+      PermissionKey.HRMS_DIRECTORY_VIEW,
+      { feature: 'hrms_directory', allowSelfServiceWhenRestricted: true },
+    );
+    const visibleIds = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, scope);
+    if (visibleIds !== null && !visibleIds.includes(employeeId)) {
+      throw new ForbiddenException({
+        code: 'EMPLOYEE_SCOPE_FORBIDDEN',
+        message: 'You cannot view attendance outside your authorized HR scope.',
+      });
+    }
+
+    const emp = await this.prisma.employee.findFirst({
+      where: { id: employeeId, workspaceId, deletedAt: null },
+      select: { id: true, fullName: true, employeeCode: true, departmentId: true, branchId: true, teamId: true, workLocation: true },
+    });
+    if (!emp) throw new NotFoundException({ code: 'EMPLOYEE_NOT_FOUND', message: 'Employee not found.' });
+
+    const lookback = Math.min(90, Math.max(7, Number(days) || 30));
+    const since = new Date(Date.now() - lookback * 86_400_000);
+    const todayKey = new Date().toISOString().slice(0, 10);
+
+    const [records, activeShiftRes, leaveBalances, pendingCorrections] = await Promise.all([
+      this.prisma.attendanceRecord.findMany({
+        where: { workspaceId, employeeId: emp.id, date: { gte: since } },
+        include: { shift: { select: { id: true, code: true, name: true, shiftType: true, startTime: true, endTime: true } } },
+        orderBy: { date: 'desc' },
+        take: 45,
+      }),
+      this.attendanceReconciliation
+        ? this.attendanceReconciliation.resolveEffectiveShift(workspaceId, emp, todayKey).catch(() => null)
+        : Promise.resolve(null),
+      this.prisma.hrmsLeaveBalance.findMany({
+        where: { workspaceId, employeeId: emp.id, year: new Date().getUTCFullYear() },
+        include: { leaveType: { select: { id: true, code: true, name: true, isPaid: true } } },
+      }),
+      this.prisma.hrmsWorkforceRequest.count({
+        where: { workspaceId, employeeId: emp.id, requestType: 'ATTENDANCE_REGULARIZATION', status: 'PENDING' },
+      }),
+    ]);
+
+    const summary = {
+      present: records.filter((r) => ['PRESENT', 'LATE', 'REMOTE'].includes(r.status)).length,
+      late: records.filter((r) => r.status === 'LATE' || r.lateMinutes > 0).length,
+      halfDay: records.filter((r) => r.status === 'HALF_DAY').length,
+      absent: records.filter((r) => r.status === 'ABSENT').length,
+      onLeave: records.filter((r) => r.status === 'ON_LEAVE').length,
+      remote: records.filter((r) => r.status === 'REMOTE' || r.isWfh).length,
+      totalWorkMinutes: records.reduce((s, r) => s + (r.workMinutes || 0), 0),
+      totalOvertimeMinutes: records.reduce((s, r) => s + (r.overtimeMinutes || 0), 0),
+      openDiscrepancies: records.filter((r) => r.discrepancyStatus === 'OPEN').length,
+      pendingCorrections,
+    };
+
+    return {
+      employee: emp,
+      attendanceModuleSubscribed: state.features.attendanceModuleSubscribed,
+      lookbackDays: lookback,
+      activeShift: activeShiftRes?.shift || null,
+      summary,
+      leaveBalances,
+      recentRecords: records.slice(0, 20),
+    };
   }
 
   /** Archives / separates an employee (resigned, terminated, suspended, deactivated) while preserving all records. */
@@ -1283,6 +1367,26 @@ export class HrmsEmployeesService {
           reason: dto.exitReason || `Archived (${nextStatus})`,
           actorId,
         },
+      });
+
+      if (emp.membershipId && ['RESIGNED', 'TERMINATED', 'DEACTIVATED'].includes(nextStatus)) {
+        await tx.workspaceMembership.updateMany({
+          where: { id: emp.membershipId, workspaceId, status: { not: 'DEACTIVATED' }, role: { isNot: { key: 'OWNER' } } },
+          data: { status: 'DEACTIVATED', deactivatedAt: new Date(), taskAssignmentEligible: false },
+        });
+      }
+
+      await tx.hrmsShiftRosterEntry.updateMany({
+        where: { workspaceId, employeeId: emp.id, date: { gt: exitDate }, status: { in: ['SCHEDULED', 'REMOTE'] } },
+        data: { status: 'OFF', notes: `Archived (${nextStatus})`, updatedById: actorId },
+      });
+      await tx.hrmsShiftAssignment.updateMany({
+        where: { workspaceId, employeeId: emp.id, isActive: true, OR: [{ effectiveTo: null }, { effectiveTo: { gt: exitDate } }] },
+        data: { effectiveTo: exitDate, isActive: false },
+      });
+      await tx.leaveRequest.updateMany({
+        where: { workspaceId, employeeId: emp.id, status: 'PENDING', startDate: { gt: exitDate } },
+        data: { status: 'CANCELLED', cancelledById: actorId, cancelledAt: new Date(), cancellationReason: `Employee archived (${nextStatus})` },
       });
 
       return nextEmp;

@@ -1,3 +1,50 @@
+# AI Agent Handoff Brief — 2026-12-05 (Deep Integration: Attendance Module with HRMS)
+
+## State
+- **Deep Integration (Existing Attendance Module with HRMS)** is implemented end-to-end across `backend/`, `web-frontend/`, and `mobile-frontend/`. Report: `docs/product/HRMS_ATTENDANCE_DEEP_INTEGRATION_REPORT.md`; `DEC-232`–`DEC-234`; `.ai/KNOWN_ISSUES.md` §61.
+- **Database**: `20261231010000_hrms_attendance_deep_integration` (`rollback.sql` included) applied cleanly to both `task_management_dev` and `task_management_hierarchy_test` (51 migrations). Note `task_management_hrms_test` was not separately migrated because `.env` points to `task_management_dev` and PG16 E2E fixture targets `task_management_hierarchy_test`.
+- **Verified**: `nest build` exit 0; OpenAPI updated (`contracts/api/openapi.json`); backend unit `4 suites, 48/48 PASS` (`attendance-calculator.spec.ts` `7/7`, `hrms.spec.ts`, `hrms-workforce.spec.ts`, `hrms-payroll.spec.ts`); PG16 E2E `hrms-attendance-deep-integration.e2e-spec.ts` `5/5 PASS`; Web filtered `tsc` -> `WEB_TSC_OK` & `npm test` `37 suites, 206/206 PASS`; Mobile `tsc --noEmit`, ESLint, and `hrms.test.ts` verified cleanly.
+- **Next**: Interactive browser & mobile walkthrough (`DEEP-ATT-001`).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-05 (HRMS Part 04: Employee Lifecycle & Talent Management)
+
+## State
+- **HRMS Part 04 (Employee Lifecycle & Talent Management Platform)** is implemented end-to-end across `backend/`, `web-frontend/`, and `mobile-frontend/` inside the existing subscribed HRMS module, reusing `Employee`, `Department`, `Task`, `ApprovalEngineService` + `OutboxService`, `NotificationEngineService`, `PlatformStorageService`, `SecretBoxService`, `AiTextService`, `pdfkit`, and RBAC with zero new npm packages. Uncommitted on `feat/mobile-app` alongside concurrent sessions' work.
+- Read `DEC-228`–`DEC-231` in `.ai/DECISIONS.md` and `.ai/KNOWN_ISSUES.md` §60.
+- **Database**: `backend/prisma/schema.prisma` extended with 26 Part 04 models + `HrmsWorkspaceSettings` careers/retention fields; migration `20261229000000_hrms_lifecycle_talent` validated (`prisma validate`/`generate`) and deployed cleanly onto `task_management_hrms_test` (all 47 migrations applied). Run `npx prisma migrate deploy` on `task_management_dev` before booting local dev servers.
+- **Verified Checks**:
+  - **Backend**: `tsc -p tsconfig.build.json --noEmit` (filtered to `hrms|approvals|hr|saas|rbac|integrations|notifications|user-context|ai`) -> `HRMS_LIFECYCLE_TSC_OK` (0 errors); `TS_NODE_TRANSPILE_ONLY=1 npm run openapi:export` -> `contracts/api/openapi.json` updated; `npx jest test/unit/hrms-lifecycle.spec.ts test/unit/hrms-payroll.spec.ts test/unit/hrms-workforce.spec.ts test/unit/hrms.spec.ts --runInBand` -> **4 suites, 56/56 PASS**.
+  - **Web**: filtered `tsc --noEmit` (excluding unrelated `src/app/notifications/page.tsx`) -> `WEB_TSC_OK` (0 errors); `npm test` -> **37 suites, 205/205 PASS**.
+  - **Mobile**: `check:permissions-drift` (**297/297 OK**), `check:api-drift` (**OK**), `npx eslint src/features/hrms/ tests/unit/hrms.test.ts` (**0 errors/warnings**), `npx jest tests/unit/hrms.test.ts --runInBand` (**1 suite, 5/5 PASS**), `tsc --noEmit` (`src/`) -> `MOBILE_SRC_TSC_OK` (0 errors).
+- **Next**: Ready for **HRMS Part 05** (self-service portal, manager self-service, centralized HR settings, analytics, automation & production hardening).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-05 (Platform allowances, Billing & Plan, integrations split)
+
+# AI Agent Handoff Brief — 2026-12-05 (Mobile premium UI/UX)
+
+## State
+- Graphite v2 tokens and shared components live in `mobile-frontend/src/design/`; generic Tasks UI pieces re-exported from there. Read `mobile-frontend/docs/PREMIUM_UI_UX_IMPLEMENTATION_REPORT.md`, DEC-225–227, `.ai/KNOWN_ISSUES.md` §59.
+- New screens should use `ListGroup`/`ListRow`, `Chip`, `TextField`/`SearchField`, `ScreenState`, `design/components/Modal`; never raw hex, text glyphs as icons or emoji.
+- `ListRow` inside a `Panel` keeps its own padding (bleed pattern); wrap rows in `RowPlacementContext.Provider value="inset"` when they sit inside panel padding.
+- **Next**: owner decision on `react-native-svg` + icon set; bundle the fonts; task detail redesign.
+
+---
+
+
+## State
+- Free allowance: 5 business workspaces per owner, 3 members per workspace; extra slots bought in Billing & Plan → "Workspaces & members" or granted in Super Admin (customer drawer → Workspaces and members → Adjust). All numbers and prices in Super Admin → Billing → Settings. Read DEC-221–223, `.ai/KNOWN_ISSUES.md` §58.
+- Billing: monthly per extra slot (DEC-224). Adds are prorated to the running period; the scheduler issues renewal invoices; unpaid slots hold the workspace read-only after the grace period.
+- Enforcement: workspace creation (`WORKSPACE_PAYMENT_REQUIRED`), member caps via `EntitlementsService` `limits.seats` (existing invite/add checks).
+- Workspace Settings → Integrations no longer stores platform channels; `integrationConfigs` writes are refused. Customers use the Integrations hub for their own WhatsApp API and SMTP.
+- Migration `20261230000000_platform_allowances` is applied on `task_management_dev`; disposable `task_management_allowances_test` can be dropped.
+- **Next**: owner sets monthly prices; signed-in walkthrough (ALW-004).
+
+---
+
 # AI Agent Handoff Brief — 2026-12-05 (Automation Studio Part 1: foundation)
 
 ## State
@@ -820,3 +867,6 @@
 
 ## 🚦 Release Status & Next Session Guidance
 - Next agent session must: (1) run `npx prisma migrate deploy` & Postgres/Redis load validation when DB daemons start, (2) configure `INTELLIX_ACCESS_TOKEN` / `INTELLIX_TASK_REMINDER_TEMPLATE` if live WhatsApp reminder delivery is required, and (3) keep `mobile-frontend/` untouched (`BLOCKED` until official mobile prompt arrives).
+
+## Handoff — HRMS Part 05 complete (2026-12-05)
+All six steps done and verified (see report). Test DB: task_management_hrms_test (50 migrations). Remaining items are listed in KNOWN_ISSUES §61.

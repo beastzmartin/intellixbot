@@ -5420,6 +5420,14 @@
             }
           },
           {
+            "name": "employeeId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "departmentId",
             "required": true,
             "in": "query",
@@ -5429,6 +5437,14 @@
           },
           {
             "name": "status",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "discrepancyStatus",
             "required": true,
             "in": "query",
             "schema": {
@@ -5454,7 +5470,7 @@
     "/api/v1/workspaces/{workspaceId}/attendance/check-in": {
       "post": {
         "operationId": "HrController_checkIn",
-        "summary": "Check In for Today",
+        "summary": "Check In for Current Shift",
         "parameters": [
           {
             "name": "workspaceId",
@@ -5493,7 +5509,7 @@
     "/api/v1/workspaces/{workspaceId}/attendance/check-out": {
       "post": {
         "operationId": "HrController_checkOut",
-        "summary": "Check Out for Today",
+        "summary": "Check Out for Current Shift",
         "parameters": [
           {
             "name": "workspaceId",
@@ -5510,6 +5526,288 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/CheckInDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/break-start": {
+      "post": {
+        "operationId": "HrController_startBreak",
+        "summary": "Start Break Session",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/break-end": {
+      "post": {
+        "operationId": "HrController_endBreak",
+        "summary": "End Active Break Session",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/settings": {
+      "get": {
+        "operationId": "HrController_getAttendanceSettings",
+        "summary": "Get Workspace Attendance Rules & Shift Defaults",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "HrController_updateAttendanceSettings",
+        "summary": "Update Workspace Attendance Rules & Shift Defaults",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAttendanceSettingsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/sources": {
+      "get": {
+        "operationId": "HrController_getAttendanceSources",
+        "summary": "Get Active Attendance Capture Sources & Sync Health",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/corrections": {
+      "get": {
+        "operationId": "HrController_listCorrections",
+        "summary": "List Attendance Regularization & Correction Requests",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "employeeId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "HrController_submitCorrection",
+        "summary": "Submit Attendance Correction / Regularization Request",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAttendanceCorrectionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/corrections/{requestId}/decide": {
+      "post": {
+        "operationId": "HrController_decideCorrection",
+        "summary": "Approve or Reject Attendance Correction Request",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "requestId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideAttendanceCorrectionDto"
               }
             }
           }
@@ -5549,6 +5847,53 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ManualAttendanceDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/{recordId}/resolve-discrepancy": {
+      "post": {
+        "operationId": "HrController_resolveDiscrepancy",
+        "summary": "Resolve or Waive an Attendance Discrepancy",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "recordId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveDiscrepancyDto"
               }
             }
           }
@@ -27054,6 +27399,51 @@
         ]
       }
     },
+    "/api/v1/workspaces/{workspaceId}/hrms/employees/{employeeId}/attendance-summary": {
+      "get": {
+        "operationId": "HrmsController_getEmployeeAttendanceSummary",
+        "summary": "Get Attendance, Shift & Leave Summary for an HRMS Employee",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "employeeId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{workspaceId}/hrms/org/structure": {
       "get": {
         "operationId": "HrmsController_getStructure",
@@ -31776,6 +32166,154 @@
         ]
       }
     },
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/runs/{runId}/attendance-reconciliation": {
+      "get": {
+        "operationId": "HrmsPayrollController_getAttendanceCutoffStatus",
+        "summary": "Get attendance cut-off reconciliation status & open discrepancies for a payroll run",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "runId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Payroll & Compensation"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/runs/{runId}/reconcile-attendance": {
+      "post": {
+        "operationId": "HrmsPayrollController_reconcileAttendanceForRun",
+        "summary": "Run attendance reconciliation and stamp payroll cut-off readiness",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "runId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Payroll & Compensation"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/retro-adjustments": {
+      "get": {
+        "operationId": "HrmsPayrollController_listRetroAdjustments",
+        "summary": "List post-finalization attendance retro payroll adjustments",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Payroll & Compensation"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/retro-adjustments/{adjustmentId}/decide": {
+      "post": {
+        "operationId": "HrmsPayrollController_decideRetroAdjustment",
+        "summary": "Approve or reject a post-finalization retro payroll adjustment",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "adjustmentId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Payroll & Compensation"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{workspaceId}/hrms/payroll/runs/{runId}/finalize": {
       "post": {
         "operationId": "HrmsPayrollController_finalizeRun",
@@ -32597,6 +33135,3983 @@
           {
             "JWT-Auth": []
           }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/recruitment/settings": {
+      "get": {
+        "operationId": "HrmsLifecycleController_getCareersSettings",
+        "summary": "Get workspace public careers portal & retention settings",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "HrmsLifecycleController_updateCareersSettings",
+        "summary": "Update public careers portal & employee retention settings",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCareersSettingsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/recruitment/requisitions": {
+      "get": {
+        "operationId": "HrmsLifecycleController_listRequisitions",
+        "summary": "List job requisitions",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "HrmsLifecycleController_createRequisition",
+        "summary": "Create job requisition with optional hiring approval",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateJobRequisitionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/recruitment/requisitions/{id}/decide": {
+      "post": {
+        "operationId": "HrmsLifecycleController_decideRequisition",
+        "summary": "Approve, reject, or close a job requisition",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideRequisitionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/recruitment/openings": {
+      "get": {
+        "operationId": "HrmsLifecycleController_listOpenings",
+        "summary": "List job openings",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "HrmsLifecycleController_upsertOpening",
+        "summary": "Create or update a job opening & pipeline",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateJobOpeningDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/recruitment/pipeline": {
+      "get": {
+        "operationId": "HrmsLifecycleController_getPipeline",
+        "summary": "Get Kanban recruitment pipeline board",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "openingId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/recruitment/applications": {
+      "post": {
+        "operationId": "HrmsLifecycleController_createApplication",
+        "summary": "Add candidate & application with optional private resume upload",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCandidateApplicationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/recruitment/applications/{applicationId}/stage": {
+      "post": {
+        "operationId": "HrmsLifecycleController_moveStage",
+        "summary": "Move candidate application across recruitment stages",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "applicationId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveApplicationStageDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/recruitment/candidates/{candidateId}/communications": {
+      "post": {
+        "operationId": "HrmsLifecycleController_addCandidateComm",
+        "summary": "Append candidate communication history entry",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "candidateId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddCandidateCommDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/recruitment/candidates/{candidateId}/resume": {
+      "get": {
+        "operationId": "HrmsLifecycleController_downloadResume",
+        "summary": "Download private candidate resume",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "candidateId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/recruitment/interviews": {
+      "post": {
+        "operationId": "HrmsLifecycleController_scheduleInterview",
+        "summary": "Schedule interview and assign interviewers",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleInterviewDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/recruitment/interviews/{interviewId}/feedback": {
+      "post": {
+        "operationId": "HrmsLifecycleController_submitInterviewFeedback",
+        "summary": "Submit structured interview feedback scorecard",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "interviewId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitInterviewFeedbackDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/recruitment/offers": {
+      "post": {
+        "operationId": "HrmsLifecycleController_createOffer",
+        "summary": "Generate candidate offer letter with optional approval",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCandidateOfferDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/recruitment/offers/{offerId}/action": {
+      "post": {
+        "operationId": "HrmsLifecycleController_actOnOffer",
+        "summary": "Approve, send, accept, decline, or expire candidate offer",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offerId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OfferStatusActionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/recruitment/offers/{offerId}/pdf": {
+      "get": {
+        "operationId": "HrmsLifecycleController_downloadOfferPdf",
+        "summary": "Download branded candidate offer letter PDF",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offerId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/recruitment/applications/{applicationId}/convert-employee": {
+      "post": {
+        "operationId": "HrmsLifecycleController_convertCandidate",
+        "summary": "Convert hired candidate into Employee record without duplication",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "applicationId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConvertCandidateToEmployeeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/ai/draft": {
+      "post": {
+        "operationId": "HrmsLifecycleController_generateAiDraft",
+        "summary": "Optional Intellix AI draft helper (strictly requires human review)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HrmsAiDraftDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/onboarding/templates": {
+      "get": {
+        "operationId": "HrmsLifecycleController_listOnboardingTemplates",
+        "summary": "List onboarding templates",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "HrmsLifecycleController_upsertOnboardingTemplate",
+        "summary": "Create or update an onboarding template",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertOnboardingTemplateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/onboarding/plans": {
+      "get": {
+        "operationId": "HrmsLifecycleController_listOnboardingPlans",
+        "summary": "List employee onboarding plans and probation statuses",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "HrmsLifecycleController_startOnboardingPlan",
+        "summary": "Start onboarding plan for an employee (auto-links Tasks if subscribed)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartOnboardingPlanDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/onboarding/tasks/{taskId}": {
+      "patch": {
+        "operationId": "HrmsLifecycleController_updateOnboardingTask",
+        "summary": "Update onboarding checklist item status",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "taskId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateOnboardingTaskDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/onboarding/plans/{planId}/pre-joining": {
+      "post": {
+        "operationId": "HrmsLifecycleController_submitPreJoining",
+        "summary": "Submit pre-joining employee information form",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "planId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitPreJoiningFormDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/onboarding/plans/{planId}/probation-review": {
+      "post": {
+        "operationId": "HrmsLifecycleController_submitProbationReview",
+        "summary": "Confirm, extend, or submit probation review approval",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "planId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitProbationReviewDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/performance/cycles": {
+      "get": {
+        "operationId": "HrmsLifecycleController_listCycles",
+        "summary": "List performance review cycles",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "HrmsLifecycleController_upsertCycle",
+        "summary": "Create or update performance review cycle",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePerformanceCycleDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/performance/cycles/{cycleId}/launch": {
+      "post": {
+        "operationId": "HrmsLifecycleController_launchCycleReviews",
+        "summary": "Initialize reviews for active employees in a performance cycle",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cycleId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LaunchCycleReviewsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/performance/goals": {
+      "get": {
+        "operationId": "HrmsLifecycleController_listGoals",
+        "summary": "List employee goals, OKRs, KPIs, and KRAs",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "employeeId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cycleId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "HrmsLifecycleController_upsertGoal",
+        "summary": "Create or update employee goal/OKR/KPI",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertEmployeeGoalDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/performance/reviews": {
+      "get": {
+        "operationId": "HrmsLifecycleController_listReviews",
+        "summary": "List performance reviews in scope",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cycleId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "employeeId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/performance/reviews/{reviewId}/self": {
+      "post": {
+        "operationId": "HrmsLifecycleController_submitSelfAssessment",
+        "summary": "Submit employee self-assessment",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "reviewId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitSelfAssessmentDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/performance/reviews/{reviewId}/peer-feedback": {
+      "post": {
+        "operationId": "HrmsLifecycleController_submitPeerFeedback",
+        "summary": "Submit 360-degree peer feedback",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "reviewId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitPeerFeedbackDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/performance/reviews/{reviewId}/manager": {
+      "post": {
+        "operationId": "HrmsLifecycleController_submitManagerAssessment",
+        "summary": "Submit manager weighted evaluation & human-entered rating",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "reviewId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitManagerAssessmentDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/performance/reviews/{reviewId}/acknowledge": {
+      "post": {
+        "operationId": "HrmsLifecycleController_acknowledgeReview",
+        "summary": "Employee acknowledges published review",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "reviewId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcknowledgeReviewDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/performance/reviews/{reviewId}/recommendation": {
+      "post": {
+        "operationId": "HrmsLifecycleController_submitRecommendation",
+        "summary": "Submit promotion, increment, or designation recommendation for approval",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "reviewId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitPerformanceRecommendationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/performance/reviews/{reviewId}/recommendation/decide": {
+      "post": {
+        "operationId": "HrmsLifecycleController_decideRecommendation",
+        "summary": "Approve or reject performance appraisal recommendation",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "reviewId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/performance/employees/{employeeId}/task-insights": {
+      "get": {
+        "operationId": "HrmsLifecycleController_getTaskInsights",
+        "summary": "Get optional read-only Task performance insights (never auto-rates)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "employeeId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/performance/pips": {
+      "get": {
+        "operationId": "HrmsLifecycleController_listPips",
+        "summary": "List Performance Improvement Plans",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "HrmsLifecycleController_createPip",
+        "summary": "Create a Performance Improvement Plan",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePipDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/performance/pips/{pipId}/check-in": {
+      "post": {
+        "operationId": "HrmsLifecycleController_addPipCheckIn",
+        "summary": "Record a PIP review meeting check-in",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "pipId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddPipCheckInDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/learning/skills": {
+      "get": {
+        "operationId": "HrmsLifecycleController_listSkills",
+        "summary": "List skills, role competency matrix, and employee skill profiles",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "HrmsLifecycleController_upsertSkill",
+        "summary": "Create or update skill catalog entry",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertSkillDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/learning/competencies": {
+      "post": {
+        "operationId": "HrmsLifecycleController_upsertCompetency",
+        "summary": "Set department/designation role competency target",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertRoleCompetencyDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/learning/employee-skills": {
+      "post": {
+        "operationId": "HrmsLifecycleController_upsertEmployeeSkill",
+        "summary": "Update employee skill proficiency or manager assessment",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertEmployeeSkillDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/learning/skill-gaps": {
+      "get": {
+        "operationId": "HrmsLifecycleController_getSkillGaps",
+        "summary": "Get department-level skill gap analysis",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "departmentId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/learning/programs": {
+      "get": {
+        "operationId": "HrmsLifecycleController_listTrainingPrograms",
+        "summary": "List training programs and employee enrollments",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "HrmsLifecycleController_upsertProgram",
+        "summary": "Create or update a training program",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertTrainingProgramDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/learning/enrollments": {
+      "post": {
+        "operationId": "HrmsLifecycleController_enrollEmployees",
+        "summary": "Assign mandatory or optional training to employees",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnrollTrainingDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/learning/enrollments/{enrollmentId}": {
+      "patch": {
+        "operationId": "HrmsLifecycleController_updateEnrollment",
+        "summary": "Update training completion progress and score",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "enrollmentId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateEnrollmentProgressDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/learning/certifications": {
+      "get": {
+        "operationId": "HrmsLifecycleController_listCertifications",
+        "summary": "List employee certifications and expiry reminders",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "HrmsLifecycleController_createCertification",
+        "summary": "Record an employee certification",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCertificationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/learning/succession": {
+      "get": {
+        "operationId": "HrmsLifecycleController_listSuccession",
+        "summary": "List critical role succession plans",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "HrmsLifecycleController_upsertSuccession",
+        "summary": "Create or update a succession plan",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertSuccessionPlanDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/assets": {
+      "get": {
+        "operationId": "HrmsLifecycleController_listAssets",
+        "summary": "List company or employee-assigned assets",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mineOnly",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "HrmsLifecycleController_upsertAsset",
+        "summary": "Create or update company asset in inventory",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertAssetDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/assets/{assetId}/assign": {
+      "post": {
+        "operationId": "HrmsLifecycleController_assignAsset",
+        "summary": "Assign or transfer an asset to an employee",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "assetId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssignOrTransferAssetDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/assets/{assetId}/return": {
+      "post": {
+        "operationId": "HrmsLifecycleController_returnAsset",
+        "summary": "Record asset return and condition",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "assetId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReturnAssetDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/assets/assignments/{assignmentId}/acknowledge": {
+      "post": {
+        "operationId": "HrmsLifecycleController_acknowledgeAsset",
+        "summary": "Employee acknowledges receipt of assigned asset",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "assignmentId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/helpdesk/tickets": {
+      "get": {
+        "operationId": "HrmsLifecycleController_listTickets",
+        "summary": "List employee service requests and HR support tickets",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mineOnly",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "HrmsLifecycleController_createTicket",
+        "summary": "Submit an employee service request or confidential HR ticket",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateHelpdeskTicketDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/helpdesk/tickets/{ticketId}/reply": {
+      "post": {
+        "operationId": "HrmsLifecycleController_replyTicket",
+        "summary": "Reply to or update status on an HR support ticket",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ticketId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplyHelpdeskTicketDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/grievances": {
+      "get": {
+        "operationId": "HrmsLifecycleController_listGrievances",
+        "summary": "List own submitted grievances or investigate all (strictly restricted)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "HrmsLifecycleController_createGrievance",
+        "summary": "File an encrypted confidential or anonymous grievance",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGrievanceDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/grievances/{grievanceId}": {
+      "patch": {
+        "operationId": "HrmsLifecycleController_updateGrievance",
+        "summary": "Investigate, update, or escalate confidential grievance (restricted)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "grievanceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateGrievanceDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/offboarding/cases": {
+      "get": {
+        "operationId": "HrmsLifecycleController_listOffboarding",
+        "summary": "List employee offboarding cases and clearance checklists",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "HrmsLifecycleController_initiateOffboarding",
+        "summary": "Submit resignation or initiate employee offboarding",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InitiateOffboardingDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/offboarding/cases/{caseId}/decide": {
+      "post": {
+        "operationId": "HrmsLifecycleController_decideOffboarding",
+        "summary": "Approve, reject, or withdraw offboarding request",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "caseId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveOffboardingDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/offboarding/clearances/{itemId}": {
+      "patch": {
+        "operationId": "HrmsLifecycleController_updateClearance",
+        "summary": "Clear, flag, or waive an offboarding clearance item",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "itemId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateClearanceItemDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/offboarding/cases/{caseId}/exit-interview": {
+      "post": {
+        "operationId": "HrmsLifecycleController_submitExitInterview",
+        "summary": "Submit structured exit interview form",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "caseId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitExitInterviewDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/offboarding/cases/{caseId}/reassign-tasks": {
+      "post": {
+        "operationId": "HrmsLifecycleController_reassignTasks",
+        "summary": "Reassign open workspace tasks from departing employee to replacement member",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "caseId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReassignOffboardingTasksDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/offboarding/cases/{caseId}/revoke-access": {
+      "post": {
+        "operationId": "HrmsLifecycleController_revokeAccess",
+        "summary": "Revoke workspace access, enforce Last Owner Rule, and complete exit",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "caseId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/offboarding/cases/{caseId}/initiate-fnf": {
+      "post": {
+        "operationId": "HrmsLifecycleController_initiateFnf",
+        "summary": "Initiate linked Full-and-Final payroll settlement run",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "caseId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InitiateOffboardingFnfDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/lifecycle/offboarding/cases/{caseId}/generate-letters": {
+      "post": {
+        "operationId": "HrmsLifecycleController_generateExitLetters",
+        "summary": "Generate branded Relieving Letter and Experience Certificate PDFs",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "caseId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Lifecycle & Talent Management"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/me/portal": {
+      "get": {
+        "operationId": "HrmsPortalAdminController_getEmployeePortal",
+        "summary": "Get unified Employee Self-Service portal summary",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "revealSalary",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Self-Service, Administration, Analytics & Automation"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/me/correction-requests": {
+      "post": {
+        "operationId": "HrmsPortalAdminController_createCorrectionRequest",
+        "summary": "Request correction to restricted employee information",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateProfileCorrectionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Self-Service, Administration, Analytics & Automation"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/correction-requests": {
+      "get": {
+        "operationId": "HrmsPortalAdminController_listCorrectionRequests",
+        "summary": "List employee profile correction requests",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mineOnly",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Self-Service, Administration, Analytics & Automation"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/correction-requests/{id}/decide": {
+      "post": {
+        "operationId": "HrmsPortalAdminController_decideCorrectionRequest",
+        "summary": "Approve or reject a profile correction request",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideProfileCorrectionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Self-Service, Administration, Analytics & Automation"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/tax-declarations": {
+      "get": {
+        "operationId": "HrmsPortalAdminController_listTaxDeclarations",
+        "summary": "List employee fiscal-year tax declarations",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "fiscalYear",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mineOnly",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Self-Service, Administration, Analytics & Automation"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "HrmsPortalAdminController_upsertTaxDeclaration",
+        "summary": "Create or update employee fiscal-year tax declaration",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertTaxDeclarationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Self-Service, Administration, Analytics & Automation"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/tax-declarations/{id}/verify": {
+      "post": {
+        "operationId": "HrmsPortalAdminController_verifyTaxDeclaration",
+        "summary": "Verify or reject an employee tax declaration (Payroll/HR)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyTaxDeclarationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Self-Service, Administration, Analytics & Automation"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/manager/hub": {
+      "get": {
+        "operationId": "HrmsPortalAdminController_getManagerHub",
+        "summary": "Get Manager Self-Service hub overview (team, availability, approvals, reviews, delegations)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Self-Service, Administration, Analytics & Automation"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/manager/transfer-requests": {
+      "get": {
+        "operationId": "HrmsPortalAdminController_listTeamTransfers",
+        "summary": "List team transfer requests visible to manager or HR",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Self-Service, Administration, Analytics & Automation"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "HrmsPortalAdminController_createTeamTransfer",
+        "summary": "Request an employee department/branch/team/manager transfer",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTeamTransferRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Self-Service, Administration, Analytics & Automation"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/manager/transfer-requests/{id}/decide": {
+      "post": {
+        "operationId": "HrmsPortalAdminController_decideTeamTransfer",
+        "summary": "Approve or reject a team transfer request (HR)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideTeamTransferDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Self-Service, Administration, Analytics & Automation"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/custom-forms": {
+      "get": {
+        "operationId": "HrmsPortalAdminController_listCustomForms",
+        "summary": "List HRMS custom forms",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Self-Service, Administration, Analytics & Automation"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "HrmsPortalAdminController_upsertCustomForm",
+        "summary": "Create or update an HRMS custom form",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertCustomFormDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Self-Service, Administration, Analytics & Automation"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/custom-forms/{id}/submit": {
+      "post": {
+        "operationId": "HrmsPortalAdminController_submitCustomForm",
+        "summary": "Submit a response to an HRMS custom form",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitCustomFormDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Self-Service, Administration, Analytics & Automation"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/policy-exceptions": {
+      "get": {
+        "operationId": "HrmsPortalAdminController_listPolicyExceptions",
+        "summary": "List department/employee HRMS policy exceptions",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Self-Service, Administration, Analytics & Automation"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "HrmsPortalAdminController_upsertPolicyException",
+        "summary": "Create or update a department/employee HRMS policy exception",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertPolicyExceptionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Self-Service, Administration, Analytics & Automation"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/analytics/dashboard": {
+      "get": {
+        "operationId": "HrmsPortalAdminController_getAnalyticsDashboard",
+        "summary": "Get privacy-safe HRMS analytics dashboard metrics",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "fromDate",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "toDate",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "departmentId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "branchId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "employmentType",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Self-Service, Administration, Analytics & Automation"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/analytics/report": {
+      "post": {
+        "operationId": "HrmsPortalAdminController_runCustomReport",
+        "summary": "Execute an ad-hoc HRMS custom report query",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunHrmsCustomReportDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Self-Service, Administration, Analytics & Automation"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/analytics/export": {
+      "post": {
+        "operationId": "HrmsPortalAdminController_exportCustomReport",
+        "summary": "Export an HRMS custom report in CSV, XLSX, or branded PDF format",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunHrmsCustomReportDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Self-Service, Administration, Analytics & Automation"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/automation/overview": {
+      "get": {
+        "operationId": "HrmsPortalAdminController_getAutomationOverview",
+        "summary": "Get HRMS automation capabilities, scheduled run logs, and notification delivery health",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Self-Service, Administration, Analytics & Automation"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/automation/run-sweep": {
+      "post": {
+        "operationId": "HrmsPortalAdminController_runAutomationSweep",
+        "summary": "Trigger an immediate HRMS milestone & compliance automation sweep",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Self-Service, Administration, Analytics & Automation"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/automation/deliveries/{deliveryId}/retry": {
+      "post": {
+        "operationId": "HrmsPortalAdminController_retryFailedDelivery",
+        "summary": "Retry a failed HRMS notification delivery",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "deliveryId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetryHrmsDeliveryDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS Self-Service, Administration, Analytics & Automation"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/public/careers/{workspaceSlug}": {
+      "get": {
+        "operationId": "HrmsPublicCareersController_getPortal",
+        "summary": "List publicly open roles for an opted-in organization careers portal",
+        "parameters": [
+          {
+            "name": "workspaceSlug",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Public Careers Portal"
+        ]
+      }
+    },
+    "/api/v1/public/careers/{workspaceSlug}/jobs/{openingId}/apply": {
+      "post": {
+        "operationId": "HrmsPublicCareersController_applyToJob",
+        "summary": "Submit a public job application with optional resume upload",
+        "parameters": [
+          {
+            "name": "workspaceSlug",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "openingId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicCareerApplyDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Public Careers Portal"
         ]
       }
     },
@@ -41370,6 +45885,121 @@
         ]
       }
     },
+    "/api/v1/workspaces/{workspaceId}/billing/modular/allowances": {
+      "get": {
+        "operationId": "ModularBillingController_allowances",
+        "summary": "Free and bought workspaces (for you) and member slots (for this workspace)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Billing & Subscription"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/billing/modular/allowances/quote": {
+      "post": {
+        "operationId": "ModularBillingController_allowanceQuote",
+        "summary": "Price extra workspaces or member slots (billed monthly per slot)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AllowanceQuoteDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Billing & Subscription"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/billing/modular/allowances/checkout": {
+      "post": {
+        "operationId": "ModularBillingController_allowanceCheckout",
+        "summary": "Order extra workspaces or member slots; granted once the payment is confirmed",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AllowanceCheckoutDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Billing & Subscription"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{workspaceId}/billing/modular/seats": {
       "get": {
         "operationId": "ModularBillingController_seats",
@@ -42177,6 +46807,54 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/DecideDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/billing/allowances": {
+      "get": {
+        "operationId": "PlatformBillingController_allowances",
+        "summary": "Allowance of one owner (userId) or one workspace (workspaceId), with grant history",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "PlatformBillingController_grantAllowance",
+        "summary": "Grant or remove extra workspaces (owner) or member slots (workspace)",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AllowanceGrantDto"
               }
             }
           }
@@ -54029,13 +58707,137 @@
         "properties": {
           "notes": {
             "type": "string"
+          },
+          "workMode": {
+            "type": "string",
+            "enum": [
+              "ON_SITE",
+              "REMOTE",
+              "HYBRID",
+              "FIELD"
+            ]
+          },
+          "insidePlace": {
+            "type": "boolean"
+          },
+          "locationFlags": {
+            "type": "string"
           }
         }
+      },
+      "UpdateAttendanceSettingsDto": {
+        "type": "object",
+        "properties": {
+          "workStartTime": {
+            "type": "string"
+          },
+          "workEndTime": {
+            "type": "string"
+          },
+          "workingDays": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "weeklyHolidays": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "graceMinutes": {
+            "type": "number"
+          },
+          "halfDayThresholdRatio": {
+            "type": "number"
+          },
+          "overtimeEnabled": {
+            "type": "boolean"
+          },
+          "overtimeRequiresApproval": {
+            "type": "boolean"
+          },
+          "overtimeThresholdMinutes": {
+            "type": "object"
+          },
+          "requireCheckoutAfterHours": {
+            "type": "number"
+          },
+          "geofenceEnforcement": {
+            "type": "string",
+            "enum": [
+              "WARN",
+              "BLOCK",
+              "FLAG_DISCREPANCY"
+            ]
+          },
+          "allowRemoteCheckIn": {
+            "type": "boolean"
+          },
+          "allowWfh": {
+            "type": "boolean"
+          },
+          "lateDeduction": {
+            "type": "object"
+          }
+        }
+      },
+      "CreateAttendanceCorrectionDto": {
+        "type": "object",
+        "properties": {
+          "targetDate": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "requestedCheckInAt": {
+            "type": "string"
+          },
+          "requestedCheckOutAt": {
+            "type": "string"
+          },
+          "workMode": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "employeeId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "targetDate",
+          "reason"
+        ]
+      },
+      "DecideAttendanceCorrectionDto": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "APPROVE",
+              "REJECT"
+            ]
+          },
+          "comment": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision"
+        ]
       },
       "ManualAttendanceDto": {
         "type": "object",
         "properties": {
           "userId": {
+            "type": "string"
+          },
+          "employeeId": {
             "type": "string"
           },
           "date": {
@@ -54050,7 +58852,9 @@
               "HALF_DAY",
               "ABSENT",
               "ON_LEAVE",
-              "HOLIDAY"
+              "HOLIDAY",
+              "WEEKLY_OFF",
+              "REMOTE"
             ]
           },
           "checkInAt": {
@@ -54062,14 +58866,41 @@
           "workMinutes": {
             "type": "number"
           },
+          "workMode": {
+            "type": "string"
+          },
           "notes": {
             "type": "string"
           }
         },
         "required": [
-          "userId",
           "date",
           "status"
+        ]
+      },
+      "ResolveDiscrepancyDto": {
+        "type": "object",
+        "properties": {
+          "resolutionStatus": {
+            "type": "string",
+            "enum": [
+              "RESOLVED",
+              "WAIVED"
+            ]
+          },
+          "note": {
+            "type": "string"
+          },
+          "checkInAt": {
+            "type": "string"
+          },
+          "checkOutAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "resolutionStatus",
+          "note"
         ]
       },
       "CreateLeaveRequestDto": {
@@ -54077,15 +58908,7 @@
         "properties": {
           "leaveType": {
             "type": "string",
-            "enum": [
-              "ANNUAL",
-              "SICK",
-              "CASUAL",
-              "UNPAID",
-              "MATERNITY",
-              "PATERNITY",
-              "OTHER"
-            ]
+            "example": "CASUAL"
           },
           "startDate": {
             "type": "string",
@@ -54094,6 +58917,30 @@
           "endDate": {
             "type": "string",
             "example": "2026-12-03"
+          },
+          "durationMode": {
+            "type": "string",
+            "enum": [
+              "FULL_DAY",
+              "HALF_DAY",
+              "HOURLY"
+            ]
+          },
+          "halfDaySlot": {
+            "type": "string",
+            "enum": [
+              "FIRST_HALF",
+              "SECOND_HALF"
+            ]
+          },
+          "startTime": {
+            "type": "string"
+          },
+          "endTime": {
+            "type": "string"
+          },
+          "employeeId": {
+            "type": "string"
           },
           "totalDays": {
             "type": "number"
@@ -63573,6 +68420,7 @@
               "APPOINTMENT_LETTER",
               "CONTRACT",
               "EXPERIENCE_LETTER",
+              "RELIEVING_LETTER",
               "NDA",
               "CERTIFICATE",
               "IDENTITY",
@@ -63657,6 +68505,27 @@
             "type": "object"
           },
           "documentPermissions": {
+            "type": "object"
+          },
+          "careersPortalEnabled": {
+            "type": "boolean"
+          },
+          "employeeRetentionMonths": {
+            "type": "number"
+          },
+          "workspaceFeatureToggles": {
+            "type": "object"
+          },
+          "numberingFormats": {
+            "type": "object"
+          },
+          "notificationPreferences": {
+            "type": "object"
+          },
+          "approvalWorkflowConfig": {
+            "type": "object"
+          },
+          "retentionAndExportPolicy": {
             "type": "object"
           }
         }
@@ -64153,6 +69022,18 @@
           },
           "isActive": {
             "type": "boolean"
+          },
+          "shiftAllowanceAmount": {
+            "type": "number"
+          },
+          "shiftAllowanceMode": {
+            "type": "string",
+            "enum": [
+              "NONE",
+              "PER_DAY",
+              "PER_MONTH",
+              "OVERNIGHT_BONUS"
+            ]
           }
         },
         "required": [
@@ -65298,6 +70179,552 @@
           "effectiveFrom"
         ]
       },
+      "UpdateCareersSettingsDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "CreateJobRequisitionDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "DecideRequisitionDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "CreateJobOpeningDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "CreateCandidateApplicationDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "MoveApplicationStageDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "AddCandidateCommDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "ScheduleInterviewDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "SubmitInterviewFeedbackDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "CreateCandidateOfferDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "OfferStatusActionDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "ConvertCandidateToEmployeeDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "HrmsAiDraftDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "UpsertOnboardingTemplateDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "StartOnboardingPlanDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "UpdateOnboardingTaskDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "SubmitPreJoiningFormDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "SubmitProbationReviewDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "CreatePerformanceCycleDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "LaunchCycleReviewsDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "UpsertEmployeeGoalDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "SubmitSelfAssessmentDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "SubmitPeerFeedbackDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "SubmitManagerAssessmentDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "AcknowledgeReviewDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "SubmitPerformanceRecommendationDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "CreatePipDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "AddPipCheckInDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "UpsertSkillDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "UpsertRoleCompetencyDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "UpsertEmployeeSkillDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "UpsertTrainingProgramDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "EnrollTrainingDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "UpdateEnrollmentProgressDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "CreateCertificationDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "UpsertSuccessionPlanDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "UpsertAssetDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "AssignOrTransferAssetDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "ReturnAssetDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "CreateHelpdeskTicketDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "ReplyHelpdeskTicketDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "CreateGrievanceDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "UpdateGrievanceDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "InitiateOffboardingDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "ApproveOffboardingDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "UpdateClearanceItemDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "SubmitExitInterviewDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "ReassignOffboardingTasksDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "InitiateOffboardingFnfDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "CreateProfileCorrectionDto": {
+        "type": "object",
+        "properties": {
+          "section": {
+            "type": "string",
+            "enum": [
+              "EMPLOYMENT",
+              "PERSONAL",
+              "BANK",
+              "CONFIDENTIAL",
+              "TAX"
+            ]
+          },
+          "requestedChanges": {
+            "type": "object",
+            "description": "Requested field key/value changes"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "employeeId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "section",
+          "requestedChanges",
+          "reason"
+        ]
+      },
+      "DecideProfileCorrectionDto": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "APPROVED",
+              "REJECTED"
+            ]
+          },
+          "reviewNotes": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision"
+        ]
+      },
+      "UpsertTaxDeclarationDto": {
+        "type": "object",
+        "properties": {
+          "fiscalYear": {
+            "type": "string",
+            "example": "2026-27"
+          },
+          "taxRegime": {
+            "type": "string",
+            "enum": [
+              "NEW_REGIME",
+              "OLD_REGIME"
+            ]
+          },
+          "declarationsJson": {
+            "type": "object",
+            "description": "Section-wise investment declarations (e.g. sec80c, sec80d, hraRentPaid, homeLoanInterest)"
+          },
+          "totalDeclaredAmount": {
+            "type": "number"
+          },
+          "submitNow": {
+            "type": "boolean",
+            "default": true
+          },
+          "employeeId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "fiscalYear",
+          "taxRegime",
+          "declarationsJson"
+        ]
+      },
+      "VerifyTaxDeclarationDto": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "VERIFIED",
+              "REJECTED"
+            ]
+          },
+          "verifiedAmount": {
+            "type": "number"
+          },
+          "reviewerNotes": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "CreateTeamTransferRequestDto": {
+        "type": "object",
+        "properties": {
+          "employeeId": {
+            "type": "string"
+          },
+          "targetDepartmentId": {
+            "type": "object"
+          },
+          "targetBranchId": {
+            "type": "object"
+          },
+          "targetTeamId": {
+            "type": "object"
+          },
+          "targetDesignationId": {
+            "type": "object"
+          },
+          "targetManagerEmployeeId": {
+            "type": "object"
+          },
+          "effectiveDate": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "employeeId",
+          "effectiveDate",
+          "reason"
+        ]
+      },
+      "DecideTeamTransferDto": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "APPROVED",
+              "REJECTED"
+            ]
+          },
+          "decisionNotes": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision"
+        ]
+      },
+      "UpsertCustomFormDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "formType": {
+            "type": "string",
+            "enum": [
+              "ONBOARDING",
+              "EXIT",
+              "SURVEY",
+              "DECLARATION",
+              "GENERAL"
+            ]
+          },
+          "fieldsJson": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "targetDepartmentIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "isMandatory": {
+            "type": "boolean"
+          },
+          "isActive": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code",
+          "title",
+          "fieldsJson"
+        ]
+      },
+      "SubmitCustomFormDto": {
+        "type": "object",
+        "properties": {
+          "responsesJson": {
+            "type": "object"
+          },
+          "employeeId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "responsesJson"
+        ]
+      },
+      "UpsertPolicyExceptionDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "policyArea": {
+            "type": "string",
+            "enum": [
+              "LEAVE",
+              "ATTENDANCE",
+              "SHIFT",
+              "PROBATION",
+              "EXPENSE",
+              "NOTICE_PERIOD",
+              "DOCUMENT",
+              "CUSTOM"
+            ]
+          },
+          "scopeType": {
+            "type": "string",
+            "enum": [
+              "DEPARTMENT",
+              "EMPLOYEE"
+            ]
+          },
+          "departmentId": {
+            "type": "object"
+          },
+          "employeeId": {
+            "type": "object"
+          },
+          "overrideRulesJson": {
+            "type": "object"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "effectiveFrom": {
+            "type": "string"
+          },
+          "effectiveTo": {
+            "type": "object"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "EXPIRED",
+              "REVOKED"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "title",
+          "policyArea",
+          "scopeType",
+          "overrideRulesJson",
+          "reason",
+          "effectiveFrom"
+        ]
+      },
+      "RunHrmsCustomReportDto": {
+        "type": "object",
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "enum": [
+              "WORKFORCE_ROSTER",
+              "TURNOVER_RETENTION",
+              "LEAVE_UTILIZATION",
+              "ATTENDANCE_OVERTIME",
+              "PAYROLL_COST_SUMMARY",
+              "EXPENSE_ANALYSIS",
+              "RECRUITMENT_FUNNEL",
+              "ONBOARDING_PROBATION",
+              "PERFORMANCE_LEARNING"
+            ]
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "departmentId": {
+            "type": "string"
+          },
+          "branchId": {
+            "type": "string"
+          },
+          "employmentType": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "limit": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "dataset"
+        ]
+      },
+      "RetryHrmsDeliveryDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "PublicCareerApplyDto": {
+        "type": "object",
+        "properties": {}
+      },
       "CheckIdentityDto": {
         "type": "object",
         "properties": {
@@ -66189,7 +71616,18 @@
       },
       "SettingsDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "freeWorkspaces": {
+            "type": "object",
+            "nullable": true,
+            "description": "Free business workspaces per owner; null = no rule"
+          },
+          "freeMembers": {
+            "type": "object",
+            "nullable": true,
+            "description": "Free members per business workspace; null = no rule"
+          }
+        }
       },
       "UpdatePlatformChannelConfigDto": {
         "type": "object",
@@ -66616,6 +72054,32 @@
         "type": "object",
         "properties": {}
       },
+      "AllowanceQuoteDto": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "ADD",
+              "RENEW"
+            ],
+            "description": "ADD (default): more slots until the period ends. RENEW: the next month."
+          }
+        }
+      },
+      "AllowanceCheckoutDto": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "ADD",
+              "RENEW"
+            ],
+            "description": "ADD (default): more slots until the period ends. RENEW: the next month."
+          }
+        }
+      },
       "SeatAssignDto": {
         "type": "object",
         "properties": {}
@@ -66647,6 +72111,23 @@
       "DecideDto": {
         "type": "object",
         "properties": {}
+      },
+      "AllowanceGrantDto": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "description": "Owner user id (kind WORKSPACE)"
+          },
+          "workspaceId": {
+            "type": "string",
+            "description": "Workspace id (kind MEMBER)"
+          },
+          "quantity": {
+            "type": "number",
+            "description": "Positive adds slots, negative removes them"
+          }
+        }
       },
       "ComplimentaryDto": {
         "type": "object",

@@ -36,7 +36,7 @@ import {
 } from '@/components/hrms/HrmsShell';
 import { cn } from '@/lib/utils';
 
-type TabKey = 'overview' | 'personal' | 'documents' | 'history' | 'confidential' | 'audit';
+type TabKey = 'overview' | 'personal' | 'attendance' | 'documents' | 'history' | 'confidential' | 'audit';
 
 export default function HrmsEmployeeProfilePage() {
   const params = useParams<{ employeeId: string }>();
@@ -48,6 +48,7 @@ export default function HrmsEmployeeProfilePage() {
   const [structure, setStructure] = useState<HrmsOrgStructure | null>(null);
   const [allEmployees, setAllEmployees] = useState<HrmsEmployee[]>([]);
   const [documents, setDocuments] = useState<HrmsDocumentItem[]>([]);
+  const [attendanceSummary, setAttendanceSummary] = useState<any | null>(null);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [unlinked, setUnlinked] = useState<any[]>([]);
   const [activeTab, setActiveTab] = useState<TabKey>('overview');
@@ -89,13 +90,15 @@ export default function HrmsEmployeeProfilePage() {
       setSubState(st);
       if (st.isPersonal || !st.available || st.access === 'BLOCKED') return;
 
-      const [emp, org, dir, docs] = await Promise.all([
+      const [emp, org, dir, docs, attSum] = await Promise.all([
         hrmsApi.getEmployee(activeWorkspaceId, employeeId, reveal),
         hrmsApi.getStructure(activeWorkspaceId).catch(() => null),
         hrmsApi.listEmployees(activeWorkspaceId, { pageSize: 200 }).catch(() => ({ items: [] })),
         hrmsApi.listDocuments(activeWorkspaceId, { employeeId }).catch(() => []),
+        hrmsApi.getEmployeeAttendanceSummary(activeWorkspaceId, employeeId, 30).catch(() => null),
       ]);
       setEmployee(emp);
+      setAttendanceSummary(attSum);
       setRevealed(reveal);
       setStructure(org);
       setAllEmployees(dir.items || []);
@@ -284,6 +287,7 @@ export default function HrmsEmployeeProfilePage() {
   const tabs: Array<{ key: TabKey; label: string; visible: boolean }> = [
     { key: 'overview', label: 'Overview & employment', visible: true },
     { key: 'personal', label: 'Personal & qualifications', visible: Boolean(employee?.fieldAccess?.personal?.view ?? true) },
+    { key: 'attendance', label: 'Attendance & shifts', visible: Boolean(attendanceSummary) },
     { key: 'documents', label: `Documents (${documents.length})`, visible: hasPermission('hrms.documents.view') },
     { key: 'history', label: 'Employment history', visible: true },
     {
@@ -912,6 +916,84 @@ export default function HrmsEmployeeProfilePage() {
                     </li>
                   ))}
                 </ol>
+              )}
+            </div>
+          )}
+
+          {/* Tab Panel: Attendance & Shifts */}
+          {activeTab === 'attendance' && attendanceSummary && (
+            <div role="tabpanel" aria-labelledby="tab-attendance" className="rounded-xl border border-border bg-surface p-6 space-y-5 text-xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-4">
+                <div>
+                  <h2 className="text-sm font-semibold text-foreground">
+                    30-Day Attendance & Assigned Shift
+                  </h2>
+                  <p className="text-muted-foreground mt-0.5">
+                    Active shift:{' '}
+                    <span className="font-medium text-foreground">
+                      {attendanceSummary.activeShift
+                        ? `${attendanceSummary.activeShift.name} (${attendanceSummary.activeShift.startTime}–${attendanceSummary.activeShift.endTime})`
+                        : 'Workspace standard hours'}
+                    </span>
+                    {!attendanceSummary.attendanceModuleSubscribed && ' · Standalone HRMS summary mode'}
+                  </p>
+                </div>
+                {attendanceSummary.attendanceModuleSubscribed && (
+                  <Link href="/attendance" className="rounded-lg border border-border px-3 py-1.5 font-medium text-foreground hover:bg-surface-hover self-start">
+                    Open Attendance Module
+                  </Link>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
+                {[
+                  { label: 'Present', val: attendanceSummary.summary?.present ?? 0 },
+                  { label: 'Late', val: attendanceSummary.summary?.late ?? 0 },
+                  { label: 'Half day', val: attendanceSummary.summary?.halfDay ?? 0 },
+                  { label: 'On leave', val: attendanceSummary.summary?.onLeave ?? 0 },
+                  { label: 'Overtime hrs', val: Math.round(((attendanceSummary.summary?.totalOvertimeMinutes ?? 0) / 60) * 10) / 10 },
+                  { label: 'Discrepancies', val: attendanceSummary.summary?.openDiscrepancies ?? 0 },
+                ].map((k) => (
+                  <div key={k.label} className="rounded-lg border border-border p-3">
+                    <p className="text-muted-foreground">{k.label}</p>
+                    <p className="mt-1 text-lg font-semibold font-mono text-foreground tabular-nums">{k.val}</p>
+                  </div>
+                ))}
+              </div>
+
+              {(attendanceSummary.recentRecords || []).length > 0 && (
+                <div tabIndex={0} role="region" aria-label="Recent attendance records" className="overflow-x-auto rounded-lg border border-border">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead className="bg-muted/40 text-muted-foreground border-b border-border">
+                      <tr>
+                        <th scope="col" className="px-3 py-2.5 font-medium">Date</th>
+                        <th scope="col" className="px-3 py-2.5 font-medium">Status</th>
+                        <th scope="col" className="px-3 py-2.5 font-medium">In / Out</th>
+                        <th scope="col" className="px-3 py-2.5 text-right font-medium">Work</th>
+                        <th scope="col" className="px-3 py-2.5 text-right font-medium">Payable</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {attendanceSummary.recentRecords.map((rec: any) => (
+                        <tr key={rec.id}>
+                          <td className="px-3 py-2 font-mono text-foreground">{String(rec.date).slice(0, 10)}</td>
+                          <td className="px-3 py-2">{rec.status}</td>
+                          <td className="px-3 py-2 font-mono text-muted-foreground">
+                            {rec.checkInAt ? new Date(rec.checkInAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
+                            {' → '}
+                            {rec.checkOutAt ? new Date(rec.checkOutAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono tabular-nums">
+                            {rec.workMinutes > 0 ? `${Math.floor(rec.workMinutes / 60)}h ${rec.workMinutes % 60}m` : '—'}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono tabular-nums text-foreground">
+                            {rec.payableUnits !== undefined ? `${Number(rec.payableUnits).toFixed(2)}d` : '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               )}
             </div>
           )}

@@ -294,7 +294,7 @@ export class AccountProvisioningService {
     if (!seat.allowed) {
       throw new BadRequestException({
         code: 'SUBSCRIPTION_SEAT_LIMIT_REACHED',
-        message: `Your plan allows ${seat.memberLimit} members. Upgrade the plan or remove a member first.`,
+        message: `This workspace allows ${seat.memberLimit} members. Add member slots in Billing & Plan or remove a member first.`,
       });
     }
   }

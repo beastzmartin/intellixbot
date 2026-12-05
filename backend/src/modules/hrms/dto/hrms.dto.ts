@@ -468,4 +468,11 @@ export class UpdateHrmsSettingsDto {
   @ApiPropertyOptional() @IsBoolean() @IsOptional() autoLinkMembersByContact?: boolean;
   @ApiPropertyOptional() @IsObject() @IsOptional() fieldPermissions?: Record<string, unknown>;
   @ApiPropertyOptional() @IsObject() @IsOptional() documentPermissions?: Record<string, unknown>;
+  @ApiPropertyOptional() @IsBoolean() @IsOptional() careersPortalEnabled?: boolean;
+  @ApiPropertyOptional() @IsInt() @Min(1) @Max(360) @IsOptional() employeeRetentionMonths?: number;
+  @ApiPropertyOptional() @IsObject() @IsOptional() workspaceFeatureToggles?: Record<string, boolean>;
+  @ApiPropertyOptional() @IsObject() @IsOptional() numberingFormats?: Record<string, unknown>;
+  @ApiPropertyOptional() @IsObject() @IsOptional() notificationPreferences?: Record<string, unknown>;
+  @ApiPropertyOptional() @IsObject() @IsOptional() approvalWorkflowConfig?: Record<string, unknown>;
+  @ApiPropertyOptional() @IsObject() @IsOptional() retentionAndExportPolicy?: Record<string, unknown>;
 }

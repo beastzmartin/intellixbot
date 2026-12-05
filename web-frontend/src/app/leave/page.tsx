@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState, useCallback } from 'react';
+import Link from 'next/link';
 import { CalendarOff, Plus, Check, X } from 'lucide-react';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { useAuth } from '@/lib/auth/AuthContext';
@@ -18,11 +19,14 @@ export default function LeavePage() {
   const [loading, setLoading] = useState(true);
   const [applyOpen, setApplyOpen] = useState(false);
   const [form, setForm] = useState({
-    leaveType: 'ANNUAL',
+    leaveType: 'CASUAL',
+    durationMode: 'FULL_DAY',
+    halfDaySlot: 'FIRST_HALF',
     startDate: new Date().toISOString().split('T')[0],
     endDate: new Date().toISOString().split('T')[0],
     reason: '',
   });
+  const hasHrms = Boolean(activeWorkspace?.enabledModules?.includes('hrms'));
   const [submitting, setSubmitting] = useState(false);
   const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -98,12 +102,21 @@ export default function LeavePage() {
           </p>
         </div>
 
-        {canCreate && activeWorkspaceId && (
-          <Button size="sm" onClick={() => setApplyOpen(true)} className="gap-1.5 text-xs">
-            <Plus className="w-4 h-4" />
-            <span>Apply for Leave</span>
-          </Button>
-        )}
+        <div className="flex items-center gap-2">
+          {hasHrms && (
+            <Link href="/hrms/leave">
+              <Button size="sm" variant="outline" className="text-xs">
+                Open HRMS Leave & Balances
+              </Button>
+            </Link>
+          )}
+          {canCreate && activeWorkspaceId && (
+            <Button size="sm" onClick={() => setApplyOpen(true)} className="gap-1.5 text-xs">
+              <Plus className="w-4 h-4" />
+              <span>Apply for Leave</span>
+            </Button>
+          )}
+        </div>
       </div>
 
       {msg && (
@@ -172,30 +185,30 @@ export default function LeavePage() {
                         </Badge>
                       </td>
                       <td className="px-4 py-3 text-right">
-                        {lr.status === 'PENDING' && (
-                          <div className="inline-flex items-center gap-1">
-                            {canApprove && (
-                              <Button
-                                size="sm"
-                                onClick={() => handleAction(lr.id, 'approve')}
-                                className="h-7 px-2 text-[11px] gap-1"
-                              >
-                                <Check className="w-3 h-3" />
-                                <span>Approve</span>
-                              </Button>
-                            )}
-                            {canReject && (
-                              <Button
-                                size="sm"
-                                variant="destructive"
-                                onClick={() => handleAction(lr.id, 'reject')}
-                                className="h-7 px-2 text-[11px] gap-1"
-                              >
-                                <X className="w-3 h-3" />
-                                <span>Reject</span>
-                              </Button>
-                            )}
-                            {lr.userId === user?.id && (
+                        <div className="inline-flex items-center gap-1">
+                          {lr.status === 'PENDING' && canApprove && (
+                            <Button
+                              size="sm"
+                              onClick={() => handleAction(lr.id, 'approve')}
+                              className="h-7 px-2 text-[11px] gap-1"
+                            >
+                              <Check className="w-3 h-3" />
+                              <span>Approve</span>
+                            </Button>
+                          )}
+                          {lr.status === 'PENDING' && canReject && (
+                            <Button
+                              size="sm"
+                              variant="destructive"
+                              onClick={() => handleAction(lr.id, 'reject')}
+                              className="h-7 px-2 text-[11px] gap-1"
+                            >
+                              <X className="w-3 h-3" />
+                              <span>Reject</span>
+                            </Button>
+                          )}
+                          {(lr.status === 'PENDING' || lr.status === 'APPROVED') &&
+                            (lr.userId === user?.id || hasPermission('leave.manage')) && (
                               <Button
                                 size="sm"
                                 variant="secondary"
@@ -205,8 +218,7 @@ export default function LeavePage() {
                                 Cancel
                               </Button>
                             )}
-                          </div>
-                        )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -224,20 +236,48 @@ export default function LeavePage() {
         description="Submit a leave request for manager review."
       >
         <form onSubmit={handleApply} className="p-6 space-y-4">
-          <div>
-            <label className="block text-xs font-semibold mb-1">Leave Type</label>
-            <select
-              value={form.leaveType}
-              onChange={(e) => setForm({ ...form, leaveType: e.target.value })}
-              className="w-full h-9 px-3 text-xs bg-input border border-border rounded-xl"
-            >
-              <option value="ANNUAL">Annual Leave</option>
-              <option value="SICK">Sick Leave</option>
-              <option value="CASUAL">Casual Leave</option>
-              <option value="UNPAID">Unpaid Leave</option>
-              <option value="OTHER">Other</option>
-            </select>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold mb-1">Leave Type</label>
+              <select
+                value={form.leaveType}
+                onChange={(e) => setForm({ ...form, leaveType: e.target.value })}
+                className="w-full h-9 px-3 text-xs bg-input border border-border rounded-xl"
+              >
+                <option value="CASUAL">Casual Leave</option>
+                <option value="SICK">Sick Leave</option>
+                <option value="EARNED">Earned / Annual Leave</option>
+                <option value="PAID">Paid Time Off</option>
+                <option value="UNPAID">Unpaid Leave</option>
+                <option value="OTHER">Other</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Duration Mode</label>
+              <select
+                value={form.durationMode}
+                onChange={(e) => setForm({ ...form, durationMode: e.target.value })}
+                className="w-full h-9 px-3 text-xs bg-input border border-border rounded-xl"
+              >
+                <option value="FULL_DAY">Full Day(s)</option>
+                <option value="HALF_DAY">Half Day</option>
+                <option value="HOURLY">Hourly</option>
+              </select>
+            </div>
           </div>
+          {form.durationMode === 'HALF_DAY' && (
+            <div>
+              <label className="block text-xs font-semibold mb-1">Half-Day Slot</label>
+              <select
+                value={form.halfDaySlot}
+                onChange={(e) => setForm({ ...form, halfDaySlot: e.target.value })}
+                className="w-full h-9 px-3 text-xs bg-input border border-border rounded-xl"
+              >
+                <option value="FIRST_HALF">First Half (Morning)</option>
+                <option value="SECOND_HALF">Second Half (Afternoon)</option>
+              </select>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <Input
               label="Start Date"

@@ -15,6 +15,7 @@ import { ApprovalEngineService } from '../../approvals/services/approval-engine.
 import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
 import { HrmsAccessService } from './hrms-access.service';
 import { HrmsAuditService } from './hrms-audit.service';
+import { AttendanceReconciliationService } from '../../hr/services/attendance-reconciliation.service';
 import {
   buildConditionalApprovalDefinition,
   calculateAvailableBalance,
@@ -46,6 +47,7 @@ export class HrmsShiftsHolidaysService {
     @Optional()
     private readonly approvalEngine?: ApprovalEngineService,
     @Optional() private readonly notifications?: NotificationEngineService,
+    @Optional() private readonly attendanceReconciliation?: AttendanceReconciliationService,
   ) {}
 
   // ======================== HOLIDAY CALENDARS & HOLIDAYS ========================
@@ -196,6 +198,8 @@ export class HrmsShiftsHolidaysService {
       color: dto.color || '#2563eb',
       isDefault: dto.isDefault ?? false,
       isActive: dto.isActive ?? true,
+      shiftAllowanceAmount: dto.shiftAllowanceAmount ?? 0,
+      shiftAllowanceMode: (dto.shiftAllowanceMode || 'NONE').toUpperCase(),
     };
     const row = shiftId
       ? await this.prisma.hrmsShiftDefinition.update({ where: { id: shiftId }, data })
@@ -763,17 +767,12 @@ export class HrmsShiftsHolidaysService {
               create: { workspaceId: req.workspaceId, employeeId: req.employeeId, date: dt, status: 'REMOTE', workMode: mode, notes: req.reason || 'Approved remote work', updatedById: actorId },
               update: { status: 'REMOTE', workMode: mode, updatedById: actorId },
             });
-            await tx.attendanceRecord.upsert({
-              where: { workspaceId_employeeId_date: { workspaceId: req.workspaceId, employeeId: req.employeeId, date: dt } },
-              create: { workspaceId: req.workspaceId, employeeId: req.employeeId, userId: req.userId || null, date: dt, status: 'PRESENT', workMode: mode, source: 'REGULARIZATION', notes: req.reason || 'Approved remote work', approvedById: actorId, approvedAt: new Date() },
-              update: { workMode: mode, approvedById: actorId, approvedAt: new Date() },
-            });
           }
         }
 
-        if (req.requestType === 'ATTENDANCE_REGULARIZATION' && req.targetDate) {
-          const checkInAt = payload.requestedCheckInAt ? new Date(payload.requestedCheckInAt) : null;
-          const checkOutAt = payload.requestedCheckOutAt ? new Date(payload.requestedCheckOutAt) : null;
+        if (req.requestType === 'ATTENDANCE_REGULARIZATION' && req.targetDate && !this.attendanceReconciliation) {
+          const checkInAt = payload.requestedCheckInAt || payload.checkInAt ? new Date(payload.requestedCheckInAt || payload.checkInAt) : null;
+          const checkOutAt = payload.requestedCheckOutAt || payload.checkOutAt ? new Date(payload.requestedCheckOutAt || payload.checkOutAt) : null;
           const workMinutes =
             payload.workMinutes !== undefined
               ? Number(payload.workMinutes)
@@ -790,6 +789,9 @@ export class HrmsShiftsHolidaysService {
               status: payload.requestedStatus || 'PRESENT',
               checkInAt,
               checkOutAt,
+              rawCheckInAt: checkInAt,
+              rawCheckOutAt: checkOutAt,
+              rawSource: 'REGULARIZATION',
               workMinutes,
               source: 'REGULARIZATION',
               notes: req.reason || 'Attendance regularized',
@@ -804,6 +806,7 @@ export class HrmsShiftsHolidaysService {
               lateMinutes: 0,
               earlyLeaveMinutes: 0,
               source: 'REGULARIZATION',
+              discrepancyStatus: 'RESOLVED',
               approvedById: actorId,
               approvedAt: new Date(),
             },
@@ -822,6 +825,38 @@ export class HrmsShiftsHolidaysService {
         },
       });
     });
+
+    if (outcome === 'APPROVED' && this.attendanceReconciliation && req.targetDate) {
+      const dk = req.targetDate.toISOString().slice(0, 10);
+      if (req.requestType === 'WORK_FROM_HOME') {
+        const end = req.endDate || req.targetDate;
+        const keys = eachDateKey(dk, end.toISOString().slice(0, 10), 60);
+        for (const dayKey of keys) {
+          await this.attendanceReconciliation.recalculateEmployeeDay(req.workspaceId, req.employeeId, dayKey, {
+            actorId,
+            createIfMissing: true,
+            reason: req.reason || 'Approved WFH',
+          });
+        }
+      } else if (req.requestType === 'ATTENDANCE_REGULARIZATION') {
+        const checkInAt = payload.requestedCheckInAt || payload.checkInAt ? new Date(payload.requestedCheckInAt || payload.checkInAt) : undefined;
+        const checkOutAt = payload.requestedCheckOutAt || payload.checkOutAt ? new Date(payload.requestedCheckOutAt || payload.checkOutAt) : undefined;
+        await this.attendanceReconciliation.recalculateEmployeeDay(req.workspaceId, req.employeeId, dk, {
+          actorId,
+          overrideCheckInAt: checkInAt,
+          overrideCheckOutAt: checkOutAt,
+          regularized: true,
+          regularizationRequestId: req.id,
+          reason: req.reason || 'Approved attendance regularization',
+          createIfMissing: true,
+        });
+      } else if (req.requestType === 'OVERTIME') {
+        await this.attendanceReconciliation.recalculateEmployeeDay(req.workspaceId, req.employeeId, dk, {
+          actorId,
+          reason: 'Approved overtime',
+        });
+      }
+    }
 
     if (req.userId) {
       await this.notifications
@@ -912,90 +947,13 @@ export class HrmsShiftsHolidaysService {
     const now = new Date();
     const fromKey = query.from?.slice(0, 10) || new Date(now.getTime() - 7 * 86_400_000).toISOString().slice(0, 10);
     const toKey = query.to?.slice(0, 10) || now.toISOString().slice(0, 10);
-    const fromDate = dateKeyToUtcDate(fromKey);
-    const toDate = dateKeyToUtcDate(toKey);
-    const dateKeys = eachDateKey(fromKey, toKey, 31);
 
-    const [ws, employees, shifts, holidays, leaves, existingRecords] = await Promise.all([
-      this.prisma.workspace.findUnique({ where: { id: workspaceId }, select: { timezone: true } }),
-      this.prisma.employee.findMany({ where: { workspaceId, deletedAt: null, archivedAt: null, status: { in: ['ACTIVE', 'PROBATION', 'CONTRACTUAL', 'INTERNSHIP'] } }, include: { branch: true } }),
-      this.prisma.hrmsShiftDefinition.findMany({ where: { workspaceId, deletedAt: null, isActive: true } }),
-      this.prisma.hrmsHoliday.findMany({ where: { workspaceId, date: { gte: fromDate, lte: toDate } }, include: { calendar: true } }),
-      this.prisma.leaveRequest.findMany({ where: { workspaceId, status: 'APPROVED', startDate: { lte: toDate }, endDate: { gte: fromDate } } }),
-      this.prisma.attendanceRecord.findMany({ where: { workspaceId, date: { gte: fromDate, lte: toDate } } }),
-    ]);
-
-    const defaultShift = shifts.find((s) => s.isDefault) || shifts[0] || null;
-    const recMap = new Map(existingRecords.map((r) => [`${r.employeeId}:${r.date.toISOString().slice(0, 10)}`, r]));
-    let syncedCount = 0;
-
-    for (const emp of employees) {
-      const tz = resolveTimeZone(emp.branch?.timezone || ws?.timezone);
-      for (const dk of dateKeys) {
-        const dt = dateKeyToUtcDate(dk);
-        const rec = recMap.get(`${emp.id}:${dk}`);
-        const leave = leaves.find(
-          (l) => l.employeeId === emp.id && l.startDate.toISOString().slice(0, 10) <= dk && l.endDate.toISOString().slice(0, 10) >= dk,
-        );
-        const holiday = holidays.find(
-          (h) =>
-            h.date.toISOString().slice(0, 10) === dk &&
-            (h.calendar.scopeType === 'WORKSPACE' || (h.calendar.scopeType === 'BRANCH' && h.calendar.branchId === emp.branchId)),
-        );
-
-        if (leave) {
-          await this.prisma.attendanceRecord.upsert({
-            where: { workspaceId_employeeId_date: { workspaceId, employeeId: emp.id, date: dt } },
-            create: { workspaceId, employeeId: emp.id, userId: emp.userId || null, date: dt, status: leave.durationMode === 'HALF_DAY' ? 'HALF_DAY' : 'ON_LEAVE', source: 'LEAVE_SYNC', reconciledLeaveId: leave.id },
-            update: { status: leave.durationMode === 'HALF_DAY' ? 'HALF_DAY' : 'ON_LEAVE', source: 'LEAVE_SYNC', reconciledLeaveId: leave.id },
-          });
-          syncedCount += 1;
-          continue;
-        }
-        if (holiday && !rec?.checkInAt) {
-          await this.prisma.attendanceRecord.upsert({
-            where: { workspaceId_employeeId_date: { workspaceId, employeeId: emp.id, date: dt } },
-            create: { workspaceId, employeeId: emp.id, userId: emp.userId || null, date: dt, status: 'HOLIDAY', source: 'HOLIDAY_SYNC', notes: holiday.name },
-            update: { status: 'HOLIDAY', source: 'HOLIDAY_SYNC', notes: holiday.name },
-          });
-          syncedCount += 1;
-          continue;
-        }
-        if (rec?.checkInAt && defaultShift) {
-          const evalRes = evaluateShiftTiming(
-            {
-              shiftType: defaultShift.shiftType,
-              startTime: defaultShift.startTime,
-              endTime: defaultShift.endTime,
-              flexibleWindowStart: defaultShift.flexibleWindowStart,
-              flexibleWindowEnd: defaultShift.flexibleWindowEnd,
-              splitSegments: Array.isArray(defaultShift.splitSegments) ? (defaultShift.splitSegments as any[]) : null,
-              isOvernight: defaultShift.isOvernight,
-              breakMinutes: defaultShift.breakMinutes,
-              graceMinutes: defaultShift.graceMinutes,
-              minWorkMinutes: defaultShift.minWorkMinutes,
-              overtimeThresholdMinutes: defaultShift.overtimeThresholdMinutes,
-              timeZone: defaultShift.timezone || tz,
-            },
-            dk,
-            rec.checkInAt,
-            rec.checkOutAt,
-          );
-          await this.prisma.attendanceRecord.update({
-            where: { id: rec.id },
-            data: {
-              shiftId: rec.shiftId || defaultShift.id,
-              status: evalRes.status,
-              workMinutes: evalRes.workMinutes || rec.workMinutes,
-              lateMinutes: evalRes.lateMinutes,
-              earlyLeaveMinutes: evalRes.earlyLeaveMinutes,
-              overtimeMinutes: evalRes.overtimeMinutes,
-            },
-          });
-          syncedCount += 1;
-        }
-      }
-    }
+    const summary = this.attendanceReconciliation
+      ? await this.attendanceReconciliation.reconcileWorkspaceRange(workspaceId, fromKey, toKey, {
+          actorId,
+          createHolidayAndLeaveRows: false,
+        })
+      : { processed: 0, retroAdjustmentsCreated: 0 };
 
     await this.audit.log({
       workspaceId,
@@ -1003,9 +961,14 @@ export class HrmsShiftsHolidaysService {
       category: 'ORG',
       action: 'ATTENDANCE_RECONCILED',
       resourceType: 'attendance_record',
-      summary: `Reconciled ${syncedCount} attendance records (${fromKey}..${toKey})`,
+      summary: `Reconciled ${summary.processed} attendance records (${fromKey}..${toKey})`,
     });
-    return { from: fromKey, to: toKey, syncedCount };
+    return {
+      from: fromKey,
+      to: toKey,
+      syncedCount: summary.processed,
+      retroAdjustmentsCreated: summary.retroAdjustmentsCreated,
+    };
   }
 
   /** Authorized manual/import attendance input when Attendance module is NOT subscribed. */
@@ -1027,7 +990,9 @@ export class HrmsShiftsHolidaysService {
     for (const row of dto.rows.slice(0, 500)) {
       const emp = await this.prisma.employee.findFirst({ where: { id: row.employeeId, workspaceId, deletedAt: null } });
       if (!emp) continue;
-      const dt = dateKeyToUtcDate(row.date.slice(0, 10));
+      const dateKey = row.date.slice(0, 10);
+      const dt = dateKeyToUtcDate(dateKey);
+      const normStatus = row.status.toUpperCase();
       await this.prisma.attendanceRecord.upsert({
         where: { workspaceId_employeeId_date: { workspaceId, employeeId: emp.id, date: dt } },
         create: {
@@ -1035,10 +1000,14 @@ export class HrmsShiftsHolidaysService {
           employeeId: emp.id,
           userId: emp.userId || null,
           date: dt,
-          status: row.status.toUpperCase(),
+          status: normStatus,
           checkInAt: row.checkInAt ? new Date(row.checkInAt) : null,
           checkOutAt: row.checkOutAt ? new Date(row.checkOutAt) : null,
+          rawCheckInAt: row.checkInAt ? new Date(row.checkInAt) : null,
+          rawCheckOutAt: row.checkOutAt ? new Date(row.checkOutAt) : null,
+          rawSource: 'IMPORT',
           workMinutes: row.workMinutes ?? 0,
+          payableUnits: normStatus === 'ABSENT' ? 0 : normStatus === 'HALF_DAY' ? 0.5 : 1,
           workMode: (row.workMode || 'ON_SITE').toUpperCase(),
           shiftId: row.shiftId || null,
           source: 'IMPORT',
@@ -1047,10 +1016,11 @@ export class HrmsShiftsHolidaysService {
           approvedAt: new Date(),
         },
         update: {
-          status: row.status.toUpperCase(),
+          status: normStatus,
           checkInAt: row.checkInAt ? new Date(row.checkInAt) : undefined,
           checkOutAt: row.checkOutAt ? new Date(row.checkOutAt) : undefined,
           ...(row.workMinutes !== undefined ? { workMinutes: row.workMinutes } : {}),
+          payableUnits: normStatus === 'ABSENT' ? 0 : normStatus === 'HALF_DAY' ? 0.5 : 1,
           ...(row.workMode ? { workMode: row.workMode.toUpperCase() } : {}),
           ...(row.shiftId !== undefined ? { shiftId: row.shiftId } : {}),
           source: 'IMPORT',
@@ -1059,6 +1029,11 @@ export class HrmsShiftsHolidaysService {
           approvedAt: new Date(),
         },
       });
+      if (this.attendanceReconciliation && (row.checkInAt || row.checkOutAt)) {
+        await this.attendanceReconciliation
+          .recalculateEmployeeDay(workspaceId, emp.id, dateKey, { actorId })
+          .catch(() => null);
+      }
       imported += 1;
     }
 

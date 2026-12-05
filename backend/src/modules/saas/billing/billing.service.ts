@@ -1,7 +1,8 @@
-import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { Payment, Prisma, WorkspaceSubscription } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { AccountNoticeService } from '../../auth/services/account-notice.service';
+import { AllowanceKind, AllowancesService } from '../core/allowances.service';
 import { BillingCycle, CYCLE_MONTHS, PlanTerms, addMonths, parseJson } from '../core/catalog';
 import { EntitlementsService } from '../core/entitlements.service';
 import { MeteringService } from '../core/metering.service';
@@ -22,8 +23,19 @@ export interface QuoteLine {
   amountMinor: number;
 }
 export interface Intent {
-  purpose: 'SUBSCRIPTION' | 'SEATS' | 'WALLET' | 'MODULAR';
+  purpose: 'SUBSCRIPTION' | 'SEATS' | 'WALLET' | 'MODULAR' | 'ALLOWANCE';
   modular?: ModularIntent;
+  /** Extra workspaces for an owner, or extra member slots for this workspace. */
+  allowance?: {
+    kind: AllowanceKind;
+    quantity: number;
+    userId: string | null;
+    workspaceId: string;
+    /** ADD: more slots until the current period ends (prorated). RENEW: the next monthly period. */
+    mode: 'ADD' | 'RENEW';
+    periodStart: string;
+    periodEnd: string;
+  };
   planId?: string;
   planRevision?: number;
   cycle?: BillingCycle;
@@ -71,6 +83,7 @@ export class BillingService {
     razorpay: RazorpayGateway,
     stripe: StripeGateway,
     private readonly modular: ModularSubscriptionService,
+    @Optional() private readonly allowances?: AllowancesService,
   ) {
     this.gateways = { RAZORPAY: razorpay, STRIPE: stripe };
   }
@@ -540,6 +553,28 @@ export class BillingService {
       await this.modular.apply(tx, p, i.modular as ModularIntent, sub, by);
       return;
     }
+    if (i.purpose === 'ALLOWANCE') {
+      const a = i.allowance as NonNullable<Intent['allowance']>;
+      if (!this.allowances) throw new ServiceUnavailableException({ code: 'ALLOWANCES_UNAVAILABLE', message: 'Allowances are not available.' });
+      await this.allowances.grant(
+        {
+          kind: a.kind,
+          userId: a.userId,
+          workspaceId: a.workspaceId,
+          quantity: a.quantity,
+          source: 'PURCHASE',
+          paymentId: p.id,
+          reason: a.mode === 'RENEW' ? 'Monthly renewal' : 'Purchased',
+          createdBy: p.createdBy,
+          // Added slots count from payment; a renewal covers the period it was invoiced for
+          startsAt: a.mode === 'RENEW' ? new Date(a.periodStart) : new Date(),
+          expiresAt: new Date(a.periodEnd),
+        },
+        tx,
+      );
+      this.entitlements.invalidate(a.workspaceId);
+      return;
+    }
     if (i.purpose === 'WALLET') {
       await this.wallets.credit(
         p.workspaceId,
@@ -618,7 +653,9 @@ export class BillingService {
       if (status === 'PAID' && existing.status === 'OPEN') {
         return tx.workspaceInvoice.update({
           where: { id: existing.id },
-          data: { status: 'PAID', paidAt: new Date(), periodStart: after.currentPeriodStart, periodEnd: after.currentPeriodEnd || existing.periodEnd },
+          data: i.allowance
+            ? { status: 'PAID', paidAt: new Date() }
+            : { status: 'PAID', paidAt: new Date(), periodStart: after.currentPeriodStart || existing.periodStart, periodEnd: after.currentPeriodEnd || existing.periodEnd },
         });
       }
       return existing;
@@ -627,8 +664,9 @@ export class BillingService {
     const number = await this.nextNumber(tx, 'invoice');
     const customer = p.customerId ? await tx.billingCustomer.findUnique({ where: { id: p.customerId } }) : null;
     const open = status === 'OPEN';
-    const periodStart = open && i.modular ? new Date(i.modular.periodStart) : after.currentPeriodStart;
-    const periodEnd = open && i.modular ? new Date(i.modular.periodEnd) : after.currentPeriodEnd || new Date();
+    // Extra workspaces / members carry their own monthly period
+    const periodStart = i.allowance ? new Date(i.allowance.periodStart) : open && i.modular ? new Date(i.modular.periodStart) : after.currentPeriodStart || new Date();
+    const periodEnd = i.allowance ? new Date(i.allowance.periodEnd) : open && i.modular ? new Date(i.modular.periodEnd) : after.currentPeriodEnd || new Date();
     return tx.workspaceInvoice.create({
       data: {
         workspaceId: p.workspaceId,

@@ -1,4 +1,5 @@
 import { Global, Module } from '@nestjs/common';
+import { AllowancesService } from './allowances.service';
 import { EntitlementsService } from './entitlements.service';
 import { MessageLogService } from './message-log.service';
 import { MeteringService } from './metering.service';
@@ -10,6 +11,7 @@ import { WalletsService } from './wallets.service';
 
 const services = [
   PlatformSettingsService,
+  AllowancesService,
   SubscriptionsService,
   EntitlementsService,
   WalletsService,
