@@ -145,6 +145,53 @@ export function validateAgainstRegistry(
     }
   });
 
+  // Ports must be declared by the capability; FALLBACK needs a fallback exit
+  def.edges.forEach((e, i) => {
+    const from = def.nodes.find((n) => n.id === e.from);
+    const d = from ? descriptors.get(from.id) : undefined;
+    if (!from || !d || from.kind === 'CONDITION') return;
+    const port = e.port ?? 'next';
+    const allowed = ['next', ...(d.ports || [])];
+    if (!allowed.includes(port)) {
+      issues.push(
+        err(
+          'EDGE_PORT_INVALID',
+          `edges[${i}].port`,
+          `${d.title} leaves through ${allowed.join(', ')}.`,
+        ),
+      );
+    }
+  });
+  def.nodes.forEach((node, i) => {
+    const d = descriptors.get(node.id);
+    if (
+      node.runtime?.onInsufficientFunds === 'FALLBACK' &&
+      !def.edges.some((e) => e.from === node.id && e.port === 'fallback')
+    ) {
+      issues.push(
+        err(
+          'FALLBACK_EXIT_MISSING',
+          `nodes[${i}].runtime`,
+          'Draw the fallback path this step should take.',
+        ),
+      );
+    }
+    if (node.runtime?.onInsufficientFunds && d && d.billing.mode !== 'PER_USE') {
+      issues.push(
+        warn('FUNDS_POLICY_UNUSED', `nodes[${i}].runtime`, `${d.title} is not charged per use.`),
+      );
+    }
+    if (opts.engine === 'LEGACY' && node.runtime) {
+      issues.push(
+        err(
+          'RUNTIME_POLICY_NOT_IN_LEGACY_ENGINE',
+          `nodes[${i}].runtime`,
+          'Classic rules have no step policies.',
+        ),
+      );
+    }
+  });
+
   // Variable references: only upstream nodes and declared outputs
   const triggerDescriptor = triggerNode ? descriptors.get(triggerNode.id) : undefined;
   def.nodes.forEach((node, i) => {
@@ -182,7 +229,11 @@ export function validateAgainstRegistry(
       }
       const name = parsed.path.join('.');
       if (parsed.source === 'trigger') {
-        if (triggerDescriptor && !triggerDescriptor.outputs.some((o) => o.name === name)) {
+        if (
+          triggerDescriptor &&
+          !triggerDescriptor.outputs.some((o) => o.name === name) &&
+          !(triggerDescriptor.dynamicOutputPrefixes || []).some((p) => name.startsWith(p))
+        ) {
           issues.push(
             err('VARIABLE_UNKNOWN', ref.path, `The trigger provides no variable "${name}".`),
           );

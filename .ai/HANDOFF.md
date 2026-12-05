@@ -1,3 +1,26 @@
+# AI Agent Handoff Brief — 2026-12-05 (Automation Studio Part 3: dashboard and simple builder)
+
+## State
+- Parts 1–3 live together, uncommitted, on `feat/automation-studio-runtime` in `/Users/muzammil/Documents/tms-automation-runtime` (the main folder is busy with another session).
+- Read first: `docs/architecture/AUTOMATION_STUDIO_BUILDER.md` (routes, endpoints, simple-mode compatibility rules, quote/error payloads, representative definitions, deferred cases, verification), then the Part 2 runtime doc.
+- Part 4 (advanced builder) must keep DEC-234: simple mode never rewrites advanced graphs; both builders read and write the same v1 definition through `GET /automations/:id/definition` and `PUT /automations/:id/draft` (revision CAS).
+- Browser checks: build the backend in the worktree, copy `backend/.env` in only for the run (delete it after), API on :4106 and `next dev -p 3106` with `NEXT_PUBLIC_API_BASE_URL=http://localhost:4106/api/v1`, own `*_test` DB; sign in from the web tab with `/auth/send-otp` + `/auth/verify-otp` and `DEFAULT_TEST_OTP`.
+- **Owner**: approve DEC-230 (wallet holds); decide on committing/merging the branch.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-05 (Automation Studio Part 2: runtime)
+
+## State
+- Built in worktree `/Users/muzammil/Documents/tms-automation-runtime` on branch `feat/automation-studio-runtime` (from `fc896fd`), because another session was editing the main folder. Its `backend/node_modules` links to the main folder's packages except `@prisma` and `.prisma`, which are copies (so `prisma generate` here cannot change the main folder's client).
+- Read first: `docs/architecture/AUTOMATION_STUDIO_RUNTIME.md` (contracts, state transitions, idempotency scope, receipt mapping, bounds), DEC-230–233, `.ai/KNOWN_ISSUES.md` §60.
+- Migration `20261230000000_automation_runtime_wallet_holds` is applied only to the disposable `task_management_automation_rt_test` / `task_management_automation_test`, not to `task_management_dev`.
+- Run E2E from the worktree with `TEST_DATABASE_URL=<…_test>`, `DOTENV_CONFIG_PATH=<main backend .env>` and `NODE_OPTIONS="-r dotenv/config"`; never preload `.env` for unit runs (AUTO-RT-009).
+- **Blocked / owner**: approve DEC-230 (Central Wallet contract via holds). Paid production steps wait for Part 6 providers and chargeability policies.
+- **Next**: review and merge the branch; Part 3 builders and run screens.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-05 (Automation Studio Part 1: foundation)
 
 ## State

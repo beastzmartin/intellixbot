@@ -292,6 +292,8 @@ export class AutomationsService implements OnModuleInit {
     const rule = await this.prisma.automationRule.findUnique({ where: { id: ruleId } });
     if (!rule) throw new NotFoundException({ code: 'AUTOMATION_NOT_FOUND', message: 'Automation rule not found.' });
     await this.authz.assertPermission(userId, PermissionKey.AUTOMATION_MANAGE, { workspaceId: rule.workspaceId });
+    // Studio rules re-validate against today's permissions, plan and limits before they run again
+    if (status === 'ACTIVE') await this.foundation?.assertActivatable(userId, ruleId);
 
     await this.prisma.automationRule.update({
       where: { id: ruleId },
@@ -381,6 +383,40 @@ export class AutomationsService implements OnModuleInit {
       { isApprovalWorkflow: true },
     );
     return { ruleId };
+  }
+
+  /**
+   * Runs one classic task action for the Automation Studio worker as `principalId`, with the same per-action
+   * permission, project and assignment checks as classic rules. Throws on denial or failure.
+   */
+  async runStudioAction(input: {
+    workspaceId: string;
+    taskId: string;
+    principalId: string;
+    actionType: string;
+    config: Record<string, unknown>;
+    chainDepth: number;
+  }): Promise<Record<string, unknown> | null> {
+    const task = await this.prisma.task.findFirst({
+      where: { id: input.taskId, workspaceId: input.workspaceId, deletedAt: null },
+      include: { status: true, assignments: true, departments: true },
+    });
+    if (!task) {
+      throw new NotFoundException({ code: 'TASK_NOT_FOUND', message: 'The task is gone.' });
+    }
+    const ruleLike = {
+      id: 'studio',
+      workspaceId: input.workspaceId,
+      createdById: input.principalId,
+      name: 'Automation Studio',
+      executionPolicy: 'STOP_ON_FAILURE',
+    };
+    return this.executeAction(
+      { actionType: input.actionType, config: input.config },
+      task,
+      ruleLike,
+      input.chainDepth,
+    );
   }
 
   async handleDomainEvent(event: DomainEvent) {

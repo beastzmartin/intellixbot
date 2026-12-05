@@ -1,0 +1,606 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { Prisma, WalletHold } from '@prisma/client';
+import { PrismaService } from '../../../core/database/prisma.service';
+import { CATALOG_BY_KEY } from './catalog';
+import { EntitlementsService } from './entitlements.service';
+import { WalletKind, WalletsService } from './wallets.service';
+
+/**
+ * Central Wallet contract (PROPOSED, DEC-230). The only place that may decide and settle a charge for metered work:
+ *
+ *   quote -> reserve (hold) -> provider work -> commit(actual) | release | expire -> refund (policy)
+ *
+ * Balances change only through `WalletsService.debit/credit` inside the same transaction that locks every wallet of
+ * the workspace (`lockAll`), so concurrent reservations, commits and refunds serialize per workspace. A hold reference
+ * is the idempotency identity of one logical billable operation: repeating any call with the same reference returns
+ * the first result.
+ *
+ * Rounding: integer minor units; price = ceil(quantity * unitPriceMinor / unitSize). A charge is never above what was
+ * held; usage above the held quantity is recorded as `uncollectedMinor` and not charged.
+ */
+export const SPEND_SCOPES = ['AUTOMATION'] as const;
+export type SpendScope = (typeof SPEND_SCOPES)[number];
+type Tx = Prisma.TransactionClient;
+
+export type QuoteKind = 'FREE' | 'INCLUDED' | 'CHARGEABLE';
+export interface Quote {
+  kind: QuoteKind;
+  meterKey: string;
+  quantity: number;
+  unitPriceMinor: number;
+  unitSize: number;
+  amountMinor: number;
+  currency: string | null;
+  /** When the price row last changed: a quote is only valid for the price it was made with. */
+  priceVersion: string | null;
+}
+
+export type ReserveOutcome =
+  | { status: 'HELD' | 'DUPLICATE'; hold: WalletHold }
+  | {
+      status: 'INSUFFICIENT_FUNDS' | 'BUDGET_EXCEEDED' | 'SPEND_PAUSED' | 'CURRENCY_MISMATCH';
+      hold: null;
+      detail: string;
+    };
+
+export type CommitOutcome =
+  | { status: 'COMMITTED' | 'RELEASED' | 'DUPLICATE'; hold: WalletHold }
+  | { status: 'NOT_HELD' | 'NOT_FOUND' | 'INSUFFICIENT_AT_COMMIT'; hold: WalletHold | null };
+
+export type RefundOutcome =
+  | { status: 'REFUNDED' | 'DUPLICATE'; hold: WalletHold; refundedMinor: number }
+  | {
+      status: 'NOT_COMMITTED' | 'EXCEEDS_COMMITTED' | 'NOT_FOUND';
+      hold: WalletHold | null;
+      refundedMinor: 0;
+    };
+
+export interface ReconcileIssue {
+  workspaceId: string;
+  kind: 'BALANCE_LEDGER_MISMATCH' | 'HOLD_DEBIT_MISMATCH' | 'HOLD_REFUND_MISMATCH' | 'STALE_HOLD';
+  reference: string;
+  expected: number;
+  actual: number;
+}
+
+interface HoldLedger {
+  debits?: Partial<Record<WalletKind, number>>;
+  refunds?: Partial<Record<WalletKind, number>>;
+  refundKeys?: string[];
+  uncollectedMinor?: number;
+  [k: string]: unknown;
+}
+
+const SPEND_ORDER: WalletKind[] = ['PROMO', 'PREPAID', 'CASH'];
+const REFUND_ORDER: WalletKind[] = ['CASH', 'PREPAID', 'PROMO'];
+const period = (d: Date) => d.toISOString().slice(0, 7);
+const monthStart = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
+
+export function priceFor(quantity: number, unitPriceMinor: number, unitSize: number): number {
+  if (quantity <= 0 || unitPriceMinor <= 0) return 0;
+  return Math.ceil((quantity * unitPriceMinor) / Math.max(1, unitSize));
+}
+
+@Injectable()
+export class CentralWalletService {
+  private readonly logger = new Logger(CentralWalletService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly wallets: WalletsService,
+    private readonly entitlements: EntitlementsService,
+  ) {}
+
+  /** Current price for a meter. Read-only: never reserves or charges. */
+  async quote(
+    workspaceId: string,
+    meterKey: string,
+    quantity: number,
+    now = new Date(),
+  ): Promise<Quote> {
+    if (!Number.isInteger(quantity) || quantity <= 0)
+      throw new Error('quantity must be a positive whole number');
+    const rate = await this.prisma.usageRate.findUnique({ where: { metric: meterKey } });
+    const base = {
+      meterKey,
+      quantity,
+      currency: rate?.currency ?? null,
+      priceVersion: rate?.updatedAt?.toISOString() ?? null,
+    };
+    if (
+      await this.includedRemaining(workspaceId, meterKey, now).then(
+        (r) => r !== null && r >= quantity,
+      )
+    ) {
+      return { ...base, kind: 'INCLUDED', unitPriceMinor: 0, unitSize: 1, amountMinor: 0 };
+    }
+    if (!rate?.isActive || rate.amountMinor <= 0) {
+      return { ...base, kind: 'FREE', unitPriceMinor: 0, unitSize: 1, amountMinor: 0 };
+    }
+    return {
+      ...base,
+      kind: 'CHARGEABLE',
+      unitPriceMinor: rate.amountMinor,
+      unitSize: rate.unitSize,
+      amountMinor: priceFor(quantity, rate.amountMinor, rate.unitSize),
+    };
+  }
+
+  /** Units of a meter's plan allowance left this period, or null when the plan includes none. */
+  private async includedRemaining(
+    workspaceId: string,
+    meterKey: string,
+    now: Date,
+  ): Promise<number | null> {
+    if (CATALOG_BY_KEY.get(meterKey)?.kind !== 'LIMIT') return null;
+    const e = await this.entitlements.forWorkspace(workspaceId);
+    const limit = e?.limits[meterKey];
+    if (limit === null || limit === undefined) return null;
+    const c = await this.prisma.usageCounter.findUnique({
+      where: { workspaceId_metric_period: { workspaceId, metric: meterKey, period: period(now) } },
+    });
+    return Math.max(0, limit - (c?.value || 0));
+  }
+
+  /**
+   * Consumes included allowance atomically (conditional counter update) for one operation. Idempotent by reference.
+   * Returns false when the allowance no longer covers the quantity (another operation took it first).
+   */
+  async consumeIncluded(
+    workspaceId: string,
+    meterKey: string,
+    quantity: number,
+    reference: string,
+    now = new Date(),
+  ): Promise<boolean> {
+    const e = await this.entitlements.forWorkspace(workspaceId);
+    const limit = e?.limits[meterKey];
+    if (limit === null || limit === undefined) return false;
+    return this.prisma.$transaction(async (tx) => {
+      const seen = await tx.usageRecord.findUnique({ where: { reference: `incl:${reference}` } });
+      if (seen) return true;
+      const p = period(now);
+      await tx.usageCounter.upsert({
+        where: { workspaceId_metric_period: { workspaceId, metric: meterKey, period: p } },
+        create: { workspaceId, metric: meterKey, period: p, value: 0 },
+        update: {},
+      });
+      const n = await tx.$executeRaw`
+        UPDATE "usage_counters" SET "value" = "value" + ${quantity}, "updated_at" = ${now.toISOString()}::timestamp
+        WHERE "workspace_id" = ${workspaceId} AND "metric" = ${meterKey} AND "period" = ${p} AND "value" + ${quantity} <= ${limit}`;
+      if (n !== 1) return false;
+      await tx.usageRecord.create({
+        data: { workspaceId, metric: meterKey, quantity, reference: `incl:${reference}` },
+      });
+      return true;
+    });
+  }
+
+  /** Records usage that was free or settled through a hold. Never charges. Idempotent by reference. */
+  async recordUsage(
+    workspaceId: string,
+    meterKey: string,
+    quantity: number,
+    reference: string,
+    now = new Date(),
+  ): Promise<void> {
+    await this.prisma
+      .$transaction(async (tx) => {
+        await tx.usageRecord.create({
+          data: { workspaceId, metric: meterKey, quantity, reference: `use:${reference}` },
+        });
+        const p = period(now);
+        await tx.usageCounter.upsert({
+          where: { workspaceId_metric_period: { workspaceId, metric: meterKey, period: p } },
+          create: { workspaceId, metric: meterKey, period: p, value: quantity },
+          update: { value: { increment: quantity } },
+        });
+      })
+      .catch((err: Prisma.PrismaClientKnownRequestError) => {
+        if (err.code !== 'P2002') throw err;
+      });
+  }
+
+  async getControl(workspaceId: string, scope: SpendScope) {
+    return (
+      (await this.prisma.walletSpendControl.findUnique({
+        where: { workspaceId_scope: { workspaceId, scope } },
+      })) || {
+        workspaceId,
+        scope,
+        paused: false,
+        pausedReason: null,
+        monthlyBudgetMinor: null,
+        updatedById: null,
+        createdAt: null,
+        updatedAt: null,
+      }
+    );
+  }
+
+  async setControl(
+    workspaceId: string,
+    scope: SpendScope,
+    input: { paused?: boolean; pausedReason?: string | null; monthlyBudgetMinor?: number | null },
+    actorId: string,
+  ) {
+    if (input.monthlyBudgetMinor !== undefined && input.monthlyBudgetMinor !== null) {
+      if (!Number.isInteger(input.monthlyBudgetMinor) || input.monthlyBudgetMinor < 0)
+        throw new Error('INVALID_BUDGET');
+    }
+    return this.prisma.walletSpendControl.upsert({
+      where: { workspaceId_scope: { workspaceId, scope } },
+      create: {
+        workspaceId,
+        scope,
+        paused: input.paused ?? false,
+        pausedReason: input.paused ? (input.pausedReason ?? null) : null,
+        monthlyBudgetMinor: input.monthlyBudgetMinor ?? null,
+        updatedById: actorId,
+      },
+      update: {
+        ...(input.paused !== undefined
+          ? {
+              paused: input.paused,
+              pausedReason: input.paused ? (input.pausedReason ?? null) : null,
+            }
+          : {}),
+        ...(input.monthlyBudgetMinor !== undefined
+          ? { monthlyBudgetMinor: input.monthlyBudgetMinor }
+          : {}),
+        updatedById: actorId,
+      },
+    });
+  }
+
+  /** Spent (committed minus refunded) this month plus still-held amounts, for one scope. */
+  private async scopeSpend(tx: Tx, workspaceId: string, scope: string, now: Date): Promise<number> {
+    const [settled, held] = await Promise.all([
+      tx.walletHold.aggregate({
+        where: { workspaceId, scope, status: 'COMMITTED', settledAt: { gte: monthStart(now) } },
+        _sum: { committedMinor: true, refundedMinor: true },
+      }),
+      tx.walletHold.aggregate({
+        where: { workspaceId, scope, status: 'HELD', expiresAt: { gt: now } },
+        _sum: { amountMinor: true },
+      }),
+    ]);
+    return (
+      (settled._sum.committedMinor || 0) -
+      (settled._sum.refundedMinor || 0) +
+      (held._sum.amountMinor || 0)
+    );
+  }
+
+  /**
+   * Reserves the quoted amount. All checks (pause, budget, currency, available funds net of other holds) and the
+   * insert happen under the workspace wallet locks, so two concurrent reservations cannot both pass on funds or a
+   * budget that covers only one.
+   */
+  async reserve(
+    workspaceId: string,
+    input: {
+      reference: string;
+      quote: Quote;
+      scope: SpendScope;
+      expiresAt: Date;
+      metadata?: Record<string, unknown>;
+    },
+    now = new Date(),
+  ): Promise<ReserveOutcome> {
+    const q = input.quote;
+    if (q.kind !== 'CHARGEABLE' || q.amountMinor <= 0)
+      throw new Error('Only chargeable quotes are reserved');
+    return this.prisma.$transaction(async (tx) => {
+      const wallets = await this.wallets.lockAll(tx, workspaceId);
+      const existing = await tx.walletHold.findUnique({ where: { reference: input.reference } });
+      if (existing) return { status: 'DUPLICATE', hold: existing };
+      const control = await tx.walletSpendControl.findUnique({
+        where: { workspaceId_scope: { workspaceId, scope: input.scope } },
+      });
+      if (control?.paused)
+        return {
+          status: 'SPEND_PAUSED',
+          hold: null,
+          detail: control.pausedReason || 'Spending is paused.',
+        };
+      const currency = wallets[0]?.currency;
+      if (q.currency && currency && q.currency !== currency) {
+        return {
+          status: 'CURRENCY_MISMATCH',
+          hold: null,
+          detail: `Price is in ${q.currency}, wallet is in ${currency}.`,
+        };
+      }
+      if (control?.monthlyBudgetMinor !== null && control?.monthlyBudgetMinor !== undefined) {
+        const spent = await this.scopeSpend(tx, workspaceId, input.scope, now);
+        if (spent + q.amountMinor > control.monthlyBudgetMinor) {
+          return {
+            status: 'BUDGET_EXCEEDED',
+            hold: null,
+            detail: `${spent} of ${control.monthlyBudgetMinor} used this month.`,
+          };
+        }
+      }
+      const balance = wallets.reduce((n, w) => n + w.balanceMinor, 0);
+      const held = await tx.walletHold.aggregate({
+        where: { workspaceId, status: 'HELD', expiresAt: { gt: now } },
+        _sum: { amountMinor: true },
+      });
+      if (balance - (held._sum.amountMinor || 0) < q.amountMinor) {
+        return {
+          status: 'INSUFFICIENT_FUNDS',
+          hold: null,
+          detail: 'The wallet does not hold enough for this.',
+        };
+      }
+      const hold = await tx.walletHold.create({
+        data: {
+          workspaceId,
+          reference: input.reference,
+          scope: input.scope,
+          meterKey: q.meterKey,
+          quantity: q.quantity,
+          unitPriceMinor: q.unitPriceMinor,
+          unitSize: q.unitSize,
+          amountMinor: q.amountMinor,
+          currency: currency || q.currency || 'INR',
+          expiresAt: input.expiresAt,
+          metadata: {
+            ...(input.metadata || {}),
+            priceVersion: q.priceVersion,
+          } as Prisma.InputJsonValue,
+        },
+      });
+      return { status: 'HELD', hold };
+    });
+  }
+
+  /** Settles a hold for the usage that actually happened (0 releases it). */
+  async commit(
+    reference: string,
+    actualQuantity: number,
+    now = new Date(),
+  ): Promise<CommitOutcome> {
+    const head = await this.prisma.walletHold.findUnique({ where: { reference } });
+    if (!head) return { status: 'NOT_FOUND', hold: null };
+    return this.prisma.$transaction(async (tx) => {
+      const wallets = await this.wallets.lockAll(tx, head.workspaceId);
+      const hold = await tx.walletHold.findUniqueOrThrow({ where: { reference } });
+      if (hold.status === 'COMMITTED' || hold.status === 'RELEASED')
+        return { status: 'DUPLICATE', hold };
+      if (hold.status !== 'HELD') return { status: 'NOT_HELD', hold };
+      const wanted = priceFor(actualQuantity, hold.unitPriceMinor, hold.unitSize);
+      const amount = Math.min(hold.amountMinor, wanted);
+      const ledger = (hold.metadata || {}) as HoldLedger;
+      if (amount <= 0) {
+        const released = await tx.walletHold.update({
+          where: { id: hold.id },
+          data: { status: 'RELEASED', settledAt: now },
+        });
+        return { status: 'RELEASED', hold: released };
+      }
+      const byKind = new Map(wallets.map((w) => [w.kind as WalletKind, w.balanceMinor]));
+      if ([...byKind.values()].reduce((a, b) => a + b, 0) < amount)
+        return { status: 'INSUFFICIENT_AT_COMMIT', hold };
+      const debits: Partial<Record<WalletKind, number>> = {};
+      let left = amount;
+      for (const kind of SPEND_ORDER) {
+        const take = Math.min(left, byKind.get(kind) || 0);
+        if (take <= 0) continue;
+        await this.wallets.debit(
+          hold.workspaceId,
+          {
+            kind,
+            amountMinor: take,
+            category: 'USAGE',
+            reason: `${hold.meterKey} usage`,
+            reference: `hold:${reference}:${kind}`,
+          },
+          tx,
+        );
+        debits[kind] = take;
+        left -= take;
+      }
+      const committed = await tx.walletHold.update({
+        where: { id: hold.id },
+        data: {
+          status: 'COMMITTED',
+          committedMinor: amount,
+          settledAt: now,
+          metadata: {
+            ...ledger,
+            debits,
+            uncollectedMinor: Math.max(0, wanted - amount),
+          } as Prisma.InputJsonValue,
+        },
+      });
+      return { status: 'COMMITTED', hold: committed };
+    });
+  }
+
+  async release(reference: string, now = new Date()): Promise<CommitOutcome> {
+    return this.prisma.$transaction(async (tx) => {
+      const hold = await tx.walletHold.findUnique({ where: { reference } });
+      if (!hold) return { status: 'NOT_FOUND', hold: null };
+      const n = await tx.walletHold.updateMany({
+        where: { id: hold.id, status: 'HELD' },
+        data: { status: 'RELEASED', settledAt: now },
+      });
+      const after = await tx.walletHold.findUniqueOrThrow({ where: { id: hold.id } });
+      return n.count === 1
+        ? { status: 'RELEASED', hold: after }
+        : { status: after.status === 'RELEASED' ? 'DUPLICATE' : 'NOT_HELD', hold: after };
+    });
+  }
+
+  /** Returns money for a committed hold, newest money first. `refundKey` makes a retried refund harmless. */
+  async refund(
+    reference: string,
+    amountMinor: number,
+    refundKey: string,
+    reason: string,
+  ): Promise<RefundOutcome> {
+    if (!Number.isInteger(amountMinor) || amountMinor <= 0) throw new Error('INVALID_AMOUNT');
+    const head = await this.prisma.walletHold.findUnique({ where: { reference } });
+    if (!head) return { status: 'NOT_FOUND', hold: null, refundedMinor: 0 };
+    return this.prisma.$transaction(async (tx) => {
+      await this.wallets.lockAll(tx, head.workspaceId);
+      const hold = await tx.walletHold.findUniqueOrThrow({ where: { reference } });
+      const ledger = (hold.metadata || {}) as HoldLedger;
+      if ((ledger.refundKeys || []).includes(refundKey))
+        return { status: 'DUPLICATE', hold, refundedMinor: amountMinor };
+      if (hold.status !== 'COMMITTED') return { status: 'NOT_COMMITTED', hold, refundedMinor: 0 };
+      if (hold.refundedMinor + amountMinor > hold.committedMinor)
+        return { status: 'EXCEEDS_COMMITTED', hold, refundedMinor: 0 };
+      const refunds = { ...(ledger.refunds || {}) };
+      let left = amountMinor;
+      for (const kind of REFUND_ORDER) {
+        const room = (ledger.debits?.[kind] || 0) - (refunds[kind] || 0);
+        const give = Math.min(left, room);
+        if (give <= 0) continue;
+        await this.wallets.credit(
+          hold.workspaceId,
+          {
+            kind,
+            amountMinor: give,
+            category: 'REFUND',
+            reason,
+            reference: `refund:${refundKey}:${kind}`,
+          },
+          tx,
+        );
+        refunds[kind] = (refunds[kind] || 0) + give;
+        left -= give;
+      }
+      const updated = await tx.walletHold.update({
+        where: { id: hold.id },
+        data: {
+          refundedMinor: hold.refundedMinor + amountMinor,
+          metadata: {
+            ...ledger,
+            refunds,
+            refundKeys: [...(ledger.refundKeys || []), refundKey],
+          } as Prisma.InputJsonValue,
+        },
+      });
+      return { status: 'REFUNDED', hold: updated, refundedMinor: amountMinor };
+    });
+  }
+
+  /** Spendable balance net of active holds. */
+  available(workspaceId: string): Promise<number> {
+    return this.wallets.available(workspaceId);
+  }
+
+  async getHold(reference: string): Promise<WalletHold | null> {
+    return this.prisma.walletHold.findUnique({ where: { reference } });
+  }
+
+  /**
+   * Keeps a hold alive while a person confirms what the provider did. A hold under review must not expire on its own:
+   * that would silently drop a charge the provider may have incurred.
+   */
+  async extendHold(reference: string, until: Date): Promise<boolean> {
+    const r = await this.prisma.walletHold.updateMany({
+      where: { reference, status: 'HELD', expiresAt: { lt: until } },
+      data: { expiresAt: until },
+    });
+    return r.count === 1;
+  }
+
+  /** Releases holds whose time ran out. Returns how many expired. */
+  async expireHolds(now = new Date()): Promise<number> {
+    const r = await this.prisma.walletHold.updateMany({
+      where: { status: 'HELD', expiresAt: { lte: now } },
+      data: { status: 'EXPIRED', settledAt: now },
+    });
+    return r.count;
+  }
+
+  /**
+   * Compares central records: each wallet balance with its ledger, each settled hold with its debits and refunds,
+   * and lists holds past their expiry that are still HELD.
+   */
+  async reconcile(workspaceId?: string, now = new Date()): Promise<ReconcileIssue[]> {
+    const issues: ReconcileIssue[] = [];
+    const wallets = await this.prisma.wallet.findMany({
+      where: workspaceId ? { workspaceId } : {},
+    });
+    for (const w of wallets) {
+      const sums = await this.prisma.walletTransaction.groupBy({
+        by: ['direction'],
+        where: { walletId: w.id },
+        _sum: { amountMinor: true },
+      });
+      const credit = sums.find((s) => s.direction === 'CREDIT')?._sum.amountMinor || 0;
+      const debit = sums.find((s) => s.direction === 'DEBIT')?._sum.amountMinor || 0;
+      if (credit - debit !== w.balanceMinor) {
+        issues.push({
+          workspaceId: w.workspaceId,
+          kind: 'BALANCE_LEDGER_MISMATCH',
+          reference: `wallet:${w.id}`,
+          expected: credit - debit,
+          actual: w.balanceMinor,
+        });
+      }
+    }
+    const holds = await this.prisma.walletHold.findMany({
+      where: {
+        ...(workspaceId ? { workspaceId } : {}),
+        OR: [{ status: 'COMMITTED' }, { status: 'HELD', expiresAt: { lte: now } }],
+      },
+    });
+    for (const h of holds) {
+      if (h.status === 'HELD') {
+        issues.push({
+          workspaceId: h.workspaceId,
+          kind: 'STALE_HOLD',
+          reference: h.reference,
+          expected: 0,
+          actual: h.amountMinor,
+        });
+        continue;
+      }
+      const txs = await this.prisma.walletTransaction.findMany({
+        where: {
+          OR: [
+            { reference: { startsWith: `hold:${h.reference}:` } },
+            { reference: { in: this.refundRefs(h) } },
+          ],
+        },
+      });
+      const debited = txs
+        .filter((t) => t.direction === 'DEBIT')
+        .reduce((n, t) => n + t.amountMinor, 0);
+      const refunded = txs
+        .filter((t) => t.direction === 'CREDIT')
+        .reduce((n, t) => n + t.amountMinor, 0);
+      if (debited !== h.committedMinor) {
+        issues.push({
+          workspaceId: h.workspaceId,
+          kind: 'HOLD_DEBIT_MISMATCH',
+          reference: h.reference,
+          expected: h.committedMinor,
+          actual: debited,
+        });
+      }
+      if (refunded !== h.refundedMinor) {
+        issues.push({
+          workspaceId: h.workspaceId,
+          kind: 'HOLD_REFUND_MISMATCH',
+          reference: h.reference,
+          expected: h.refundedMinor,
+          actual: refunded,
+        });
+      }
+    }
+    if (issues.length) this.logger.warn(`Wallet reconciliation found ${issues.length} issue(s)`);
+    return issues;
+  }
+
+  private refundRefs(h: WalletHold): string[] {
+    const keys = ((h.metadata || {}) as HoldLedger).refundKeys || [];
+    return keys.flatMap((k) => REFUND_ORDER.map((kind) => `refund:${k}:${kind}`));
+  }
+}

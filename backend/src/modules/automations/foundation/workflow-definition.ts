@@ -63,7 +63,27 @@ export interface WorkflowNode {
   /** Presentation only: never read by validation or execution. */
   x?: number;
   y?: number;
+  /** How the runtime treats this step (Part 2). Absent means the capability defaults. */
+  runtime?: NodeRuntimePolicy;
 }
+
+export const INSUFFICIENT_FUNDS_POLICIES = ['BLOCK', 'PAUSE', 'SKIP', 'FALLBACK'] as const;
+export type InsufficientFundsPolicy = (typeof INSUFFICIENT_FUNDS_POLICIES)[number];
+
+export interface NodeRuntimePolicy {
+  /** Attempts including the first, 1..10. */
+  maxAttempts?: number;
+  /**
+   * What a paid step does when funds, budget or a spending pause stop it: BLOCK fails the run, PAUSE holds the run
+   * for an admin, SKIP continues without the step (only when `optional`), FALLBACK leaves through the `fallback` port.
+   */
+  onInsufficientFunds?: InsufficientFundsPolicy;
+  optional?: boolean;
+  /** Seconds before a wait (event, approval, sub-workflow) gives up and leaves through `timeout`. */
+  timeoutSeconds?: number;
+}
+
+export const PORT_PATTERN = /^[a-z][a-z_]{0,31}$/;
 
 export type WorkflowEdge = GraphEdge;
 
@@ -272,6 +292,7 @@ export function parseDefinition(raw: unknown): {
         issues.push(issue('NODE_POSITION_INVALID', `${path}.${axis}`, 'Positions are numbers.'));
       }
     }
+    const runtime = parseRuntimePolicy(n.runtime, `${path}.runtime`, issues);
     if (
       typeof n.id === 'string' &&
       kind &&
@@ -287,6 +308,7 @@ export function parseDefinition(raw: unknown): {
         config: (isJsonValue(config) ? config : {}) as JsonObject,
         ...(typeof n.x === 'number' && Number.isFinite(n.x) ? { x: n.x } : {}),
         ...(typeof n.y === 'number' && Number.isFinite(n.y) ? { y: n.y } : {}),
+        ...(runtime ? { runtime } : {}),
       });
     }
   });
@@ -398,9 +420,11 @@ export function validateGraphStructure(def: WorkflowDefinition): DefinitionIssue
     if (e.from === e.to) out.push(issue('EDGE_SELF_LOOP', path, 'A node cannot lead to itself.'));
     if (from) {
       const port = e.port ?? (from.kind === 'CONDITION' ? '' : DEFAULT_PORT);
+      // Conditions branch on true/false; other nodes leave through `next` or a port their capability declares
+      // (checked against the registry in definition-validator.ts)
       const legal =
         from.kind === 'CONDITION' ? (CONDITION_PORTS as readonly string[]) : [DEFAULT_PORT];
-      if (!legal.includes(port)) {
+      if (from.kind === 'CONDITION' ? !legal.includes(port) : !PORT_PATTERN.test(port)) {
         out.push(
           issue(
             'EDGE_PORT_INVALID',
@@ -562,4 +586,87 @@ export function definitionHash(def: WorkflowDefinition): string {
 /** One published version handles one source event at most once. */
 export function executionKey(versionId: string, sourceEventId: string): string {
   return createHash('sha256').update(`${versionId}:${sourceEventId}`).digest('hex');
+}
+
+function parseRuntimePolicy(
+  raw: unknown,
+  path: string,
+  issues: DefinitionIssue[],
+): NodeRuntimePolicy | undefined {
+  if (raw === undefined) return undefined;
+  if (!isObject(raw)) {
+    issues.push(issue('RUNTIME_POLICY_INVALID', path, 'runtime must be an object.'));
+    return undefined;
+  }
+  const out: NodeRuntimePolicy = {};
+  for (const key of Object.keys(raw)) {
+    if (!['maxAttempts', 'onInsufficientFunds', 'optional', 'timeoutSeconds'].includes(key)) {
+      issues.push(
+        issue('RUNTIME_POLICY_INVALID', `${path}.${key}`, `Unknown runtime setting "${key}".`),
+      );
+    }
+  }
+  if (raw.maxAttempts !== undefined) {
+    if (
+      typeof raw.maxAttempts === 'number' &&
+      Number.isInteger(raw.maxAttempts) &&
+      raw.maxAttempts >= 1 &&
+      raw.maxAttempts <= 10
+    ) {
+      out.maxAttempts = raw.maxAttempts;
+    } else
+      issues.push(
+        issue(
+          'RUNTIME_POLICY_INVALID',
+          `${path}.maxAttempts`,
+          'maxAttempts is a whole number from 1 to 10.',
+        ),
+      );
+  }
+  if (raw.onInsufficientFunds !== undefined) {
+    if (INSUFFICIENT_FUNDS_POLICIES.includes(raw.onInsufficientFunds as InsufficientFundsPolicy)) {
+      out.onInsufficientFunds = raw.onInsufficientFunds as InsufficientFundsPolicy;
+    } else
+      issues.push(
+        issue(
+          'RUNTIME_POLICY_INVALID',
+          `${path}.onInsufficientFunds`,
+          'Choose BLOCK, PAUSE, SKIP or FALLBACK.',
+        ),
+      );
+  }
+  if (raw.optional !== undefined) {
+    if (typeof raw.optional === 'boolean') out.optional = raw.optional;
+    else
+      issues.push(
+        issue('RUNTIME_POLICY_INVALID', `${path}.optional`, 'optional is true or false.'),
+      );
+  }
+  if (raw.timeoutSeconds !== undefined) {
+    if (
+      typeof raw.timeoutSeconds === 'number' &&
+      Number.isInteger(raw.timeoutSeconds) &&
+      raw.timeoutSeconds >= 1 &&
+      raw.timeoutSeconds <= 30 * 86400
+    ) {
+      out.timeoutSeconds = raw.timeoutSeconds;
+    } else
+      issues.push(
+        issue(
+          'RUNTIME_POLICY_INVALID',
+          `${path}.timeoutSeconds`,
+          'timeoutSeconds is 1 second to 30 days.',
+        ),
+      );
+  }
+  if (out.onInsufficientFunds === 'SKIP' && !out.optional) {
+    issues.push(
+      issue(
+        'RUNTIME_POLICY_INVALID',
+        `${path}.onInsufficientFunds`,
+        'Only an optional step can be skipped.',
+      ),
+    );
+  }
+  return out;
 }

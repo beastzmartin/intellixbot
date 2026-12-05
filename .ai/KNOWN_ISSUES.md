@@ -1,3 +1,24 @@
+## 61. Automation Studio Part 3 — dashboard and simple builder (2026-12-05)
+
+- **AUTO-UI-001** (`DEFERRED`, Part 5): no "task becomes overdue" trigger exists (`task.overdue` is only a reminder notification); the journey uses "Status changed" + "due date before now".
+- **AUTO-UI-002** (`DEFERRED`, Part 7): no starter-template catalog for automations; the builder offers none.
+- **AUTO-UI-003** (`OPEN`, pre-existing on this branch): web `src/app/notifications/page.tsx` (syntax) and `src/app/hrms/payroll/*`, `components/hrms/PayrollSubNav.tsx` (33 type errors) block `next build`; automation files type-check clean.
+- **AUTO-UI-004** (`INFO`): no built-in role reads automations without managing them; a read-only viewer is a custom role (tests create "Automation reader").
+- **AUTO-UI-005** (`INFO`): `npm run openapi:export` with `TS_NODE_TRANSPILE_ONLY=true` drops the `channel` path parameter of two platform notification routes; those two entries were restored from HEAD.
+- **AUTO-UI-006** (`OPEN`): rule search/filter pages in memory over at most 2000 rules per workspace; move module/owner filtering into SQL if workspaces grow past that.
+
+## 60. Automation Studio Part 2 — runtime and wallet holds (2026-12-05)
+
+- **AUTO-RT-001** (`PROPOSED`, owner): DEC-230 Central Wallet contract needs owner approval; until then only sandbox chargeability policies exist (tests) and no production paid capability is available.
+- **AUTO-RT-002** (`OPEN`): `MeteringService.record` → `WalletsService.charge` (WhatsApp, report exports, `automation_runs` when a rate is active) and admin adjustments do not respect holds; they can take money a hold counted on, and a later commit then returns `INSUFFICIENT_AT_COMMIT` (step billing REVIEW). Route those through `CentralWalletService` in Part 6.
+- **AUTO-RT-003** (`INFO`): "two workers" are two worker ids with separate connections in one process; not exercised as two OS processes.
+- **AUTO-RT-004** (`OPEN`): no for-each iteration yet (`iteration_key` always empty); fan-out is parallel edges (≤ 10).
+- **AUTO-RT-005** (`OPEN`, pre-existing): funds notices use `usage.limit_approaching`, whose template renders "Usage Alert:  at %" with the variables `MeteringService.notifyOwner` passes.
+- **AUTO-RT-006** (`OPEN`, pre-existing): `billing.*` permissions are gated by the workspace's explicit `enabledModules` list; when it lacks `billing` (as in the test fixture) even the owner is denied billing.view/manage.
+- **AUTO-RT-007** (`INFO`, pre-existing): `WalletsService.open` inserts `updated_at = now()`, stored in the session time zone (not UTC). Raw SQL in the runtime passes UTC explicitly (a JS Date parameter is shifted by the session zone; found and fixed in Part 2).
+- **AUTO-RT-008** (`OPEN`): no web/mobile screens for drafts, publishing or runs yet (types regenerated only); classic engine issues AUTO-002…005 unchanged.
+- **AUTO-RT-009** (`INFO`): loading `backend/.env` with `-r dotenv/config` for unit runs sets `NODE_ENV=development` and breaks `tasks.service.spec.ts`; use it only for E2E runs.
+
 ## 57. HRMS Part 03 — Payroll & Compensation Engine (2026-12-05)
 
 - **PAY-001** (`INFO` — deferred verification): Live signed-in web browser walkthrough across `/hrms/payroll/*`, native mobile device walkthrough (`HrmsPayslipsScreen`, `HrmsExpensesScreen`), and live PostgreSQL HTTP E2E specs exercising the full payroll run lifecycle (`DRAFT -> CALCULATED -> PENDING_APPROVAL -> APPROVED -> LOCKED -> FINALIZED -> REVERSED`) and PDF binary downloads have not yet been executed. All domain math, statutory calculators, verification gate, maker-checker, RBAC isolation, web route guards, and mobile capability/schema contracts are verified by automated unit tests (`54/54` backend, `204/204` web, `4/4` mobile).

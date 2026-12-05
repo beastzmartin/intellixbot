@@ -6,6 +6,21 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Added (Automation Studio Part 3: dashboard and simple builder — 2026-12-05)
+- **Web**: `/automations` dashboard (window selector, active/total rules, runs, success rate with its denominator, failed, in progress, runs-per-day chart, latest runs) and rule list (search, status/module/owner filters, paging, edit, activate/pause, duplicate, archive, delete for never-run drafts); guided builder at `/automations/new` and `/automations/[ruleId]` (trigger incl. schedules and scope, typed conditions incl. "due date before now", ordered actions with typed fields, pickers and previous-step variables, plain-language preview, cost panel, draft save with conflict handling, publish with field-level errors, read-only view of advanced graphs, move classic rules to Studio).
+- **API**: automation catalog, dashboard, executions, cost estimate, duplicate, delete, status (compare-and-set); publish and activation re-check plan, permissions, active-rule limit and schedules on fresh data; audit entries for publish, status, duplicate and delete.
+
+### Fixed (Automation Studio Part 3 — 2026-12-05)
+- The old web automations page sent payloads the API rejected and called routes that do not exist; it is replaced by the dashboard and builder.
+
+### Added (Automation Studio Part 2: durable runtime — 2026-12-05)
+- **Runtime** (`backend/src/modules/automations/runtime/`): PostgreSQL-backed runs, step instances, attempts, waits, schedules and an event inbox; atomic claims with leases and recovery; dataflow graph execution (branches, parallel joins, skips); event, manual, schedule (DST-aware), webhook (HMAC, freshness, replay, schema) and pinned sub-workflow triggers; delays (incl. business hours), event and approval waits with timeouts; declarative conditions (AND/OR/NOT, previous values, custom fields, business time); bounded retries with jitter, dead letter and recovery; cancellation, resume, review of unknown outcomes; redacted outputs.
+- **Central Wallet contract (PROPOSED, DEC-230)**: `CentralWalletService` with quotes, included allowances, holds (reserve/commit/release/expire/extend), refunds, spend pause and monthly budget, reconciliation; migration `20261230000000_automation_runtime_wallet_holds`.
+- **API**: Studio drafts/publish/cutover/manual runs/webhook endpoints, run list/detail/cancel/resume/retry/resolve, automation spend controls, signed webhook intake.
+
+### Fixed (Automation Studio Part 2 — 2026-12-05)
+- Raw SQL timestamps are passed as UTC (the database session zone shifted JS Date parameters by 5.5 h).
+
 ### Added (Automation Studio Part 1: foundation — 2026-12-05)
 - **Workflow definition schema v1** (`backend/src/modules/automations/foundation/workflow-definition.ts`): one versioned document for web, mobile and the worker, extending the approval engine graph; stable node ids, typed capability references, variable references, scope, policy references, presentation; semantic `definitionHash` and `executionKey`.
 - **Capability registry** (`capability-registry.ts`, global `AutomationRegistryModule`): modules register owned triggers, conditions and actions with typed inputs/outputs, recipient resolvers, permissions, module/feature/integration requirements, billing mode and implementation state; automations registers 16 capabilities, the AI module registers `ai.action.generate_text` (unavailable: no billing contract, no executor).

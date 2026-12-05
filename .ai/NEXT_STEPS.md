@@ -1,5 +1,19 @@
 # Prioritized Next Steps Queue
 
+## Automation Studio (2026-12-05) — after Part 3 dashboard and simple builder
+
+1. Owner: review the branch `feat/automation-studio-runtime` (Parts 1–3) and DEC-230 (wallet holds); merge, then `prisma migrate deploy`.
+2. Part 4: advanced (graph) builder honouring DEC-234 compatibility rules; reads `GET /automations/:id/definition`, writes drafts with `PUT .../draft`.
+3. Part 5: domain triggers incl. "task becomes overdue" (AUTO-UI-001).
+4. Fix the other session's web type errors (AUTO-UI-003) before a production web build.
+
+## Automation Studio (2026-12-05) — after Part 2 runtime
+
+1. Owner: review and approve or change DEC-230 (Central Wallet contract via holds); supply the Central Wallet Architecture if one is planned.
+2. Merge `feat/automation-studio-runtime` (worktree `/Users/muzammil/Documents/tms-automation-runtime`) after review; then `prisma migrate deploy` (migration `20261230000000_automation_runtime_wallet_holds`).
+3. Part 3: builders and run screens on the HTTP contracts in `docs/architecture/AUTOMATION_STUDIO_RUNTIME.md` §5.
+4. Part 6: real provider executors with `lookupOutcome`, chargeability policies per meter, and moving legacy metering charges onto holds (AUTO-RT-002).
+
 ## HRMS Part 03: Payroll & Compensation Engine (2026-12-05)
 1. **Deploy Migration to Dev DB**: Run `npx prisma migrate deploy` against `task_management_dev` so `20261228000000_hrms_payroll_compensation` (and prior HRMS migrations) are active locally.
 2. **Add Live PostgreSQL HTTP E2E Coverage**: Build `backend/test/e2e/hrms-payroll-postgres.e2e-spec.ts` covering statutory draft -> verify gate, full payroll run lifecycle, maker-checker enforcement, ordinary admin `403` isolation, payslip PDF generation + `HrmsPayslipAccessLog`, bank transfer CSV export, UTR reconciliation, and expense/loan payroll settlement.

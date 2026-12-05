@@ -1,5 +1,21 @@
 # Active Task Specification
 
+## Completed (2026-12-05): Automation Studio Part 3 — dashboard, simple builder and publishing
+
+- **Status**: `COMPLETED`, same branch/worktree as Part 2, uncommitted.
+- **Deliverables**: `backend/src/modules/automations/runtime/automation-catalog.service.ts`, edits in `automation-runtime.controller.ts`, `automation-runtime.dto.ts`, `automation-studio.service.ts`, `condition-evaluator.ts`, `automations.module.ts`, `foundation/automation-foundation.service.ts`, `services/automations.service.ts`; test `backend/test/e2e/automation-studio-builder-api-postgres.e2e-spec.ts`; web `src/app/automations/page.tsx`, `src/app/automations/new/page.tsx`, `src/app/automations/[ruleId]/page.tsx`, `src/components/automations/AutomationBuilder.tsx`, `src/components/automations/RunsChart.tsx`, `src/lib/automations/studio.ts`, `src/lib/api/automation-studio.api.ts`, `tests/unit/automation-studio-simple.test.ts`; `contracts/api/openapi.json`; mobile `src/api/generated/openapi.ts`; `docs/architecture/AUTOMATION_STUDIO_BUILDER.md`.
+- **Verification**: `.ai/PROGRESS.md` and the doc §7.
+
+---
+
+## Completed (2026-12-05): Automation Studio Part 2 — durable runtime and financially safe execution
+
+- **Status**: `COMPLETED`, branch `feat/automation-studio-runtime` (worktree `/Users/muzammil/Documents/tms-automation-runtime`), not merged. Central Wallet contract `PROPOSED` pending owner review (DEC-230).
+- **Deliverables**: `backend/prisma/migrations/20261230000000_automation_runtime_wallet_holds/`, `backend/prisma/rollbacks/20261230000000_automation_runtime_wallet_holds.down.sql`, `backend/prisma/schema.prisma` (9 models + 2 back-relations), `backend/src/modules/saas/core/central-wallet.service.ts`, `wallets.service.ts`, `saas-core.module.ts`, `backend/src/modules/automations/runtime/*` (runtime, studio, controller, DTOs, capabilities, registrar, executors, conditions, schedule, retry, redact, types), foundation edits (ports, node runtime policy, executor registry), `automations.service.ts` (`runStudioAction`), `automations.module.ts`, tests `test/unit/automation-runtime-units.spec.ts`, `test/e2e/automation-runtime-postgres.e2e-spec.ts`, `contracts/api/openapi.json`, `mobile-frontend/src/api/generated/openapi.ts`, `docs/architecture/AUTOMATION_STUDIO_RUNTIME.md`.
+- **Verification**: see `.ai/PROGRESS.md` and the doc §7.
+
+---
+
 ## Completed (2026-12-05): Automation Studio Part 1 — audit, wallet compatibility and foundation
 
 - **Status**: `COMPLETED` (foundation), `BLOCKED` for paid execution (AUTO-BLK-001). Uncommitted on `feat/mobile-app` (other sessions' files are also uncommitted there; commit only the paths listed below).
