@@ -6,6 +6,15 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Changed (Deploys keep existing data — 2026-12-06)
+- **Deploy script**: `infrastructure/deploy/deploy-backend.sh` backs up the database to `/opt/intellixbot/backups/` before migrating (keeps the newest 10) and stops the deploy if the backup fails.
+- **Docs**: `AGENTS.md` §4 and `docs/operations/VPS_DEPLOYMENT.md` state that a deploy, redeploy, rehost or update must never reset existing data, and list the commands that are forbidden on the server.
+- **VPS test server**: OTP request limits raised to 1000000 at the owner's request (see KNOWN_ISSUES §63).
+
+### Added & Fixed (Web frontend on Vercel — 2026-12-06)
+- **Deployment**: `web-frontend/` hosted on Vercel (project `intellixbot-web`), API URL configured through `NEXT_PUBLIC_API_BASE_URL` / `NEXT_PUBLIC_API_URL`.
+- **Fixed**: `web-frontend/src/app/notifications/page.tsx` restored the mark read/unread and snooze actions lost in `fc896fd`, which had broken `next build`.
+
 ### Added & Changed (Deep Integration: Existing Attendance Module with HRMS — 2026-12-05)
 - **Schema & Migration (`backend/prisma/migrations/20261231010000_hrms_attendance_deep_integration/`)**: Separated immutable raw punch evidence (`raw_check_in_at`, `raw_check_out_at`, `raw_source`, `raw_evidence`) from calculated attendance outcomes (`payable_units`, `break_minutes`, `paid_leave_minutes`, `unpaid_leave_minutes`, `discrepancy_code`, `discrepancy_status`, `payroll_run_id`, `payroll_locked_at`); added `AttendanceSession` and `HrmsPayrollRetroAdjustment`; added shift allowance rules on `HrmsShiftDefinition` and attendance reconciliation cutoff fields on `HrmsPayrollRun` (with companion `rollback.sql`).
 - **Backend (`HrModule` + `LocationIntelModule` + `HrmsModule`)**: Added `attendance-calculator.ts` and `AttendanceReconciliationService` (overnight shift date-key resolution, DST-safe elapsed math, policy precedence `EMPLOYEE > TEAM > DEPARTMENT > BRANCH > WORKSPACE > WorkspaceSettings`, explicit break deductions, half-day/hourly leave reconciliation without erasing raw punches); added `break-start`/`break-end`, persisted `/attendance/settings`, real Approval-Engine-backed `/attendance/corrections`, `/attendance/sources`, and `/attendance/:recordId/resolve-discrepancy`; integrated `LocationOperationsService` geofence enforcement & stamps; eliminated Leave/Attendance double-counting in `HrmsPayrollRunsService`, added shift allowances, policy late-arrival deductions, payroll cut-off discrepancy gate, finalization attendance locking, and post-finalization retro adjustments; synced transfers, offboarding/archive cleanup, employee attendance summaries, and `HrmsAccessService.attendanceModuleSubscribed`.

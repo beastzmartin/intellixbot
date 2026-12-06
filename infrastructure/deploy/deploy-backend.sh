@@ -41,6 +41,16 @@ ssh "$HOST" "set -e; cd '$DIR'
     echo 'ERROR: build failed; nothing was changed on the live API'; exit 1
   fi
   \$C up -d postgres redis
+  # Existing data must survive every deploy: back up the database before migrating,
+  # and stop if the backup fails. Keeps the newest 10 in $DIR/backups.
+  mkdir -p backups; chmod 700 backups
+  B=backups/pre-deploy-\$(date -u +%Y%m%dT%H%M%SZ).sql
+  if ! docker exec intellix-postgres pg_dump -U intellix -d intellix > \"\$B\" || [ \$(stat -c %s \"\$B\") -lt 1000 ] || ! gzip \"\$B\"; then
+    rm -f \"\$B\" \"\$B.gz\"; rm -rf backend; mv backend.prev backend
+    echo 'ERROR: database backup failed; deploy stopped, nothing was changed'; exit 1
+  fi
+  ls -1t backups/pre-deploy-*.sql.gz | tail -n +11 | xargs -r rm -f
+  echo \"    Database backed up to $DIR/\$B.gz\"
   \$C --profile tools run --rm migrate
   \$C up -d backend
   for i in \$(seq 1 30); do

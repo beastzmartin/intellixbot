@@ -79,4 +79,11 @@ Immediately after completing work, you MUST update:
 
 - **Always push to GitHub first, then update the backend.** Every backend change that should go live is committed, pushed to `origin` (https://github.com/beastzmartin/intellixbot), and only then deployed with `infrastructure/deploy/deploy-backend.sh`. The script refuses unpushed commits.
 - Full procedure and server layout: [`docs/operations/VPS_DEPLOYMENT.md`](docs/operations/VPS_DEPLOYMENT.md).
+- **Existing data must never be reset by a deploy, redeploy, rehost or update.** This is the project owner's standing rule. Users, workspaces, tasks, uploads and every other stored record must survive.
+  - Data lives in the Docker volumes `intellixbot_pg_data`, `intellixbot_redis_data` and `intellixbot_uploads`. Never run `docker compose down -v`, `docker volume rm`/`prune`, `docker system prune --volumes`, or delete or recreate these volumes.
+  - Migrations on the server run only with `prisma migrate deploy`. Never run `prisma migrate reset`, `prisma db push --force-reset`/`--accept-data-loss`, seed scripts that truncate, or `DROP`/`TRUNCATE` against the live database.
+  - A migration that drops or rewrites a column or table must keep the data: copy it first or keep the old column, and say so in the change.
+  - `deploy-backend.sh` backs up the database to `/opt/intellixbot/backups/` before migrating and stops if the backup fails. Do not remove that step.
+  - Moving to a new server means copying the database (from a `pg_dump`) and the uploads volume across. Never start the new server with an empty database.
+  - Ask the owner first, in chat, before any action that would delete or reset live data, even when a task seems to need it.
 - Server access details are in the git-ignored `.private/SERVER_CREDENTIALS.md` (local only). App secrets live only on the server in `/opt/intellixbot/.env` and `backend.env`. Never copy either into tracked files, commits, chat or AI memory documents.

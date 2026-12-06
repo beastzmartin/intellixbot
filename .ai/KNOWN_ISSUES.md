@@ -1,3 +1,14 @@
+## 63. OTP request limits turned off on the VPS test server (2026-12-06)
+
+- At the owner's request, `/opt/intellixbot/backend.env` sets `OTP_PHONE_MAX_REQUESTS_PER_HOUR`, `OTP_PHONE_MAX_REQUESTS_PER_DAY` and `OTP_IP_MAX_REQUESTS_PER_HOUR` to 1000000 (backup: `backend.env.bak-ratelimit`). The local `backend/.env` matches. The 60 s resend cooldown is unchanged.
+- **Before real users:** restore 5 / 15 / 30, or anyone can request unlimited SMS codes.
+
+## 62. Web frontend on Vercel (2026-12-06)
+
+- **VERCEL-001** (`DEPLOYMENT`): The backend is reached through a Cloudflare quick tunnel; its URL changes whenever the tunnel restarts. Update `NEXT_PUBLIC_API_BASE_URL` / `NEXT_PUBLIC_API_URL` in Vercel and redeploy each time, or host the backend on a stable domain.
+- **VERCEL-002** (`DEPLOYMENT`): Backend `CORS_ALLOWED_ORIGINS` must list `https://intellixbot-web-beast-tech-solutions.vercel.app`, or the browser blocks every API call.
+- **VERCEL-003** (`INFO`): Vercel production branch is `main` (behind `feat/mobile-app`); the current production deployment was triggered manually from `feat/mobile-app`.
+
 ## 61. Deep Integration: Attendance Module with HRMS (2026-12-05)
 
 - **DEEP-ATT-001** (`INFO` — deferred verification): Interactive signed-in web walkthrough (`/attendance`, `/attendance/settings`, `/attendance/corrections`, `/attendance/devices`, `/hrms/employees/[employeeId]`, `/hrms/payroll/runs`) and native mobile device walkthrough (`AttendanceHomeScreen`, `AttendanceHistoryScreen`, `HrmsEmployeeProfileScreen`) were not executed in a live browser/emulator during this session. Backend calculations, PG16 E2E multi-subscription workflows, Web `tsc` + `npm test`, and Mobile `tsc` + ESLint + Jest are all verified passing.
