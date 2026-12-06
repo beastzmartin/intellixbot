@@ -1,5 +1,9 @@
 # Active Task Specification
 
+## Completed (2026-12-06): Google Calendar → tasks (two-way sync on the Intellix.Bot calendar)
+- **Status**: `COMPLETED` in code; unit + PostgreSQL E2E (fake Google server) pass; deployed to the VPS. Not yet tried with a real Google account. `DEC-245`, `.ai/KNOWN_ISSUES.md` §66.
+- **Deliverables**: migration `20270101000000_calendar_google_import` (`sync_cursor`, link `origin`, index; `rollback.sql`); `listEvents` client; `readEvent`/`eventChanges`/`taskInputFromEvent` in `calendar-event.builder.ts`; `importEvents` + `CALENDAR_IMPORT` job in `GoogleCalendarService`; settings `importFromGoogle` / `importWorkspaceId` (DTO, OpenAPI, web `CalendarPanel`).
+
 ## Completed (2026-12-05): Deep Integration — Existing Attendance Module with HRMS (`backend/` + `web-frontend/` + `mobile-frontend/`)
 - **Status**: `COMPLETED` in code & verified via PG16 E2E + unit suites + Web/Mobile typecheck & tests (signed-in browser/device visual walkthrough deferred, §61). Report: `docs/product/HRMS_ATTENDANCE_DEEP_INTEGRATION_REPORT.md`; `DEC-232`–`DEC-234`.
 - **Deliverables**:

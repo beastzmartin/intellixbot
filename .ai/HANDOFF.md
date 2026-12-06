@@ -1,5 +1,9 @@
 # AI Agent Handoff Brief — 2026-12-05 (Deep Integration: Attendance Module with HRMS)
 
+## Google Calendar import — 2026-12-06
+- Branch `feat/gcal-import` (merged into `feat/mobile-app`): Google → app import for the Intellix.Bot calendar. Entry point `GoogleCalendarService.importEvents` (sweep every 2 min, `CALENDAR_IMPORT` job on connect / settings save / Sync now). `DEC-245`, §66.
+- VPS: `APP_WEB_URL` now set in `backend.env` (OAuth callbacks used to fall back to `http://localhost:3000`).
+
 ## Merge note — 2026-12-06 (Automation Studio into feat/mobile-app)
 - `feat/automation-studio-runtime` (Automation Studio Parts 2–4: runtime, wallet holds, simple + advanced canvas builder, workflow lifecycle) merged into `feat/mobile-app` so the web deploy shows `/automations`.
 - Conflicts were all "both sides added": `schema.prisma` (HRMS lifecycle models + automation models), `saas-core.module.ts` (`AllowancesService` + `CentralWalletService`), and `.ai/*` / `CHANGELOG.md` notes (both kept). Prisma schema valid.

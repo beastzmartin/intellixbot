@@ -1,5 +1,9 @@
 # Prioritized Next Steps Queue
 
+## Google Calendar import follow-ups (2026-12-06)
+1. **Live check**: add an event to the Intellix.Bot calendar in Google and confirm a task appears within ~2 minutes; edit its time in Google and confirm the task follows.
+2. **Optional**: import repeating events (one task per occurrence or a recurring task) if users ask for it.
+
 ## Deep Integration Follow-Ups (2026-12-05)
 1. **Interactive Web & Mobile QA**: Signed-in walkthrough across `/attendance`, `/attendance/settings`, `/attendance/corrections`, `/attendance/devices`, `/hrms/employees/[employeeId]` (`Attendance & shifts` tab), `/hrms/payroll/runs` (`Attendance cut-off` tab), and Mobile `AttendanceHomeScreen` / `HrmsEmployeeProfileScreen` in light & dark themes.
 2. **Optional Biometric Push Webhook**: If physical biometric hardware integration is prioritized later, add an authenticated ingestion webhook mapped into `AttendanceService` / `AttendanceSession` (`source: 'BIOMETRIC'`).

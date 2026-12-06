@@ -6670,6 +6670,7 @@ model IntegrationConnection {
   lastCheckedAt        DateTime? @map("last_checked_at")
   lastSuccessAt        DateTime? @map("last_success_at")
   lastSyncAt           DateTime? @map("last_sync_at")
+  syncCursor           String?   @map("sync_cursor") // Google Calendar: {calendarId, syncToken} for importing events
   lastError            String?   @map("last_error")
   lastErrorAt          DateTime? @map("last_error_at")
   consecutiveFailures  Int       @default(0) @map("consecutive_failures")
@@ -6792,6 +6793,7 @@ model CalendarEventLink {
   lastSyncedAt DateTime? @map("last_synced_at")
   lastError    String?   @map("last_error")
   failureCount Int       @default(0) @map("failure_count")
+  origin       String    @default("APP") // APP: task pushed to Google; GOOGLE: task created from a Google event
   createdAt    DateTime  @default(now()) @map("created_at")
   updatedAt    DateTime  @updatedAt @map("updated_at")
 
@@ -6800,6 +6802,7 @@ model CalendarEventLink {
   @@unique([connectionId, taskId])
   @@index([taskId])
   @@index([connectionId, status])
+  @@index([connectionId, externalId])
   @@map("calendar_event_links")
 }
 

@@ -6,6 +6,10 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Added (Google Calendar → tasks — 2026-12-06)
+- Events added to the Intellix.Bot calendar in Google become tasks assigned to the connected person; editing an event's title, time or length in Google updates its task. Deleting an event keeps the task; repeating events are skipped. New settings `importFromGoogle` (default on) and `importWorkspaceId`, shown under "From Google Calendar" in the calendar panel. Migration `20270101000000_calendar_google_import`.
+- OpenAPI regenerated; also picks up the `channel` path parameter on two platform notification routes that the contract was missing.
+
 ### Merged (Automation Studio into feat/mobile-app — 2026-12-06)
 - Merged `feat/automation-studio-runtime` (Automation Studio runtime, wallet holds, simple and advanced canvas builder, workflow lifecycle) into `feat/mobile-app`; resolved additive conflicts in `schema.prisma` and `saas-core.module.ts`; fixed web type errors in `lib/automations/graph.ts` and `AdvancedBuilder.tsx`.
 

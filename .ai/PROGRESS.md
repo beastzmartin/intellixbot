@@ -1,5 +1,9 @@
 # Project Milestone Progress & Verification Record
 
+## Google Calendar → tasks (2026-12-06)
+- **Status**: **COMPLETED** in code. Events added to the Intellix.Bot Google calendar become tasks; title/time edits there update the task; no loops or duplicates.
+- **Verified**: backend `tsc` clean (except the known `multi-workspace-rbac-hr.spec.ts:437` arity error already on `feat/mobile-app`); `test/unit/integrations-hub.spec.ts` 43/43; `test/e2e/integrations-hub.e2e-spec.ts` Google Calendar block 7/7 on `task_management_integrations_test`; web `tsc` + `next build` OK.
+
 ## Deep Integration — Attendance Module with HRMS (`backend/` + `web-frontend/` + `mobile-frontend/`) (2026-12-05)
 - **Status**: **COMPLETED** in code & verified on PostgreSQL 16 (interactive signed-in browser/device walkthrough deferred; `DEC-232`–`DEC-234`, `.ai/KNOWN_ISSUES.md` §61).
 - **Database & Schema (`backend/prisma/schema.prisma`, `backend/prisma/migrations/20261231010000_hrms_attendance_deep_integration/migration.sql` + `rollback.sql`)**:

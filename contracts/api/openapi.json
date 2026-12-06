@@ -44513,7 +44513,16 @@
       "put": {
         "operationId": "PlatformNotificationsController_updateChannel",
         "summary": "Update global notification channel availability, limits & routing",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "channel",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -44543,7 +44552,16 @@
       "post": {
         "operationId": "PlatformNotificationsController_emergencyKillSwitch",
         "summary": "Toggle emergency channel disable switch across entire platform",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "channel",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -73580,7 +73598,18 @@
       },
       "CalendarSettingsDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "importFromGoogle": {
+            "type": "boolean",
+            "description": "Events added to the Intellix.Bot calendar in Google become tasks; title and time edits there update the task.",
+            "default": true
+          },
+          "importWorkspaceId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Workspace for tasks made from Google events. Null: the only workspace in the sync filter, otherwise the workspace you used most recently."
+          }
+        }
       },
       "PolicyUpdateDto": {
         "type": "object",

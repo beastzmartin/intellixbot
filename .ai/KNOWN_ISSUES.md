@@ -1,5 +1,12 @@
 ## 61. Deep Integration: Attendance Module with HRMS (2026-12-05)
 
+## 66. Google Calendar → tasks import (2026-12-06)
+- Only the app's own "Intellix.Bot" Google calendar is read; events on the person's other calendars are not imported (needs the restricted `calendar.readonly` scope and Google app verification).
+- Repeating Google events are skipped. Deleting an event in Google keeps the task; the event comes back the next time the task changes.
+- Import is polled every 2 minutes from the sweep in one backend process; with several backend replicas each would poll (idempotency keys and links prevent duplicates, but calls repeat).
+- Not checked with a real Google account or in a signed-in browser; verified with the fake Google server in `test/e2e/integrations-hub.e2e-spec.ts`.
+- `google-calendar.service.ts` was already not Prettier-formatted (91 lint errors before this change); new code follows the file's style.
+
 - **DEEP-ATT-001** (`INFO` — deferred verification): Interactive signed-in web walkthrough (`/attendance`, `/attendance/settings`, `/attendance/corrections`, `/attendance/devices`, `/hrms/employees/[employeeId]`, `/hrms/payroll/runs`) and native mobile device walkthrough (`AttendanceHomeScreen`, `AttendanceHistoryScreen`, `HrmsEmployeeProfileScreen`) were not executed in a live browser/emulator during this session. Backend calculations, PG16 E2E multi-subscription workflows, Web `tsc` + `npm test`, and Mobile `tsc` + ESLint + Jest are all verified passing.
 - **DEEP-ATT-002** (`INFO` — by design): Physical biometric hardware middleware (`ZKTeco`/`Anviz`/`Hikvision` push listeners) is not part of this deployment; `/attendance/devices` renders live 30-day capture source counts across Web/Mobile, Location GPS geofencing, Leave sync, and HR manual/regularizations while displaying `INTEGRATION_NOT_CONFIGURED` honestly for hardware terminals (`DEC-234`).
 
