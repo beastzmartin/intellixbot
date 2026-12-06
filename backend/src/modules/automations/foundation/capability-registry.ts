@@ -88,6 +88,10 @@ export interface CapabilityDescriptor {
   implementation: CapabilityImplementation;
   /** The type name the pre-Studio rule engine stores for the same behaviour. */
   legacyType?: string;
+  /** Exits besides `next` (e.g. `timeout`, `fallback`, `approved`). Conditions always use true/false. */
+  ports?: readonly string[];
+  /** Output names that are only known per rule (e.g. webhook `payload.<field>`): any name with these prefixes. */
+  dynamicOutputPrefixes?: readonly string[];
   /** Extra checks on configuration beyond field types. Never serialized to clients. */
   validateConfig?: (config: JsonObject) => Array<{ path: string; message: string; code?: string }>;
 }

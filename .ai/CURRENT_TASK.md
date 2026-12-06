@@ -28,6 +28,31 @@
 - **Deliverables**: backend `prisma/schema.prisma` (`PlatformAllowanceGrant` only), migrations `20261230000000_platform_allowances` and `20261230010000_platform_allowance_periods`, `saas/platform/saas-scheduler.service.ts`, `saas/core/allowances.service.ts` (new), `saas/core/saas-core.module.ts`, `saas/core/platform-settings.service.ts`, `saas/core/entitlements.service.ts`, `saas/billing/billing.service.ts`, `saas/modular/{modular-billing,modular-portal,modular-admin}.service.ts`, `saas/modular/modular.controllers.ts`, `workspaces/services/workspaces.service.ts`, seat-limit messages in `invitations/services/invitations.service.ts` and `people/services/account-provisioning.service.ts`, `user-context/constants/navigation-registry.constant.ts`, `test/unit/platform-allowances.spec.ts`; `contracts/api/openapi.json`; web `app/settings/page.tsx`, `app/billing/page.tsx`, `components/billing/ModularBilling.tsx`, `components/admin/pages/billing.tsx`, `lib/api/billing.api.ts`, `lib/navigation/navigation-fallback.ts`, `lib/navigation/navigation-registry.ts`; mobile `src/api/generated/openapi.ts`.
 - **Verification**: see `.ai/PROGRESS.md` (same date).
 
+
+## Completed (2026-12-05): Automation Studio Part 4 — advanced builder and workflow lifecycle
+
+- **Status**: `COMPLETED`, same branch/worktree as Parts 2–3, uncommitted.
+- **Deliverables**: see `.ai/HANDOFF.md` (Part 4 entry) and `docs/architecture/AUTOMATION_STUDIO_ADVANCED.md`.
+- **Verification**: `.ai/PROGRESS.md` (Part 4 entry).
+
+---
+
+## Completed (2026-12-05): Automation Studio Part 3 — dashboard, simple builder and publishing
+
+- **Status**: `COMPLETED`, same branch/worktree as Part 2, uncommitted.
+- **Deliverables**: `backend/src/modules/automations/runtime/automation-catalog.service.ts`, edits in `automation-runtime.controller.ts`, `automation-runtime.dto.ts`, `automation-studio.service.ts`, `condition-evaluator.ts`, `automations.module.ts`, `foundation/automation-foundation.service.ts`, `services/automations.service.ts`; test `backend/test/e2e/automation-studio-builder-api-postgres.e2e-spec.ts`; web `src/app/automations/page.tsx`, `src/app/automations/new/page.tsx`, `src/app/automations/[ruleId]/page.tsx`, `src/components/automations/AutomationBuilder.tsx`, `src/components/automations/RunsChart.tsx`, `src/lib/automations/studio.ts`, `src/lib/api/automation-studio.api.ts`, `tests/unit/automation-studio-simple.test.ts`; `contracts/api/openapi.json`; mobile `src/api/generated/openapi.ts`; `docs/architecture/AUTOMATION_STUDIO_BUILDER.md`.
+- **Verification**: `.ai/PROGRESS.md` and the doc §7.
+
+---
+
+## Completed (2026-12-05): Automation Studio Part 2 — durable runtime and financially safe execution
+
+- **Status**: `COMPLETED`, branch `feat/automation-studio-runtime` (worktree `/Users/muzammil/Documents/tms-automation-runtime`), not merged. Central Wallet contract `PROPOSED` pending owner review (DEC-230).
+- **Deliverables**: `backend/prisma/migrations/20261230000000_automation_runtime_wallet_holds/`, `backend/prisma/rollbacks/20261230000000_automation_runtime_wallet_holds.down.sql`, `backend/prisma/schema.prisma` (9 models + 2 back-relations), `backend/src/modules/saas/core/central-wallet.service.ts`, `wallets.service.ts`, `saas-core.module.ts`, `backend/src/modules/automations/runtime/*` (runtime, studio, controller, DTOs, capabilities, registrar, executors, conditions, schedule, retry, redact, types), foundation edits (ports, node runtime policy, executor registry), `automations.service.ts` (`runStudioAction`), `automations.module.ts`, tests `test/unit/automation-runtime-units.spec.ts`, `test/e2e/automation-runtime-postgres.e2e-spec.ts`, `contracts/api/openapi.json`, `mobile-frontend/src/api/generated/openapi.ts`, `docs/architecture/AUTOMATION_STUDIO_RUNTIME.md`.
+- **Verification**: see `.ai/PROGRESS.md` and the doc §7.
+
+---
+
 ## Completed (2026-12-05): Automation Studio Part 1 — audit, wallet compatibility and foundation
 
 - **Status**: `COMPLETED` (foundation), `BLOCKED` for paid execution (AUTO-BLK-001). Uncommitted on `feat/mobile-app` (other sessions' files are also uncommitted there; commit only the paths listed below).

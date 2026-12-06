@@ -1,5 +1,12 @@
 # AI Agent Handoff Brief — 2026-12-05 (Deep Integration: Attendance Module with HRMS)
 
+## Merge note — 2026-12-06 (Automation Studio into feat/mobile-app)
+- `feat/automation-studio-runtime` (Automation Studio Parts 2–4: runtime, wallet holds, simple + advanced canvas builder, workflow lifecycle) merged into `feat/mobile-app` so the web deploy shows `/automations`.
+- Conflicts were all "both sides added": `schema.prisma` (HRMS lifecycle models + automation models), `saas-core.module.ts` (`AllowancesService` + `CentralWalletService`), and `.ai/*` / `CHANGELOG.md` notes (both kept). Prisma schema valid.
+- Fixed three web type errors that came from the automation branch (`lib/automations/graph.ts` Set spreads → `Array.from`; `AdvancedBuilder.tsx` NOT-group default leaf cast). Web `tsc` clean, `next build` OK.
+- Known pre-existing: `backend/test/unit/multi-workspace-rbac-hr.spec.ts:437` `EmployeesService` arity error (already on feat/mobile-app before the merge).
+- Deploy: VPS backend needs redeploy + `migrate` (new migrations `20261230000000_automation_runtime_wallet_holds`, `20261231000000_automation_version_lineage`).
+
 ## State
 - **Deep Integration (Existing Attendance Module with HRMS)** is implemented end-to-end across `backend/`, `web-frontend/`, and `mobile-frontend/`. Report: `docs/product/HRMS_ATTENDANCE_DEEP_INTEGRATION_REPORT.md`; `DEC-232`–`DEC-234`; `.ai/KNOWN_ISSUES.md` §61.
 - **Database**: `20261231010000_hrms_attendance_deep_integration` (`rollback.sql` included) applied cleanly to both `task_management_dev` and `task_management_hierarchy_test` (51 migrations). Note `task_management_hrms_test` was not separately migrated because `.env` points to `task_management_dev` and PG16 E2E fixture targets `task_management_hierarchy_test`.
@@ -42,6 +49,44 @@
 - Workspace Settings → Integrations no longer stores platform channels; `integrationConfigs` writes are refused. Customers use the Integrations hub for their own WhatsApp API and SMTP.
 - Migration `20261230000000_platform_allowances` is applied on `task_management_dev`; disposable `task_management_allowances_test` can be dropped.
 - **Next**: owner sets monthly prices; signed-in walkthrough (ALW-004).
+
+---
+
+
+# AI Agent Handoff Brief — 2026-12-05 (Automation Studio Part 4: advanced builder and lifecycle)
+
+## State
+- Parts 1–4 live together, uncommitted, on `feat/automation-studio-runtime` in `/Users/muzammil/Documents/tms-automation-runtime`.
+- Read first: `docs/architecture/AUTOMATION_STUDIO_ADVANCED.md` (web canvas, endpoints, join semantics, validation codes, versions/rollback, sub-workflow checks, cost bounds, fixtures, keyboard evidence, Part 5 handoff), DEC-237–240, known issues §62.
+- Changed backend: `foundation/graph-analysis.ts` (new), `foundation/definition-diff.ts` (new), `foundation/definition-validator.ts`, `foundation/workflow-definition.ts` (join policy, semantic hash), `runtime/automation-studio.service.ts` (publishChecks, checkPublish, listVersions, getVersion, compare, rollback, sub-workflow chain), `runtime/automation-catalog.service.ts` (reach, costBounds, range), `runtime/automation-runtime.service.ts` (join ALL, WAITING status fix), controller + DTOs, `prisma/schema.prisma`, migration `20261231000000_automation_version_lineage` + rollback; tests `test/unit/automation-advanced-graph.spec.ts`, `test/e2e/automation-advanced-builder-postgres.e2e-spec.ts`, fixtures `test/fixtures/automation-graph.fixtures.ts`.
+- Changed web: `components/automations/AdvancedBuilder.tsx` (new), `lib/automations/graph.ts` (new), `lib/api/automation-studio.api.ts`, `components/automations/AutomationBuilder.tsx` (exports + links), routes `app/automations/[ruleId]/advanced`, `app/automations/new/advanced`; test `tests/unit/automation-advanced-graph.test.ts`.
+- Changed mobile: `features/automations/types/studioDefinition.ts` (new), `features/automations/index.ts`, `api/generated/openapi.ts`; test `tests/unit/automation-studio-definition.test.ts`. Contract: `contracts/api/openapi.json` (+5 paths, additions only).
+- Migration applied only to `task_management_automation_rt_test`.
+- `web-frontend/node_modules` and `mobile-frontend/node_modules` are symlinks to the main folder while testing: remove before committing.
+- **Owner**: approve DEC-230; decide on committing/merging the branch.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-05 (Automation Studio Part 3: dashboard and simple builder)
+
+## State
+- Parts 1–3 live together, uncommitted, on `feat/automation-studio-runtime` in `/Users/muzammil/Documents/tms-automation-runtime` (the main folder is busy with another session).
+- Read first: `docs/architecture/AUTOMATION_STUDIO_BUILDER.md` (routes, endpoints, simple-mode compatibility rules, quote/error payloads, representative definitions, deferred cases, verification), then the Part 2 runtime doc.
+- Part 4 (advanced builder) must keep DEC-234: simple mode never rewrites advanced graphs; both builders read and write the same v1 definition through `GET /automations/:id/definition` and `PUT /automations/:id/draft` (revision CAS).
+- Browser checks: build the backend in the worktree, copy `backend/.env` in only for the run (delete it after), API on :4106 and `next dev -p 3106` with `NEXT_PUBLIC_API_BASE_URL=http://localhost:4106/api/v1`, own `*_test` DB; sign in from the web tab with `/auth/send-otp` + `/auth/verify-otp` and `DEFAULT_TEST_OTP`.
+- **Owner**: approve DEC-230 (wallet holds); decide on committing/merging the branch.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-05 (Automation Studio Part 2: runtime)
+
+## State
+- Built in worktree `/Users/muzammil/Documents/tms-automation-runtime` on branch `feat/automation-studio-runtime` (from `fc896fd`), because another session was editing the main folder. Its `backend/node_modules` links to the main folder's packages except `@prisma` and `.prisma`, which are copies (so `prisma generate` here cannot change the main folder's client).
+- Read first: `docs/architecture/AUTOMATION_STUDIO_RUNTIME.md` (contracts, state transitions, idempotency scope, receipt mapping, bounds), DEC-230–233, `.ai/KNOWN_ISSUES.md` §60.
+- Migration `20261230000000_automation_runtime_wallet_holds` is applied only to the disposable `task_management_automation_rt_test` / `task_management_automation_test`, not to `task_management_dev`.
+- Run E2E from the worktree with `TEST_DATABASE_URL=<…_test>`, `DOTENV_CONFIG_PATH=<main backend .env>` and `NODE_OPTIONS="-r dotenv/config"`; never preload `.env` for unit runs (AUTO-RT-009).
+- **Blocked / owner**: approve DEC-230 (Central Wallet contract via holds). Paid production steps wait for Part 6 providers and chargeability policies.
+- **Next**: review and merge the branch; Part 3 builders and run screens.
 
 ---
 

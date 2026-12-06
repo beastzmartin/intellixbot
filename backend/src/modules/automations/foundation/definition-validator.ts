@@ -4,6 +4,7 @@ import {
   FieldSpec,
   UnavailableReason,
 } from './capability-registry';
+import { analyzeGraph, GraphFacts, joinOf } from './graph-analysis';
 import {
   ancestors,
   collectVariableReferences,
@@ -145,11 +146,63 @@ export function validateAgainstRegistry(
     }
   });
 
+  // Ports must be declared by the capability; FALLBACK needs a fallback exit
+  def.edges.forEach((e, i) => {
+    const from = def.nodes.find((n) => n.id === e.from);
+    const d = from ? descriptors.get(from.id) : undefined;
+    if (!from || !d || from.kind === 'CONDITION') return;
+    const port = e.port ?? 'next';
+    const allowed = ['next', ...(d.ports || [])];
+    if (!allowed.includes(port)) {
+      issues.push(
+        err(
+          'EDGE_PORT_INVALID',
+          `edges[${i}].port`,
+          `${d.title} leaves through ${allowed.join(', ')}.`,
+        ),
+      );
+    }
+  });
+  def.nodes.forEach((node, i) => {
+    const d = descriptors.get(node.id);
+    if (
+      node.runtime?.onInsufficientFunds === 'FALLBACK' &&
+      !def.edges.some((e) => e.from === node.id && e.port === 'fallback')
+    ) {
+      issues.push(
+        err(
+          'FALLBACK_EXIT_MISSING',
+          `nodes[${i}].runtime`,
+          'Draw the fallback path this step should take.',
+        ),
+      );
+    }
+    if (node.runtime?.onInsufficientFunds && d && d.billing.mode !== 'PER_USE') {
+      issues.push(
+        warn('FUNDS_POLICY_UNUSED', `nodes[${i}].runtime`, `${d.title} is not charged per use.`),
+      );
+    }
+    if (opts.engine === 'LEGACY' && node.runtime) {
+      issues.push(
+        err(
+          'RUNTIME_POLICY_NOT_IN_LEGACY_ENGINE',
+          `nodes[${i}].runtime`,
+          'Classic rules have no step policies.',
+        ),
+      );
+    }
+  });
+
+  // Branches, joins and paths (docs/architecture/AUTOMATION_STUDIO_ADVANCED.md §3)
+  const facts = analyzeGraph(def, (id) => altPortsOf(def, id, descriptors));
+  issues.push(...pathIssues(def, facts, descriptors));
+
   // Variable references: only upstream nodes and declared outputs
   const triggerDescriptor = triggerNode ? descriptors.get(triggerNode.id) : undefined;
   def.nodes.forEach((node, i) => {
     const d = descriptors.get(node.id);
     const upstream = ancestors(def, node.id);
+    const sure = facts.guaranteed.get(node.id);
     for (const ref of collectVariableReferences(node.config, `nodes[${i}].config`)) {
       const parsed = parseVariableReference(ref.raw);
       if (!parsed) {
@@ -182,7 +235,11 @@ export function validateAgainstRegistry(
       }
       const name = parsed.path.join('.');
       if (parsed.source === 'trigger') {
-        if (triggerDescriptor && !triggerDescriptor.outputs.some((o) => o.name === name)) {
+        if (
+          triggerDescriptor &&
+          !triggerDescriptor.outputs.some((o) => o.name === name) &&
+          !(triggerDescriptor.dynamicOutputPrefixes || []).some((p) => name.startsWith(p))
+        ) {
           issues.push(
             err('VARIABLE_UNKNOWN', ref.path, `The trigger provides no variable "${name}".`),
           );
@@ -212,6 +269,15 @@ export function validateAgainstRegistry(
           issues.push(
             err('VARIABLE_OUTPUT_UNKNOWN', ref.path, `"${source.id}" has no output "${name}".`),
           );
+        } else if (sure && !sure.has(source.id)) {
+          // Upstream on some path only: on the other branch it never ran and its output is missing
+          issues.push(
+            err(
+              'VARIABLE_NOT_ON_ALL_PATHS',
+              ref.path,
+              `"${source.id}" does not run on every path to "${node.id}", so its output may be missing. Use it only after a join set to ALL, or on the same branch.`,
+            ),
+          );
         }
       }
     }
@@ -230,6 +296,62 @@ export function validateAgainstRegistry(
   });
 
   return { valid: !issues.some((x) => x.severity === 'ERROR'), issues };
+}
+
+/**
+ * Exits a node may take besides `next`: a condition always branches; waits and sub-workflows can leave through their
+ * declared ports; a paid step leaves through `fallback` only under a FALLBACK funds policy.
+ */
+export function altPortsOf(
+  def: Pick<WorkflowDefinition, 'nodes'>,
+  nodeId: string,
+  descriptors: Map<string, CapabilityDescriptor>,
+): string[] {
+  const n = def.nodes.find((x) => x.id === nodeId);
+  if (!n) return [];
+  if (n.kind === 'CONDITION') return ['true', 'false'];
+  const ports = descriptors.get(nodeId)?.ports || [];
+  return ports.filter((p) => p !== 'fallback' || n.runtime?.onInsufficientFunds === 'FALLBACK');
+}
+
+function pathIssues(
+  def: WorkflowDefinition,
+  facts: GraphFacts,
+  descriptors: Map<string, CapabilityDescriptor>,
+): DefinitionIssue[] {
+  const out: DefinitionIssue[] = [];
+  if (!facts.order) return out;
+  def.nodes.forEach((n, i) => {
+    const incoming = def.edges.filter((e) => e.to === n.id);
+    if (n.runtime?.join && incoming.length < 2) {
+      out.push(warn('JOIN_POLICY_UNUSED', `nodes[${i}].runtime.join`, 'Only one path leads here.'));
+    }
+    const exclusive = facts.exclusiveInputs.get(n.id) || [];
+    if (joinOf(n) === 'ALL' && exclusive.length) {
+      const [a, b] = exclusive[0];
+      out.push(
+        err(
+          'JOIN_ALL_UNSATISFIABLE',
+          `nodes[${i}].runtime.join`,
+          `"${n.id}" waits for all paths, but the paths from "${a.from}" and "${b.from}" never both run. Use ANY.`,
+        ),
+      );
+    }
+    const d = descriptors.get(n.id);
+    if (
+      d?.ports?.includes('timeout') &&
+      !def.edges.some((e) => e.from === n.id && e.port === 'timeout')
+    ) {
+      out.push(
+        warn(
+          'TIMEOUT_PATH_MISSING',
+          `nodes[${i}]`,
+          `If "${n.name || n.id}" times out the run fails. Draw a timeout path to escalate instead.`,
+        ),
+      );
+    }
+  });
+  return out;
 }
 
 function checkFields(

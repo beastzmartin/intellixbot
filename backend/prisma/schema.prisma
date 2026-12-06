@@ -2408,6 +2408,7 @@ model AutomationRule {
   creator    User                    @relation("AutomationRuleCreator", fields: [createdById], references: [id], onDelete: Cascade)
   versions   AutomationRuleVersion[]
   executions AutomationExecution[]
+  runs       AutomationRun[]
 
   @@index([workspaceId, status])
   @@index([scopeType, scopeId])
@@ -2417,23 +2418,27 @@ model AutomationRule {
 
 /// Immutable version history for automation rules
 model AutomationRuleVersion {
-  id              String   @id @default(uuid())
-  ruleId          String   @map("rule_id")
-  version         Int
-  triggerConfig   String   @map("trigger_config") // JSON string: triggerType, options
-  conditionConfig String?  @map("condition_config") // JSON string: nested conditions
-  actionConfig    String   @map("action_config") // JSON string: ordered actions
-  createdById     String   @map("created_by_id")
-  createdAt       DateTime @default(now()) @map("created_at")
-  publishedAt     DateTime @default(now()) @map("published_at")
+  id                  String   @id @default(uuid())
+  ruleId              String   @map("rule_id")
+  version             Int
+  triggerConfig       String   @map("trigger_config") // JSON string: triggerType, options
+  conditionConfig     String?  @map("condition_config") // JSON string: nested conditions
+  actionConfig        String   @map("action_config") // JSON string: ordered actions
+  createdById         String   @map("created_by_id")
+  createdAt           DateTime @default(now()) @map("created_at")
+  publishedAt         DateTime @default(now()) @map("published_at")
   /// Automation Studio schema v1 document for this version (null until backfilled for pre-Studio versions).
-  definition      Json?
-  schemaVersion   Int?     @map("schema_version")
+  definition          Json?
+  schemaVersion       Int?     @map("schema_version")
   /// sha256 of the definition without presentation metadata.
-  definitionHash  String?  @map("definition_hash")
+  definitionHash      String?  @map("definition_hash")
+  /// Version a rollback re-published (Automation Studio Part 4); null for ordinary publishes.
+  restoredFromVersion Int?     @map("restored_from_version")
+  changeNote          String?  @map("change_note")
 
   rule       AutomationRule        @relation(fields: [ruleId], references: [id], onDelete: Cascade)
   executions AutomationExecution[]
+  runs       AutomationRun[]
 
   @@unique([ruleId, version])
   @@map("automation_rule_versions")
@@ -8388,61 +8393,61 @@ model HrmsPayrollInput {
 }
 
 model HrmsPayrollRun {
-  id                     String    @id @default(uuid())
-  workspaceId            String    @map("workspace_id")
-  runNumber              String    @map("run_number")
-  runType                String    @default("REGULAR") @map("run_type") // REGULAR, OFF_CYCLE, FULL_AND_FINAL, CORRECTION, REVERSAL
-  periodKey              String    @map("period_key") // YYYY-MM
-  periodStart            DateTime  @map("period_start")
-  periodEnd              DateTime  @map("period_end")
+  id                         String    @id @default(uuid())
+  workspaceId                String    @map("workspace_id")
+  runNumber                  String    @map("run_number")
+  runType                    String    @default("REGULAR") @map("run_type") // REGULAR, OFF_CYCLE, FULL_AND_FINAL, CORRECTION, REVERSAL
+  periodKey                  String    @map("period_key") // YYYY-MM
+  periodStart                DateTime  @map("period_start")
+  periodEnd                  DateTime  @map("period_end")
   cutoffDate                 DateTime? @map("cutoff_date")
   attendanceCutoffAt         DateTime? @map("attendance_cutoff_at")
   attendanceReconciledAt     DateTime? @map("attendance_reconciled_at")
   attendanceReconciledById   String?   @map("attendance_reconciled_by_id")
   unresolvedDiscrepancyCount Int       @default(0) @map("unresolved_discrepancy_count")
   payDate                    DateTime? @map("pay_date")
-  legalEntityId          String?   @map("legal_entity_id")
-  branchId               String?   @map("branch_id")
-  departmentId           String?   @map("department_id")
-  currency               String    @default("INR")
-  status                 String    @default("DRAFT") // DRAFT, VALIDATING, CALCULATED, PENDING_APPROVAL, APPROVED, LOCKED, FINALIZED, REVERSED, CANCELLED
-  employeeCount          Int       @default(0) @map("employee_count")
-  exceptionCount         Int       @default(0) @map("exception_count")
-  totalGross             Decimal   @default(0) @map("total_gross") @db.Decimal(16, 2)
-  totalEarnings          Decimal   @default(0) @map("total_earnings") @db.Decimal(16, 2)
-  totalDeductions        Decimal   @default(0) @map("total_deductions") @db.Decimal(16, 2)
-  totalStatutoryEmployee Decimal   @default(0) @map("total_statutory_employee") @db.Decimal(16, 2)
-  totalStatutoryEmployer Decimal   @default(0) @map("total_statutory_employer") @db.Decimal(16, 2)
-  totalReimbursements    Decimal   @default(0) @map("total_reimbursements") @db.Decimal(16, 2)
-  totalLoanRecovery      Decimal   @default(0) @map("total_loan_recovery") @db.Decimal(16, 2)
-  totalArrears           Decimal   @default(0) @map("total_arrears") @db.Decimal(16, 2)
-  totalNetPay            Decimal   @default(0) @map("total_net_pay") @db.Decimal(16, 2)
-  totalCtcCost           Decimal   @default(0) @map("total_ctc_cost") @db.Decimal(16, 2)
-  statutorySnapshot      Json?     @map("statutory_snapshot")
-  exceptionsSummary      Json?     @map("exceptions_summary")
-  varianceSummary        Json?     @map("variance_summary")
-  snapshotHash           String?   @map("snapshot_hash")
-  idempotencyKey         String?   @map("idempotency_key")
-  approvalRequestId      String?   @map("approval_request_id")
-  reversesRunId          String?   @map("reverses_run_id")
-  correctsRunId          String?   @map("corrects_run_id")
-  reversedByRunId        String?   @map("reversed_by_run_id")
-  preparedById           String    @map("prepared_by_id")
-  calculatedAt           DateTime? @map("calculated_at")
-  submittedAt            DateTime? @map("submitted_at")
-  approvedById           String?   @map("approved_by_id")
-  approvedAt             DateTime? @map("approved_at")
-  lockedById             String?   @map("locked_by_id")
-  lockedAt               DateTime? @map("locked_at")
-  finalizedById          String?   @map("finalized_by_id")
-  finalizedAt            DateTime? @map("finalized_at")
-  notes                  String?
-  createdAt              DateTime  @default(now()) @map("created_at")
-  updatedAt              DateTime  @updatedAt @map("updated_at")
+  legalEntityId              String?   @map("legal_entity_id")
+  branchId                   String?   @map("branch_id")
+  departmentId               String?   @map("department_id")
+  currency                   String    @default("INR")
+  status                     String    @default("DRAFT") // DRAFT, VALIDATING, CALCULATED, PENDING_APPROVAL, APPROVED, LOCKED, FINALIZED, REVERSED, CANCELLED
+  employeeCount              Int       @default(0) @map("employee_count")
+  exceptionCount             Int       @default(0) @map("exception_count")
+  totalGross                 Decimal   @default(0) @map("total_gross") @db.Decimal(16, 2)
+  totalEarnings              Decimal   @default(0) @map("total_earnings") @db.Decimal(16, 2)
+  totalDeductions            Decimal   @default(0) @map("total_deductions") @db.Decimal(16, 2)
+  totalStatutoryEmployee     Decimal   @default(0) @map("total_statutory_employee") @db.Decimal(16, 2)
+  totalStatutoryEmployer     Decimal   @default(0) @map("total_statutory_employer") @db.Decimal(16, 2)
+  totalReimbursements        Decimal   @default(0) @map("total_reimbursements") @db.Decimal(16, 2)
+  totalLoanRecovery          Decimal   @default(0) @map("total_loan_recovery") @db.Decimal(16, 2)
+  totalArrears               Decimal   @default(0) @map("total_arrears") @db.Decimal(16, 2)
+  totalNetPay                Decimal   @default(0) @map("total_net_pay") @db.Decimal(16, 2)
+  totalCtcCost               Decimal   @default(0) @map("total_ctc_cost") @db.Decimal(16, 2)
+  statutorySnapshot          Json?     @map("statutory_snapshot")
+  exceptionsSummary          Json?     @map("exceptions_summary")
+  varianceSummary            Json?     @map("variance_summary")
+  snapshotHash               String?   @map("snapshot_hash")
+  idempotencyKey             String?   @map("idempotency_key")
+  approvalRequestId          String?   @map("approval_request_id")
+  reversesRunId              String?   @map("reverses_run_id")
+  correctsRunId              String?   @map("corrects_run_id")
+  reversedByRunId            String?   @map("reversed_by_run_id")
+  preparedById               String    @map("prepared_by_id")
+  calculatedAt               DateTime? @map("calculated_at")
+  submittedAt                DateTime? @map("submitted_at")
+  approvedById               String?   @map("approved_by_id")
+  approvedAt                 DateTime? @map("approved_at")
+  lockedById                 String?   @map("locked_by_id")
+  lockedAt                   DateTime? @map("locked_at")
+  finalizedById              String?   @map("finalized_by_id")
+  finalizedAt                DateTime? @map("finalized_at")
+  notes                      String?
+  createdAt                  DateTime  @default(now()) @map("created_at")
+  updatedAt                  DateTime  @updatedAt @map("updated_at")
 
-  workspace         Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  items             HrmsPayrollRunItem[]
-  adjustments       HrmsPayrollAdjustment[]
+  workspace               Workspace                    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  items                   HrmsPayrollRunItem[]
+  adjustments             HrmsPayrollAdjustment[]
   payslips                HrmsPayslip[]
   bankExportBatches       HrmsBankExportBatch[]
   retroAdjustmentsApplied HrmsPayrollRetroAdjustment[]
@@ -9578,8 +9583,8 @@ model HrmsTaxDeclaration {
   fiscalYear          String    @map("fiscal_year")
   taxRegime           String    @default("NEW_REGIME") @map("tax_regime") // NEW_REGIME, OLD_REGIME
   declarationsJson    Json      @default("{}") @map("declarations_json")
-  totalDeclaredAmount Decimal   @default(0) @db.Decimal(14, 2) @map("total_declared_amount")
-  verifiedAmount      Decimal?  @db.Decimal(14, 2) @map("verified_amount")
+  totalDeclaredAmount Decimal   @default(0) @map("total_declared_amount") @db.Decimal(14, 2)
+  verifiedAmount      Decimal?  @map("verified_amount") @db.Decimal(14, 2)
   proofAssetIds       Json?     @map("proof_asset_ids")
   status              String    @default("DRAFT") // DRAFT, SUBMITTED, VERIFIED, REJECTED
   verifiedById        String?   @map("verified_by_id")
@@ -9694,20 +9699,235 @@ model HrmsTeamTransferRequest {
 }
 
 model HrmsAutomationRunLog {
-  id                    String   @id @default(uuid())
-  workspaceId           String   @map("workspace_id")
-  triggerMode           String   @default("SCHEDULED") @map("trigger_mode") // SCHEDULED, MANUAL
-  triggeredById         String?  @map("triggered_by_id")
-  eventsEvaluated       Int      @default(0) @map("events_evaluated")
-  notificationsDispatched Int    @default(0) @map("notifications_dispatched")
-  deduplicatedSkips     Int      @default(0) @map("deduplicated_skips")
-  errorsCount           Int      @default(0) @map("errors_count")
-  summaryJson           Json?    @map("summary_json")
-  durationMs            Int      @default(0) @map("duration_ms")
-  createdAt             DateTime @default(now()) @map("created_at")
+  id                      String   @id @default(uuid())
+  workspaceId             String   @map("workspace_id")
+  triggerMode             String   @default("SCHEDULED") @map("trigger_mode") // SCHEDULED, MANUAL
+  triggeredById           String?  @map("triggered_by_id")
+  eventsEvaluated         Int      @default(0) @map("events_evaluated")
+  notificationsDispatched Int      @default(0) @map("notifications_dispatched")
+  deduplicatedSkips       Int      @default(0) @map("deduplicated_skips")
+  errorsCount             Int      @default(0) @map("errors_count")
+  summaryJson             Json?    @map("summary_json")
+  durationMs              Int      @default(0) @map("duration_ms")
+  createdAt               DateTime @default(now()) @map("created_at")
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@index([workspaceId, createdAt])
   @@map("hrms_automation_run_logs")
+}
+
+/// Automation Studio runtime (Part 2). One row per logical run of a pinned published version.
+model AutomationRun {
+  id                String    @id @default(uuid())
+  workspaceId       String    @map("workspace_id")
+  ruleId            String    @map("rule_id")
+  versionId         String    @map("version_id")
+  /// sha256(versionId:sourceEventId) for events; manual/schedule/webhook keys are derived the same way
+  executionKey      String    @unique @map("execution_key")
+  triggerKind       String    @map("trigger_kind") // EVENT, MANUAL, SCHEDULE, WEBHOOK, SUBWORKFLOW
+  triggerNodeId     String    @map("trigger_node_id")
+  sourceEventId     String?   @map("source_event_id")
+  sourceEventType   String?   @map("source_event_type")
+  resourceType      String?   @map("resource_type")
+  resourceId        String?   @map("resource_id")
+  principalId       String    @map("principal_id")
+  status            String    @default("QUEUED") // QUEUED, RUNNING, WAITING, PAUSED, SUCCEEDED, FAILED, CANCELLED, EXPIRED
+  billingStatus     String    @default("NONE") @map("billing_status") // NONE, OPEN, SETTLED, REVIEW
+  correlationId     String    @map("correlation_id")
+  causationId       String?   @map("causation_id")
+  chainDepth        Int       @default(0) @map("chain_depth")
+  parentRunId       String?   @map("parent_run_id")
+  parentStepId      String?   @map("parent_step_id")
+  envelope          Json
+  context           Json      @default("{}")
+  deadlineAt        DateTime  @map("deadline_at")
+  startedAt         DateTime? @map("started_at")
+  finishedAt        DateTime? @map("finished_at")
+  cancelRequestedAt DateTime? @map("cancel_requested_at")
+  cancelledById     String?   @map("cancelled_by_id")
+  pausedReason      String?   @map("paused_reason")
+  /// When the run last paused (runtime clock); stale paused runs expire from here
+  pausedAt          DateTime? @map("paused_at")
+  failureCode       String?   @map("failure_code")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  rule    AutomationRule        @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  version AutomationRuleVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+  steps   AutomationStepRun[]
+
+  @@index([workspaceId, status, createdAt])
+  @@index([ruleId, createdAt])
+  @@index([status, deadlineAt])
+  @@map("automation_runs")
+}
+
+/// One logical step instance (node + iteration). Claimed atomically by workers.
+model AutomationStepRun {
+  id                   String    @id @default(uuid())
+  runId                String    @map("run_id")
+  workspaceId          String    @map("workspace_id")
+  nodeId               String    @map("node_id")
+  iterationKey         String    @default("") @map("iteration_key")
+  capabilityKey        String    @map("capability_key")
+  capabilityVersion    Int       @map("capability_version")
+  status               String    @default("PENDING") // PENDING, READY, RUNNING, WAITING, SUCCEEDED, FAILED, SKIPPED, CANCELLED, HELD, DEAD_LETTER
+  dueAt                DateTime? @map("due_at")
+  attemptCount         Int       @default(0) @map("attempt_count")
+  maxAttempts          Int       @default(3) @map("max_attempts")
+  claimedBy            String?   @map("claimed_by")
+  claimExpiresAt       DateTime? @map("claim_expires_at")
+  waitKind             String?   @map("wait_kind") // DELAY, EVENT, APPROVAL, SUBWORKFLOW
+  waitKey              String?   @map("wait_key")
+  waitSince            DateTime? @map("wait_since")
+  waitDeadlineAt       DateTime? @map("wait_deadline_at")
+  satisfiedByEventId   String?   @map("satisfied_by_event_id")
+  takenPort            String?   @map("taken_port")
+  heldReason           String?   @map("held_reason")
+  output               Json?
+  failureCode          String?   @map("failure_code")
+  /// Idempotency identity of the one logical (possibly billable) operation of this step instance
+  operationKey         String    @unique @map("operation_key")
+  billingState         String    @default("NONE") @map("billing_state") // NONE, FREE, INCLUDED, HELD, COMMITTED, RELEASED, REFUNDED, REVIEW
+  holdReference        String?   @map("hold_reference")
+  receipt              Json?
+  providerDispatchedAt DateTime? @map("provider_dispatched_at")
+  providerOperationId  String?   @map("provider_operation_id")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+  finishedAt           DateTime? @map("finished_at")
+
+  run      AutomationRun           @relation(fields: [runId], references: [id], onDelete: Cascade)
+  attempts AutomationStepAttempt[]
+
+  @@unique([runId, nodeId, iterationKey])
+  @@index([status, dueAt])
+  @@index([status, claimExpiresAt])
+  @@index([waitKey, status])
+  @@map("automation_step_runs")
+}
+
+model AutomationStepAttempt {
+  id                  String    @id @default(uuid())
+  stepRunId           String    @map("step_run_id")
+  attemptNo           Int       @map("attempt_no")
+  workerId            String    @map("worker_id")
+  outcome             String    @default("RUNNING") // RUNNING, SUCCEEDED, FAILED, RETRY, UNKNOWN, ABANDONED
+  errorCode           String?   @map("error_code")
+  errorDetail         String?   @map("error_detail") // redacted
+  providerOperationId String?   @map("provider_operation_id")
+  financialReference  String?   @map("financial_reference")
+  startedAt           DateTime  @default(now()) @map("started_at")
+  finishedAt          DateTime? @map("finished_at")
+
+  step AutomationStepRun @relation(fields: [stepRunId], references: [id], onDelete: Cascade)
+
+  @@unique([stepRunId, attemptNo])
+  @@map("automation_step_attempts")
+}
+
+/// Events the runtime has seen, so a wait registered just after its event still finds it (once).
+model AutomationEventInbox {
+  eventId      String   @id @map("event_id")
+  workspaceId  String   @map("workspace_id")
+  eventType    String   @map("event_type")
+  resourceType String   @map("resource_type")
+  resourceId   String   @map("resource_id")
+  envelope     Json
+  occurredAt   DateTime @map("occurred_at")
+  receivedAt   DateTime @default(now()) @map("received_at")
+
+  @@index([workspaceId, eventType, resourceId, occurredAt])
+  @@index([receivedAt])
+  @@map("automation_event_inbox")
+}
+
+model AutomationSchedule {
+  id             String    @id @default(uuid())
+  workspaceId    String    @map("workspace_id")
+  ruleId         String    @map("rule_id")
+  versionId      String    @map("version_id")
+  triggerNodeId  String    @map("trigger_node_id")
+  spec           Json
+  timezone       String
+  nextFireAt     DateTime? @map("next_fire_at")
+  lastFireAt     DateTime? @map("last_fire_at")
+  status         String    @default("ACTIVE") // ACTIVE, PAUSED, DONE
+  claimedBy      String?   @map("claimed_by")
+  claimExpiresAt DateTime? @map("claim_expires_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@unique([ruleId, triggerNodeId])
+  @@index([status, nextFireAt])
+  @@map("automation_schedules")
+}
+
+model AutomationWebhookEndpoint {
+  id           String    @id @default(uuid())
+  workspaceId  String    @map("workspace_id")
+  ruleId       String    @unique @map("rule_id")
+  secretSealed String    @map("secret_sealed")
+  status       String    @default("ACTIVE") // ACTIVE, DISABLED
+  createdById  String    @map("created_by_id")
+  rotatedAt    DateTime? @map("rotated_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  @@index([workspaceId])
+  @@map("automation_webhook_endpoints")
+}
+
+model AutomationWebhookDelivery {
+  id         String   @id @default(uuid())
+  endpointId String   @map("endpoint_id")
+  deliveryId String   @map("delivery_id")
+  runId      String?  @map("run_id")
+  receivedAt DateTime @default(now()) @map("received_at")
+
+  @@unique([endpointId, deliveryId])
+  @@map("automation_webhook_deliveries")
+}
+
+/// Central wallet holds (PROPOSED contract, DEC-230): reserve -> commit (actual) | release | expire, then refund.
+model WalletHold {
+  id             String    @id @default(uuid())
+  workspaceId    String    @map("workspace_id")
+  /// Idempotency identity of one logical billable operation
+  reference      String    @unique
+  scope          String    @default("AUTOMATION")
+  meterKey       String    @map("meter_key")
+  quantity       Int
+  unitPriceMinor Int       @map("unit_price_minor")
+  unitSize       Int       @map("unit_size")
+  amountMinor    Int       @map("amount_minor")
+  currency       String
+  status         String    @default("HELD") // HELD, COMMITTED, RELEASED, EXPIRED
+  committedMinor Int       @default(0) @map("committed_minor")
+  refundedMinor  Int       @default(0) @map("refunded_minor")
+  expiresAt      DateTime  @map("expires_at")
+  settledAt      DateTime? @map("settled_at")
+  metadata       Json      @default("{}")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@index([workspaceId, status])
+  @@index([status, expiresAt])
+  @@map("wallet_holds")
+}
+
+/// Per-workspace spending controls for a scope (AUTOMATION): pause and monthly budget in wallet minor units.
+model WalletSpendControl {
+  workspaceId        String   @map("workspace_id")
+  scope              String
+  paused             Boolean  @default(false)
+  pausedReason       String?  @map("paused_reason")
+  monthlyBudgetMinor Int?     @map("monthly_budget_minor")
+  updatedById        String?  @map("updated_by_id")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  @@id([workspaceId, scope])
+  @@map("wallet_spend_controls")
 }

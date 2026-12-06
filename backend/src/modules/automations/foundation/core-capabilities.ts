@@ -42,7 +42,7 @@ export const LEGACY_CONDITION_OPERATORS = [
 export const FREE_NOTIFICATION_CHANNELS = ['IN_APP', 'EMAIL', 'WEB_PUSH', 'MOBILE_PUSH'] as const;
 export const PAID_NOTIFICATION_CHANNELS = ['WHATSAPP'] as const;
 
-const TASK_TRIGGER_VARIABLES: FieldSpec[] = [
+export const TASK_TRIGGER_VARIABLES: FieldSpec[] = [
   { name: 'task.id', type: 'uuid', label: 'Task id' },
   { name: 'task.key', type: 'string', label: 'Task key' },
   { name: 'task.title', type: 'string', label: 'Task title' },

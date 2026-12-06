@@ -1,5 +1,7 @@
 import {
   BadRequestException,
+  ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   Logger,
@@ -355,6 +357,9 @@ export class AutomationFoundationService {
     const draft = rule.draftDefinition ? parseDefinition(rule.draftDefinition) : null;
     return {
       ruleId: rule.id,
+      name: rule.name,
+      description: rule.description,
+      activeVersion: rule.activeVersion,
       workspaceId: rule.workspaceId,
       engine: rule.engine,
       status: rule.status,
@@ -460,6 +465,57 @@ export class AutomationFoundationService {
       );
     }
     return report;
+  }
+
+  /**
+   * Plan limit on active automations (`automations_max`), checked whenever a rule becomes ACTIVE. Entitlements are
+   * re-read, so a plan change takes effect on the next activation.
+   */
+  async assertActiveLimit(workspaceId: string, ruleId: string): Promise<void> {
+    this.entitlements?.invalidate(workspaceId);
+    const e = await this.entitlements?.forWorkspace(workspaceId);
+    const limit = e?.limits['automations_max'];
+    if (limit === null || limit === undefined) return;
+    const active = await this.prisma.automationRule.count({
+      where: { workspaceId, status: 'ACTIVE', NOT: { id: ruleId } },
+    });
+    if (active + 1 > limit) {
+      throw new ForbiddenException({
+        code: 'AUTOMATION_ACTIVE_LIMIT_REACHED',
+        message: `Your plan allows ${limit} active automations. Pause one or upgrade to activate this one.`,
+        limit,
+        used: active,
+        metric: 'automations_max',
+      });
+    }
+  }
+
+  /**
+   * A Studio rule may become ACTIVE only if its current version still passes publish validation for this person now
+   * (permissions, plan, integrations, capability state) and the active-rule limit allows it.
+   */
+  async assertActivatable(userId: string, ruleId: string): Promise<void> {
+    const rule = await this.prisma.automationRule.findUnique({ where: { id: ruleId } });
+    if (!rule || rule.engine !== 'STUDIO_V1') return;
+    if (rule.activeVersion < 1) {
+      throw new ConflictException({
+        code: 'AUTOMATION_NOT_PUBLISHED',
+        message: 'Publish this automation before activating it.',
+      });
+    }
+    const v = await this.prisma.automationRuleVersion.findFirst({
+      where: { ruleId, version: rule.activeVersion },
+    });
+    this.entitlements?.invalidate(rule.workspaceId);
+    const check = await this.validateForWorkspace(
+      userId,
+      rule.workspaceId,
+      v?.definition,
+      'PUBLISH',
+      'STUDIO_V1',
+    );
+    if (!check.valid) throw definitionInvalid(check.issues.filter((i) => i.severity === 'ERROR'));
+    if (rule.status !== 'ACTIVE') await this.assertActiveLimit(rule.workspaceId, ruleId);
   }
 
   /** Throws 400 with the issues when a classic rule's trigger/conditions/actions are not valid. */
