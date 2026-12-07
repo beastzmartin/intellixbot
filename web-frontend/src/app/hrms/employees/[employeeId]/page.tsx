@@ -945,13 +945,15 @@ export default function HrmsEmployeeProfilePage() {
                 )}
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
                 {[
                   { label: 'Present', val: attendanceSummary.summary?.present ?? 0 },
                   { label: 'Late', val: attendanceSummary.summary?.late ?? 0 },
                   { label: 'Half day', val: attendanceSummary.summary?.halfDay ?? 0 },
                   { label: 'On leave', val: attendanceSummary.summary?.onLeave ?? 0 },
-                  { label: 'Overtime hrs', val: Math.round(((attendanceSummary.summary?.totalOvertimeMinutes ?? 0) / 60) * 10) / 10 },
+                  { label: 'On-Duty', val: attendanceSummary.summary?.onDuty ?? 0 },
+                  { label: 'Approved OT', val: `${Math.round(((attendanceSummary.summary?.approvedOvertimeMinutes ?? attendanceSummary.summary?.totalOvertimeMinutes ?? 0) / 60) * 10) / 10}h` },
+                  { label: 'Worked / Exp', val: `${Math.round((attendanceSummary.summary?.totalWorkMinutes ?? 0) / 60)}/${Math.round((attendanceSummary.summary?.totalExpectedMinutes ?? 0) / 60)}h` },
                   { label: 'Discrepancies', val: attendanceSummary.summary?.openDiscrepancies ?? 0 },
                 ].map((k) => (
                   <div key={k.label} className="rounded-lg border border-border p-3">
@@ -960,6 +962,18 @@ export default function HrmsEmployeeProfilePage() {
                   </div>
                 ))}
               </div>
+
+              {attendanceSummary.currentPeriod && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/20 px-4 py-2.5 text-xs">
+                  <span className="text-muted-foreground">
+                    Period <span className="font-mono font-medium text-foreground">{attendanceSummary.currentPeriod.periodKey}</span> status:{' '}
+                    <span className="font-medium text-foreground">{attendanceSummary.currentPeriod.status}</span> (v{attendanceSummary.currentPeriod.version})
+                  </span>
+                  <span className="font-mono text-muted-foreground tabular-nums">
+                    Paid/Unpaid Breaks: {attendanceSummary.summary?.totalPaidBreakMinutes ?? 0}m / {attendanceSummary.summary?.totalUnpaidBreakMinutes ?? 0}m · QR: {attendanceSummary.summary?.qrVerifiedCount ?? 0} · Offline: {attendanceSummary.summary?.offlineSyncedCount ?? 0}
+                  </span>
+                </div>
+              )}
 
               {(attendanceSummary.recentRecords || []).length > 0 && (
                 <div tabIndex={0} role="region" aria-label="Recent attendance records" className="overflow-x-auto rounded-lg border border-border">

@@ -220,26 +220,100 @@ export const HrmsLeaveRequestSchema = z.object({
 }).passthrough();
 export type HrmsLeaveRequestItem = z.infer<typeof HrmsLeaveRequestSchema>;
 
-export const HrmsRosterSchema = z.object({
-  from: z.string(),
-  to: z.string(),
-  dateKeys: z.array(z.string()),
-  shifts: z.array(z.any()),
-  rows: z.array(z.any()),
-});
+export const HrmsRosterSchema = z
+  .object({
+    from: z.string(),
+    to: z.string(),
+    view: z.string().optional(),
+    dateKeys: z.array(z.string()),
+    shifts: z.array(z.any()),
+    rows: z.array(z.any()),
+    draftCount: z.number().optional(),
+  })
+  .passthrough();
 export type HrmsRoster = z.infer<typeof HrmsRosterSchema>;
 
-export const HrmsWorkforceRequestSchema = z.object({
-  id: z.string(),
-  employeeId: z.string(),
-  requestType: z.string(),
-  title: z.string(),
-  targetDate: nstr,
-  status: z.string(),
-  reason: nstr,
-  employee: z.object({id: z.string(), fullName: z.string(), employeeCode: z.string()}).nullable().optional(),
-}).passthrough();
+export const HrmsWorkforceRequestSchema = z
+  .object({
+    id: z.string(),
+    employeeId: z.string(),
+    requestType: z.string(),
+    title: z.string(),
+    targetDate: nstr,
+    targetEmployeeId: nstr,
+    peerStatus: nstr,
+    status: z.string(),
+    reason: nstr,
+    employee: z.object({id: z.string(), fullName: z.string(), employeeCode: z.string()}).nullable().optional(),
+    targetEmployee: z.object({id: z.string(), fullName: z.string(), employeeCode: z.string()}).nullable().optional(),
+  })
+  .passthrough();
 export type HrmsWorkforceRequest = z.infer<typeof HrmsWorkforceRequestSchema>;
+
+export const HrmsOpenShiftSchema = z
+  .object({
+    id: z.string(),
+    shiftId: z.string(),
+    date: z.string(),
+    workMode: z.string().default('ON_SITE'),
+    slotsRequired: z.number().default(1),
+    slotsFilled: z.number().default(0),
+    status: z.string(),
+    isEmergency: z.boolean().default(false),
+    claimMode: z.string().default('APPROVAL_REQUIRED'),
+    notes: nstr,
+    shift: z
+      .object({
+        id: z.string(),
+        code: z.string(),
+        name: z.string(),
+        startTime: z.string(),
+        endTime: z.string(),
+        isOvernight: z.boolean().optional(),
+      })
+      .nullable()
+      .optional(),
+  })
+  .passthrough();
+export type HrmsOpenShift = z.infer<typeof HrmsOpenShiftSchema>;
+
+export const HrmsAvailabilitySchema = z
+  .object({
+    employeeId: z.string(),
+    preferredShiftIds: z.array(z.string()).default([]),
+    availableDays: z.array(z.number()).default([1, 2, 3, 4, 5]),
+    unavailableDays: z.array(z.number()).default([]),
+    preferredOffDays: z.array(z.number()).default([6, 7]),
+    overtimeOptIn: z.boolean().default(false),
+    notes: nstr,
+  })
+  .passthrough();
+export type HrmsAvailability = z.infer<typeof HrmsAvailabilitySchema>;
+
+export const HrmsSchedulingCoverageSchema = z
+  .object({
+    avgCoveragePercent: z.number().default(100),
+    understaffedCount: z.number().default(0),
+    unassignedEmployeesCount: z.number().default(0),
+    cells: z.array(z.any()).default([]),
+  })
+  .passthrough();
+export type HrmsSchedulingCoverage = z.infer<typeof HrmsSchedulingCoverageSchema>;
+
+export const HrmsSchedulingConflictsSchema = z
+  .object({
+    counts: z
+      .object({
+        total: z.number().default(0),
+        blocking: z.number().default(0),
+        warnings: z.number().default(0),
+      })
+      .optional(),
+    blocking: z.array(z.any()).default([]),
+    warnings: z.array(z.any()).default([]),
+  })
+  .passthrough();
+export type HrmsSchedulingConflicts = z.infer<typeof HrmsSchedulingConflictsSchema>;
 
 export const HrmsPolicySchema = z.object({
   id: z.string(),
@@ -284,8 +358,22 @@ export function decideHrmsLeave(
   });
 }
 
-export function fetchHrmsRoster(scope: ConfirmedScope, signal?: AbortSignal): Promise<ApiResult<HrmsRoster> | null> {
-  return scopedRead(scope, apiPaths.workspaceHrmsRoster(scope.workspaceId), HrmsRosterSchema, {signal});
+export function fetchHrmsRoster(
+  scope: ConfirmedScope,
+  query?: {view?: string; from?: string; to?: string; includeDrafts?: string},
+  signal?: AbortSignal,
+): Promise<ApiResult<HrmsRoster> | null> {
+  return scopedRead(scope, apiPaths.workspaceHrmsRoster(scope.workspaceId), HrmsRosterSchema, query ? {signal, query} : {signal});
+}
+
+export function acknowledgeHrmsRoster(
+  scope: ConfirmedScope,
+  body: {from?: string; to?: string; publicationId?: string},
+): Promise<ScopedWriteResult<unknown>> {
+  return scopedWrite(scope, apiPaths.workspaceHrmsRosterAcknowledge(scope.workspaceId), z.any(), {
+    method: 'POST',
+    body,
+  });
 }
 
 export function fetchHrmsWorkforceRequests(scope: ConfirmedScope, signal?: AbortSignal): Promise<ApiResult<HrmsWorkforceRequest[]> | null> {
@@ -294,7 +382,17 @@ export function fetchHrmsWorkforceRequests(scope: ConfirmedScope, signal?: Abort
 
 export function submitHrmsWorkforceRequest(
   scope: ConfirmedScope,
-  body: {requestType: string; targetDate: string; reason?: string; grantCompOff?: boolean; requestedMinutes?: number},
+  body: {
+    requestType: string;
+    targetDate: string;
+    targetEmployeeId?: string;
+    shiftId?: string;
+    openShiftId?: string;
+    reason?: string;
+    grantCompOff?: boolean;
+    requestedMinutes?: number;
+    workMode?: string;
+  },
 ): Promise<ScopedWriteResult<HrmsWorkforceRequest>> {
   return scopedWrite(scope, apiPaths.workspaceHrmsWorkforceRequests(scope.workspaceId), HrmsWorkforceRequestSchema, {method: 'POST', body});
 }
@@ -308,6 +406,78 @@ export function decideHrmsWorkforceRequest(
     method: 'POST',
     body: {},
   });
+}
+
+export function peerRespondHrmsWorkforceRequest(
+  scope: ConfirmedScope,
+  id: string,
+  decision: 'ACCEPT' | 'DECLINE',
+  comment?: string,
+): Promise<ScopedWriteResult<HrmsWorkforceRequest>> {
+  return scopedWrite(scope, apiPaths.workspaceHrmsWorkforcePeerRespond(scope.workspaceId, id), HrmsWorkforceRequestSchema, {
+    method: 'POST',
+    body: comment ? {decision, comment} : {decision},
+  });
+}
+
+export function withdrawHrmsWorkforceRequest(
+  scope: ConfirmedScope,
+  id: string,
+  comment?: string,
+): Promise<ScopedWriteResult<HrmsWorkforceRequest>> {
+  return scopedWrite(scope, apiPaths.workspaceHrmsWorkforceWithdraw(scope.workspaceId, id), HrmsWorkforceRequestSchema, {
+    method: 'POST',
+    body: comment ? {comment} : {},
+  });
+}
+
+export function fetchHrmsOpenShifts(
+  scope: ConfirmedScope,
+  query?: {from?: string; to?: string; status?: string},
+  signal?: AbortSignal,
+): Promise<ApiResult<HrmsOpenShift[]> | null> {
+  return scopedRead(scope, apiPaths.workspaceHrmsOpenShifts(scope.workspaceId), z.array(HrmsOpenShiftSchema), query ? {signal, query} : {signal});
+}
+
+export function claimHrmsOpenShift(
+  scope: ConfirmedScope,
+  openShiftId: string,
+  reason?: string,
+): Promise<ScopedWriteResult<unknown>> {
+  return scopedWrite(scope, apiPaths.workspaceHrmsOpenShiftClaim(scope.workspaceId, openShiftId), z.any(), {
+    method: 'POST',
+    body: reason ? {reason} : {},
+  });
+}
+
+export function fetchHrmsMyAvailability(scope: ConfirmedScope, signal?: AbortSignal): Promise<ApiResult<HrmsAvailability> | null> {
+  return scopedRead(scope, apiPaths.workspaceHrmsAvailabilityMe(scope.workspaceId), HrmsAvailabilitySchema, {signal});
+}
+
+export function saveHrmsMyAvailability(
+  scope: ConfirmedScope,
+  body: {preferredShiftIds?: string[]; availableDays?: number[]; unavailableDays?: number[]; preferredOffDays?: number[]; overtimeOptIn?: boolean; notes?: string},
+): Promise<ScopedWriteResult<HrmsAvailability>> {
+  return scopedWrite(scope, apiPaths.workspaceHrmsAvailabilityMe(scope.workspaceId), HrmsAvailabilitySchema, {
+    method: 'PUT',
+    body,
+  });
+}
+
+export function fetchHrmsSchedulingCoverage(
+  scope: ConfirmedScope,
+  query?: {from?: string; to?: string},
+  signal?: AbortSignal,
+): Promise<ApiResult<HrmsSchedulingCoverage> | null> {
+  return scopedRead(scope, apiPaths.workspaceHrmsSchedulingCoverage(scope.workspaceId), HrmsSchedulingCoverageSchema, query ? {signal, query} : {signal});
+}
+
+export function fetchHrmsSchedulingConflicts(
+  scope: ConfirmedScope,
+  query?: {from?: string; to?: string},
+  signal?: AbortSignal,
+): Promise<ApiResult<HrmsSchedulingConflicts> | null> {
+  return scopedRead(scope, apiPaths.workspaceHrmsSchedulingConflicts(scope.workspaceId), HrmsSchedulingConflictsSchema, query ? {signal, query} : {signal});
 }
 
 export function fetchHrmsPolicies(scope: ConfirmedScope, signal?: AbortSignal): Promise<ApiResult<HrmsPolicy[]> | null> {
@@ -959,8 +1129,26 @@ export const HrmsEmployeeAttendanceSummarySchema = z
         halfDay: z.number(),
         absent: z.number(),
         onLeave: z.number(),
+        onDuty: z.number().optional(),
+        totalWorkMinutes: z.number().optional(),
+        totalExpectedMinutes: z.number().optional(),
+        totalPaidBreakMinutes: z.number().optional(),
+        totalUnpaidBreakMinutes: z.number().optional(),
+        totalUndertimeMinutes: z.number().optional(),
+        approvedOvertimeMinutes: z.number().optional(),
+        qrVerifiedCount: z.number().optional(),
+        offlineSyncedCount: z.number().optional(),
         openDiscrepancies: z.number().optional(),
       })
+      .optional(),
+    currentPeriod: z
+      .object({
+        id: z.string(),
+        periodKey: z.string(),
+        status: z.string(),
+        version: z.number(),
+      })
+      .nullable()
       .optional(),
   })
   .passthrough();

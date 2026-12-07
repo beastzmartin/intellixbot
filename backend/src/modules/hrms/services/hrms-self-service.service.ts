@@ -92,10 +92,17 @@ export class HrmsSelfServiceService {
         ? `${currentYear}-${String(currentYear + 1).slice(-2)}`
         : `${currentYear - 1}-${String(currentYear).slice(-2)}`;
 
+    const todayStart = new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`);
+    const thirtyDaysAgo = new Date(todayStart.getTime() - 30 * 86_400_000);
+    const currentPeriodKey = new Date().toISOString().slice(0, 7);
+
     const [
       leaveBalances,
       recentLeaves,
       workforceRequests,
+      recentAttendance,
+      recentPunchEvents,
+      currentPeriodStatus,
       activeComp,
       payslips,
       taxDeclarations,
@@ -127,6 +134,21 @@ export class HrmsSelfServiceService {
         where: { workspaceId, employeeId: emp.id },
         orderBy: { createdAt: 'desc' },
         take: 10,
+      }),
+      this.prisma.attendanceRecord.findMany({
+        where: { workspaceId, employeeId: emp.id, date: { gte: thirtyDaysAgo } },
+        include: { shift: { select: { id: true, code: true, name: true, startTime: true, endTime: true } } },
+        orderBy: { date: 'desc' },
+        take: 20,
+      }),
+      (this.prisma as any).attendancePunchEvent.findMany({
+        where: { workspaceId, employeeId: emp.id, occurredAt: { gte: thirtyDaysAgo } },
+        orderBy: { occurredAt: 'desc' },
+        take: 20,
+      }),
+      (this.prisma as any).hrmsAttendancePeriod.findUnique({
+        where: { workspaceId_periodKey: { workspaceId, periodKey: currentPeriodKey } },
+        select: { id: true, periodKey: true, status: true, version: true, lockedAt: true },
       }),
       this.prisma.hrmsEmployeeCompensation.findFirst({
         where: { workspaceId, employeeId: emp.id, status: 'ACTIVE' },
@@ -310,6 +332,22 @@ export class HrmsSelfServiceService {
       leaveBalances,
       recentLeaves,
       workforceRequests,
+      attendanceSummary: {
+        present: recentAttendance.filter((r) => ['PRESENT', 'LATE', 'REMOTE'].includes(r.status)).length,
+        late: recentAttendance.filter((r) => r.status === 'LATE' || r.lateMinutes > 0).length,
+        onLeave: recentAttendance.filter((r) => r.status === 'ON_LEAVE').length,
+        onDuty: recentAttendance.filter((r: any) => Boolean(r.isOnDuty)).length,
+        totalWorkMinutes: recentAttendance.reduce((s, r) => s + (r.workMinutes || 0), 0),
+        totalExpectedMinutes: recentAttendance.reduce((s, r) => s + (r.expectedMinutes || 0), 0),
+        totalPaidBreakMinutes: recentAttendance.reduce((s, r) => s + (r.paidBreakMinutes || 0), 0),
+        totalUnpaidBreakMinutes: recentAttendance.reduce((s, r) => s + (r.unpaidBreakMinutes || 0), 0),
+        totalUndertimeMinutes: recentAttendance.reduce((s, r) => s + (r.undertimeMinutes || 0), 0),
+        approvedOvertimeMinutes: recentAttendance.reduce((s, r: any) => s + (r.approvedOvertimeMinutes || 0), 0),
+        openDiscrepancies: recentAttendance.filter((r) => r.discrepancyStatus === 'OPEN').length,
+      },
+      recentAttendance,
+      recentPunchEvents,
+      currentPeriodStatus: currentPeriodStatus || null,
       compensationSummary,
       payslips,
       taxDeclarations,
@@ -817,10 +855,12 @@ export class HrmsSelfServiceService {
     const in14Days = new Date(todayStart.getTime() + 14 * 86_400_000);
     const in30Days = new Date(todayStart.getTime() + 30 * 86_400_000);
 
+    const currentPeriodKey = new Date().toISOString().slice(0, 7);
     const [
       leavesToday,
       upcomingLeaves,
       wfhToday,
+      onDutyToday,
       attendanceToday,
       probationPlans,
       pendingReviews,
@@ -829,6 +869,7 @@ export class HrmsSelfServiceService {
       delegations,
       pendingLeaveApprovals,
       pendingWorkforceApprovals,
+      monthlyPeriodStatus,
     ] = await Promise.all([
       teamIds.length
         ? this.prisma.leaveRequest.findMany({
@@ -851,9 +892,15 @@ export class HrmsSelfServiceService {
           })
         : Promise.resolve([]),
       teamIds.length
+        ? this.prisma.hrmsWorkforceRequest.findMany({
+            where: { workspaceId, employeeId: { in: teamIds }, requestType: 'ON_DUTY', status: 'APPROVED', targetDate: { gte: todayStart, lt: todayEnd } },
+            select: { employeeId: true },
+          })
+        : Promise.resolve([]),
+      teamIds.length
         ? this.prisma.attendanceRecord.findMany({
             where: { workspaceId, employeeId: { in: teamIds }, date: { gte: todayStart, lt: todayEnd } },
-            select: { employeeId: true, status: true, checkInAt: true, checkOutAt: true, workMode: true },
+            select: { employeeId: true, status: true, checkInAt: true, checkOutAt: true, workMode: true, workMinutes: true, expectedMinutes: true, isOnDuty: true },
           })
         : Promise.resolve([]),
       teamIds.length
@@ -915,24 +962,34 @@ export class HrmsSelfServiceService {
       teamIds.length
         ? this.prisma.hrmsWorkforceRequest.count({ where: { workspaceId, employeeId: { in: teamIds }, status: 'PENDING' } })
         : Promise.resolve(0),
+      (this.prisma as any).hrmsAttendancePeriod.findUnique({
+        where: { workspaceId_periodKey: { workspaceId, periodKey: currentPeriodKey } },
+        select: { id: true, periodKey: true, status: true, version: true, openDiscrepancyCount: true, lockedAt: true },
+      }),
     ]);
 
     const onLeaveSet = new Set(leavesToday.map((l) => l.employeeId));
     const wfhSet = new Set(wfhToday.map((w) => w.employeeId));
+    const onDutySet = new Set(onDutyToday.map((w) => w.employeeId));
     const attMap = new Map(attendanceToday.map((a) => [a.employeeId, a]));
 
     const availability = teamEmployees.map((e) => {
-      const att = attMap.get(e.id);
+      const att: any = attMap.get(e.id);
       const todayStatus = onLeaveSet.has(e.id)
         ? 'ON_LEAVE'
         : wfhSet.has(e.id) || att?.workMode === 'REMOTE'
           ? 'WFH'
-          : att?.checkInAt
-            ? 'PRESENT'
-            : 'SCHEDULED';
+          : onDutySet.has(e.id) || att?.isOnDuty
+            ? 'ON_DUTY'
+            : att?.checkInAt
+              ? 'PRESENT'
+              : 'SCHEDULED';
       return {
         ...e,
         todayStatus,
+        workMode: att?.workMode || null,
+        workMinutes: att?.workMinutes ?? 0,
+        expectedMinutes: att?.expectedMinutes ?? 0,
         checkInAt: att?.checkInAt || null,
         isDirectReport: Boolean(actorEmp && (e.primaryManagerEmployeeId === actorEmp.id || e.secondaryManagerEmployeeId === actorEmp.id)),
       };
@@ -946,11 +1003,13 @@ export class HrmsSelfServiceService {
         presentToday: availability.filter((a) => a.todayStatus === 'PRESENT').length,
         onLeaveToday: availability.filter((a) => a.todayStatus === 'ON_LEAVE').length,
         wfhToday: availability.filter((a) => a.todayStatus === 'WFH').length,
+        onDutyToday: availability.filter((a) => a.todayStatus === 'ON_DUTY').length,
         pendingApprovalsCount: pendingLeaveApprovals + pendingWorkforceApprovals,
         probationDueCount: probationPlans.length,
         pendingReviewsCount: pendingReviews.length,
         activeDelegationsCount: delegations.length,
       },
+      monthlyPeriodStatus: monthlyPeriodStatus || null,
       availability,
       upcomingLeaves,
       probationPlans,

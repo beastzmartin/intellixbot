@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -16,6 +17,14 @@ import { NotificationEngineService } from '../../notifications/services/notifica
 import { HrmsAccessService } from './hrms-access.service';
 import { HrmsAuditService } from './hrms-audit.service';
 import { AttendanceReconciliationService } from '../../hr/services/attendance-reconciliation.service';
+import { resolveAssignedShiftAssignment, ResolvedShiftConfig } from '../../hr/domain/attendance-calculator';
+import {
+  DEFAULT_SCHEDULING_CONFIG,
+  evaluateScheduleConflicts,
+  expandRotationPattern,
+  normalizeSchedulingConfig,
+  validateShiftDefinitionConfig,
+} from '../domain/scheduling-engine.domain';
 import {
   buildConditionalApprovalDefinition,
   calculateAvailableBalance,
@@ -23,8 +32,10 @@ import {
   eachDateKey,
   evaluateShiftTiming,
   getIsoWeekdayForKey,
+  parseHhMmMinutes,
   resolveTimeZone,
 } from '../domain/workforce-calculator';
+import { DuplicateShiftDto, UpdateShiftStatusDto } from '../dto/hrms-scheduling.dto';
 import {
   BulkImportHrmsAttendanceDto,
   CreateShiftAssignmentDto,
@@ -49,6 +60,17 @@ export class HrmsShiftsHolidaysService {
     @Optional() private readonly notifications?: NotificationEngineService,
     @Optional() private readonly attendanceReconciliation?: AttendanceReconciliationService,
   ) {}
+
+  async safeReconcileDates(workspaceId: string, fromKey: string, toKey: string, employeeIds?: string[]) {
+    if (!this.attendanceReconciliation) return;
+    try {
+      const state = await this.access.getSubscriptionState(workspaceId);
+      if (!state.features.attendanceModuleSubscribed) return;
+      await this.attendanceReconciliation.reconcileWorkspaceRange(workspaceId, fromKey, toKey, { employeeIds });
+    } catch {
+      // Never block shift/holiday save if optional reconciliation hits an edge condition
+    }
+  }
 
   // ======================== HOLIDAY CALENDARS & HOLIDAYS ========================
 
@@ -142,6 +164,8 @@ export class HrmsShiftsHolidaysService {
         description: dto.description?.trim() || null,
       },
     });
+    const dk = date.toISOString().slice(0, 10);
+    await this.safeReconcileDates(workspaceId, dk, dk);
     return holiday;
   }
 
@@ -152,22 +176,98 @@ export class HrmsShiftsHolidaysService {
       [PermissionKey.HRMS_SHIFTS_MANAGE, PermissionKey.HRMS_LEAVE_MANAGE],
       { write: true, feature: 'hrms_shifts' },
     );
+    const existing = await this.prisma.hrmsHoliday.findFirst({ where: { id: holidayId, workspaceId } });
     await this.prisma.hrmsHoliday.deleteMany({ where: { id: holidayId, workspaceId } });
+    if (existing) {
+      const dk = existing.date.toISOString().slice(0, 10);
+      await this.safeReconcileDates(workspaceId, dk, dk);
+    }
     return { deleted: true };
   }
 
   // ======================== SHIFTS & WEEKLY ROSTER ========================
 
-  async listShifts(actorId: string, workspaceId: string) {
+  shiftRowToResolvedConfig(row: any, wsTz = 'UTC'): ResolvedShiftConfig {
+    const sM = parseHhMmMinutes(row.startTime || '09:00');
+    const eM = parseHhMmMinutes(row.endTime || '18:00');
+    return {
+      id: row.id,
+      code: row.code,
+      name: row.name,
+      shiftType: row.shiftType,
+      startTime: row.startTime,
+      endTime: row.endTime,
+      flexibleWindowStart: row.flexibleWindowStart ?? null,
+      flexibleWindowEnd: row.flexibleWindowEnd ?? null,
+      splitSegments: Array.isArray(row.splitSegments) ? row.splitSegments : null,
+      isOvernight: Boolean(row.isOvernight) || eM < sM || (row.shiftType || '').toUpperCase() === 'OVERNIGHT',
+      breakMinutes: row.breakMinutes ?? 60,
+      paidBreakMinutes: row.paidBreakMinutes ?? 0,
+      graceMinutes: row.graceMinutes ?? 15,
+      earlyDepartureGraceMinutes: row.earlyDepartureGraceMinutes ?? 0,
+      minWorkMinutes: row.minWorkMinutes ?? 480,
+      halfDayMinutes: row.halfDayMinutes ?? null,
+      maxDailyWorkMinutes: row.maxDailyWorkMinutes ?? null,
+      overtimeThresholdMinutes: row.overtimeThresholdMinutes ?? 480,
+      flexCoreStart: row.flexCoreStart ?? null,
+      flexCoreEnd: row.flexCoreEnd ?? null,
+      requiredMethods: row.requiredMethods && typeof row.requiredMethods === 'object' ? row.requiredMethods : null,
+      weeklyOffDays: Array.isArray(row.weeklyOffDays) ? row.weeklyOffDays : [6, 7],
+      workingDays: Array.isArray(row.workingDays) ? row.workingDays : null,
+      timezone: row.timezone || wsTz,
+      shiftAllowanceAmount: Number(row.shiftAllowanceAmount || 0),
+      shiftAllowanceMode: row.shiftAllowanceMode || 'NONE',
+      shiftVersion: row.currentVersion ?? 1,
+    };
+  }
+
+  async getWorkspaceSchedulingContext(workspaceId: string) {
+    const [hrmsWs, ws] = await Promise.all([
+      (this.prisma as any).hrmsWorkspaceSettings?.findUnique({
+        where: { workspaceId },
+        select: { schedulingConfig: true },
+      }).catch(() => null),
+      this.prisma.workspace.findUnique({ where: { id: workspaceId }, select: { timezone: true } }),
+    ]);
+    return {
+      config: normalizeSchedulingConfig(hrmsWs?.schedulingConfig),
+      timezone: resolveTimeZone(ws?.timezone),
+    };
+  }
+
+  async listShifts(
+    actorId: string,
+    workspaceId: string,
+    query?: { status?: string; search?: string; shiftType?: string; branchId?: string; departmentId?: string },
+  ) {
     await this.access.assertAnyAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_SHIFTS_VIEW, PermissionKey.ATTENDANCE_VIEW],
       { feature: 'hrms_shifts', allowSelfServiceWhenRestricted: true },
     );
-    return this.prisma.hrmsShiftDefinition.findMany({
-      where: { workspaceId, deletedAt: null },
+    const rows = await this.prisma.hrmsShiftDefinition.findMany({
+      where: {
+        workspaceId,
+        deletedAt: null,
+        ...(query?.status && query.status !== 'ALL' ? { status: query.status.toUpperCase() } : {}),
+        ...(query?.shiftType && query.shiftType !== 'ALL' ? { shiftType: query.shiftType.toUpperCase() } : {}),
+      },
+      include: {
+        _count: { select: { assignments: { where: { isActive: true } }, versions: true } },
+      },
       orderBy: [{ isDefault: 'desc' }, { name: 'asc' }],
+    });
+    const search = query?.search?.trim().toLowerCase() || '';
+    return rows.filter((r: any) => {
+      if (search && !r.name.toLowerCase().includes(search) && !r.code.toLowerCase().includes(search)) return false;
+      if (query?.branchId && Array.isArray(r.applicableBranchIds) && r.applicableBranchIds.length > 0 && !r.applicableBranchIds.includes(query.branchId)) {
+        return false;
+      }
+      if (query?.departmentId && Array.isArray(r.applicableDepartmentIds) && r.applicableDepartmentIds.length > 0 && !r.applicableDepartmentIds.includes(query.departmentId)) {
+        return false;
+      }
+      return true;
     });
   }
 
@@ -178,32 +278,119 @@ export class HrmsShiftsHolidaysService {
       [PermissionKey.HRMS_SHIFTS_MANAGE, PermissionKey.ATTENDANCE_MANAGE],
       { write: true, feature: 'hrms_shifts' },
     );
+    const shiftType = (dto.shiftType || 'FIXED').toUpperCase();
+    const startTime = dto.startTime || '09:00';
+    const endTime = dto.endTime || '18:00';
+    const validation = validateShiftDefinitionConfig({
+      shiftType,
+      startTime,
+      endTime,
+      isOvernight: dto.isOvernight,
+      flexibleWindowStart: dto.flexibleWindowStart,
+      flexibleWindowEnd: dto.flexibleWindowEnd,
+      flexCoreStart: dto.flexCoreStart,
+      flexCoreEnd: dto.flexCoreEnd,
+      splitSegments: dto.splitSegments,
+      minWorkMinutes: dto.minWorkMinutes ?? (shiftType === 'PART_TIME' ? 240 : 480),
+      halfDayMinutes: dto.halfDayMinutes ?? null,
+      maxDailyWorkMinutes: dto.maxDailyWorkMinutes ?? null,
+    });
+    if (!validation.valid) {
+      throw new BadRequestException({
+        code: 'INVALID_SHIFT_CONFIGURATION',
+        message: validation.errors.join(' '),
+        errors: validation.errors,
+      });
+    }
+
+    const existing = shiftId
+      ? await this.prisma.hrmsShiftDefinition.findFirst({ where: { id: shiftId, workspaceId, deletedAt: null } })
+      : null;
+    if (shiftId && !existing) throw new NotFoundException('Shift definition not found.');
+
+    const nextVersion = existing ? (existing.currentVersion || 1) + 1 : 1;
+    const status = (dto.status || existing?.status || 'ACTIVE').toUpperCase();
+    const isActive = dto.isActive !== undefined ? dto.isActive : status !== 'ARCHIVED';
+    const defaultMinWork =
+      dto.minWorkMinutes ??
+      (shiftType === 'SPLIT' && validation.totalSegmentMinutes > 0
+        ? validation.totalSegmentMinutes
+        : shiftType === 'PART_TIME'
+          ? 240
+          : 480);
+
     const data: Prisma.HrmsShiftDefinitionUncheckedCreateInput = {
       workspaceId,
       name: dto.name.trim(),
       code: dto.code.trim().toUpperCase(),
-      shiftType: (dto.shiftType || 'FIXED').toUpperCase(),
-      startTime: dto.startTime || '09:00',
-      endTime: dto.endTime || '18:00',
-      flexibleWindowStart: dto.flexibleWindowStart || null,
-      flexibleWindowEnd: dto.flexibleWindowEnd || null,
-      splitSegments: dto.splitSegments?.length ? (dto.splitSegments as Prisma.InputJsonValue) : Prisma.DbNull,
-      isOvernight: dto.isOvernight ?? ((dto.shiftType || '').toUpperCase() === 'OVERNIGHT'),
-      breakMinutes: dto.breakMinutes ?? 60,
+      description: dto.description !== undefined ? dto.description?.trim() || null : existing?.description ?? null,
+      status,
+      currentVersion: nextVersion,
+      shiftType,
+      startTime,
+      endTime,
+      flexibleWindowStart: dto.flexibleWindowStart ?? null,
+      flexibleWindowEnd: dto.flexibleWindowEnd ?? null,
+      flexCoreStart: dto.flexCoreStart ?? null,
+      flexCoreEnd: dto.flexCoreEnd ?? null,
+      splitSegments: dto.splitSegments?.length
+        ? (dto.splitSegments.map((s) => ({ ...s })) as unknown as Prisma.InputJsonValue)
+        : Prisma.DbNull,
+      isOvernight: dto.isOvernight ?? validation.inferredOvernight,
+      breakMinutes: dto.breakMinutes ?? (shiftType === 'PART_TIME' ? 15 : 60),
+      paidBreakMinutes: dto.paidBreakMinutes ?? 0,
       graceMinutes: dto.graceMinutes ?? 15,
-      minWorkMinutes: dto.minWorkMinutes ?? 480,
-      overtimeThresholdMinutes: dto.overtimeThresholdMinutes ?? 480,
+      earlyDepartureGraceMinutes: dto.earlyDepartureGraceMinutes ?? 0,
+      minWorkMinutes: defaultMinWork,
+      halfDayMinutes: dto.halfDayMinutes !== undefined ? dto.halfDayMinutes : null,
+      maxDailyWorkMinutes: dto.maxDailyWorkMinutes !== undefined ? dto.maxDailyWorkMinutes : null,
+      minRestMinutesAfter: dto.minRestMinutesAfter !== undefined ? dto.minRestMinutesAfter : null,
+      overtimeThresholdMinutes: dto.overtimeThresholdMinutes ?? defaultMinWork,
+      requiredMethods: dto.requiredMethods ? (dto.requiredMethods as Prisma.InputJsonValue) : Prisma.DbNull,
       weeklyOffDays: (dto.weeklyOffDays?.length ? dto.weeklyOffDays : [6, 7]) as Prisma.InputJsonValue,
+      workingDays: dto.workingDays?.length ? (dto.workingDays as Prisma.InputJsonValue) : Prisma.DbNull,
+      applicableBranchIds: dto.applicableBranchIds?.length ? (dto.applicableBranchIds as Prisma.InputJsonValue) : Prisma.DbNull,
+      applicableDepartmentIds: dto.applicableDepartmentIds?.length ? (dto.applicableDepartmentIds as Prisma.InputJsonValue) : Prisma.DbNull,
+      compatiblePolicyIds: dto.compatiblePolicyIds?.length ? (dto.compatiblePolicyIds as Prisma.InputJsonValue) : Prisma.DbNull,
+      minStaffingCount: dto.minStaffingCount ?? 0,
+      targetStaffingCount: dto.targetStaffingCount ?? 0,
+      effectiveFrom: dto.effectiveFrom ? dateKeyToUtcDate(dto.effectiveFrom.slice(0, 10)) : null,
+      effectiveTo: dto.effectiveTo ? dateKeyToUtcDate(dto.effectiveTo.slice(0, 10)) : null,
       timezone: resolveTimeZone(dto.timezone),
       color: dto.color || '#2563eb',
       isDefault: dto.isDefault ?? false,
-      isActive: dto.isActive ?? true,
+      isActive,
       shiftAllowanceAmount: dto.shiftAllowanceAmount ?? 0,
       shiftAllowanceMode: (dto.shiftAllowanceMode || 'NONE').toUpperCase(),
+      updatedById: actorId,
     };
-    const row = shiftId
-      ? await this.prisma.hrmsShiftDefinition.update({ where: { id: shiftId }, data })
-      : await this.prisma.hrmsShiftDefinition.create({ data });
+
+    const row = await this.prisma.$transaction(async (tx) => {
+      if (data.isDefault) {
+        await tx.hrmsShiftDefinition.updateMany({
+          where: { workspaceId, id: shiftId ? { not: shiftId } : undefined },
+          data: { isDefault: false },
+        });
+      }
+      const saved = shiftId
+        ? await tx.hrmsShiftDefinition.update({ where: { id: shiftId }, data })
+        : await tx.hrmsShiftDefinition.create({ data });
+
+      await (tx as any).hrmsShiftDefinitionVersion.create({
+        data: {
+          workspaceId,
+          shiftId: saved.id,
+          version: nextVersion,
+          snapshot: {
+            ...saved,
+            shiftAllowanceAmount: Number(saved.shiftAllowanceAmount || 0),
+          } as unknown as Prisma.InputJsonValue,
+          changeReason: dto.changeReason?.trim() || (shiftId ? 'Updated shift configuration' : 'Initial shift version'),
+          createdById: actorId,
+        },
+      });
+      return saved;
+    });
 
     await this.audit.log({
       workspaceId,
@@ -212,9 +399,127 @@ export class HrmsShiftsHolidaysService {
       action: shiftId ? 'SHIFT_UPDATED' : 'SHIFT_CREATED',
       resourceType: 'hrms_shift_definition',
       resourceId: row.id,
-      summary: `${shiftId ? 'Updated' : 'Created'} ${row.shiftType} shift ${row.name} (${row.code})`,
+      summary: `${shiftId ? 'Updated' : 'Created'} ${row.shiftType} shift ${row.name} (${row.code}) v${nextVersion}`,
     });
+    // Note: Historical dates remain pinned to their stored AttendanceRecord.shiftVersion; only reconcile today cleanly for new punches.
+    if (shiftId) {
+      const todayKey = new Date().toISOString().slice(0, 10);
+      await this.safeReconcileDates(workspaceId, todayKey, todayKey);
+    }
     return row;
+  }
+
+  async duplicateShift(actorId: string, workspaceId: string, shiftId: string, dto: DuplicateShiftDto) {
+    await this.access.assertAnyAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_SHIFTS_MANAGE, PermissionKey.ATTENDANCE_MANAGE],
+      { write: true, feature: 'hrms_shifts' },
+    );
+    const src = await this.prisma.hrmsShiftDefinition.findFirst({ where: { id: shiftId, workspaceId, deletedAt: null } });
+    if (!src) throw new NotFoundException('Source shift not found.');
+    const suffix = Math.floor(100 + Math.random() * 900);
+    const newCode = (dto.code || `${src.code}_COPY_${suffix}`).trim().toUpperCase().slice(0, 40);
+    const newName = (dto.name || `${src.name} (Copy)`).trim().slice(0, 120);
+    return this.upsertShift(actorId, workspaceId, {
+      name: newName,
+      code: newCode,
+      description: src.description,
+      status: dto.saveAsDraft ? 'DRAFT' : 'ACTIVE',
+      shiftType: src.shiftType,
+      startTime: src.startTime,
+      endTime: src.endTime,
+      flexibleWindowStart: src.flexibleWindowStart,
+      flexibleWindowEnd: src.flexibleWindowEnd,
+      flexCoreStart: src.flexCoreStart,
+      flexCoreEnd: src.flexCoreEnd,
+      splitSegments: Array.isArray(src.splitSegments) ? (src.splitSegments as any) : undefined,
+      isOvernight: src.isOvernight,
+      breakMinutes: src.breakMinutes,
+      paidBreakMinutes: src.paidBreakMinutes,
+      graceMinutes: src.graceMinutes,
+      earlyDepartureGraceMinutes: (src as any).earlyDepartureGraceMinutes ?? 0,
+      minWorkMinutes: src.minWorkMinutes,
+      halfDayMinutes: src.halfDayMinutes,
+      maxDailyWorkMinutes: (src as any).maxDailyWorkMinutes ?? null,
+      minRestMinutesAfter: (src as any).minRestMinutesAfter ?? null,
+      overtimeThresholdMinutes: src.overtimeThresholdMinutes,
+      requiredMethods: src.requiredMethods as any,
+      weeklyOffDays: Array.isArray(src.weeklyOffDays) ? (src.weeklyOffDays as number[]) : [6, 7],
+      workingDays: Array.isArray((src as any).workingDays) ? ((src as any).workingDays as number[]) : null,
+      applicableBranchIds: Array.isArray((src as any).applicableBranchIds) ? ((src as any).applicableBranchIds as string[]) : null,
+      applicableDepartmentIds: Array.isArray((src as any).applicableDepartmentIds) ? ((src as any).applicableDepartmentIds as string[]) : null,
+      compatiblePolicyIds: Array.isArray((src as any).compatiblePolicyIds) ? ((src as any).compatiblePolicyIds as string[]) : null,
+      minStaffingCount: (src as any).minStaffingCount ?? 0,
+      targetStaffingCount: (src as any).targetStaffingCount ?? 0,
+      timezone: src.timezone,
+      color: src.color,
+      isDefault: false,
+      isActive: !dto.saveAsDraft,
+      shiftAllowanceAmount: Number(src.shiftAllowanceAmount || 0),
+      shiftAllowanceMode: src.shiftAllowanceMode,
+      changeReason: `Duplicated from ${src.code} v${src.currentVersion}`,
+    });
+  }
+
+  async updateShiftStatus(actorId: string, workspaceId: string, shiftId: string, dto: UpdateShiftStatusDto) {
+    await this.access.assertAnyAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_SHIFTS_MANAGE, PermissionKey.ATTENDANCE_MANAGE],
+      { write: true, feature: 'hrms_shifts' },
+    );
+    const shift = await this.prisma.hrmsShiftDefinition.findFirst({ where: { id: shiftId, workspaceId, deletedAt: null } });
+    if (!shift) throw new NotFoundException('Shift definition not found.');
+    if (shift.isDefault && dto.status === 'ARCHIVED') {
+      throw new ConflictException({ code: 'CANNOT_ARCHIVE_DEFAULT_SHIFT', message: 'Designate another default shift before archiving this one.' });
+    }
+    const updated = await this.prisma.hrmsShiftDefinition.update({
+      where: { id: shift.id },
+      data: { status: dto.status, isActive: dto.status === 'ACTIVE', updatedById: actorId },
+    });
+    await this.audit.log({
+      workspaceId,
+      actorId,
+      category: 'ORG',
+      action: `SHIFT_STATUS_${dto.status}`,
+      resourceType: 'hrms_shift_definition',
+      resourceId: shift.id,
+      summary: `Shift ${shift.code} transitioned to ${dto.status}${dto.changeReason ? `: ${dto.changeReason}` : ''}`,
+    });
+    return updated;
+  }
+
+  async listShiftVersions(actorId: string, workspaceId: string, shiftId: string, compareFrom?: number, compareTo?: number) {
+    await this.access.assertAnyAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_SHIFTS_VIEW, PermissionKey.ATTENDANCE_VIEW],
+      { feature: 'hrms_shifts', allowSelfServiceWhenRestricted: true },
+    );
+    const shift = await this.prisma.hrmsShiftDefinition.findFirst({ where: { id: shiftId, workspaceId } });
+    if (!shift) throw new NotFoundException('Shift not found.');
+    const versions = await (this.prisma as any).hrmsShiftDefinitionVersion.findMany({
+      where: { workspaceId, shiftId },
+      orderBy: { version: 'desc' },
+    });
+    let diff: Array<{ field: string; before: unknown; after: unknown }> | null = null;
+    if (compareFrom && compareTo) {
+      const a = versions.find((v: any) => v.version === compareFrom)?.snapshot as Record<string, any> | undefined;
+      const b = versions.find((v: any) => v.version === compareTo)?.snapshot as Record<string, any> | undefined;
+      if (a && b) {
+        const compareKeys = [
+          'name', 'shiftType', 'startTime', 'endTime', 'isOvernight', 'breakMinutes', 'paidBreakMinutes',
+          'graceMinutes', 'earlyDepartureGraceMinutes', 'minWorkMinutes', 'halfDayMinutes', 'flexCoreStart', 'flexCoreEnd',
+          'splitSegments', 'overtimeThresholdMinutes', 'weeklyOffDays', 'workingDays', 'shiftAllowanceAmount', 'shiftAllowanceMode',
+          'requiredMethods', 'minStaffingCount', 'targetStaffingCount', 'status',
+        ];
+        diff = compareKeys
+          .filter((k) => JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null))
+          .map((k) => ({ field: k, before: a[k] ?? null, after: b[k] ?? null }));
+      }
+    }
+    return { shift, versions, diff };
   }
 
   async assignShift(actorId: string, workspaceId: string, dto: CreateShiftAssignmentDto) {
@@ -242,10 +547,13 @@ export class HrmsShiftsHolidaysService {
         rotationGroup: dto.rotationGroup || null,
         rotationCycleDays: dto.rotationCycleDays ?? null,
         rotationOrder: dto.rotationOrder ?? 0,
+        rotationPatternId: dto.rotationPatternId || null,
+        rotationOffsetDays: dto.rotationOffsetDays ?? 0,
         assignedById: actorId,
       },
       include: {
         shift: true,
+        rotationPattern: true,
         employee: { select: { id: true, fullName: true, userId: true } },
         team: { select: { id: true, name: true } },
         department: { select: { id: true, name: true } },
@@ -282,6 +590,22 @@ export class HrmsShiftsHolidaysService {
       resourceId: assignment.id,
       summary: `Assigned shift ${shift.name} (${dto.scopeType})`,
     });
+
+    const todayKey = new Date().toISOString().slice(0, 10);
+    const minFromKey = new Date(Date.now() - 14 * 86_400_000).toISOString().slice(0, 10);
+    const effFromKey = dto.effectiveFrom.slice(0, 10);
+    const fromKey = effFromKey > minFromKey ? effFromKey : minFromKey;
+    const effToKey = dto.effectiveTo ? dto.effectiveTo.slice(0, 10) : todayKey;
+    const toKey = effToKey < todayKey ? effToKey : todayKey;
+    if (fromKey <= toKey) {
+      await this.safeReconcileDates(
+        workspaceId,
+        fromKey,
+        toKey,
+        dto.employeeId ? [dto.employeeId] : undefined,
+      );
+    }
+
     return assignment;
   }
 
@@ -296,12 +620,114 @@ export class HrmsShiftsHolidaysService {
       where: { workspaceId, isActive: true },
       include: {
         shift: true,
+        rotationPattern: true,
         employee: { select: { id: true, fullName: true, employeeCode: true } },
         team: { select: { id: true, name: true } },
         department: { select: { id: true, name: true } },
         branch: { select: { id: true, name: true } },
       },
       orderBy: { effectiveFrom: 'desc' },
+    });
+  }
+
+  async checkSlotConflicts(
+    workspaceId: string,
+    employeeId: string,
+    dateKey: string,
+    shiftId: string | null,
+    status: string,
+    workMode: string,
+  ) {
+    const [{ config, timezone }, emp, candShiftRow] = await Promise.all([
+      this.getWorkspaceSchedulingContext(workspaceId),
+      this.prisma.employee.findFirst({
+        where: { id: employeeId, workspaceId, deletedAt: null },
+        select: {
+          id: true,
+          fullName: true,
+          joiningDate: true,
+          exitDate: true,
+          branchId: true,
+          departmentId: true,
+          teamId: true,
+          designationId: true,
+          designation: true,
+          categoryId: true,
+          employmentType: true,
+          workMode: true,
+          workLocation: true,
+        },
+      }),
+      shiftId
+        ? this.prisma.hrmsShiftDefinition.findFirst({ where: { id: shiftId, workspaceId, deletedAt: null } })
+        : Promise.resolve(null),
+    ]);
+    if (!emp) throw new NotFoundException('Employee not found.');
+    const dateUtc = dateKeyToUtcDate(dateKey);
+    const wStart = new Date(dateUtc.getTime() - 14 * 86_400_000);
+    const wEnd = new Date(dateUtc.getTime() + 14 * 86_400_000);
+
+    const [neighbors, leaves, holidays, availability, effectivePolicy] = await Promise.all([
+      this.prisma.hrmsShiftRosterEntry.findMany({
+        where: { workspaceId, employeeId, date: { gte: wStart, lte: wEnd } },
+        include: { shift: true },
+      }),
+      this.prisma.leaveRequest.findMany({
+        where: { workspaceId, employeeId, status: 'APPROVED', startDate: { lte: dateUtc }, endDate: { gte: dateUtc } },
+        select: { startDate: true, endDate: true, leaveType: true, durationMode: true },
+      }),
+      this.prisma.hrmsHoliday.findMany({
+        where: { workspaceId, date: dateUtc, isOptional: false },
+        include: { calendar: true },
+      }),
+      (this.prisma as any).hrmsEmployeeAvailability?.findFirst({
+        where: { workspaceId, employeeId },
+      }).catch(() => null),
+      this.attendanceReconciliation
+        ? this.attendanceReconciliation.resolveEffectivePolicyForEmployee(workspaceId, emp, dateUtc).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    const empHolidays = holidays
+      .filter(
+        (h) =>
+          h.calendar?.scopeType === 'WORKSPACE' ||
+          (h.calendar?.scopeType === 'BRANCH' && emp.branchId && h.calendar.branchId === emp.branchId) ||
+          (h.calendar?.scopeType === 'DEPARTMENT' && emp.departmentId && h.calendar.departmentId === emp.departmentId),
+      )
+      .map((h) => ({ dateKey: h.date.toISOString().slice(0, 10), name: h.name }));
+
+    return evaluateScheduleConflicts({
+      employee: emp,
+      dateKey,
+      candidateShift: candShiftRow ? this.shiftRowToResolvedConfig(candShiftRow, timezone) : null,
+      candidateStatus: status,
+      candidateWorkMode: workMode,
+      config,
+      neighborEntries: neighbors.map((n) => ({
+        dateKey: n.date.toISOString().slice(0, 10),
+        status: n.status,
+        shift: n.shift ? this.shiftRowToResolvedConfig(n.shift, timezone) : null,
+      })),
+      approvedLeaves: leaves.map((l) => ({
+        startKey: l.startDate.toISOString().slice(0, 10),
+        endKey: l.endDate.toISOString().slice(0, 10),
+        leaveType: l.leaveType,
+        durationMode: l.durationMode,
+      })),
+      holidays: empHolidays,
+      effectivePolicy,
+      compatiblePolicyIds: Array.isArray((candShiftRow as any)?.compatiblePolicyIds) ? ((candShiftRow as any).compatiblePolicyIds as string[]) : null,
+      availability: availability
+        ? {
+            preferredShiftIds: Array.isArray(availability.preferredShiftIds) ? availability.preferredShiftIds : [],
+            availableDays: Array.isArray(availability.availableDays) ? availability.availableDays : [],
+            unavailableDays: Array.isArray(availability.unavailableDays) ? availability.unavailableDays : [],
+            preferredOffDays: Array.isArray(availability.preferredOffDays) ? availability.preferredOffDays : [],
+            overtimeOptIn: Boolean(availability.overtimeOptIn),
+            temporaryBlocks: Array.isArray(availability.temporaryBlocks) ? availability.temporaryBlocks : [],
+          }
+        : null,
     });
   }
 
@@ -312,102 +738,282 @@ export class HrmsShiftsHolidaysService {
       [PermissionKey.HRMS_SHIFTS_MANAGE, PermissionKey.ATTENDANCE_MANAGE],
       { write: true, feature: 'hrms_shifts' },
     );
-    const date = dateKeyToUtcDate(dto.date.slice(0, 10));
-    return this.prisma.hrmsShiftRosterEntry.upsert({
-      where: { workspaceId_employeeId_date: { workspaceId, employeeId: dto.employeeId, date } },
-      create: {
+    const dateKey = dto.date.slice(0, 10);
+    const date = dateKeyToUtcDate(dateKey);
+
+    const [existingAtt, lockedPeriod] = await Promise.all([
+      this.prisma.attendanceRecord.findUnique({
+        where: { workspaceId_employeeId_date: { workspaceId, employeeId: dto.employeeId, date } },
+        select: { id: true, payrollLockedAt: true, periodLockedAt: true },
+      }),
+      this.attendanceReconciliation ? this.attendanceReconciliation.isDatePeriodLocked(workspaceId, dateKey) : Promise.resolve(null),
+    ]);
+    if (existingAtt?.payrollLockedAt || (existingAtt as any)?.periodLockedAt || lockedPeriod) {
+      throw new ConflictException({
+        code: existingAtt?.payrollLockedAt ? 'PAYROLL_PERIOD_LOCKED' : 'ATTENDANCE_PERIOD_LOCKED',
+        message: `Cannot modify roster entry for ${dateKey} because that attendance/payroll period is locked.`,
+      });
+    }
+
+    const nextStatus = (dto.status || 'SCHEDULED').toUpperCase();
+    const nextWorkMode = (dto.workMode || 'ON_SITE').toUpperCase();
+    const conflicts = await this.checkSlotConflicts(workspaceId, dto.employeeId, dateKey, dto.shiftId ?? null, nextStatus, nextWorkMode);
+    if (conflicts.blocking.length > 0) {
+      const canOverride = conflicts.blocking.every((b) => b.overridable) && Boolean(dto.overrideConflictReason?.trim());
+      if (!canOverride) {
+        throw new ConflictException({
+          code: 'SCHEDULE_CONFLICT',
+          message: conflicts.blocking.map((c) => c.message).join(' '),
+          conflicts: conflicts.blocking,
+          warnings: conflicts.warnings,
+        });
+      }
+    }
+
+    const targetShift = dto.shiftId
+      ? await this.prisma.hrmsShiftDefinition.findFirst({ where: { id: dto.shiftId, workspaceId, deletedAt: null } })
+      : null;
+
+    const isDraft = dto.publishState === 'DRAFT';
+    const now = new Date();
+    const entry = isDraft
+      ? await (this.prisma.hrmsShiftRosterEntry as any).upsert({
+          where: { workspaceId_employeeId_date: { workspaceId, employeeId: dto.employeeId, date } },
+          create: {
+            workspaceId,
+            employeeId: dto.employeeId,
+            shiftId: null,
+            date,
+            status: nextStatus,
+            workMode: nextWorkMode,
+            publishState: 'DRAFT',
+            draftShiftId: dto.shiftId ?? null,
+            draftStatus: nextStatus,
+            draftWorkMode: nextWorkMode,
+            draftNotes: dto.notes?.trim() || null,
+            source: dto.source || 'MANUAL',
+            isLockedOverride: dto.isLockedOverride ?? true,
+            updatedById: actorId,
+          },
+          update: {
+            publishState: 'DRAFT',
+            draftShiftId: dto.shiftId !== undefined ? dto.shiftId : undefined,
+            draftStatus: nextStatus,
+            draftWorkMode: nextWorkMode,
+            draftNotes: dto.notes !== undefined ? dto.notes?.trim() || null : undefined,
+            source: dto.source || undefined,
+            ...(dto.isLockedOverride !== undefined ? { isLockedOverride: dto.isLockedOverride } : {}),
+            updatedById: actorId,
+          },
+          include: { shift: true, draftShift: true, employee: { select: { id: true, fullName: true, employeeCode: true } } },
+        })
+      : await (this.prisma.hrmsShiftRosterEntry as any).upsert({
+          where: { workspaceId_employeeId_date: { workspaceId, employeeId: dto.employeeId, date } },
+          create: {
+            workspaceId,
+            employeeId: dto.employeeId,
+            shiftId: dto.shiftId || null,
+            shiftVersion: targetShift?.currentVersion ?? null,
+            date,
+            status: nextStatus,
+            workMode: nextWorkMode,
+            notes: dto.notes?.trim() || null,
+            publishState: 'PUBLISHED',
+            draftShiftId: null,
+            draftStatus: null,
+            draftWorkMode: null,
+            draftNotes: null,
+            source: dto.source || 'MANUAL',
+            isLockedOverride: dto.isLockedOverride ?? false,
+            publishedAt: now,
+            publishedById: actorId,
+            updatedById: actorId,
+          },
+          update: {
+            ...(dto.shiftId !== undefined ? { shiftId: dto.shiftId, shiftVersion: targetShift?.currentVersion ?? null } : {}),
+            ...(dto.status ? { status: nextStatus } : {}),
+            ...(dto.workMode ? { workMode: nextWorkMode } : {}),
+            ...(dto.notes !== undefined ? { notes: dto.notes?.trim() || null } : {}),
+            publishState: 'PUBLISHED',
+            draftShiftId: null,
+            draftStatus: null,
+            draftWorkMode: null,
+            draftNotes: null,
+            ...(dto.isLockedOverride !== undefined ? { isLockedOverride: dto.isLockedOverride } : {}),
+            publishedAt: now,
+            publishedById: actorId,
+            updatedById: actorId,
+          },
+          include: { shift: true, draftShift: true, employee: { select: { id: true, fullName: true, employeeCode: true } } },
+        });
+
+    if (conflicts.blocking.length > 0 && dto.overrideConflictReason) {
+      await this.audit.log({
         workspaceId,
+        actorId,
         employeeId: dto.employeeId,
-        shiftId: dto.shiftId || null,
-        date,
-        status: (dto.status || 'SCHEDULED').toUpperCase(),
-        workMode: (dto.workMode || 'ON_SITE').toUpperCase(),
-        notes: dto.notes?.trim() || null,
-        updatedById: actorId,
-      },
-      update: {
-        ...(dto.shiftId !== undefined ? { shiftId: dto.shiftId } : {}),
-        ...(dto.status ? { status: dto.status.toUpperCase() } : {}),
-        ...(dto.workMode ? { workMode: dto.workMode.toUpperCase() } : {}),
-        ...(dto.notes !== undefined ? { notes: dto.notes?.trim() || null } : {}),
-        updatedById: actorId,
-      },
-      include: { shift: true, employee: { select: { id: true, fullName: true, employeeCode: true } } },
-    });
+        category: 'ORG',
+        action: 'SCHEDULE_CONFLICT_OVERRIDDEN',
+        resourceType: 'hrms_shift_roster_entry',
+        resourceId: entry.id,
+        summary: `Overrode scheduling conflict on ${dateKey}: ${dto.overrideConflictReason}`,
+      });
+    }
+
+    if (!isDraft) {
+      await this.safeReconcileDates(workspaceId, dateKey, dateKey, [dto.employeeId]);
+    }
+    return { ...entry, conflicts };
   }
 
   async getWeeklyRoster(
     actorId: string,
     workspaceId: string,
-    query: { from?: string; to?: string; departmentId?: string; branchId?: string },
+    query: {
+      from?: string;
+      to?: string;
+      view?: string;
+      groupBy?: string;
+      departmentId?: string;
+      branchId?: string;
+      teamId?: string;
+      shiftId?: string;
+      search?: string;
+      includeDrafts?: boolean | string;
+      page?: number | string;
+      limit?: number | string;
+    },
   ) {
-    const { scope } = await this.access.assertAnyAccess(
+    const { scope, isOwner } = await this.access.assertAnyAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_SHIFTS_VIEW, PermissionKey.ATTENDANCE_VIEW],
       { feature: 'hrms_shifts', allowSelfServiceWhenRestricted: true },
     );
+
+    const canManageRoster =
+      isOwner ||
+      (await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_SHIFTS_MANAGE)) ||
+      (await this.access.hasPermission(actorId, workspaceId, PermissionKey.ATTENDANCE_MANAGE));
+    const showDrafts = canManageRoster && String(query.includeDrafts ?? 'true').toLowerCase() !== 'false';
+
+    const view = ['daily', 'weekly', 'monthly'].includes((query.view || '').toLowerCase())
+      ? (query.view || 'weekly').toLowerCase()
+      : 'weekly';
+    const groupBy = ['employee', 'team', 'department', 'branch', 'shift'].includes((query.groupBy || '').toLowerCase())
+      ? (query.groupBy || 'employee').toLowerCase()
+      : 'employee';
+
     const now = new Date();
     const fromKey = query.from?.slice(0, 10) || now.toISOString().slice(0, 10);
     const fromDate = dateKeyToUtcDate(fromKey);
-    const toDate = query.to ? dateKeyToUtcDate(query.to.slice(0, 10)) : new Date(fromDate.getTime() + 6 * 86_400_000);
+    const defaultSpanDays = view === 'daily' ? 0 : view === 'monthly' ? 29 : 6;
+    const toDate = query.to ? dateKeyToUtcDate(query.to.slice(0, 10)) : new Date(fromDate.getTime() + defaultSpanDays * 86_400_000);
     const toKey = toDate.toISOString().slice(0, 10);
-    const dateKeys = eachDateKey(fromKey, toKey, 31);
+    const dateKeys = eachDateKey(fromKey, toKey, 45);
+
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(200, Math.max(1, Number(query.limit) || 100));
+    const search = query.search?.trim() || '';
 
     const visibleEmpIds = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, scope);
-    const employees = await this.prisma.employee.findMany({
-      where: {
-        workspaceId,
-        deletedAt: null,
-        archivedAt: null,
-        ...(visibleEmpIds !== null ? { id: { in: visibleEmpIds } } : {}),
-        ...(query.departmentId ? { departmentId: query.departmentId } : {}),
-        ...(query.branchId ? { branchId: query.branchId } : {}),
-      },
-      select: {
-        id: true,
-        fullName: true,
-        employeeCode: true,
-        departmentId: true,
-        branchId: true,
-        teamId: true,
-        workLocation: true,
-        workMode: true,
-        department: { select: { name: true } },
-        branch: { select: { name: true, timezone: true } },
-      },
-      orderBy: { fullName: 'asc' },
-      take: 100,
-    });
+    const empWhere: Prisma.EmployeeWhereInput = {
+      workspaceId,
+      deletedAt: null,
+      archivedAt: null,
+      ...(visibleEmpIds !== null ? { id: { in: visibleEmpIds } } : {}),
+      ...(query.departmentId ? { departmentId: query.departmentId } : {}),
+      ...(query.branchId ? { branchId: query.branchId } : {}),
+      ...(query.teamId ? { teamId: query.teamId } : {}),
+      ...(search
+        ? {
+            OR: [
+              { fullName: { contains: search, mode: 'insensitive' } },
+              { employeeCode: { contains: search, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
+
+    const [totalEmployees, employees] = await Promise.all([
+      this.prisma.employee.count({ where: empWhere }),
+      this.prisma.employee.findMany({
+        where: empWhere,
+        select: {
+          id: true,
+          fullName: true,
+          employeeCode: true,
+          departmentId: true,
+          branchId: true,
+          teamId: true,
+          designationId: true,
+          designation: true,
+          employmentType: true,
+          categoryId: true,
+          joiningDate: true,
+          exitDate: true,
+          workLocation: true,
+          workMode: true,
+          department: { select: { id: true, name: true } },
+          branch: { select: { id: true, name: true, timezone: true } },
+          team: { select: { id: true, name: true } },
+        },
+        orderBy: { fullName: 'asc' },
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+    ]);
 
     const empIds = employees.map((e) => e.id);
-    const [rosterEntries, assignments, shifts, holidays, leaves] = await Promise.all([
-      this.prisma.hrmsShiftRosterEntry.findMany({
-        where: { workspaceId, employeeId: { in: empIds }, date: { gte: fromDate, lte: toDate } },
-        include: { shift: true },
-      }),
+    const [rosterEntries, assignments, shifts, holidays, leaves, availabilities] = await Promise.all([
+      empIds.length > 0
+        ? (this.prisma.hrmsShiftRosterEntry as any).findMany({
+            where: { workspaceId, employeeId: { in: empIds }, date: { gte: fromDate, lte: toDate } },
+            include: { shift: true, draftShift: true },
+          })
+        : Promise.resolve([]),
       this.prisma.hrmsShiftAssignment.findMany({
         where: { workspaceId, isActive: true, effectiveFrom: { lte: toDate }, OR: [{ effectiveTo: null }, { effectiveTo: { gte: fromDate } }] },
-        include: { shift: true },
+        include: { shift: true, rotationPattern: true },
         orderBy: [{ rotationOrder: 'asc' }, { effectiveFrom: 'desc' }],
       }),
-      this.prisma.hrmsShiftDefinition.findMany({ where: { workspaceId, deletedAt: null, isActive: true } }),
+      this.prisma.hrmsShiftDefinition.findMany({ where: { workspaceId, deletedAt: null, isActive: true }, orderBy: [{ isDefault: 'desc' }, { name: 'asc' }] }),
       this.prisma.hrmsHoliday.findMany({
         where: { workspaceId, date: { gte: fromDate, lte: toDate } },
         include: { calendar: true },
       }),
-      this.prisma.leaveRequest.findMany({
-        where: { workspaceId, employeeId: { in: empIds }, status: 'APPROVED', startDate: { lte: toDate }, endDate: { gte: fromDate } },
-        select: { id: true, employeeId: true, leaveType: true, startDate: true, endDate: true },
-      }),
+      empIds.length > 0
+        ? this.prisma.leaveRequest.findMany({
+            where: { workspaceId, employeeId: { in: empIds }, status: 'APPROVED', startDate: { lte: toDate }, endDate: { gte: fromDate } },
+            select: { id: true, employeeId: true, leaveType: true, durationMode: true, startDate: true, endDate: true },
+          })
+        : Promise.resolve([]),
+      empIds.length > 0 && (this.prisma as any).hrmsEmployeeAvailability?.findMany
+        ? (this.prisma as any).hrmsEmployeeAvailability
+            .findMany({ where: { workspaceId, employeeId: { in: empIds } } })
+            .catch(() => [])
+        : Promise.resolve([]),
     ]);
 
+    const shiftById = new Map(shifts.map((s) => [s.id, s]));
     const defaultShift = shifts.find((s) => s.isDefault) || shifts[0] || null;
-    const rosterByKey = new Map(rosterEntries.map((r) => [`${r.employeeId}:${r.date.toISOString().slice(0, 10)}`, r]));
+    const rosterByKey = new Map<string, any>(rosterEntries.map((r: any) => [`${r.employeeId}:${r.date.toISOString().slice(0, 10)}`, r]));
+    const availByEmp = new Map<string, any>((availabilities || []).map((a: any) => [a.employeeId, a]));
 
-    const rows = employees.map((emp) => {
+    let draftCount = 0;
+    let scheduledCells = 0;
+    let offCells = 0;
+    let leaveCells = 0;
+    let holidayCells = 0;
+    let unassignedCells = 0;
+
+    const rawRows = employees.map((emp) => {
+      const avail = availByEmp.get(emp.id);
+      const joinKey = emp.joiningDate ? emp.joiningDate.toISOString().slice(0, 10) : null;
+      const exitKey = emp.exitDate ? emp.exitDate.toISOString().slice(0, 10) : null;
+
       const days = dateKeys.map((dk) => {
-        const explicit = rosterByKey.get(`${emp.id}:${dk}`);
+        const explicit: any = rosterByKey.get(`${emp.id}:${dk}`) || null;
         const leave = leaves.find(
           (l) => l.employeeId === emp.id && l.startDate.toISOString().slice(0, 10) <= dk && l.endDate.toISOString().slice(0, 10) >= dk,
         );
@@ -418,47 +1024,210 @@ export class HrmsShiftsHolidaysService {
               (h.calendar.scopeType === 'BRANCH' && h.calendar.branchId === emp.branchId) ||
               (h.calendar.scopeType === 'DEPARTMENT' && h.calendar.departmentId === emp.departmentId)),
         );
+
+        const isDraftRow = explicit?.publishState === 'DRAFT';
+        if (isDraftRow && showDrafts) draftCount += 1;
+
+        // Strict draft isolation: employees & includeDrafts=false see only published baseline or live fallback.
+        const hasPublishedExplicit = explicit && !(isDraftRow && !explicit.shiftId && explicit.status === 'DRAFT');
+        const effectiveExplicitShift = showDrafts
+          ? explicit?.draftShift || explicit?.shift || null
+          : isDraftRow
+            ? explicit?.shift || null
+            : explicit?.shift || null;
+        const effectiveExplicitStatus = showDrafts
+          ? explicit?.draftStatus || explicit?.status || null
+          : isDraftRow
+            ? explicit?.shiftId
+              ? explicit?.status
+              : null
+            : explicit?.status || null;
+        const effectiveExplicitWorkMode = showDrafts
+          ? explicit?.draftWorkMode || explicit?.workMode || null
+          : isDraftRow
+            ? explicit?.workMode || null
+            : explicit?.workMode || null;
+        const effectiveNotes = showDrafts
+          ? explicit?.draftNotes ?? explicit?.notes ?? null
+          : explicit?.notes ?? null;
+
         const dt = dateKeyToUtcDate(dk);
-        const matchingAssignments = assignments.filter(
-          (a) =>
-            a.effectiveFrom <= dt &&
-            (!a.effectiveTo || a.effectiveTo >= dt) &&
-            ((a.scopeType === 'EMPLOYEE' && a.employeeId === emp.id) ||
-              (a.scopeType === 'TEAM' && emp.teamId && a.teamId === emp.teamId) ||
-              (a.scopeType === 'DEPARTMENT' && emp.departmentId && a.departmentId === emp.departmentId) ||
-              (a.scopeType === 'BRANCH' && emp.branchId && a.branchId === emp.branchId) ||
-              (a.scopeType === 'LOCATION' && emp.workLocation && a.workLocation === emp.workLocation)),
-        );
-        let activeShift = explicit?.shift || matchingAssignments[0]?.shift || defaultShift;
-        if (!explicit?.shift && matchingAssignments.length > 1 && matchingAssignments[0].shift.shiftType === 'ROTATIONAL') {
-          const cycle = Math.max(1, matchingAssignments[0].rotationCycleDays || 7);
-          const dayDiff = Math.max(0, Math.floor((dt.getTime() - matchingAssignments[0].effectiveFrom.getTime()) / 86_400_000));
-          const slot = Math.floor(dayDiff / cycle) % matchingAssignments.length;
-          activeShift = matchingAssignments[slot].shift;
+        const matchingAssignments = assignments.filter((a) => a.effectiveFrom <= dt && (!a.effectiveTo || a.effectiveTo >= dt));
+        const wonAssignment: any =
+          effectiveExplicitShift || (effectiveExplicitStatus && ['OFF', 'WEEKLY_OFF', 'HOLIDAY', 'LEAVE'].includes(effectiveExplicitStatus))
+            ? null
+            : resolveAssignedShiftAssignment(matchingAssignments as any[], emp, dt);
+
+        // Apply active linked RotationPattern when no explicit published roster override exists
+        let rotationShift: any = null;
+        let rotationOff = false;
+        let rotationWorkMode: string | null = null;
+        if (!hasPublishedExplicit && !showDrafts && wonAssignment?.rotationPattern?.isActive) {
+          const rotDays = expandRotationPattern({
+            pattern: {
+              id: wonAssignment.rotationPattern.id,
+              name: wonAssignment.rotationPattern.name,
+              code: wonAssignment.rotationPattern.code,
+              patternType: wonAssignment.rotationPattern.patternType,
+              cycleDays: wonAssignment.rotationPattern.cycleDays,
+              effectiveFrom: wonAssignment.rotationPattern.effectiveFrom,
+              effectiveTo: wonAssignment.rotationPattern.effectiveTo ?? null,
+              defaultOffsetDays: wonAssignment.rotationPattern.defaultOffsetDays ?? 0,
+              sequence: Array.isArray(wonAssignment.rotationPattern.sequence) ? wonAssignment.rotationPattern.sequence : [],
+            },
+            fromKey: dk,
+            toKey: dk,
+            employeeOffsetDays: wonAssignment.rotationOffsetDays || 0,
+          });
+          if (rotDays[0]) {
+            rotationOff = rotDays[0].isOff;
+            rotationShift = rotDays[0].shiftId ? shiftById.get(rotDays[0].shiftId) || null : null;
+            rotationWorkMode = rotDays[0].workMode || null;
+          }
+        } else if (!explicit && wonAssignment?.rotationPattern?.isActive) {
+          const rotDays = expandRotationPattern({
+            pattern: {
+              id: wonAssignment.rotationPattern.id,
+              name: wonAssignment.rotationPattern.name,
+              code: wonAssignment.rotationPattern.code,
+              patternType: wonAssignment.rotationPattern.patternType,
+              cycleDays: wonAssignment.rotationPattern.cycleDays,
+              effectiveFrom: wonAssignment.rotationPattern.effectiveFrom,
+              effectiveTo: wonAssignment.rotationPattern.effectiveTo ?? null,
+              defaultOffsetDays: wonAssignment.rotationPattern.defaultOffsetDays ?? 0,
+              sequence: Array.isArray(wonAssignment.rotationPattern.sequence) ? wonAssignment.rotationPattern.sequence : [],
+            },
+            fromKey: dk,
+            toKey: dk,
+            employeeOffsetDays: wonAssignment.rotationOffsetDays || 0,
+          });
+          if (rotDays[0]) {
+            rotationOff = rotDays[0].isOff;
+            rotationShift = rotDays[0].shiftId ? shiftById.get(rotDays[0].shiftId) || null : null;
+            rotationWorkMode = rotDays[0].workMode || null;
+          }
         }
-        const weeklyOffs: number[] = Array.isArray(activeShift?.weeklyOffDays) ? (activeShift!.weeklyOffDays as number[]) : [6, 7];
-        const isWeeklyOff = weeklyOffs.includes(getIsoWeekdayForKey(dk));
-        const status = explicit?.status || (leave ? 'LEAVE' : holiday ? 'HOLIDAY' : isWeeklyOff ? 'OFF' : 'SCHEDULED');
+
+        const activeShift: any =
+          effectiveExplicitShift || (rotationOff ? null : rotationShift || wonAssignment?.shift || defaultShift);
+        const workingDaysArr: number[] | null =
+          Array.isArray(activeShift?.workingDays) && activeShift.workingDays.length > 0
+            ? (activeShift.workingDays as number[])
+            : null;
+        const weeklyOffs: number[] = Array.isArray(activeShift?.weeklyOffDays) ? (activeShift.weeklyOffDays as number[]) : [6, 7];
+        const isoDay = getIsoWeekdayForKey(dk);
+        const isWeeklyOff = rotationOff || (workingDaysArr ? !workingDaysArr.includes(isoDay) : weeklyOffs.includes(isoDay));
+        const outsideEmployment = Boolean((joinKey && dk < joinKey) || (exitKey && dk > exitKey));
+
+        const status =
+          outsideEmployment
+            ? 'UNASSIGNED'
+            : effectiveExplicitStatus ||
+              (leave ? 'LEAVE' : holiday ? 'HOLIDAY' : isWeeklyOff ? 'OFF' : activeShift ? 'SCHEDULED' : 'UNASSIGNED');
+
+        if (status === 'LEAVE') leaveCells += 1;
+        else if (status === 'HOLIDAY') holidayCells += 1;
+        else if (status === 'OFF' || status === 'WEEKLY_OFF') offCells += 1;
+        else if (status === 'UNASSIGNED' || !activeShift) unassignedCells += 1;
+        else scheduledCells += 1;
+
+        const unavailableDay = Array.isArray(avail?.unavailableDays) && avail.unavailableDays.includes(isoDay);
+        const preferredOffDay = Array.isArray(avail?.preferredOffDays) && avail.preferredOffDays.includes(isoDay);
 
         return {
           date: dk,
+          entryId: showDrafts || !isDraftRow || explicit?.shiftId ? explicit?.id || null : null,
           status,
-          workMode: explicit?.workMode || emp.workMode,
-          shift: activeShift ? { id: activeShift.id, code: activeShift.code, name: activeShift.name, startTime: activeShift.startTime, endTime: activeShift.endTime, shiftType: activeShift.shiftType, color: activeShift.color } : null,
+          workMode: effectiveExplicitWorkMode || rotationWorkMode || emp.workMode,
+          shift: activeShift
+            ? {
+                id: activeShift.id,
+                code: activeShift.code,
+                name: activeShift.name,
+                startTime: activeShift.startTime,
+                endTime: activeShift.endTime,
+                shiftType: activeShift.shiftType,
+                color: activeShift.color,
+                isOvernight: activeShift.isOvernight,
+                splitSegments: activeShift.splitSegments ?? null,
+                currentVersion: activeShift.currentVersion ?? 1,
+              }
+            : null,
+          publishState: showDrafts && explicit ? explicit.publishState : explicit ? 'PUBLISHED' : 'INHERITED',
+          hasDraftChanges: showDrafts ? Boolean(isDraftRow) : false,
+          draftShift: showDrafts && explicit?.draftShift ? { id: explicit.draftShift.id, code: explicit.draftShift.code, name: explicit.draftShift.name, color: explicit.draftShift.color } : null,
+          draftStatus: showDrafts && isDraftRow ? explicit?.draftStatus || null : null,
+          source: explicit?.source || (wonAssignment?.rotationPattern ? 'ROTATION' : wonAssignment ? 'ASSIGNMENT' : 'DEFAULT'),
+          isLockedOverride: Boolean(explicit?.isLockedOverride),
+          notes: effectiveNotes,
+          acknowledgedAt: explicit?.acknowledgedAt || null,
           leaveType: leave?.leaveType || null,
+          leaveDurationMode: leave?.durationMode || null,
           holidayName: holiday?.name || null,
+          availabilityHint: unavailableDay ? 'UNAVAILABLE' : preferredOffDay ? 'PREFERRED_OFF' : null,
         };
       });
       return { employee: emp, days };
     });
 
-    return { from: fromKey, to: toKey, dateKeys, shifts, rows };
+    const rows = query.shiftId
+      ? rawRows.filter((r) => r.days.some((d) => d.shift?.id === query.shiftId))
+      : rawRows;
+
+    const groupsMap = new Map<string, { key: string; label: string; rows: typeof rows }>();
+    for (const row of rows) {
+      let gKey = row.employee.id;
+      let gLabel = row.employee.fullName;
+      if (groupBy === 'department') {
+        gKey = row.employee.departmentId || 'UNASSIGNED_DEPT';
+        gLabel = row.employee.department?.name || 'No Department';
+      } else if (groupBy === 'branch') {
+        gKey = row.employee.branchId || 'UNASSIGNED_BRANCH';
+        gLabel = row.employee.branch?.name || 'No Branch';
+      } else if (groupBy === 'team') {
+        gKey = row.employee.teamId || 'UNASSIGNED_TEAM';
+        gLabel = row.employee.team?.name || 'No Team';
+      } else if (groupBy === 'shift') {
+        const primaryShift = row.days.find((d) => d.shift && d.status !== 'OFF')?.shift;
+        gKey = primaryShift?.id || 'UNASSIGNED_SHIFT';
+        gLabel = primaryShift ? `${primaryShift.name} (${primaryShift.startTime}-${primaryShift.endTime})` : 'Unassigned Shift';
+      }
+      const bucket = groupsMap.get(gKey) || { key: gKey, label: gLabel, rows: [] };
+      bucket.rows.push(row);
+      groupsMap.set(gKey, bucket);
+    }
+
+    return {
+      from: fromKey,
+      to: toKey,
+      view,
+      groupBy,
+      dateKeys,
+      shifts,
+      rows,
+      groups: Array.from(groupsMap.values()).map((g) => ({ key: g.key, label: g.label, count: g.rows.length, rows: g.rows })),
+      pagination: {
+        page,
+        limit,
+        total: totalEmployees,
+        totalPages: Math.max(1, Math.ceil(totalEmployees / limit)),
+      },
+      draftCount: showDrafts ? draftCount : 0,
+      summary: {
+        totalEmployees,
+        scheduledCells,
+        offCells,
+        leaveCells,
+        holidayCells,
+        unassignedCells,
+      },
+    };
   }
 
-  // ======================== WORKFORCE REQUESTS (SWAP / OVERTIME / WFH / REGULARIZATION) ========================
+  // ======================== WORKFORCE REQUESTS (SWAP / REPLACEMENT / OPEN CLAIM / OVERTIME / WFH / REGULARIZATION) ========================
 
   async createWorkforceRequest(actorId: string, workspaceId: string, dto: CreateWorkforceRequestDto) {
-    const { scope } = await this.access.assertAnyAccess(
+    const { scope, isOwner } = await this.access.assertAnyAccess(
       actorId,
       workspaceId,
       [PermissionKey.HRMS_WORKFORCE_REQUEST_APPLY, PermissionKey.ATTENDANCE_CREATE, PermissionKey.HRMS_POLICIES_VIEW],
@@ -480,86 +1249,227 @@ export class HrmsShiftsHolidaysService {
     }
 
     const requestType = dto.requestType.toUpperCase();
+    const { config } = await this.getWorkspaceSchedulingContext(workspaceId);
+    const canManageShifts = isOwner || (await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_SHIFTS_MANAGE));
+
+    if (
+      ['SHIFT_EXCHANGE', 'SHIFT_REPLACEMENT'].includes(requestType) &&
+      !config.allowEmployeeShiftSwap &&
+      !canManageShifts
+    ) {
+      throw new ForbiddenException({
+        code: 'SHIFT_SWAP_DISABLED',
+        message: 'Employee shift swap and replacement requests are disabled by workspace scheduling policy.',
+      });
+    }
+
+    let resolvedTargetDate = dto.targetDate ? dateKeyToUtcDate(dto.targetDate.slice(0, 10)) : null;
+    let resolvedShiftId = dto.shiftId || null;
+    let resolvedWorkMode = dto.workMode || null;
+    const openShiftId = dto.openShiftId || (dto.payload as any)?.openShiftId || null;
+    let conflictSummary: Record<string, any> | null = null;
+
+    if (requestType === 'OPEN_SHIFT_CLAIM') {
+      if (!openShiftId) {
+        throw new BadRequestException('openShiftId is required for OPEN_SHIFT_CLAIM requests.');
+      }
+      const openShift: any = await (this.prisma as any).hrmsOpenShift?.findFirst({
+        where: { id: openShiftId, workspaceId },
+        include: { shift: true },
+      });
+      if (!openShift) throw new NotFoundException('Open shift not found.');
+      if (openShift.status !== 'OPEN' || openShift.slotsFilled >= openShift.slotsRequired) {
+        throw new ConflictException({
+          code: 'OPEN_SHIFT_FILLED',
+          message: 'This open shift is no longer available to claim.',
+        });
+      }
+      resolvedTargetDate = openShift.date;
+      resolvedShiftId = openShift.shiftId;
+      resolvedWorkMode = resolvedWorkMode || openShift.workMode;
+
+      const dateKey = openShift.date.toISOString().slice(0, 10);
+      const conflicts = await this.checkSlotConflicts(workspaceId, emp.id, dateKey, openShift.shiftId, 'SCHEDULED', resolvedWorkMode || 'ON_SITE');
+      if (conflicts.blocking.length > 0) {
+        throw new ConflictException({
+          code: 'SCHEDULE_CONFLICT',
+          message: conflicts.blocking.map((c) => c.message).join(' '),
+          conflicts: conflicts.blocking,
+          warnings: conflicts.warnings,
+        });
+      }
+      conflictSummary = conflicts as any;
+    }
+
+    if (requestType === 'SHIFT_EXCHANGE' || requestType === 'SHIFT_REPLACEMENT') {
+      if (!resolvedTargetDate) {
+        throw new BadRequestException(`targetDate is required for ${requestType}.`);
+      }
+      if (requestType === 'SHIFT_EXCHANGE') {
+        if (!dto.targetEmployeeId) {
+          throw new BadRequestException('targetEmployeeId is required for SHIFT_EXCHANGE.');
+        }
+        if (dto.targetEmployeeId === emp.id) {
+          throw new BadRequestException('Cannot swap a shift with yourself.');
+        }
+      }
+      if (dto.targetEmployeeId) {
+        const targetEmp = await this.prisma.employee.findFirst({
+          where: { id: dto.targetEmployeeId, workspaceId, deletedAt: null },
+          select: { id: true, fullName: true },
+        });
+        if (!targetEmp) throw new NotFoundException('Peer target employee not found in this workspace.');
+
+        const dateKey = resolvedTargetDate.toISOString().slice(0, 10);
+        const [reqRoster, targetRoster] = await Promise.all([
+          this.prisma.hrmsShiftRosterEntry.findUnique({
+            where: { workspaceId_employeeId_date: { workspaceId, employeeId: emp.id, date: resolvedTargetDate } },
+          }),
+          this.prisma.hrmsShiftRosterEntry.findUnique({
+            where: { workspaceId_employeeId_date: { workspaceId, employeeId: targetEmp.id, date: resolvedTargetDate } },
+          }),
+        ]);
+        const targetShiftToGiveRequester =
+          requestType === 'SHIFT_EXCHANGE' ? (dto.payload as any)?.targetShiftId || targetRoster?.shiftId || null : null;
+        const requesterShiftToGiveTarget =
+          resolvedShiftId || (dto.payload as any)?.requesterShiftId || reqRoster?.shiftId || null;
+
+        const [reqConflicts, peerConflicts] = await Promise.all([
+          targetShiftToGiveRequester
+            ? this.checkSlotConflicts(workspaceId, emp.id, dateKey, targetShiftToGiveRequester, 'SWAPPED', resolvedWorkMode || 'ON_SITE')
+            : Promise.resolve({ blocking: [], warnings: [], hints: [] }),
+          requesterShiftToGiveTarget
+            ? this.checkSlotConflicts(workspaceId, targetEmp.id, dateKey, requesterShiftToGiveTarget, 'SWAPPED', targetRoster?.workMode || 'ON_SITE')
+            : Promise.resolve({ blocking: [], warnings: [], hints: [] }),
+        ]);
+        conflictSummary = {
+          requester: reqConflicts,
+          peer: peerConflicts,
+        };
+      }
+    }
+
+    if ((requestType === 'SHIFT_CHANGE' || requestType === 'EMERGENCY_SHIFT_CHANGE') && resolvedTargetDate && resolvedShiftId) {
+      const dateKey = resolvedTargetDate.toISOString().slice(0, 10);
+      const conflicts = await this.checkSlotConflicts(workspaceId, emp.id, dateKey, resolvedShiftId, 'MODIFIED', resolvedWorkMode || 'ON_SITE');
+      conflictSummary = conflicts as any;
+    }
+
+    if (resolvedTargetDate && ['SHIFT_EXCHANGE', 'SHIFT_REPLACEMENT', 'OPEN_SHIFT_CLAIM', 'SHIFT_CHANGE', 'EMERGENCY_SHIFT_CHANGE'].includes(requestType)) {
+      const locked = this.attendanceReconciliation
+        ? await this.attendanceReconciliation.isDatePeriodLocked(workspaceId, resolvedTargetDate.toISOString().slice(0, 10))
+        : null;
+      if (locked) {
+        throw new ConflictException({
+          code: 'ATTENDANCE_PERIOD_LOCKED',
+          message: 'Cannot submit schedule modification for a locked attendance/payroll period.',
+        });
+      }
+    }
+
+    const requiresPeer =
+      ['SHIFT_EXCHANGE', 'SHIFT_REPLACEMENT'].includes(requestType) &&
+      Boolean(dto.targetEmployeeId) &&
+      config.requirePeerAcceptanceForSwap &&
+      !canManageShifts;
+    const expiresAt = dto.expiresAt
+      ? new Date(dto.expiresAt)
+      : ['SHIFT_EXCHANGE', 'SHIFT_REPLACEMENT', 'OPEN_SHIFT_CLAIM'].includes(requestType) && config.swapExpiryHours > 0
+        ? new Date(Date.now() + config.swapExpiryHours * 3600_000)
+        : null;
+
     const defaultTitles: Record<string, string> = {
       SHIFT_EXCHANGE: 'Shift exchange request',
+      SHIFT_REPLACEMENT: 'Shift replacement request',
+      OPEN_SHIFT_CLAIM: 'Open shift claim request',
+      EMERGENCY_SHIFT_CHANGE: 'Emergency shift change request',
+      SHIFT_CHANGE: 'Shift change request',
       OVERTIME: 'Overtime claim & comp-off request',
       WORK_FROM_HOME: 'Remote / Hybrid work request',
+      ON_DUTY: 'On-duty / client site assignment request',
       ATTENDANCE_REGULARIZATION: 'Attendance regularization request',
       POLICY_EXCEPTION: 'Policy exception request',
     };
 
-    const reqRow = await this.prisma.hrmsWorkforceRequest.create({
+    const reqRow = await (this.prisma.hrmsWorkforceRequest as any).create({
       data: {
         workspaceId,
         employeeId: emp.id,
         userId: emp.userId || null,
         requestType,
         title: dto.title?.trim() || `${defaultTitles[requestType] || requestType} — ${emp.fullName}`,
-        targetDate: dto.targetDate ? dateKeyToUtcDate(dto.targetDate.slice(0, 10)) : null,
+        targetDate: resolvedTargetDate,
         endDate: dto.endDate ? dateKeyToUtcDate(dto.endDate.slice(0, 10)) : null,
         targetEmployeeId: dto.targetEmployeeId || null,
+        shiftId: resolvedShiftId,
+        openShiftId,
+        peerStatus: requiresPeer ? 'PENDING' : 'NOT_REQUIRED',
+        expiresAt,
+        conflictSummary: conflictSummary ? (conflictSummary as Prisma.InputJsonValue) : Prisma.DbNull,
         requestedMinutes: dto.requestedMinutes ?? null,
         grantCompOff: dto.grantCompOff ?? false,
         compOffDays: dto.compOffDays ?? (dto.grantCompOff && dto.requestedMinutes ? Math.round((dto.requestedMinutes / 480) * 2) / 2 : 0),
-        workMode: dto.workMode || null,
+        workMode: resolvedWorkMode,
         payload: dto.payload ? (dto.payload as Prisma.InputJsonValue) : Prisma.DbNull,
         reason: dto.reason?.trim() || null,
         status: 'PENDING',
       },
     });
 
-    // Submit into centralized ApprovalEngineService
+    // Submit into centralized ApprovalEngineService (skip immediate auto-approve while peer acceptance is pending)
     let approvalReqId: string | null = null;
-    try {
-      const definition = buildConditionalApprovalDefinition({
-        chainConfig: {
-          defaultChain:
-            requestType === 'POLICY_EXCEPTION' ? ['DEPARTMENT_HEAD', 'HR_ADMIN'] : ['REPORTING_MANAGER', 'HR_MANAGER'],
-        },
-        hasApproverCandidates: {
-          reportingManager: Boolean(emp.reportingManagerId || emp.primaryManagerEmployeeId),
-          departmentHead: Boolean(emp.department?.managerId),
-        },
-        entityType: `HRMS_${requestType}`,
-        entityId: reqRow.id,
-      });
-      const appReq = await this.approvalEngine?.submit(actorId, {
-        workspaceId,
-        checkpoint: 'STATUS',
-        checkpointKey: `wf:${reqRow.id}`,
-        module: 'HRMS',
-        entityType: `HRMS_${requestType}`,
-        entityId: reqRow.id,
-        departmentId: emp.departmentId || null,
-        title: reqRow.title,
-        remarks: reqRow.reason || null,
-        idempotencyKey: `hrms_wf:${reqRow.id}`,
-        pendingChange: {
-          type: 'HRMS_WORKFORCE',
+    if (!requiresPeer) {
+      try {
+        const definition = buildConditionalApprovalDefinition({
+          chainConfig: {
+            defaultChain:
+              requestType === 'POLICY_EXCEPTION' ? ['DEPARTMENT_HEAD', 'HR_ADMIN'] : ['REPORTING_MANAGER', 'HR_MANAGER'],
+          },
+          hasApproverCandidates: {
+            reportingManager: Boolean(emp.reportingManagerId || emp.primaryManagerEmployeeId),
+            departmentHead: Boolean(emp.department?.managerId),
+          },
           entityType: `HRMS_${requestType}`,
           entityId: reqRow.id,
-        },
-        selection: {
-          definition,
-          name: `${requestType} Approval`,
-          workflowId: null,
-          versionId: null,
-          version: 1,
-          outcome: 'DEFAULT',
-          reason: 'HRMS workforce request chain',
-          evaluations: [],
-        },
-        skipReadiness: true,
-      });
-      if (appReq) {
-        approvalReqId = appReq.id;
-        await this.prisma.hrmsWorkforceRequest.update({ where: { id: reqRow.id }, data: { approvalRequestId: appReq.id } });
-        if (appReq.status === 'APPROVED') {
-          await this.reconcileWorkforceRequest(reqRow.id, 'APPROVED', actorId, 'Auto-approved');
+        });
+        const appReq = await this.approvalEngine?.submit(actorId, {
+          workspaceId,
+          checkpoint: 'STATUS',
+          checkpointKey: `wf:${reqRow.id}`,
+          module: 'HRMS',
+          entityType: `HRMS_${requestType}`,
+          entityId: reqRow.id,
+          departmentId: emp.departmentId || null,
+          title: reqRow.title,
+          remarks: reqRow.reason || null,
+          idempotencyKey: `hrms_wf:${reqRow.id}`,
+          pendingChange: {
+            type: 'HRMS_WORKFORCE',
+            entityType: `HRMS_${requestType}`,
+            entityId: reqRow.id,
+          },
+          selection: {
+            definition,
+            name: `${requestType} Approval`,
+            workflowId: null,
+            versionId: null,
+            version: 1,
+            outcome: 'DEFAULT',
+            reason: 'HRMS workforce request chain',
+            evaluations: [],
+          },
+          skipReadiness: true,
+        });
+        if (appReq) {
+          approvalReqId = appReq.id;
+          await this.prisma.hrmsWorkforceRequest.update({ where: { id: reqRow.id }, data: { approvalRequestId: appReq.id } });
+          if (appReq.status === 'APPROVED') {
+            await this.reconcileWorkforceRequest(reqRow.id, 'APPROVED', actorId, 'Auto-approved');
+          }
         }
+      } catch {
+        // Allow direct HR/manager review even if workspace approvals are disabled
       }
-    } catch {
-      // Allow direct HR/manager review even if workspace approvals are disabled
     }
 
     await this.notifications
@@ -574,7 +1484,7 @@ export class HrmsShiftsHolidaysService {
         variables: {
           user_name: emp.fullName,
           request_type: requestType,
-          date_range: dto.targetDate?.slice(0, 10) || 'Scheduled',
+          date_range: resolvedTargetDate ? resolvedTargetDate.toISOString().slice(0, 10) : 'Scheduled',
         },
       })
       .catch(() => null);
@@ -588,14 +1498,148 @@ export class HrmsShiftsHolidaysService {
       resourceType: 'hrms_workforce_request',
       resourceId: reqRow.id,
       summary: `${emp.fullName} submitted ${requestType}`,
-      metadata: { approvalRequestId: approvalReqId },
+      metadata: { approvalRequestId: approvalReqId, requiresPeer, openShiftId },
     });
 
-    return this.prisma.hrmsWorkforceRequest.findUnique({
+    const createdRow = await (this.prisma.hrmsWorkforceRequest as any).findUnique({
       where: { id: reqRow.id },
       include: {
         employee: { select: { id: true, fullName: true, employeeCode: true } },
         targetEmployee: { select: { id: true, fullName: true, employeeCode: true } },
+      },
+    });
+    const [reqShift, reqOpenShift] = await Promise.all([
+      createdRow?.shiftId
+        ? this.prisma.hrmsShiftDefinition.findFirst({
+            where: { id: createdRow.shiftId },
+            select: { id: true, code: true, name: true, startTime: true, endTime: true, color: true },
+          })
+        : Promise.resolve(null),
+      createdRow?.openShiftId
+        ? (this.prisma as any).hrmsOpenShift?.findFirst({
+            where: { id: createdRow.openShiftId },
+            select: { id: true, date: true, status: true, slotsRequired: true, slotsFilled: true },
+          }).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+    return createdRow ? { ...createdRow, shift: reqShift, openShift: reqOpenShift } : createdRow;
+  }
+
+  async peerRespondWorkforceRequest(
+    actorId: string,
+    workspaceId: string,
+    requestId: string,
+    accept: boolean,
+    comment?: string,
+  ) {
+    await this.access.assertAnyAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_WORKFORCE_REQUEST_APPLY, PermissionKey.HRMS_SHIFTS_VIEW, PermissionKey.ATTENDANCE_VIEW],
+      { write: true, feature: 'hrms_shifts', allowSelfServiceWhenRestricted: true },
+    );
+    const req: any = await (this.prisma.hrmsWorkforceRequest as any).findFirst({
+      where: { id: requestId, workspaceId },
+      include: {
+        employee: { select: { id: true, userId: true, fullName: true, departmentId: true } },
+        targetEmployee: { select: { id: true, userId: true, fullName: true } },
+      },
+    });
+    if (!req) throw new NotFoundException('Workforce request not found.');
+    if (req.status !== 'PENDING') throw new BadRequestException(`Request is already ${req.status}.`);
+    if (req.expiresAt && new Date(req.expiresAt).getTime() < Date.now()) {
+      await (this.prisma.hrmsWorkforceRequest as any).update({
+        where: { id: req.id },
+        data: { status: 'EXPIRED', reviewComment: 'Expired before peer response.' },
+      });
+      throw new BadRequestException({ code: 'WORKFORCE_REQUEST_EXPIRED', message: 'This workforce request has expired.' });
+    }
+    if (!req.targetEmployeeId) {
+      throw new BadRequestException('This request does not designate a peer employee.');
+    }
+    const actorEmp = await this.access.resolveActorEmployee(actorId, workspaceId);
+    const canManage = await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_SHIFTS_MANAGE);
+    if (actorEmp?.id !== req.targetEmployeeId && !canManage) {
+      throw new ForbiddenException('Only the designated peer employee or a scheduling manager can respond.');
+    }
+
+    const updated = await (this.prisma.hrmsWorkforceRequest as any).update({
+      where: { id: req.id },
+      data: {
+        peerStatus: accept ? 'ACCEPTED' : 'DECLINED',
+        peerRespondedAt: new Date(),
+        ...(!accept
+          ? {
+              status: 'REJECTED',
+              reviewedAt: new Date(),
+              reviewComment: comment?.trim() || `Declined by ${req.targetEmployee?.fullName || 'peer employee'}`,
+            }
+          : {}),
+      },
+      include: {
+        employee: { select: { id: true, fullName: true, employeeCode: true } },
+        targetEmployee: { select: { id: true, fullName: true, employeeCode: true } },
+      },
+    });
+
+    await this.audit.log({
+      workspaceId,
+      actorId,
+      employeeId: req.targetEmployeeId,
+      category: 'ORG',
+      action: accept ? 'WORKFORCE_PEER_ACCEPTED' : 'WORKFORCE_PEER_DECLINED',
+      resourceType: 'hrms_workforce_request',
+      resourceId: req.id,
+      summary: `${req.targetEmployee?.fullName || 'Peer'} ${accept ? 'accepted' : 'declined'} ${req.requestType}`,
+    });
+
+    if (!accept && req.userId) {
+      await this.notifications
+        ?.dispatch({
+          eventKey: 'hrms.workforce_request.decided',
+          workspaceId,
+          actorId,
+          targetUserId: req.userId,
+          recipientUserIds: [req.userId],
+          resourceType: 'HRMS_WORKFORCE_REQUEST',
+          resourceId: req.id,
+          variables: {
+            user_name: req.employee?.fullName || 'Employee',
+            request_type: req.requestType,
+            decision_status: 'DECLINED_BY_PEER',
+            decision_reason: comment || 'Declined by peer',
+          },
+        })
+        .catch(() => null);
+    }
+
+    return updated;
+  }
+
+  async withdrawWorkforceRequest(actorId: string, workspaceId: string, requestId: string, reason?: string) {
+    await this.access.assertAnyAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_WORKFORCE_REQUEST_APPLY, PermissionKey.HRMS_SHIFTS_MANAGE, PermissionKey.ATTENDANCE_CREATE],
+      { write: true, feature: 'hrms_shifts' },
+    );
+    const req = await this.prisma.hrmsWorkforceRequest.findFirst({ where: { id: requestId, workspaceId } });
+    if (!req) throw new NotFoundException('Workforce request not found.');
+    if (req.status !== 'PENDING') {
+      throw new BadRequestException(`Only PENDING requests can be withdrawn (current status: ${req.status}).`);
+    }
+    const actorEmp = await this.access.resolveActorEmployee(actorId, workspaceId);
+    const canManage = await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_SHIFTS_MANAGE);
+    if (req.userId !== actorId && actorEmp?.id !== req.employeeId && !canManage) {
+      throw new ForbiddenException('You can only withdraw your own workforce requests.');
+    }
+
+    return this.prisma.hrmsWorkforceRequest.update({
+      where: { id: req.id },
+      data: {
+        status: 'CANCELLED',
+        reviewedAt: new Date(),
+        reviewComment: reason?.trim() || 'Withdrawn by requester',
       },
     });
   }
@@ -615,12 +1659,16 @@ export class HrmsShiftsHolidaysService {
     if (query.employeeId && visibleEmpIds !== null && !visibleEmpIds.includes(query.employeeId)) {
       throw new ForbiddenException('You cannot view workforce requests outside your scope.');
     }
-    return this.prisma.hrmsWorkforceRequest.findMany({
+    const rows = await (this.prisma.hrmsWorkforceRequest as any).findMany({
       where: {
         workspaceId,
         ...(query.requestType ? { requestType: query.requestType.toUpperCase() } : {}),
         ...(query.status && query.status !== 'ALL' ? { status: query.status.toUpperCase() } : {}),
-        ...(query.employeeId ? { employeeId: query.employeeId } : visibleEmpIds !== null ? { employeeId: { in: visibleEmpIds } } : {}),
+        ...(query.employeeId
+          ? { OR: [{ employeeId: query.employeeId }, { targetEmployeeId: query.employeeId }] }
+          : visibleEmpIds !== null
+            ? { OR: [{ employeeId: { in: visibleEmpIds } }, { targetEmployeeId: { in: visibleEmpIds } }] }
+            : {}),
       },
       include: {
         employee: { select: { id: true, fullName: true, employeeCode: true, department: { select: { name: true } } } },
@@ -629,6 +1677,31 @@ export class HrmsShiftsHolidaysService {
       orderBy: { createdAt: 'desc' },
       take: 200,
     });
+    const shiftIds = Array.from(new Set(rows.map((r: any) => r.shiftId).filter(Boolean))) as string[];
+    const openShiftIds = Array.from(new Set(rows.map((r: any) => r.openShiftId).filter(Boolean))) as string[];
+    const [shiftsList, openShiftsList] = await Promise.all([
+      shiftIds.length > 0
+        ? this.prisma.hrmsShiftDefinition.findMany({
+            where: { id: { in: shiftIds } },
+            select: { id: true, code: true, name: true, startTime: true, endTime: true, color: true },
+          })
+        : Promise.resolve([]),
+      openShiftIds.length > 0
+        ? (this.prisma as any).hrmsOpenShift
+            ?.findMany({
+              where: { id: { in: openShiftIds } },
+              select: { id: true, date: true, status: true, slotsRequired: true, slotsFilled: true },
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+    ]);
+    const shiftMap = new Map(shiftsList.map((s) => [s.id, s]));
+    const openShiftMap = new Map((openShiftsList || []).map((o: any) => [o.id, o]));
+    return rows.map((r: any) => ({
+      ...r,
+      shift: r.shiftId ? shiftMap.get(r.shiftId) || null : null,
+      openShift: r.openShiftId ? openShiftMap.get(r.openShiftId) || null : null,
+    }));
   }
 
   async decideWorkforceRequest(actorId: string, workspaceId: string, requestId: string, decision: 'APPROVE' | 'REJECT', comment?: string) {
@@ -638,7 +1711,7 @@ export class HrmsShiftsHolidaysService {
       [PermissionKey.HRMS_WORKFORCE_REQUEST_APPROVE, PermissionKey.ATTENDANCE_APPROVE, PermissionKey.LEAVE_APPROVE],
       { write: true, feature: 'hrms_shifts' },
     );
-    const req = await this.prisma.hrmsWorkforceRequest.findFirst({ where: { id: requestId, workspaceId } });
+    const req: any = await (this.prisma.hrmsWorkforceRequest as any).findFirst({ where: { id: requestId, workspaceId } });
     if (!req) throw new NotFoundException('Workforce request not found.');
     const visibleEmpIds = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, scope);
     if (visibleEmpIds !== null && !visibleEmpIds.includes(req.employeeId)) {
@@ -646,6 +1719,42 @@ export class HrmsShiftsHolidaysService {
     }
     if (req.status !== 'PENDING') {
       throw new BadRequestException(`Request is already ${req.status}.`);
+    }
+
+    if (req.expiresAt && new Date(req.expiresAt).getTime() < Date.now()) {
+      await (this.prisma.hrmsWorkforceRequest as any).update({
+        where: { id: req.id },
+        data: { status: 'EXPIRED', reviewComment: 'Request expired before manager decision.' },
+      });
+      throw new BadRequestException({ code: 'WORKFORCE_REQUEST_EXPIRED', message: 'This workforce request has expired.' });
+    }
+
+    if (decision === 'APPROVE') {
+      if (req.peerStatus === 'PENDING') {
+        throw new BadRequestException({
+          code: 'SWAP_PEER_ACCEPTANCE_REQUIRED',
+          message: 'The peer employee must accept this swap/replacement request before manager approval.',
+        });
+      }
+      if (req.peerStatus === 'DECLINED') {
+        throw new BadRequestException({
+          code: 'SWAP_PEER_DECLINED',
+          message: 'The peer employee declined this swap/replacement request.',
+        });
+      }
+
+      if (req.targetDate && ['SHIFT_EXCHANGE', 'SHIFT_REPLACEMENT', 'OPEN_SHIFT_CLAIM', 'SHIFT_CHANGE', 'EMERGENCY_SHIFT_CHANGE'].includes(req.requestType)) {
+        const dk = req.targetDate.toISOString().slice(0, 10);
+        const locked = this.attendanceReconciliation
+          ? await this.attendanceReconciliation.isDatePeriodLocked(workspaceId, dk)
+          : null;
+        if (locked) {
+          throw new ConflictException({
+            code: 'ATTENDANCE_PERIOD_LOCKED',
+            message: `Cannot approve schedule change for locked period (${dk}).`,
+          });
+        }
+      }
     }
 
     if (req.approvalRequestId && this.approvalEngine) {
@@ -664,38 +1773,289 @@ export class HrmsShiftsHolidaysService {
     return this.reconcileWorkforceRequest(req.id, decision === 'APPROVE' ? 'APPROVED' : 'REJECTED', actorId, comment);
   }
 
-  /** Idempotently applies approved workforce requests (Shift swap, Overtime comp-off, WFH mode, Attendance regularization). */
+  /** Idempotently applies approved workforce requests (Shift swap/replacement, Open claim, Emergency shift change, Overtime comp-off, WFH mode, Attendance regularization). */
   async reconcileWorkforceRequest(
     requestId: string,
     outcome: 'APPROVED' | 'REJECTED' | 'CANCELLED',
     actorId: string | null,
     comment?: string | null,
   ) {
-    const req = await this.prisma.hrmsWorkforceRequest.findUnique({ where: { id: requestId }, include: { employee: true } });
+    const req: any = await (this.prisma.hrmsWorkforceRequest as any).findUnique({ where: { id: requestId }, include: { employee: true } });
     if (!req) return null;
     if (req.status === outcome) return req;
 
     const payload: Record<string, any> = (req.payload as Record<string, any>) || {};
+    const now = new Date();
 
-    await this.prisma.$transaction(async (tx) => {
+    await this.prisma.$transaction(async (tx: any) => {
       if (outcome === 'APPROVED') {
         if (req.requestType === 'SHIFT_EXCHANGE' && req.targetDate && req.targetEmployeeId) {
           const dt = req.targetDate;
-          const [a, b] = await Promise.all([
-            tx.hrmsShiftRosterEntry.findUnique({ where: { workspaceId_employeeId_date: { workspaceId: req.workspaceId, employeeId: req.employeeId, date: dt } } }),
-            tx.hrmsShiftRosterEntry.findUnique({ where: { workspaceId_employeeId_date: { workspaceId: req.workspaceId, employeeId: req.targetEmployeeId, date: dt } } }),
+          const [a, b, empA, empB, fallbackShifts] = await Promise.all([
+            tx.hrmsShiftRosterEntry.findUnique({
+              where: { workspaceId_employeeId_date: { workspaceId: req.workspaceId, employeeId: req.employeeId, date: dt } },
+              include: { shift: true },
+            }),
+            tx.hrmsShiftRosterEntry.findUnique({
+              where: { workspaceId_employeeId_date: { workspaceId: req.workspaceId, employeeId: req.targetEmployeeId, date: dt } },
+              include: { shift: true },
+            }),
+            tx.employee.findFirst({ where: { id: req.employeeId }, select: { id: true, branchId: true, departmentId: true, teamId: true } }),
+            tx.employee.findFirst({ where: { id: req.targetEmployeeId }, select: { id: true, branchId: true, departmentId: true, teamId: true } }),
+            tx.hrmsShiftAssignment.findMany({
+              where: { workspaceId: req.workspaceId, isActive: true, effectiveFrom: { lte: dt }, OR: [{ effectiveTo: null }, { effectiveTo: { gte: dt } }] },
+              include: { shift: true },
+            }),
           ]);
-          const shiftA = payload.requesterShiftId || a?.shiftId || null;
-          const shiftB = payload.targetShiftId || b?.shiftId || null;
+          const defShift = await tx.hrmsShiftDefinition.findFirst({
+            where: { workspaceId: req.workspaceId, deletedAt: null, isActive: true },
+            orderBy: [{ isDefault: 'desc' }, { name: 'asc' }],
+          });
+          const shiftAId =
+            payload.requesterShiftId ||
+            a?.shiftId ||
+            (empA ? resolveAssignedShiftAssignment(fallbackShifts, empA, dt)?.shift?.id : null) ||
+            defShift?.id ||
+            null;
+          const shiftBId =
+            payload.targetShiftId ||
+            b?.shiftId ||
+            (empB ? resolveAssignedShiftAssignment(fallbackShifts, empB, dt)?.shift?.id : null) ||
+            defShift?.id ||
+            null;
+          const [shiftADef, shiftBDef] = await Promise.all([
+            shiftAId ? tx.hrmsShiftDefinition.findFirst({ where: { id: shiftAId }, select: { currentVersion: true } }) : null,
+            shiftBId ? tx.hrmsShiftDefinition.findFirst({ where: { id: shiftBId }, select: { currentVersion: true } }) : null,
+          ]);
+
           await tx.hrmsShiftRosterEntry.upsert({
             where: { workspaceId_employeeId_date: { workspaceId: req.workspaceId, employeeId: req.employeeId, date: dt } },
-            create: { workspaceId: req.workspaceId, employeeId: req.employeeId, date: dt, shiftId: shiftB, status: 'SWAPPED', updatedById: actorId },
-            update: { shiftId: shiftB, status: 'SWAPPED', updatedById: actorId },
+            create: {
+              workspaceId: req.workspaceId,
+              employeeId: req.employeeId,
+              date: dt,
+              shiftId: shiftBId,
+              shiftVersion: shiftBDef?.currentVersion ?? null,
+              status: 'SWAPPED',
+              publishState: 'PUBLISHED',
+              source: 'SWAP',
+              isLockedOverride: true,
+              publishedAt: now,
+              publishedById: actorId,
+              updatedById: actorId,
+            },
+            update: {
+              shiftId: shiftBId,
+              shiftVersion: shiftBDef?.currentVersion ?? null,
+              status: 'SWAPPED',
+              publishState: 'PUBLISHED',
+              source: 'SWAP',
+              isLockedOverride: true,
+              publishedAt: now,
+              publishedById: actorId,
+              updatedById: actorId,
+            },
           });
           await tx.hrmsShiftRosterEntry.upsert({
             where: { workspaceId_employeeId_date: { workspaceId: req.workspaceId, employeeId: req.targetEmployeeId, date: dt } },
-            create: { workspaceId: req.workspaceId, employeeId: req.targetEmployeeId, date: dt, shiftId: shiftA, status: 'SWAPPED', updatedById: actorId },
-            update: { shiftId: shiftA, status: 'SWAPPED', updatedById: actorId },
+            create: {
+              workspaceId: req.workspaceId,
+              employeeId: req.targetEmployeeId,
+              date: dt,
+              shiftId: shiftAId,
+              shiftVersion: shiftADef?.currentVersion ?? null,
+              status: 'SWAPPED',
+              publishState: 'PUBLISHED',
+              source: 'SWAP',
+              isLockedOverride: true,
+              publishedAt: now,
+              publishedById: actorId,
+              updatedById: actorId,
+            },
+            update: {
+              shiftId: shiftAId,
+              shiftVersion: shiftADef?.currentVersion ?? null,
+              status: 'SWAPPED',
+              publishState: 'PUBLISHED',
+              source: 'SWAP',
+              isLockedOverride: true,
+              publishedAt: now,
+              publishedById: actorId,
+              updatedById: actorId,
+            },
+          });
+        }
+
+        if (req.requestType === 'SHIFT_REPLACEMENT' && req.targetDate && req.targetEmployeeId) {
+          const dt = req.targetDate;
+          const reqEntry = await tx.hrmsShiftRosterEntry.findUnique({
+            where: { workspaceId_employeeId_date: { workspaceId: req.workspaceId, employeeId: req.employeeId, date: dt } },
+          });
+          const replacementShiftId = req.shiftId || payload.requesterShiftId || reqEntry?.shiftId || null;
+          const shiftDef = replacementShiftId
+            ? await tx.hrmsShiftDefinition.findFirst({ where: { id: replacementShiftId }, select: { currentVersion: true } })
+            : null;
+          await tx.hrmsShiftRosterEntry.upsert({
+            where: { workspaceId_employeeId_date: { workspaceId: req.workspaceId, employeeId: req.employeeId, date: dt } },
+            create: {
+              workspaceId: req.workspaceId,
+              employeeId: req.employeeId,
+              date: dt,
+              shiftId: null,
+              status: 'OFF',
+              publishState: 'PUBLISHED',
+              source: 'SWAP',
+              isLockedOverride: true,
+              notes: `Replaced by peer (${req.targetEmployeeId})`,
+              publishedAt: now,
+              publishedById: actorId,
+              updatedById: actorId,
+            },
+            update: {
+              shiftId: null,
+              status: 'OFF',
+              publishState: 'PUBLISHED',
+              source: 'SWAP',
+              isLockedOverride: true,
+              notes: `Replaced by peer (${req.targetEmployeeId})`,
+              publishedAt: now,
+              publishedById: actorId,
+              updatedById: actorId,
+            },
+          });
+          await tx.hrmsShiftRosterEntry.upsert({
+            where: { workspaceId_employeeId_date: { workspaceId: req.workspaceId, employeeId: req.targetEmployeeId, date: dt } },
+            create: {
+              workspaceId: req.workspaceId,
+              employeeId: req.targetEmployeeId,
+              date: dt,
+              shiftId: replacementShiftId,
+              shiftVersion: shiftDef?.currentVersion ?? null,
+              status: 'SWAPPED',
+              workMode: req.workMode || reqEntry?.workMode || 'ON_SITE',
+              publishState: 'PUBLISHED',
+              source: 'SWAP',
+              isLockedOverride: true,
+              notes: `Covering shift for ${req.employee.fullName}`,
+              publishedAt: now,
+              publishedById: actorId,
+              updatedById: actorId,
+            },
+            update: {
+              shiftId: replacementShiftId,
+              shiftVersion: shiftDef?.currentVersion ?? null,
+              status: 'SWAPPED',
+              workMode: req.workMode || undefined,
+              publishState: 'PUBLISHED',
+              source: 'SWAP',
+              isLockedOverride: true,
+              publishedAt: now,
+              publishedById: actorId,
+              updatedById: actorId,
+            },
+          });
+        }
+
+        if ((req.requestType === 'SHIFT_CHANGE' || req.requestType === 'EMERGENCY_SHIFT_CHANGE') && req.targetDate) {
+          const end = req.endDate || req.targetDate;
+          const keys = eachDateKey(req.targetDate.toISOString().slice(0, 10), end.toISOString().slice(0, 10), 60);
+          const targetShiftId = req.shiftId || payload.shiftId || null;
+          const shiftDef = targetShiftId
+            ? await tx.hrmsShiftDefinition.findFirst({ where: { id: targetShiftId }, select: { currentVersion: true } })
+            : null;
+          for (const dk of keys) {
+            const dt = dateKeyToUtcDate(dk);
+            await tx.hrmsShiftRosterEntry.upsert({
+              where: { workspaceId_employeeId_date: { workspaceId: req.workspaceId, employeeId: req.employeeId, date: dt } },
+              create: {
+                workspaceId: req.workspaceId,
+                employeeId: req.employeeId,
+                date: dt,
+                shiftId: targetShiftId,
+                shiftVersion: shiftDef?.currentVersion ?? null,
+                status: 'MODIFIED',
+                workMode: req.workMode || 'ON_SITE',
+                publishState: 'PUBLISHED',
+                source: 'MANUAL',
+                isLockedOverride: true,
+                notes: req.reason || `Approved ${req.requestType}`,
+                publishedAt: now,
+                publishedById: actorId,
+                updatedById: actorId,
+              },
+              update: {
+                shiftId: targetShiftId,
+                shiftVersion: shiftDef?.currentVersion ?? null,
+                status: 'MODIFIED',
+                ...(req.workMode ? { workMode: req.workMode } : {}),
+                publishState: 'PUBLISHED',
+                source: 'MANUAL',
+                isLockedOverride: true,
+                publishedAt: now,
+                publishedById: actorId,
+                updatedById: actorId,
+              },
+            });
+          }
+        }
+
+        if (req.requestType === 'OPEN_SHIFT_CLAIM') {
+          const openShiftId = req.openShiftId || payload.openShiftId;
+          if (!openShiftId) throw new BadRequestException('openShiftId missing on OPEN_SHIFT_CLAIM request.');
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`openshift:${openShiftId}`}))`;
+          const openShift = await tx.hrmsOpenShift.findFirst({
+            where: { id: openShiftId, workspaceId: req.workspaceId },
+            include: { shift: true },
+          });
+          if (!openShift || openShift.status !== 'OPEN' || openShift.slotsFilled >= openShift.slotsRequired) {
+            throw new ConflictException({
+              code: 'OPEN_SHIFT_FILLED',
+              message: 'This open shift has already been filled or cancelled.',
+            });
+          }
+          const claimedIds: string[] = Array.isArray(openShift.claimedByEmployeeIds) ? openShift.claimedByEmployeeIds : [];
+          if (claimedIds.includes(req.employeeId)) {
+            throw new ConflictException('Employee has already claimed this open shift.');
+          }
+          const nextFilled = openShift.slotsFilled + 1;
+          await tx.hrmsShiftRosterEntry.upsert({
+            where: { workspaceId_employeeId_date: { workspaceId: req.workspaceId, employeeId: req.employeeId, date: openShift.date } },
+            create: {
+              workspaceId: req.workspaceId,
+              employeeId: req.employeeId,
+              date: openShift.date,
+              shiftId: openShift.shiftId,
+              shiftVersion: openShift.shift?.currentVersion ?? 1,
+              status: 'SCHEDULED',
+              workMode: req.workMode || openShift.workMode || 'ON_SITE',
+              publishState: 'PUBLISHED',
+              source: 'OPEN_SHIFT',
+              isLockedOverride: true,
+              notes: openShift.notes || 'Approved open shift claim',
+              publishedAt: now,
+              publishedById: actorId,
+              updatedById: actorId,
+            },
+            update: {
+              shiftId: openShift.shiftId,
+              shiftVersion: openShift.shift?.currentVersion ?? 1,
+              status: 'SCHEDULED',
+              workMode: req.workMode || openShift.workMode || undefined,
+              publishState: 'PUBLISHED',
+              source: 'OPEN_SHIFT',
+              isLockedOverride: true,
+              publishedAt: now,
+              publishedById: actorId,
+              updatedById: actorId,
+            },
+          });
+          await tx.hrmsOpenShift.update({
+            where: { id: openShift.id },
+            data: {
+              slotsFilled: nextFilled,
+              claimedByEmployeeIds: [...claimedIds, req.employeeId],
+              status: nextFilled >= openShift.slotsRequired ? 'FILLED' : 'OPEN',
+            },
           });
         }
 
@@ -756,16 +2116,25 @@ export class HrmsShiftsHolidaysService {
           }
         }
 
-        if (req.requestType === 'WORK_FROM_HOME' && req.targetDate) {
+        if ((req.requestType === 'WORK_FROM_HOME' || req.requestType === 'ON_DUTY') && req.targetDate) {
           const end = req.endDate || req.targetDate;
           const keys = eachDateKey(req.targetDate.toISOString().slice(0, 10), end.toISOString().slice(0, 10), 60);
+          const isOnDutyReq = req.requestType === 'ON_DUTY';
           for (const dk of keys) {
             const dt = dateKeyToUtcDate(dk);
-            const mode = req.workMode || 'REMOTE';
+            const mode = req.workMode || (isOnDutyReq ? 'FIELD' : 'REMOTE');
             await tx.hrmsShiftRosterEntry.upsert({
               where: { workspaceId_employeeId_date: { workspaceId: req.workspaceId, employeeId: req.employeeId, date: dt } },
-              create: { workspaceId: req.workspaceId, employeeId: req.employeeId, date: dt, status: 'REMOTE', workMode: mode, notes: req.reason || 'Approved remote work', updatedById: actorId },
-              update: { status: 'REMOTE', workMode: mode, updatedById: actorId },
+              create: {
+                workspaceId: req.workspaceId,
+                employeeId: req.employeeId,
+                date: dt,
+                status: isOnDutyReq ? 'ON_DUTY' : 'REMOTE',
+                workMode: mode,
+                notes: req.reason || (isOnDutyReq ? 'Approved on-duty' : 'Approved remote work'),
+                updatedById: actorId,
+              },
+              update: { status: isOnDutyReq ? 'ON_DUTY' : 'REMOTE', workMode: mode, updatedById: actorId },
             });
           }
         }
@@ -828,15 +2197,34 @@ export class HrmsShiftsHolidaysService {
 
     if (outcome === 'APPROVED' && this.attendanceReconciliation && req.targetDate) {
       const dk = req.targetDate.toISOString().slice(0, 10);
-      if (req.requestType === 'WORK_FROM_HOME') {
+      if (req.requestType === 'WORK_FROM_HOME' || req.requestType === 'ON_DUTY') {
         const end = req.endDate || req.targetDate;
         const keys = eachDateKey(dk, end.toISOString().slice(0, 10), 60);
         for (const dayKey of keys) {
           await this.attendanceReconciliation.recalculateEmployeeDay(req.workspaceId, req.employeeId, dayKey, {
             actorId,
             createIfMissing: true,
-            reason: req.reason || 'Approved WFH',
+            reason: req.reason || (req.requestType === 'ON_DUTY' ? 'Approved on-duty' : 'Approved WFH'),
           });
+        }
+      } else if (
+        ['SHIFT_EXCHANGE', 'SHIFT_REPLACEMENT', 'OPEN_SHIFT_CLAIM', 'SHIFT_CHANGE', 'EMERGENCY_SHIFT_CHANGE'].includes(
+          req.requestType,
+        )
+      ) {
+        const end = req.endDate || req.targetDate;
+        const keys = eachDateKey(dk, end.toISOString().slice(0, 10), 60);
+        for (const dayKey of keys) {
+          await this.attendanceReconciliation.recalculateEmployeeDay(req.workspaceId, req.employeeId, dayKey, {
+            actorId,
+            reason: req.reason || `Approved ${req.requestType}`,
+          });
+          if (req.targetEmployeeId && ['SHIFT_EXCHANGE', 'SHIFT_REPLACEMENT'].includes(req.requestType)) {
+            await this.attendanceReconciliation.recalculateEmployeeDay(req.workspaceId, req.targetEmployeeId, dayKey, {
+              actorId,
+              reason: req.reason || `Approved ${req.requestType}`,
+            });
+          }
         }
       } else if (req.requestType === 'ATTENDANCE_REGULARIZATION') {
         const checkInAt = payload.requestedCheckInAt || payload.checkInAt ? new Date(payload.requestedCheckInAt || payload.checkInAt) : undefined;
@@ -992,6 +2380,19 @@ export class HrmsShiftsHolidaysService {
       if (!emp) continue;
       const dateKey = row.date.slice(0, 10);
       const dt = dateKeyToUtcDate(dateKey);
+      const [existingRec, lockedPeriod] = await Promise.all([
+        this.prisma.attendanceRecord.findUnique({
+          where: { workspaceId_employeeId_date: { workspaceId, employeeId: emp.id, date: dt } },
+          select: { id: true, payrollLockedAt: true, periodLockedAt: true },
+        }),
+        this.attendanceReconciliation ? this.attendanceReconciliation.isDatePeriodLocked(workspaceId, dateKey) : Promise.resolve(null),
+      ]);
+      if (existingRec?.payrollLockedAt || (existingRec as any)?.periodLockedAt || lockedPeriod) {
+        throw new ConflictException({
+          code: existingRec?.payrollLockedAt ? 'PAYROLL_PERIOD_LOCKED' : 'ATTENDANCE_PERIOD_LOCKED',
+          message: `Cannot overwrite manual attendance on ${dateKey} because that period is locked.`,
+        });
+      }
       const normStatus = row.status.toUpperCase();
       await this.prisma.attendanceRecord.upsert({
         where: { workspaceId_employeeId_date: { workspaceId, employeeId: emp.id, date: dt } },
@@ -1046,6 +2447,105 @@ export class HrmsShiftsHolidaysService {
       summary: `Imported ${imported} manual attendance entries into HRMS`,
     });
     return { imported };
+  }
+
+  /** Credits compensatory off idempotently when an employee worked on an approved Holiday or Weekly Off. */
+  async grantHolidayCompOff(actorId: string, workspaceId: string, attendanceRecordId: string, overrideDays?: number) {
+    await this.access.assertAnyAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_WORKFORCE_REQUEST_APPROVE, PermissionKey.HRMS_LEAVE_MANAGE, PermissionKey.HRMS_ATTENDANCE_SYNC],
+      { write: true, feature: 'hrms_leave' },
+    );
+
+    const rec = await this.prisma.attendanceRecord.findFirst({
+      where: { id: attendanceRecordId, workspaceId },
+      include: { employee: { select: { id: true, fullName: true, employeeCode: true } } },
+    });
+    if (!rec) throw new NotFoundException('Attendance record not found.');
+    if (!rec.isHoliday && !rec.isWeeklyOff) {
+      throw new BadRequestException('Holiday/weekly-off comp-off requires a holiday or weekly-off work record.');
+    }
+    if ((rec.workMinutes || 0) <= 0) {
+      throw new BadRequestException('No logged work minutes exist on this holiday/weekly-off record.');
+    }
+
+    const compType = await this.prisma.hrmsLeaveType.findFirst({
+      where: { workspaceId, code: 'COMPENSATORY', deletedAt: null },
+    });
+    if (!compType) {
+      throw new NotFoundException('COMPENSATORY leave type is not configured in this workspace.');
+    }
+
+    const creditDays =
+      overrideDays !== undefined && overrideDays > 0
+        ? Math.min(2, Math.max(0.5, overrideDays))
+        : (rec.workMinutes || 0) >= 360
+          ? 1
+          : 0.5;
+    const year = rec.date.getUTCFullYear();
+    const idemp = `compoff_att:${rec.id}`;
+
+    const existingLedger = await this.prisma.hrmsLeaveLedger.findFirst({
+      where: { workspaceId, idempotencyKey: idemp },
+    });
+    if (existingLedger) {
+      return { alreadyCredited: true, days: existingLedger.deltaDays, ledgerId: existingLedger.id };
+    }
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`hrms_lb:${workspaceId}:${rec.employeeId}:${compType.id}:${year}`}))`;
+      const bal =
+        (await tx.hrmsLeaveBalance.findUnique({
+          where: {
+            workspaceId_employeeId_leaveTypeId_year: {
+              workspaceId,
+              employeeId: rec.employeeId,
+              leaveTypeId: compType.id,
+              year,
+            },
+          },
+        })) ||
+        (await tx.hrmsLeaveBalance.create({
+          data: { workspaceId, employeeId: rec.employeeId, leaveTypeId: compType.id, year },
+        }));
+
+      const updBal = await tx.hrmsLeaveBalance.update({
+        where: { id: bal.id },
+        data: { accrued: { increment: creditDays }, version: { increment: 1 } },
+      });
+
+      const ledger = await tx.hrmsLeaveLedger.create({
+        data: {
+          workspaceId,
+          employeeId: rec.employeeId,
+          leaveTypeId: compType.id,
+          year,
+          entryType: 'COMP_OFF_CREDIT',
+          deltaDays: creditDays,
+          balanceAfter: calculateAvailableBalance(updBal),
+          referenceType: 'ATTENDANCE_RECORD',
+          referenceId: rec.id,
+          idempotencyKey: idemp,
+          actorId,
+          note: `Compensatory off credited for working ${rec.workMinutes} mins on ${rec.isHoliday ? 'holiday' : 'weekly off'} (${rec.date.toISOString().slice(0, 10)})`,
+        },
+      });
+      return { alreadyCredited: false, days: creditDays, ledgerId: ledger.id, balanceAfter: ledger.balanceAfter };
+    });
+
+    await this.audit.log({
+      workspaceId,
+      actorId,
+      employeeId: rec.employeeId,
+      category: 'ORG',
+      action: 'HOLIDAY_COMP_OFF_GRANTED',
+      resourceType: 'attendance_record',
+      resourceId: rec.id,
+      summary: `Credited ${creditDays}d compensatory off to ${rec.employee.fullName} (${rec.employee.employeeCode}) for ${rec.date.toISOString().slice(0, 10)}`,
+    });
+
+    return result;
   }
 
   /** Task integration helper: returns OOO leave windows & holidays for employees so Tasks/Scheduling can avoid assignment conflicts. */

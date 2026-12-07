@@ -9,6 +9,7 @@ import { HrmsPayrollRunsService } from './hrms-payroll-runs.service';
 import { HrmsPerformanceService } from './hrms-performance.service';
 import { HrmsRecruitmentService } from './hrms-recruitment.service';
 import { HrmsSelfServiceService } from './hrms-self-service.service';
+import { HrmsAttendancePeriodService } from './hrms-attendance-period.service';
 import { HrmsShiftsHolidaysService } from './hrms-shifts-holidays.service';
 
 /**
@@ -32,6 +33,7 @@ export class HrmsWorkforceCoordinatorService implements OnModuleInit {
     @Optional() private readonly performance?: HrmsPerformanceService,
     @Optional() private readonly offboarding?: HrmsOffboardingService,
     @Optional() private readonly selfService?: HrmsSelfServiceService,
+    @Optional() private readonly attendancePeriods?: HrmsAttendancePeriodService,
     @Optional() private readonly outbox?: OutboxService,
   ) {}
 
@@ -91,6 +93,8 @@ export class HrmsWorkforceCoordinatorService implements OnModuleInit {
         await this.selfService.reconcileProfileCorrectionApproval(entityId, outcome, actorId, comment);
       } else if (entityType === 'HRMS_TRANSFER_REQUEST' && this.selfService) {
         await this.selfService.reconcileTransferApproval(entityId, outcome, actorId, comment);
+      } else if (entityType === 'HRMS_ATTENDANCE_PERIOD' && this.attendancePeriods) {
+        await this.attendancePeriods.reconcilePeriodApproval(entityId, outcome, actorId, comment);
       } else if (entityType.startsWith('HRMS_')) {
         await this.shiftsService.reconcileWorkforceRequest(entityId, outcome, actorId, comment);
       }

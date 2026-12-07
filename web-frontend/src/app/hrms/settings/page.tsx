@@ -511,7 +511,29 @@ export default function HrmsSettingsPage() {
               </div>
 
               {canManage && (
-                <div className="flex justify-end border-t border-border pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      if (!activeWorkspaceId) return;
+                      setBusy(true);
+                      setError(null);
+                      void hrmsApi
+                        .syncWorkspaceEmployees(activeWorkspaceId, 30)
+                        .then((r) =>
+                          setNotice(
+                            `Workspace sync completed: ${r.createdCount} employee(s) created, ${r.linkedCount} linked, ${r.reconciledAttendanceCount} attendance days reconciled.`,
+                          ),
+                        )
+                        .catch((err: any) => setError(err?.message || 'Workspace sync failed'))
+                        .finally(() => setBusy(false));
+                    }}
+                    className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-surface px-3.5 text-xs font-medium text-foreground hover:bg-surface-hover"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    <span>Sync workspace members &amp; attendance</span>
+                  </button>
                   <button type="submit" disabled={busy} className="inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground">
                     <Save className="h-4 w-4" strokeWidth={1.5} />
                     <span>Save settings</span>

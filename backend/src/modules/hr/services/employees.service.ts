@@ -16,6 +16,7 @@ import {
 } from '../hierarchy-graph.helper';
 import {
   assertUserInVisibleScope,
+  resolveVisibleEmployeeIds,
   resolveVisibleEmployeeUserIds,
 } from './employee-scope.helper';
 
@@ -59,6 +60,14 @@ export class EmployeesService {
     return resolveVisibleEmployeeUserIds(this.prisma, actorId, workspaceId, scope, this.devStore);
   }
 
+  async getVisibleEmployeeIdsForScope(
+    actorId: string,
+    workspaceId: string,
+    scope: PermissionScope,
+  ): Promise<string[] | null> {
+    return resolveVisibleEmployeeIds(this.prisma, actorId, workspaceId, scope, this.devStore);
+  }
+
   async listEmployees(
     actorId: string,
     workspaceId: string,
@@ -93,6 +102,16 @@ export class EmployeesService {
           user: { select: { id: true, displayName: true, avatarUrl: true, phoneNumber: true, email: true } },
           department: { select: { id: true, name: true, code: true, color: true } },
           membership: { include: { role: { select: { id: true, name: true, key: true } } } },
+          attendanceCredentials: {
+            where: { status: 'ACTIVE' },
+            select: { id: true, credentialType: true, externalBadgeId: true },
+          },
+          shiftAssignments: {
+            where: { isActive: true },
+            orderBy: { effectiveFrom: 'desc' },
+            take: 1,
+            include: { shift: { select: { id: true, name: true, startTime: true, endTime: true, isOvernight: true } } },
+          },
         },
         orderBy: [{ employeeCode: 'asc' }],
       });

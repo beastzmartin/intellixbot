@@ -434,7 +434,13 @@ describe('Multi-Workspace, Members, Invitations, Granular RBAC & HR Suite', () =
         getEffectiveScope: jest.fn().mockResolvedValue(PermissionScope.TEAM),
       };
       const empService = new EmployeesService(prisma, authz, { logEvent: jest.fn() } as any);
-      const leaveService = new LeaveService(prisma, authz, empService, { logEvent: jest.fn() } as any);
+      const leaveService = new LeaveService(
+        prisma,
+        authz,
+        empService,
+        { logEvent: jest.fn() } as any,
+        {} as any,
+      );
 
       await expect(
         leaveService.approveLeaveRequest('mgr_1', 'ws_1', 'leave_other'),

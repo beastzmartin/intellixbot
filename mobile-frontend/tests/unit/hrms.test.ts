@@ -3,6 +3,7 @@ import {apiPaths} from '../../src/config/api';
 import {
   HrmsAnalyticsDashboardSchema,
   HrmsAssetItemSchema,
+  HrmsAvailabilitySchema,
   HrmsDashboardSchema,
   HrmsDirectorySchema,
   HrmsDocumentSchema,
@@ -12,7 +13,10 @@ import {
   HrmsManagerHubSchema,
   HrmsOffboardingCaseSchema,
   HrmsOnboardingListSchema,
+  HrmsOpenShiftSchema,
   HrmsPayslipListSchema,
+  HrmsSchedulingCoverageSchema,
+  HrmsSchedulingConflictsSchema,
 } from '../../src/features/hrms/api';
 import type {ConfirmedScope} from '../../src/features/workspaces/types';
 
@@ -305,5 +309,47 @@ describe('Mobile HRMS capabilities, paths & schemas', () => {
       requestedLastWorkingDate: '2026-08-31T00:00:00.000Z',
     });
     expect(offboarding.caseNumber).toBe('OFF-2026-0001');
+  });
+
+  it('validates Attendance 3.0 Part 03 scheduling schemas, paths and manager capability gating', () => {
+    const emptyOrg = new Map();
+    const empScope = makeScope({grants: new Set(['hrms.shifts.view', 'hrms.workforce.request'])});
+    expect(evaluateCapability('hrms.shifts', empScope, emptyOrg)).toBe('allowed');
+    expect(evaluateCapability('hrms.shiftsManage', empScope, emptyOrg)).toBe('denied');
+
+    const mgrScope = makeScope({grants: new Set(['hrms.shifts.view', 'hrms.shifts.manage'])});
+    expect(evaluateCapability('hrms.shiftsManage', mgrScope, emptyOrg)).toBe('allowed');
+
+    expect(apiPaths.workspaceHrmsRosterAcknowledge('ws-1')).toBe('/workspaces/ws-1/hrms/roster/acknowledge');
+    expect(apiPaths.workspaceHrmsOpenShifts('ws-1')).toBe('/workspaces/ws-1/hrms/scheduling/open-shifts');
+    expect(apiPaths.workspaceHrmsOpenShiftClaim('ws-1', 'os-1')).toBe('/workspaces/ws-1/hrms/scheduling/open-shifts/os-1/claim');
+    expect(apiPaths.workspaceHrmsAvailabilityMe('ws-1')).toBe('/workspaces/ws-1/hrms/scheduling/availability/me');
+    expect(apiPaths.workspaceHrmsWorkforcePeerRespond('ws-1', 'req-1')).toBe(
+      '/workspaces/ws-1/hrms/workforce-requests/req-1/peer-respond',
+    );
+
+    const openShift = HrmsOpenShiftSchema.parse({
+      id: 'os-1',
+      shiftId: 'sh-1',
+      date: '2026-10-23T00:00:00.000Z',
+      slotsRequired: 2,
+      slotsFilled: 0,
+      status: 'OPEN',
+      isEmergency: true,
+      claimMode: 'INSTANT',
+    });
+    expect(openShift.claimMode).toBe('INSTANT');
+
+    const avail = HrmsAvailabilitySchema.parse({
+      employeeId: 'emp-1',
+      availableDays: [1, 2, 3, 4, 5],
+      overtimeOptIn: true,
+    });
+    expect(avail.overtimeOptIn).toBe(true);
+
+    const cov = HrmsSchedulingCoverageSchema.parse({avgCoveragePercent: 85, understaffedCount: 1});
+    const conf = HrmsSchedulingConflictsSchema.parse({counts: {total: 1, blocking: 1, warnings: 0}});
+    expect(cov.avgCoveragePercent).toBe(85);
+    expect(conf.counts?.blocking).toBe(1);
   });
 });

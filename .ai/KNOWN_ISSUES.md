@@ -1,3 +1,13 @@
+## 71. Attendance 3.0 Part 03 — Advanced Shift, Roster & Workforce Scheduling Engine (2026-12-07)
+- **ATT-V3-P3-001 (`OPEN`, visual & device QA)**: Interactive signed-in browser walkthrough of `/hrms/shifts` (all 6 tabs: Roster Planner daily/weekly/monthly/grouping/drag-drop/draft-publish, Shift Templates & Library, Rotations & Rules, Staffing & Open Shifts, Swaps & Availability, Conflicts & Analytics) and native iOS/Android manual QA of `HrmsShiftsScreen` (Schedule/Split Segments/Acknowledge, Open Shifts claim, Peer Swap Respond, Availability, Manager Coverage & Conflicts) remain deferred pending browser/native device sessions.
+- **ATT-V3-P3-002 (`INFO`, dev DB migration sync)**: Migration `20270103000000_attendance_scheduling_engine` (with rollback `backend/prisma/rollbacks/20270103000000_attendance_scheduling_engine.down.sql`) is applied to `task_management_hierarchy_test` (`59` migrations total); run `npx prisma migrate deploy` against `task_management_dev` (never `migrate reset`) before starting local dev servers.
+- **ATT-V3-P3-003 (`NOTE`, HrmsWorkforceRequest relation constraint & Mobile skipped Jest config)**: `HrmsWorkforceRequest` stores `shiftId` and `openShiftId` as scalar columns without Prisma `@relation` fields (explicitly hydrated in `HrmsShiftsHolidaysService` queries to avoid dynamic include assumptions). In `mobile-frontend`, touched Part 03 files pass ESLint with `0` errors and `0` warnings and `npm test` passes `64` active suites (`1,073` tests) while `12` suites (`72` tests) remain skipped by existing Jest environment/live-suite config (`REL-NOTE-001`).
+
+## 69. Attendance 3.0 Part 02 — Advanced Attendance Policy & Rules Engine (2026-12-07)
+- **ATT-V3-P2-001 (`OPEN`, visual & device QA)**: Interactive signed-in browser walkthrough of `/attendance/settings` (all 5 Policy Hub tabs: directory/rule editor, hierarchy & conflicts, inspector & waivers, simulator & recalculation, workspace defaults), `/attendance`, `/attendance/corrections`, and native iOS/Android manual QA of `AttendanceHomeScreen` (break categories & policy allowances) and `TeamAttendanceScreen` (manager team policy/exceptions overview) remain deferred pending browser/native device sessions.
+- **ATT-V3-P2-002 (`INFO`, dev DB migration sync)**: Migration `20270102000000_attendance_policy_engine` (with rollback `20270102000000_attendance_policy_engine.down.sql`) is applied to `task_management_hierarchy_test` (`58` migrations total); run `npx prisma migrate deploy` against `task_management_dev` (never `migrate reset`) before starting local dev servers.
+- **ATT-V3-P2-003 (`NOTE`, repo-wide lint baseline)**: Mobile touched attendance files pass ESLint with `0` errors and `0` warnings (`npx eslint src/features/attendance src/config/api.ts --ext .ts,.tsx`); repo-wide Mobile and Backend ESLint still contain pre-existing warnings/errors in unrelated modules/tests untouched by Part 02.
+
 ## 70. Automation Studio Part 8 — release engineering (2026-12-07)
 - **P8-001 (fixed)**: Studio re-activation (Studio `/status` and classic `/activate`) skipped Part 7 policy, publish access, schedule resume and audit on the classic route. Regression: `automation-release-postgres` A4.
 - **P8-002 (fixed)**: web history rows were mouse-only; errors/notices on new automation pages were not announced.
@@ -6,6 +16,11 @@
 - **REL-OPEN-001**: no SLO for automation throughput/latency; measured capacity floor in the release report §5 (5.9 runs/s, p95 28.7 s on contended hardware) — target decision open.
 - **REL-NOTE-001**: mobile repo-wide lint has 19 pre-existing errors in other features (`tests/unit/tasks/schemas.test.ts`, `TaskDetailScreen.tsx`, `tests/unit/location/tracking-engine.test.ts`); automation files are clean.
 - **REL-NOTE-002**: while another session's `attendance.service.ts` was mid-edit (did not compile), one release-suite run used ts-jest with diagnostics off; the suite was re-run on the normal type-checked config after it was fixed.
+
+## 68. Attendance 3.0 Part 01 — Core Engine Stabilization, Security & Data Integrity (2026-12-07)
+- **AUTO-P6-001** → **RESOLVED**: `AttendanceAutomationService` now registers `ATTENDANCE_CENTRAL_WALLET_POLICY_REF` with `verified: false`, enforcing `DEC-215` (`attendance.action.send_notification` stays `UNAVAILABLE` with `BILLING_CONTRACT_MISSING` until owner sign-off on `CentralWalletService`).
+- **ATT-V3-001 (`OPEN`, visual QA & Part 02 deferred scope)**: Interactive signed-in browser walkthrough of `/attendance` / `/attendance/employees` and native Android/iOS manual verification of `AttendanceHomeScreen` remain deferred to live device/browser QA; Part 02 roadmap features (visual attendance policy builder, new hardware pull connectors, major UI redesign) were intentionally excluded per Part 01 scope constraints.
+- **ATT-V3-002 (`INFO`, dev/test DB sync)**: Migration `20270101000000_automation_studio_governance` was applied onto `task_management_hierarchy_test` so E2E wallet spend-control queries match schema; ensure `prisma migrate deploy` is also run on `task_management_dev` (never `migrate reset`) before starting local dev servers.
 
 ## 67. Automation Studio Parts 6–7 — Channels/AI and governance (2026-12-07)
 - **AUTO-P6-001 (owner review)**: Attendance registers chargeability policy `attendance.central_wallet.v1` as `verified: true` without DEC-215 approval. Not changed.
@@ -41,6 +56,11 @@
   - `mobile-frontend/tests/unit/part9/hooks.test.ts` (`useTodayAttendance › does not retry after a lost connection`): expects `notice.kind === 'error'` while concurrent uncommitted Attendance Workforce v2 offline queueing emits `'info'` (`58/59` mobile unit suites, `1,035/1,036` tests PASS; all `3/3` mobile automation suites PASS).
   - `backend/test/e2e/saas-platform.e2e-spec.ts:307`: expects `GRANDFATHERED` `seats` limit `null`, whereas `DEC-221` (`AllowancesService`) returns `freeMembers = 3` when a plan defines no seat cap (`55/56` PASS).
   - Do NOT preload `-r dotenv/config` when running backend unit specs (`NODE_ENV=development` in `backend/.env` changes `DevFallbackStore` behavior in `tasks.service.spec.ts`).
+
+## 64. Attendance 2.0 Verification & Deep HRMS Integration Notes (2026-12-06)
+
+- **ATT-V2-001** (`INFO` — deferred visual verification): Interactive signed-in web browser walkthrough (`/attendance/*`, `/hrms/shifts`, `/hrms/payroll/runs` Monthly Closing tab & Reopen dialog, `/hrms/employees/[employeeId]`, `/hrms/me`, `/hrms/team`, `/hrms/settings`) and native device walkthrough (`HrmsShiftsScreen`, `HrmsEmployeeProfileScreen`, `HrmsSelfServiceScreen`, `HrmsManagerHubScreen`) were not run interactively; all automated unit, PG16 E2E, OpenAPI drift, ESLint, and typecheck suites passed after the final code edit.
+- **ATT-V2-002** (`RESOLVED` 2026-12-06 in Automation Studio Part 4): All `4` web TypeScript errors (`AdvancedBuilder.tsx`, `graph.ts`) and `1` failure (`automation-advanced-graph.test.ts`) are resolved (`tsc --noEmit` `0` errors, `npm test` `39/39` suites `221/221` PASS, `next build` exit `0`).
 
 ## 63. OTP request limits turned off on the VPS test server (2026-12-06)
 

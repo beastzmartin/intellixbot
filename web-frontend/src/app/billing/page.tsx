@@ -328,16 +328,136 @@ function CancelDialog({ end, onClose, onConfirm }: { end: string | null; onClose
 
 function WalletTab({ b, workspaceId, onRecharge }: { b: any; workspaceId: string; onRecharge: () => void }) {
   const [rows, setRows] = useState<any[] | null>(null);
+  const [controls, setControls] = useState<Record<'AUTOMATION' | 'NOTIFICATION', any> | null>(null);
+  const [budgets, setBudgets] = useState<Record<'AUTOMATION' | 'NOTIFICATION', string>>({ AUTOMATION: '', NOTIFICATION: '' });
+  const [savingScope, setSavingScope] = useState<string | null>(null);
+  const [scopeMsg, setScopeMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  useEffect(() => {
-    saasApi.ledger(workspaceId).then(setRows, (e) => setErr(e.message));
+
+  const loadWallet = useCallback(async () => {
+    try {
+      const [l, sc] = await Promise.all([
+        saasApi.ledger(workspaceId),
+        saasApi.spendControls(workspaceId).catch(() => null),
+      ]);
+      setRows(l);
+      if (sc) {
+        setControls(sc);
+        setBudgets({
+          AUTOMATION: sc.AUTOMATION?.monthlyBudgetMinor != null ? String(sc.AUTOMATION.monthlyBudgetMinor / 100) : '',
+          NOTIFICATION: sc.NOTIFICATION?.monthlyBudgetMinor != null ? String(sc.NOTIFICATION.monthlyBudgetMinor / 100) : '',
+        });
+      }
+      setErr(null);
+    } catch (e: any) {
+      setErr(e?.message || 'Unable to load wallet ledger.');
+    }
   }, [workspaceId]);
+
+  useEffect(() => {
+    void loadWallet();
+  }, [loadWallet]);
+
+  const canManageSpend = billingCan(b, 'payments') || Boolean(b?.canManage);
   const of = (k: string) => b.wallets.find((w: any) => w.kind === k);
+
+  const saveSpendScope = async (scope: 'AUTOMATION' | 'NOTIFICATION', pausedOverride?: boolean) => {
+    if (!canManageSpend) return;
+    setSavingScope(scope);
+    setScopeMsg(null);
+    try {
+      const rawCap = budgets[scope].trim();
+      const capMinor = rawCap === '' ? null : toMinor(rawCap);
+      if (capMinor !== null && Number.isNaN(capMinor)) {
+        setErr('Enter a valid non-negative monthly budget cap amount.');
+        return;
+      }
+      const cur = controls?.[scope];
+      await saasApi.updateSpendControl(workspaceId, scope, {
+        paused: pausedOverride !== undefined ? pausedOverride : Boolean(cur?.paused),
+        monthlyBudgetMinor: capMinor,
+      });
+      await loadWallet();
+      setScopeMsg(`${scope === 'AUTOMATION' ? 'Automation Studio' : 'Platform Notification Channels'} spend policy saved.`);
+    } catch (e: any) {
+      setErr(e?.message || 'Unable to update spend control.');
+    } finally {
+      setSavingScope(null);
+    }
+  };
+
   return (
     <>
       <Panel title="Balances" hint="Promotional credits are used first, then prepaid credits, then money." actions={billingCan(b, 'payments') && b.paymentsAvailable && <Button size="sm" onClick={onRecharge}>Recharge</Button>}>
         <dl className="grid grid-cols-3 gap-6">{[['CASH', 'Money'], ['PREPAID', 'Prepaid credits'], ['PROMO', 'Promotional credits']].map(([k, n]) => <Stat key={k} name={n} value={of(k) ? money(of(k).balanceMinor, of(k).currency) : '0'} />)}</dl>
       </Panel>
+
+      {controls && (
+        <Panel
+          title="Central Wallet Spend Controls"
+          hint="Configure monthly budget caps or pause chargeable Automation Studio actions and platform-provided notification channels. Workspace-owned SMTP & WhatsApp integrations never incur platform channel charges."
+        >
+          {scopeMsg && (
+            <div role="status" aria-live="polite" className="mb-3">
+              <Notice tone="success">{scopeMsg}</Notice>
+            </div>
+          )}
+          <div className="grid gap-4 md:grid-cols-2">
+            {(['AUTOMATION', 'NOTIFICATION'] as const).map((scope) => {
+              const s = controls[scope];
+              if (!s) return null;
+              const title = scope === 'AUTOMATION' ? 'Automation Executions (Attendance & Rules)' : 'Platform Notification Channels (Email / Push / WhatsApp)';
+              return (
+                <section key={scope} className="rounded-xl border border-border p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-medium text-foreground">{title}</h3>
+                      <p className="text-xs text-muted-foreground tabular-nums mt-0.5">
+                        Used this month: {money(s.monthlyUsedMinor ?? 0, s.walletCurrency || 'INR')}
+                        {s.monthlyBudgetMinor != null ? ` / ${money(s.monthlyBudgetMinor, s.walletCurrency || 'INR')}` : ' · Unlimited'}
+                      </p>
+                    </div>
+                    <Status value={s.paused ? 'PAUSED' : 'ACTIVE'} />
+                  </div>
+                  <div className="flex items-end gap-2">
+                    <div className="flex-1">
+                      <Field
+                        name={`Monthly budget cap (${s.walletCurrency || 'INR'})`}
+                        value={budgets[scope]}
+                        disabled={!canManageSpend}
+                        placeholder="Empty = unlimited"
+                        onChange={(val) => setBudgets((prev) => ({ ...prev, [scope]: val }))}
+                      />
+                    </div>
+                    {canManageSpend && (
+                      <>
+                        <Button
+                          type="button"
+                          size="sm"
+                          loading={savingScope === scope}
+                          onClick={() => void saveSpendScope(scope)}
+                        >
+                          Save cap
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          loading={savingScope === scope}
+                          onClick={() => void saveSpendScope(scope, !s.paused)}
+                        >
+                          {s.paused ? 'Resume' : 'Pause'}
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        </Panel>
+      )}
+
       {err && <Notice>{err}</Notice>}
       <Panel title="Transactions"><PlainTable rows={rows || []} empty="No transactions yet." columns={[{ key: 'reason', name: 'Description' }, { key: 'category', name: 'Category', render: (t) => label(t.category) }, { key: 'k', name: 'Balance', render: (t) => label(t.wallet.kind) }, { key: 'a', name: 'Amount', right: true, render: (t) => `${t.direction === 'DEBIT' ? '−' : '+'}${money(t.amountMinor, t.wallet.currency)}` }, { key: 'after', name: 'After', right: true, render: (t) => money(t.balanceAfterMinor, t.wallet.currency) }, { key: 'd', name: 'Date', render: (t) => when(t.createdAt) }]} /></Panel>
     </>

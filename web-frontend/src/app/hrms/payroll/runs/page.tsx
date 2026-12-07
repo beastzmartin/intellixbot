@@ -30,7 +30,10 @@ export default function PayrollRunsPage() {
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [detail, setDetail] = useState<any | null>(null);
   const [cutoffData, setCutoffData] = useState<any | null>(null);
+  const [periodClosing, setPeriodClosing] = useState<any | null>(null);
   const [retroList, setRetroList] = useState<any[]>([]);
+  const [reopenOpen, setReopenOpen] = useState(false);
+  const [reopenReason, setReopenReason] = useState('');
   const [subTab, setSubTab] = useState<'register' | 'cutoff' | 'exceptions' | 'reports' | 'reconcile'>('register');
   const [reportType, setReportType] = useState<'register' | 'department-costs' | 'deductions' | 'reimbursements' | 'variance'>('register');
   const [reportData, setReportData] = useState<any | null>(null);
@@ -113,9 +116,12 @@ export default function PayrollRunsPage() {
       void Promise.all([
         hrmsApi.getPayrollAttendanceReconciliation(activeWorkspaceId, selectedRunId).then(setCutoffData).catch(() => null),
         hrmsApi.listPayrollRetroAdjustments(activeWorkspaceId).then(setRetroList).catch(() => []),
+        detail?.periodKey
+          ? hrmsApi.getAttendancePeriodDetail(activeWorkspaceId, detail.periodKey).then(setPeriodClosing).catch(() => null)
+          : Promise.resolve(null),
       ]);
     }
-  }, [subTab, reportType, selectedRunId, activeWorkspaceId]);
+  }, [subTab, reportType, selectedRunId, activeWorkspaceId, detail?.periodKey]);
 
   const runAction = async (fn: () => Promise<any>, okMsg: string) => {
     setBusy(true);
@@ -436,6 +442,133 @@ export default function PayrollRunsPage() {
 
               {subTab === 'cutoff' && (
                 <div className="space-y-4 rounded-xl border border-border bg-surface p-5 text-xs">
+                  {/* Monthly Attendance Closing & Snapshot Lock Lifecycle */}
+                  <div className="rounded-lg border border-border bg-muted/20 p-4 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-sm font-semibold text-foreground">Monthly Attendance Closing ({detail.periodKey})</h3>
+                          <PayrollStatusBadge status={periodClosing?.period?.status || 'DRAFT'} />
+                          {periodClosing?.period?.version && (
+                            <span className="font-mono text-[11px] text-muted-foreground">v{periodClosing.period.version}</span>
+                          )}
+                        </div>
+                        <p className="text-muted-foreground mt-0.5">
+                          {periodClosing?.period?.status === 'LOCKED'
+                            ? `Locked ${periodClosing.period.lockedAt ? new Date(periodClosing.period.lockedAt).toLocaleString() : ''} · SHA-256 ${String(periodClosing.period.snapshotHash || '').slice(0, 12)}`
+                            : 'Review attendance, resolve blockers, obtain approval, and lock monthly snapshots before finalizing payroll.'}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {canPrepare && periodClosing?.period?.status !== 'LOCKED' && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              void runAction(async () => {
+                                await hrmsApi.prepareAttendancePeriod(activeWorkspaceId!, detail.periodKey);
+                                const d = await hrmsApi.getAttendancePeriodDetail(activeWorkspaceId!, detail.periodKey);
+                                setPeriodClosing(d);
+                              }, `Prepared attendance closing summary for ${detail.periodKey}.`)
+                            }
+                            className="h-8 rounded-lg border border-border px-3 font-medium text-foreground hover:bg-surface-hover"
+                          >
+                            Prepare &amp; Review
+                          </button>
+                        )}
+                        {canPrepare && ['UNDER_REVIEW', 'REOPENED'].includes(periodClosing?.period?.status) && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              void runAction(async () => {
+                                await hrmsApi.submitAttendancePeriod(activeWorkspaceId!, detail.periodKey);
+                                const d = await hrmsApi.getAttendancePeriodDetail(activeWorkspaceId!, detail.periodKey);
+                                setPeriodClosing(d);
+                              }, `Submitted ${detail.periodKey} attendance closing for approval.`)
+                            }
+                            className="h-8 rounded-lg bg-primary px-3 font-medium text-primary-foreground hover:bg-primary-hover"
+                          >
+                            Submit Closing
+                          </button>
+                        )}
+                        {canApprove && ['PENDING_APPROVAL', 'UNDER_REVIEW', 'REOPENED'].includes(periodClosing?.period?.status) && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              void runAction(async () => {
+                                await hrmsApi.decideAttendancePeriod(activeWorkspaceId!, detail.periodKey, 'APPROVE', 'Approved monthly attendance summary');
+                                const d = await hrmsApi.getAttendancePeriodDetail(activeWorkspaceId!, detail.periodKey);
+                                setPeriodClosing(d);
+                              }, `Approved ${detail.periodKey} monthly attendance closing.`)
+                            }
+                            className="h-8 rounded-lg bg-emerald-600 px-3 font-medium text-white hover:bg-emerald-700"
+                          >
+                            Approve Closing
+                          </button>
+                        )}
+                        {canApprove && periodClosing?.period?.status === 'APPROVED' && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              void runAction(async () => {
+                                await hrmsApi.lockAttendancePeriod(activeWorkspaceId!, detail.periodKey);
+                                const d = await hrmsApi.getAttendancePeriodDetail(activeWorkspaceId!, detail.periodKey);
+                                setPeriodClosing(d);
+                              }, `Locked ${detail.periodKey} attendance snapshots for payroll.`)
+                            }
+                            className="h-8 rounded-lg bg-foreground px-3 font-medium text-background"
+                          >
+                            Lock &amp; Freeze Snapshots
+                          </button>
+                        )}
+                        {canApprove && periodClosing?.period?.status === 'LOCKED' && detail.status !== 'FINALIZED' && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setReopenOpen(true)}
+                            className="h-8 rounded-lg border border-amber-500/40 px-3 font-medium text-amber-700 dark:text-amber-400 hover:bg-amber-500/10"
+                          >
+                            Controlled Reopen
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {(periodClosing?.rows || []).length > 0 && (
+                      <div tabIndex={0} role="region" aria-label="Monthly attendance closing summary table" className="overflow-x-auto rounded-lg border border-border bg-surface">
+                        <table className="w-full border-collapse text-left text-xs">
+                          <thead className="border-b border-border bg-muted/40 text-muted-foreground">
+                            <tr>
+                              <th scope="col" className="px-3 py-2 font-medium">Employee</th>
+                              <th scope="col" className="px-3 py-2 text-right font-medium">Payable</th>
+                              <th scope="col" className="px-3 py-2 text-right font-medium">Paid Leave</th>
+                              <th scope="col" className="px-3 py-2 text-right font-medium">LOP</th>
+                              <th scope="col" className="px-3 py-2 text-right font-medium">Approved OT</th>
+                              <th scope="col" className="px-3 py-2 text-right font-medium">Worked Hrs</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-border">
+                            {periodClosing.rows.slice(0, 12).map((row: any) => (
+                              <tr key={row.employeeId}>
+                                <td className="px-3 py-2 font-medium text-foreground">
+                                  {row.employeeCode} · {row.fullName}
+                                </td>
+                                <td className="px-3 py-2 text-right font-mono tabular-nums">{Number(row.payableDays || 0).toFixed(2)}d</td>
+                                <td className="px-3 py-2 text-right font-mono tabular-nums">{Number(row.paidLeaveDays || 0).toFixed(2)}d</td>
+                                <td className="px-3 py-2 text-right font-mono tabular-nums">{Number(row.lopDays || 0).toFixed(2)}d</td>
+                                <td className="px-3 py-2 text-right font-mono tabular-nums">{(Number(row.approvedOvertimeMinutes || 0) / 60).toFixed(1)}h</td>
+                                <td className="px-3 py-2 text-right font-mono tabular-nums">{(Number(row.totalWorkMinutes || 0) / 60).toFixed(1)}h</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-4">
                     <div>
                       <h3 className="text-sm font-semibold text-foreground">Attendance Cut-off & Discrepancy Reconciliation</h3>
@@ -781,6 +914,50 @@ export default function PayrollRunsPage() {
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" autoFocus onClick={() => setReverseOpen(false)} className="h-9 rounded-lg border border-border px-3.5 text-sm font-medium text-foreground hover:bg-surface-hover">Cancel</button>
             <button type="submit" disabled={busy} className="h-9 rounded-lg bg-destructive px-4 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50">Confirm reversal</button>
+          </div>
+        </form>
+      </NativeModalDialog>
+
+      <NativeModalDialog
+        open={reopenOpen}
+        title={`Reopen monthly attendance ${detail?.periodKey || ''}?`}
+        subtitle="Creates a full audit trail entry, bumps snapshot version for the next lock, and unlocks attendance days not yet frozen inside a finalized payroll run."
+        onClose={() => setReopenOpen(false)}
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!activeWorkspaceId || !detail?.periodKey || reopenReason.trim().length < 5) return;
+            void runAction(async () => {
+              await hrmsApi.reopenAttendancePeriod(activeWorkspaceId, detail.periodKey, reopenReason.trim());
+              const d = await hrmsApi.getAttendancePeriodDetail(activeWorkspaceId, detail.periodKey);
+              setPeriodClosing(d);
+              setReopenOpen(false);
+              setReopenReason('');
+            }, `Reopened attendance period ${detail.periodKey} for controlled corrections.`);
+          }}
+          className="space-y-4"
+        >
+          <div>
+            <label htmlFor="reopen-rsn" className="block text-xs font-medium text-foreground">Mandatory audit reason *</label>
+            <textarea
+              id="reopen-rsn"
+              required
+              minLength={5}
+              rows={3}
+              value={reopenReason}
+              onChange={(e) => setReopenReason(e.target.value)}
+              placeholder="Reason for unlocking attendance period"
+              className="mt-1 w-full rounded-lg border border-border bg-background p-3 text-sm"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" autoFocus onClick={() => setReopenOpen(false)} className="h-9 rounded-lg border border-border px-3.5 text-sm font-medium text-foreground hover:bg-surface-hover">
+              Cancel
+            </button>
+            <button type="submit" disabled={busy} className="h-9 rounded-lg bg-foreground px-4 text-sm font-medium text-background hover:opacity-90 disabled:opacity-50">
+              Confirm reopen
+            </button>
           </div>
         </form>
       </NativeModalDialog>

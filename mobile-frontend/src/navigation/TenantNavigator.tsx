@@ -35,6 +35,7 @@ import {useApprovalDashboard} from '../features/approvals/hooks/useApprovals';
 import {ApprovalDetailScreen} from '../features/approvals/screens/ApprovalDetailScreen';
 import {ApprovalsInboxScreen} from '../features/approvals/screens/ApprovalsInboxScreen';
 import {registerApprovalSyncHandlers} from '../features/approvals/services/approvalOfflineService';
+import {registerAttendanceSyncHandlers} from '../features/attendance/attendanceOfflineService';
 import {AttendanceHistoryScreen} from '../features/attendance/screens/AttendanceHistoryScreen';
 import {AttendanceHomeScreen} from '../features/attendance/screens/AttendanceHomeScreen';
 import {TeamAttendanceScreen} from '../features/attendance/screens/TeamAttendanceScreen';
@@ -397,6 +398,7 @@ export function TenantNavigator(): React.JSX.Element {
 
   useEffect(() => {
     registerApprovalSyncHandlers();
+    registerAttendanceSyncHandlers();
     registerTaskSyncHandlers();
     registerChecklistSyncHandlers();
     registerLocationSyncHandlers();
@@ -421,6 +423,7 @@ export function TenantNavigator(): React.JSX.Element {
           'project.comment': 'projects.read',
           'milestone.status': 'projects.update',
           'location.reading': 'tasks.location',
+          'attendance.punch': 'attendance.checkIn',
         };
         const reqCap = capMap[kind];
         if (reqCap == null) {

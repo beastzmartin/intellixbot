@@ -630,11 +630,18 @@ export function computeAttendanceSummary(params: {
   const { employees, todayRecords, approvedLeavesToday, workEndTime, standardWorkMinutes = 480, boundaries } =
     params;
 
+  const recByEmployee = new Map<string, any>();
   const recByUser = new Map<string, any>();
   for (const r of todayRecords || []) {
+    if (r?.employeeId && !recByEmployee.has(r.employeeId)) recByEmployee.set(r.employeeId, r);
     if (r?.userId && !recByUser.has(r.userId)) recByUser.set(r.userId, r);
   }
-  const leaveByUser = new Set<string>((approvedLeavesToday || []).map((l) => l.userId));
+  const leaveByEmployee = new Set<string>(
+    (approvedLeavesToday || []).map((l) => l?.employeeId).filter(Boolean),
+  );
+  const leaveByUser = new Set<string>(
+    (approvedLeavesToday || []).map((l) => l?.userId).filter(Boolean),
+  );
 
   // Determine whether shift end has passed in workspace timezone
   let shiftHasEnded = false;
@@ -659,8 +666,12 @@ export function computeAttendanceSummary(params: {
   const rows: ComputedAttendanceSummary['rows'] = [];
 
   for (const emp of employees || []) {
-    const rec = recByUser.get(emp.userId);
-    const hasLeave = leaveByUser.has(emp.userId);
+    const rec =
+      (emp?.id ? recByEmployee.get(emp.id) : undefined) ||
+      (emp?.userId ? recByUser.get(emp.userId) : undefined);
+    const hasLeave =
+      (emp?.id ? leaveByEmployee.has(emp.id) : false) ||
+      (emp?.userId ? leaveByUser.has(emp.userId) : false);
     let todayStatus = 'PENDING_CHECK_IN';
 
     if (rec) {
@@ -670,7 +681,7 @@ export function computeAttendanceSummary(params: {
       if (todayStatus === 'LATE') {
         lateArrivals++;
         presentToday++;
-      } else if (todayStatus === 'PRESENT' || todayStatus === 'HALF_DAY') {
+      } else if (todayStatus === 'PRESENT' || todayStatus === 'HALF_DAY' || todayStatus === 'REMOTE') {
         presentToday++;
       } else if (todayStatus === 'ON_LEAVE') {
         onLeave++;
@@ -706,6 +717,7 @@ export function computeAttendanceSummary(params: {
       hasException:
         todayStatus === 'LATE' ||
         todayStatus === 'ABSENT' ||
+        rec?.discrepancyStatus === 'OPEN' ||
         Boolean(rec?.checkInAt && !rec?.checkOutAt && shiftHasEnded),
     });
   }

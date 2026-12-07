@@ -49,6 +49,7 @@ export default function AttendanceEmployeesPage() {
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
+
     return () => {
       cancelled = true;
     };
@@ -80,6 +81,11 @@ export default function AttendanceEmployeesPage() {
       return true;
     });
   }, [employees, searchQuery, departmentFilter]);
+
+  const enrolledCredentialsCount = useMemo(
+    () => employees.filter((e) => (e.attendanceCredentials?.length || 0) > 0).length,
+    [employees],
+  );
 
   return (
     <div className="space-y-6">
@@ -134,25 +140,27 @@ export default function AttendanceEmployeesPage() {
 
         <Card className="p-4 border-border/70 hover:border-emerald-500/40 transition-all">
           <div className="flex items-center justify-between text-muted-foreground mb-1.5">
-            <span className="text-[11px] font-bold uppercase tracking-wider">Biometric Registered</span>
+            <span className="text-[11px] font-bold uppercase tracking-wider">Device Credentials</span>
             <Fingerprint className="w-4 h-4 text-emerald-500" />
           </div>
           <div className="flex items-baseline gap-2">
             <span className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">
-              {employees.length > 0 ? Math.ceil(employees.length * 0.85) : 0}
+              {enrolledCredentialsCount}
             </span>
-            <span className="text-[11px] text-muted-foreground">device IDs synced</span>
+            <span className="text-[11px] text-muted-foreground">enrolled badges</span>
           </div>
         </Card>
 
         <Card className="p-4 border-border/70 hover:border-primary/40 transition-all">
           <div className="flex items-center justify-between text-muted-foreground mb-1.5">
-            <span className="text-[11px] font-bold uppercase tracking-wider">Standard Shift</span>
+            <span className="text-[11px] font-bold uppercase tracking-wider">Assigned Shifts</span>
             <Clock className="w-4 h-4 text-primary" />
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-2xl font-extrabold text-foreground">09:00 - 18:00</span>
-            <span className="text-[11px] text-muted-foreground">default policy</span>
+            <span className="text-2xl font-extrabold text-foreground">
+              {employees.filter((e) => (e.shiftAssignments?.length || 0) > 0).length}
+            </span>
+            <span className="text-[11px] text-muted-foreground">explicit schedules</span>
           </div>
         </Card>
 
@@ -243,17 +251,20 @@ export default function AttendanceEmployeesPage() {
               <table className="w-full text-left text-xs text-muted-foreground">
                 <thead className="bg-muted/40 text-foreground font-semibold border-b border-border uppercase text-[11px]">
                   <tr>
-                    <th className="px-4 py-3">Employee</th>
-                    <th className="px-4 py-3">Employee ID</th>
-                    <th className="px-4 py-3">Department</th>
-                    <th className="px-4 py-3">Designation</th>
-                    <th className="px-4 py-3">Assigned Shift</th>
-                    <th className="px-4 py-3">Biometric Sync</th>
-                    <th className="px-4 py-3 text-right">Status</th>
+                    <th scope="col" className="px-4 py-3">Employee</th>
+                    <th scope="col" className="px-4 py-3">Employee ID</th>
+                    <th scope="col" className="px-4 py-3">Department</th>
+                    <th scope="col" className="px-4 py-3">Designation</th>
+                    <th scope="col" className="px-4 py-3">Assigned Shift</th>
+                    <th scope="col" className="px-4 py-3">Device Credentials</th>
+                    <th scope="col" className="px-4 py-3 text-right">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {filteredEmployees.map((emp) => (
+                  {filteredEmployees.map((emp) => {
+                    const activeShift = emp.shiftAssignments?.[0]?.shift;
+                    const credCount = emp.attendanceCredentials?.length || 0;
+                    return (
                     <tr key={emp.id} className="hover:bg-muted/40 transition-colors">
                       <td className="px-4 py-3 font-semibold text-foreground flex items-center gap-2.5">
                         <Avatar name={emp.fullName || 'User'} size="sm" />
@@ -273,11 +284,24 @@ export default function AttendanceEmployeesPage() {
                         )}
                       </td>
                       <td className="px-4 py-3">{emp.designation || 'Staff'}</td>
-                      <td className="px-4 py-3 font-mono text-[11px]">09:00 - 18:00</td>
+                      <td className="px-4 py-3 font-mono text-[11px]">
+                        {activeShift
+                          ? `${activeShift.name} (${activeShift.startTime}–${activeShift.endTime})`
+                          : 'Workspace Default'}
+                      </td>
                       <td className="px-4 py-3">
-                        <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
-                          <Fingerprint className="w-3.5 h-3.5" /> Synced
-                        </span>
+                        {credCount > 0 ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
+                            <Fingerprint className="w-3.5 h-3.5" /> {credCount} Enrolled
+                          </span>
+                        ) : (
+                          <Link
+                            href="/attendance/devices"
+                            className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground underline"
+                          >
+                            Not enrolled
+                          </Link>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right">
                         <Badge variant="default" className="text-[10px]">
@@ -285,7 +309,8 @@ export default function AttendanceEmployeesPage() {
                         </Badge>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

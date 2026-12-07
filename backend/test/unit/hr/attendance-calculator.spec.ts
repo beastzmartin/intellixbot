@@ -1,6 +1,8 @@
 import {
   calculateAttendanceOutcome,
+  deriveAttendanceLiveState,
   EffectiveAttendancePolicy,
+  resolveAssignedShiftAssignment,
   resolveAttendancePolicy,
   ResolvedShiftConfig,
   resolveOperationalDateKey,
@@ -269,5 +271,293 @@ describe('AttendanceCalculator (Authoritative Engine)', () => {
     expect(outcome.overtimeMinutes).toBe(450); // all holiday work counts toward OT
     expect(outcome.isHoliday).toBe(true);
     expect(outcome.payableUnits).toBe(1);
+  });
+
+  it('prevents break double-counting on overlapping WORK+BREAK sessions and credits paid vs unpaid breaks + undertime', () => {
+    const checkIn = new Date('2026-04-13T03:30:00Z'); // 09:00 IST
+    const bStart = new Date('2026-04-13T07:30:00Z'); // 13:00 IST
+    const bEnd = new Date('2026-04-13T08:30:00Z'); // 14:00 IST (60m overlapping break)
+    const checkOut = new Date('2026-04-13T12:00:00Z'); // 17:30 IST (510m total span, expected 480m)
+
+    const outcome = calculateAttendanceOutcome({
+      dateKey: '2026-04-13',
+      timeZone: 'Asia/Kolkata',
+      now: checkOut,
+      rawCheckInAt: checkIn,
+      rawCheckOutAt: checkOut,
+      sessions: [
+        // Overlapping WORK covering entire shift while BREAK also runs inside it
+        { sessionType: 'WORK', startedAt: checkIn, endedAt: checkOut },
+        { sessionType: 'BREAK', startedAt: bStart, endedAt: bEnd },
+      ],
+      shift: { ...baseShift, paidBreakMinutes: 15 },
+      policy: { ...basePolicy, paidBreakMinutes: 15 },
+      isHoliday: false,
+      isWeeklyOff: false,
+    });
+
+    // 510m span - 60m break = 450m net excluding break + 15m paid break = 465m payable work!
+    // Unpaid break = 45m, Expected = 480m, Undertime = 15m!
+    expect(outcome.breakMinutes).toBe(60);
+    expect(outcome.paidBreakMinutes).toBe(15);
+    expect(outcome.unpaidBreakMinutes).toBe(45);
+    expect(outcome.workMinutes).toBe(465);
+    expect(outcome.expectedMinutes).toBe(480);
+    expect(outcome.undertimeMinutes).toBe(15);
+  });
+
+  it('resolves Attendance 2.0 method modes and offline rules from workspace + scoped policy overrides', () => {
+    const resolved = resolveAttendancePolicy({
+      employee: { id: 'e1', branchId: 'b1' },
+      policies: [
+        {
+          id: 'p-branch',
+          code: 'BR-QR',
+          version: 2,
+          category: 'ATTENDANCE',
+          scopeType: 'BRANCH',
+          scopeTargetId: 'b1',
+          status: 'ACTIVE',
+          effectiveFrom: '2026-01-01',
+          rules: {
+            qrVerificationMode: 'REQUIRED_ON_SITE',
+            selfieVerificationMode: 'REQUIRED_ON_SITE',
+            gpsMode: 'REQUIRED_ALL',
+            allowOfflineCheckIn: false,
+            offlineMaxAgeHours: 24,
+            paidBreakMinutes: 20,
+          },
+        },
+      ],
+      referenceDate: new Date('2026-06-15T12:00:00Z'),
+    });
+
+    expect(resolved.qrVerificationMode).toBe('REQUIRED_ON_SITE');
+    expect(resolved.selfieVerificationMode).toBe('REQUIRED_ON_SITE');
+    expect(resolved.gpsMode).toBe('REQUIRED_ALL');
+    expect(resolved.allowOfflineCheckIn).toBe(false);
+    expect(resolved.offlineMaxAgeHours).toBe(24);
+    expect(resolved.paidBreakMinutes).toBe(20);
+  });
+
+  it('evaluates deterministic rotational shift cycles and ON_DUTY + approved overtime tracking', () => {
+    const rotA = {
+      id: 'asg-a',
+      scopeType: 'DEPARTMENT',
+      departmentId: 'dept-1',
+      rotationGroup: 'ROT-1',
+      rotationCycleDays: 7,
+      rotationOrder: 0,
+      effectiveFrom: new Date('2026-07-01T00:00:00Z'),
+      shift: { id: 'sh-day', code: 'DAY', shiftType: 'ROTATIONAL', isActive: true, deletedAt: null },
+    };
+    const rotB = {
+      id: 'asg-b',
+      scopeType: 'DEPARTMENT',
+      departmentId: 'dept-1',
+      rotationGroup: 'ROT-1',
+      rotationCycleDays: 7,
+      rotationOrder: 1,
+      effectiveFrom: new Date('2026-07-01T00:00:00Z'),
+      shift: { id: 'sh-eve', code: 'EVE', shiftType: 'ROTATIONAL', isActive: true, deletedAt: null },
+    };
+
+    const emp = { id: 'emp-1', departmentId: 'dept-1' };
+    expect(resolveAssignedShiftAssignment([rotA, rotB], emp, new Date('2026-07-02T00:00:00Z'))?.shift.id).toBe('sh-day');
+    expect(resolveAssignedShiftAssignment([rotA, rotB], emp, new Date('2026-07-09T00:00:00Z'))?.shift.id).toBe('sh-eve');
+    expect(resolveAssignedShiftAssignment([rotA, rotB], emp, new Date('2026-07-16T00:00:00Z'))?.shift.id).toBe('sh-day');
+
+    const onDutyOutcome = calculateAttendanceOutcome({
+      dateKey: '2026-07-02',
+      timeZone: 'Asia/Kolkata',
+      rawCheckInAt: null,
+      rawCheckOutAt: null,
+      shift: baseShift,
+      policy: basePolicy,
+      isHoliday: false,
+      isWeeklyOff: false,
+      isOnDutyApproved: true,
+      approvedOvertimeMinutes: 90,
+    });
+    expect(onDutyOutcome.status).toBe('PRESENT');
+    expect(onDutyOutcome.workMode).toBe('FIELD');
+    expect(onDutyOutcome.isOnDuty).toBe(true);
+    expect(onDutyOutcome.payableUnits).toBe(1);
+    expect(onDutyOutcome.approvedOvertimeMinutes).toBe(90);
+
+    const preJoinOutcome = calculateAttendanceOutcome({
+      dateKey: '2026-07-01',
+      timeZone: 'Asia/Kolkata',
+      rawCheckInAt: null,
+      rawCheckOutAt: null,
+      shift: baseShift,
+      policy: basePolicy,
+      isHoliday: false,
+      isWeeklyOff: false,
+      isOutsideEmploymentWindow: true,
+    });
+    expect(preJoinOutcome.payableUnits).toBe(0);
+    expect(preJoinOutcome.expectedMinutes).toBe(0);
+    expect(preJoinOutcome.discrepancyStatus).toBe('NONE');
+  });
+
+  it('prevents implicit break deduction discontinuity across 299->300->301 min boundary', () => {
+    const start = new Date('2026-08-03T03:30:00Z'); // 09:00 IST
+    const out299 = calculateAttendanceOutcome({
+      dateKey: '2026-08-03',
+      timeZone: 'Asia/Kolkata',
+      now: new Date(start.getTime() + 299 * 60_000),
+      rawCheckInAt: start,
+      rawCheckOutAt: new Date(start.getTime() + 299 * 60_000),
+      shift: { ...baseShift, breakMinutes: 60 },
+      policy: basePolicy,
+      isHoliday: false,
+      isWeeklyOff: false,
+    });
+    const out301 = calculateAttendanceOutcome({
+      dateKey: '2026-08-03',
+      timeZone: 'Asia/Kolkata',
+      now: new Date(start.getTime() + 301 * 60_000),
+      rawCheckInAt: start,
+      rawCheckOutAt: new Date(start.getTime() + 301 * 60_000),
+      shift: { ...baseShift, breakMinutes: 60 },
+      policy: basePolicy,
+      isHoliday: false,
+      isWeeklyOff: false,
+    });
+    const out360 = calculateAttendanceOutcome({
+      dateKey: '2026-08-03',
+      timeZone: 'Asia/Kolkata',
+      now: new Date(start.getTime() + 360 * 60_000),
+      rawCheckInAt: start,
+      rawCheckOutAt: new Date(start.getTime() + 360 * 60_000),
+      shift: { ...baseShift, breakMinutes: 60 },
+      policy: basePolicy,
+      isHoliday: false,
+      isWeeklyOff: false,
+    });
+    // Monotonic smooth ramp: working longer never drops net workMinutes by full 60m cliff!
+    expect(out301.workMinutes).toBeGreaterThanOrEqual(out299.workMinutes);
+    expect(out360.workMinutes).toBeGreaterThan(out301.workMinutes);
+    expect(out360.workMinutes).toBe(300);
+  });
+
+  it('credits inter-session gaps as already-taken break, zeros out 0-min punches, and prioritizes employment window over holiday', () => {
+    // 0-minute checkout produces ABSENT / 0 payable units
+    const instant = new Date('2026-08-04T03:30:00Z');
+    const zeroPunch = calculateAttendanceOutcome({
+      dateKey: '2026-08-04',
+      timeZone: 'Asia/Kolkata',
+      now: instant,
+      rawCheckInAt: instant,
+      rawCheckOutAt: instant,
+      shift: baseShift,
+      policy: basePolicy,
+      isHoliday: false,
+      isWeeklyOff: false,
+    });
+    expect(zeroPunch.status).toBe('ABSENT');
+    expect(zeroPunch.payableUnits).toBe(0);
+
+    // Pre-join date even on a holiday stays outside employment window with 0 payableUnits
+    const preJoinHoliday = calculateAttendanceOutcome({
+      dateKey: '2026-08-15',
+      timeZone: 'Asia/Kolkata',
+      rawCheckInAt: null,
+      rawCheckOutAt: null,
+      shift: baseShift,
+      policy: basePolicy,
+      isHoliday: true,
+      holidayName: 'Independence Day',
+      isWeeklyOff: false,
+      isOutsideEmploymentWindow: true,
+    });
+    expect(preJoinHoliday.payableUnits).toBe(0);
+    expect(preJoinHoliday.expectedMinutes).toBe(0);
+
+    // Inter-session 45m gap counts toward required break (15m remaining implicit out of 60m)
+    const s1In = new Date('2026-08-05T03:30:00Z');
+    const s1Out = new Date('2026-08-05T07:30:00Z'); // 240m
+    const s2In = new Date('2026-08-05T08:15:00Z'); // 45m gap
+    const s2Out = new Date('2026-08-05T12:15:00Z'); // 240m -> total span 525m, raw work 480m
+    const splitOutcome = calculateAttendanceOutcome({
+      dateKey: '2026-08-05',
+      timeZone: 'Asia/Kolkata',
+      now: s2Out,
+      rawCheckInAt: s1In,
+      rawCheckOutAt: s2Out,
+      sessions: [
+        { sessionType: 'WORK', startedAt: s1In, endedAt: s1Out },
+        { sessionType: 'WORK', startedAt: s2In, endedAt: s2Out },
+      ],
+      shift: baseShift,
+      policy: basePolicy,
+      isHoliday: false,
+      isWeeklyOff: false,
+    });
+    expect(splitOutcome.workMinutes).toBeGreaterThanOrEqual(450);
+
+    // HOURLY leave with startTime/endTime computes exact fractional leave units even without totalHours
+    const hourlyLeave = calculateAttendanceOutcome({
+      dateKey: '2026-08-06',
+      timeZone: 'Asia/Kolkata',
+      rawCheckInAt: new Date('2026-08-06T03:30:00Z'),
+      rawCheckOutAt: new Date('2026-08-06T09:30:00Z'),
+      shift: baseShift,
+      policy: basePolicy,
+      isHoliday: false,
+      isWeeklyOff: false,
+      approvedLeaves: [
+        {
+          id: 'lv-h1',
+          leaveType: 'CASUAL',
+          isPaid: true,
+          durationMode: 'HOURLY',
+          startTime: '15:00',
+          endTime: '17:00',
+        },
+      ],
+    });
+    expect(hourlyLeave.paidLeaveMinutes).toBe(120);
+  });
+
+  it('derives all 7 Attendance 3.0 live states cleanly from sessions and record flags', () => {
+    expect(deriveAttendanceLiveState({ record: null, sessions: [] }).liveState).toBe('NOT_CHECKED_IN');
+    expect(deriveAttendanceLiveState({ record: null, sessions: [], pendingOfflineCount: 2 }).liveState).toBe(
+      'PENDING_OFFLINE_SYNC',
+    );
+    expect(
+      deriveAttendanceLiveState({
+        record: { checkInAt: new Date(), checkOutAt: null },
+        sessions: [{ id: 'w1', sessionType: 'WORK', startedAt: new Date(), endedAt: null }],
+      }).liveState,
+    ).toBe('WORKING');
+    expect(
+      deriveAttendanceLiveState({
+        record: { checkInAt: new Date(), checkOutAt: null },
+        sessions: [
+          { id: 'w1', sessionType: 'WORK', startedAt: new Date(), endedAt: null },
+          { id: 'b1', sessionType: 'BREAK', startedAt: new Date(), endedAt: null },
+        ],
+      }).liveState,
+    ).toBe('ON_BREAK');
+    expect(
+      deriveAttendanceLiveState({
+        record: { checkInAt: new Date(), checkOutAt: null, discrepancyCode: 'MISSING_PUNCH', discrepancyStatus: 'OPEN' },
+        sessions: [{ id: 'w1', sessionType: 'WORK', startedAt: new Date(), endedAt: null }],
+      }).liveState,
+    ).toBe('MISSING_PUNCH');
+    expect(
+      deriveAttendanceLiveState({
+        record: { checkInAt: new Date(), checkOutAt: new Date(), verificationStatus: 'PENDING_REVIEW' },
+        sessions: [{ id: 'w1', sessionType: 'WORK', startedAt: new Date(), endedAt: new Date() }],
+      }).liveState,
+    ).toBe('PENDING_VERIFICATION');
+    expect(
+      deriveAttendanceLiveState({
+        record: { checkInAt: new Date(), checkOutAt: new Date() },
+        sessions: [{ id: 'w1', sessionType: 'WORK', startedAt: new Date(), endedAt: new Date() }],
+      }).liveState,
+    ).toBe('CHECKED_OUT');
   });
 });

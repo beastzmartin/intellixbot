@@ -1,13 +1,9 @@
 /**
  * Attendance bindings (hr.controller.ts, attendance.service.ts).
  *
- * Supported by the backend and used here: check in, check out, list records
- * (from/to/userId/departmentId/status). The server decides the attendance day
- * (workspace time zone), LATE status, timestamps and worked minutes, and
- * refuses a second check-in or check-out with 400.
- *
- * NOT supported by the backend (so not offered): breaks, GPS / selfie evidence,
- * correction requests. See KNOWN_ISSUES MOB9-001.
+ * Supported by the backend: check-in, check-out, breaks (paid/unpaid), work modes
+ * (ON_SITE / HYBRID / REMOTE / FIELD), GPS/geofence verification, expiring office
+ * QR verification, private selfie upload, and idempotent offline punch sync.
  */
 
 import {z} from 'zod';
@@ -25,6 +21,7 @@ export const ATTENDANCE_STATUSES = ['PRESENT', 'LATE', 'REMOTE', 'HALF_DAY', 'AB
 export const AttendanceSessionSchema = z.object({
   id: z.string(),
   sessionType: z.string(),
+  breakCategory: nstr,
   startedAt: z.string(),
   endedAt: nstr,
   durationMinutes: z.number().optional(),
@@ -39,12 +36,27 @@ export const AttendanceRecordSchema = z.object({
   checkInAt: nstr,
   checkOutAt: nstr,
   workMinutes: z.number().nullable().optional(),
+  expectedMinutes: z.number().nullable().optional(),
   breakMinutes: z.number().nullable().optional(),
+  paidBreakMinutes: z.number().nullable().optional(),
+  unpaidBreakMinutes: z.number().nullable().optional(),
   lateMinutes: z.number().nullable().optional(),
+  undertimeMinutes: z.number().nullable().optional(),
   overtimeMinutes: z.number().nullable().optional(),
   payableUnits: z.number().nullable().optional(),
+  verificationStatus: nstr,
+  qrVerified: z.boolean().optional(),
+  offlineSynced: z.boolean().optional(),
   discrepancyCode: nstr,
   discrepancyStatus: nstr,
+  liveState: z.string().optional(),
+  verificationPending: z.boolean().optional(),
+  verificationFlagged: z.boolean().optional(),
+  canCheckIn: z.boolean().optional(),
+  canCheckOut: z.boolean().optional(),
+  canStartBreak: z.boolean().optional(),
+  canEndBreak: z.boolean().optional(),
+  sessionCount: z.number().optional(),
   notes: nstr,
   approvedAt: nstr,
   shift: z.object({id: z.string(), name: z.string(), code: nstr, startTime: z.string(), endTime: z.string()}).nullable().optional(),
@@ -83,25 +95,77 @@ export function fetchAttendance(
   });
 }
 
+export interface PunchRequestOptions {
+  readonly workMode?: 'ON_SITE' | 'REMOTE' | 'HYBRID' | 'FIELD' | undefined;
+  readonly method?: string | undefined;
+  readonly qrToken?: string | undefined;
+  readonly selfieAssetId?: string | undefined;
+  readonly latitude?: number | undefined;
+  readonly longitude?: number | undefined;
+  readonly accuracyMeters?: number | undefined;
+  readonly idempotencyKey?: string | undefined;
+  readonly clientEventId?: string | undefined;
+  readonly notes?: string | undefined;
+}
+
 /** Check-in/out answers include `employee` but not `user`; the same schema covers both. */
-export function checkIn(scope: ConfirmedScope): Promise<ScopedWriteResult<AttendanceRecord>> {
+export function checkIn(scope: ConfirmedScope, opts?: PunchRequestOptions): Promise<ScopedWriteResult<AttendanceRecord>> {
   return scopedWrite(scope, apiPaths.workspaceAttendanceCheckIn(scope.workspaceId), AttendanceRecordSchema, {
     method: 'POST',
-    body: {},
+    body: opts ?? {},
   });
 }
 
-export function checkOut(scope: ConfirmedScope): Promise<ScopedWriteResult<AttendanceRecord>> {
+export function checkOut(scope: ConfirmedScope, opts?: PunchRequestOptions): Promise<ScopedWriteResult<AttendanceRecord>> {
   return scopedWrite(scope, apiPaths.workspaceAttendanceCheckOut(scope.workspaceId), AttendanceRecordSchema, {
     method: 'POST',
-    body: {},
+    body: opts ?? {},
   });
 }
 
-export function startAttendanceBreak(scope: ConfirmedScope): Promise<ScopedWriteResult<unknown>> {
+export const OfflineSyncResponseSchema = z.object({
+  total: z.number(),
+  syncedCount: z.number(),
+  conflictCount: z.number(),
+  outcomes: z.array(
+    z.object({
+      idempotencyKey: z.string(),
+      eventType: z.string(),
+      outcome: z.enum(['SYNCED', 'DUPLICATE_IDEMPOTENT', 'CONFLICT', 'REJECTED']),
+      code: z.string().optional(),
+      message: z.string().optional(),
+      dateKey: z.string().optional(),
+    }),
+  ),
+});
+
+export interface OfflineSyncEventInput {
+  readonly eventType: 'CHECK_IN' | 'CHECK_OUT' | 'BREAK_START' | 'BREAK_END';
+  readonly occurredAt: string;
+  readonly idempotencyKey: string;
+  readonly clientEventId?: string | undefined;
+  readonly workMode?: string | undefined;
+  readonly notes?: string | undefined;
+  readonly latitude?: number | undefined;
+  readonly longitude?: number | undefined;
+  readonly accuracyMeters?: number | undefined;
+  readonly qrToken?: string | undefined;
+}
+
+export function syncOfflineAttendance(
+  scope: ConfirmedScope,
+  events: ReadonlyArray<OfflineSyncEventInput>,
+): Promise<ScopedWriteResult<z.infer<typeof OfflineSyncResponseSchema>>> {
+  return scopedWrite(scope, apiPaths.workspaceAttendanceOfflineSync(scope.workspaceId), OfflineSyncResponseSchema, {
+    method: 'POST',
+    body: {events},
+  });
+}
+
+export function startAttendanceBreak(scope: ConfirmedScope, breakCategory?: string): Promise<ScopedWriteResult<unknown>> {
   return scopedWrite(scope, apiPaths.workspaceAttendanceBreakStart(scope.workspaceId), z.any(), {
     method: 'POST',
-    body: {},
+    body: breakCategory ? {breakCategory} : {},
   });
 }
 
@@ -110,6 +174,144 @@ export function endAttendanceBreak(scope: ConfirmedScope): Promise<ScopedWriteRe
     method: 'POST',
     body: {},
   });
+}
+
+export const AttendanceSettingsSchema = z.object({
+  workspaceId: z.string(),
+  effectiveAllowedMethods: z.array(z.string()).optional(),
+  allowedWorkModes: z.array(z.string()).optional(),
+  qrVerificationMode: z.string().optional(),
+  selfieVerificationMode: z.string().optional(),
+  gpsMode: z.string().optional(),
+  allowOfflineCheckIn: z.boolean().optional(),
+  offlineMaxAgeHours: z.number().optional(),
+});
+export type AttendanceSettingsSummary = z.infer<typeof AttendanceSettingsSchema>;
+
+export const AttendancePrivacySchema = z.object({
+  locationPolicy: z.object({
+    consentRequired: z.boolean(),
+    captureMode: z.string(),
+    storeRawCoordinates: z.boolean(),
+    retentionDays: z.number(),
+  }),
+  myConsent: z.object({
+    status: z.enum(['GRANTED', 'WITHDRAWN', 'NONE']).or(z.string()),
+    disclosureVersion: z.number().nullable().optional(),
+    decidedAt: z.string().nullable().optional(),
+  }),
+  disclosure: z.object({
+    version: z.number(),
+    text: z.string(),
+  }),
+});
+export type AttendancePrivacySummary = z.infer<typeof AttendancePrivacySchema>;
+
+export function fetchAttendanceSettings(
+  scope: ConfirmedScope,
+  signal?: AbortSignal,
+): Promise<ApiResult<AttendanceSettingsSummary> | null> {
+  return scopedRead(scope, apiPaths.workspaceAttendanceSettings(scope.workspaceId), AttendanceSettingsSchema, {
+    signal,
+  });
+}
+
+export function fetchAttendancePrivacy(
+  scope: ConfirmedScope,
+  signal?: AbortSignal,
+): Promise<ApiResult<AttendancePrivacySummary> | null> {
+  return scopedRead(scope, apiPaths.workspaceAttendancePrivacy(scope.workspaceId), AttendancePrivacySchema, {
+    signal,
+  });
+}
+
+export function updateAttendanceLocationConsent(
+  scope: ConfirmedScope,
+  granted: boolean,
+): Promise<ScopedWriteResult<unknown>> {
+  return scopedWrite(scope, apiPaths.workspaceAttendanceLocationConsent(scope.workspaceId), z.any(), {
+    method: 'POST',
+    body: {granted},
+  });
+}
+
+export const MyAttendancePolicyAllowancesSchema = z.object({
+  dateKey: z.string().optional(),
+  effectivePolicy: z
+    .object({
+      policyId: nstr,
+      policyName: nstr,
+      policyVersion: z.number().nullable().optional(),
+      scopeType: nstr,
+      graceMinutes: z.number().optional(),
+      workModeScheduleType: nstr,
+      punchRoundingIntervalMinutes: z.number().optional(),
+      punchRoundingDirection: nstr,
+      allowedMethods: z.array(z.string()).optional(),
+      allowedWorkModes: z.array(z.string()).optional(),
+      regularizationSubmissionWindowDays: z.number().nullable().optional(),
+      regularizationRequireEvidence: z.boolean().optional(),
+    })
+    .nullable()
+    .optional(),
+  allowances: z
+    .object({
+      lateCountThisMonth: z.number(),
+      allowedLateOccurrencesPerPeriod: z.number().nullable().optional(),
+      cumulativeLateMinutesThisMonth: z.number(),
+      monthlyLateMinuteAllowance: z.number().nullable().optional(),
+      progressiveWarningLevel: nstr,
+      regularizationUsedThisMonth: z.number(),
+      maxRegularizationRequestsPerMonth: z.number().nullable().optional(),
+      compOffDaysActive: z.number(),
+      todayBreaksUsedCount: z.number(),
+      maxBreakCountPerDay: z.number().nullable().optional(),
+      paidBreakMinutesAllowance: z.number(),
+    })
+    .nullable()
+    .optional(),
+});
+export type MyAttendancePolicyAllowances = z.infer<typeof MyAttendancePolicyAllowancesSchema>;
+
+export const TeamPolicyOverviewSchema = z.object({
+  summary: z.object({
+    totalEmployees: z.number(),
+    openExceptions: z.number(),
+    activeWaivers: z.number(),
+  }),
+  employees: z.array(
+    z.object({
+      employee: z.object({id: z.string(), fullName: nstr, employeeCode: nstr}),
+      appliedPolicy: z.object({policyName: nstr, policyVersion: z.number().nullable().optional(), scopeType: nstr}),
+      stats30d: z.object({lateDays: z.number(), openExceptions: z.number(), policyFlags: z.number()}),
+      activeWaivers: z.array(z.object({id: z.string(), waiverType: z.string(), reason: z.string()})),
+    }),
+  ),
+});
+export type TeamPolicyOverview = z.infer<typeof TeamPolicyOverviewSchema>;
+
+export function fetchMyAttendancePolicyAllowances(
+  scope: ConfirmedScope,
+  signal?: AbortSignal,
+): Promise<ApiResult<MyAttendancePolicyAllowances> | null> {
+  return scopedRead(
+    scope,
+    apiPaths.workspaceAttendancePolicyAllowances(scope.workspaceId),
+    MyAttendancePolicyAllowancesSchema,
+    {signal},
+  );
+}
+
+export function fetchTeamPolicyOverview(
+  scope: ConfirmedScope,
+  signal?: AbortSignal,
+): Promise<ApiResult<TeamPolicyOverview> | null> {
+  return scopedRead(
+    scope,
+    apiPaths.workspaceAttendancePolicyTeamOverview(scope.workspaceId),
+    TeamPolicyOverviewSchema,
+    {signal},
+  );
 }
 
 // ------------------------------------------------------------------ pure helpers
@@ -135,9 +337,18 @@ export function deriveTodayState(
 ): TodayState {
   const sorted = [...records].sort((a, b) => (serverDayKey(b.date) ?? '').localeCompare(serverDayKey(a.date) ?? ''));
   const window = new Set([yesterdayKey, todayKey, tomorrowKey]);
+  const isOpenRecord = (r: AttendanceRecord): boolean => {
+    if (r.liveState === 'WORKING' || r.liveState === 'ON_BREAK' || r.liveState === 'PENDING_VERIFICATION') {
+      return true;
+    }
+    if (r.sessions?.some(s => s.endedAt == null)) {
+      return true;
+    }
+    return r.checkInAt != null && r.checkOutAt == null && r.discrepancyCode !== 'MISSING_PUNCH';
+  };
   const open = sorted.find(r => {
     const k = serverDayKey(r.date);
-    return r.checkInAt != null && r.checkOutAt == null && k != null && window.has(k);
+    return k != null && window.has(k) && isOpenRecord(r);
   });
   if (open != null) {
     return {kind: 'checked-in', record: open};

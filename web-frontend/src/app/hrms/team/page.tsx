@@ -213,7 +213,7 @@ export default function HrmsManagerHubPage() {
       )}
 
       {/* Availability KPI strip */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
         <div className="rounded-xl border border-border bg-card p-3.5">
           <p className="text-[11px] text-muted-foreground">Team size</p>
           <p className="mt-1 text-xl font-semibold tabular-nums">{summary.teamSize ?? 0}</p>
@@ -231,12 +231,16 @@ export default function HrmsManagerHubPage() {
           <p className="mt-1 text-xl font-semibold tabular-nums">{summary.wfhToday ?? 0}</p>
         </div>
         <div className="rounded-xl border border-border bg-card p-3.5">
+          <p className="text-[11px] text-muted-foreground">On-Duty today</p>
+          <p className="mt-1 text-xl font-semibold tabular-nums">{summary.onDutyToday ?? 0}</p>
+        </div>
+        <div className="rounded-xl border border-border bg-card p-3.5">
           <p className="text-[11px] text-muted-foreground">Pending approvals</p>
           <p className="mt-1 text-xl font-semibold tabular-nums">{summary.pendingApprovalsCount ?? 0}</p>
         </div>
         <div className="rounded-xl border border-border bg-card p-3.5">
-          <p className="text-[11px] text-muted-foreground">Probations due (30d)</p>
-          <p className="mt-1 text-xl font-semibold tabular-nums">{summary.probationDueCount ?? 0}</p>
+          <p className="text-[11px] text-muted-foreground">Month closing</p>
+          <p className="mt-1 font-mono text-sm font-semibold tabular-nums">{hub?.monthlyPeriodStatus?.status || 'OPEN'}</p>
         </div>
       </div>
 

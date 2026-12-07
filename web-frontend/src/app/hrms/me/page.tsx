@@ -75,7 +75,7 @@ export default function HrmsSelfServicePortalPage() {
 
   const [showWorkforceModal, setShowWorkforceModal] = useState(false);
   const [wfForm, setWfForm] = useState({
-    requestType: 'WORK_FROM_HOME' as 'WORK_FROM_HOME' | 'OVERTIME' | 'ATTENDANCE_REGULARIZATION',
+    requestType: 'WORK_FROM_HOME' as 'WORK_FROM_HOME' | 'ON_DUTY' | 'OVERTIME' | 'ATTENDANCE_REGULARIZATION',
     title: 'Work from home request',
     targetDate: new Date().toISOString().slice(0, 10),
     requestedMinutes: '120',
@@ -850,6 +850,34 @@ export default function HrmsSelfServicePortalPage() {
                 })}
               </div>
 
+              {portal.attendanceSummary && (
+                <div className="rounded-xl border border-border bg-card p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-foreground">30-day Attendance 2.0 summary</h3>
+                    {portal.currentPeriodStatus && (
+                      <span className="font-mono text-[11px] text-muted-foreground">
+                        Month {portal.currentPeriodStatus.periodKey}: {portal.currentPeriodStatus.status} (v{portal.currentPeriodStatus.version})
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-6 text-xs">
+                    {[
+                      { label: 'Present', val: portal.attendanceSummary.present ?? 0 },
+                      { label: 'Late', val: portal.attendanceSummary.late ?? 0 },
+                      { label: 'On-Duty', val: portal.attendanceSummary.onDuty ?? 0 },
+                      { label: 'Worked hrs', val: (Number(portal.attendanceSummary.totalWorkMinutes || 0) / 60).toFixed(1) },
+                      { label: 'Approved OT', val: `${(Number(portal.attendanceSummary.approvedOvertimeMinutes || 0) / 60).toFixed(1)}h` },
+                      { label: 'Breaks (P/U)', val: `${portal.attendanceSummary.totalPaidBreakMinutes ?? 0}/${portal.attendanceSummary.totalUnpaidBreakMinutes ?? 0}m` },
+                    ].map((s) => (
+                      <div key={s.label} className="rounded-lg border border-border bg-surface p-3">
+                        <p className="text-muted-foreground">{s.label}</p>
+                        <p className="mt-1 font-mono text-base font-semibold text-foreground tabular-nums">{s.val}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="grid gap-5 lg:grid-cols-2">
                 <section className="rounded-xl border border-border bg-card p-5 space-y-3">
                   <h3 className="text-sm font-semibold text-foreground">Recent leave requests</h3>
@@ -964,6 +992,34 @@ export default function HrmsSelfServicePortalPage() {
                   <p className="text-xs text-muted-foreground">No active compensation record assigned yet.</p>
                 )}
               </div>
+
+              {portal.attendanceSummary && (
+                <div className="rounded-xl border border-border bg-card p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-foreground">30-day Attendance 2.0 summary</h3>
+                    {portal.currentPeriodStatus && (
+                      <span className="font-mono text-[11px] text-muted-foreground">
+                        Month {portal.currentPeriodStatus.periodKey}: {portal.currentPeriodStatus.status} (v{portal.currentPeriodStatus.version})
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-6 text-xs">
+                    {[
+                      { label: 'Present', val: portal.attendanceSummary.present ?? 0 },
+                      { label: 'Late', val: portal.attendanceSummary.late ?? 0 },
+                      { label: 'On-Duty', val: portal.attendanceSummary.onDuty ?? 0 },
+                      { label: 'Worked hrs', val: (Number(portal.attendanceSummary.totalWorkMinutes || 0) / 60).toFixed(1) },
+                      { label: 'Approved OT', val: `${(Number(portal.attendanceSummary.approvedOvertimeMinutes || 0) / 60).toFixed(1)}h` },
+                      { label: 'Breaks (P/U)', val: `${portal.attendanceSummary.totalPaidBreakMinutes ?? 0}/${portal.attendanceSummary.totalUnpaidBreakMinutes ?? 0}m` },
+                    ].map((s) => (
+                      <div key={s.label} className="rounded-lg border border-border bg-surface p-3">
+                        <p className="text-muted-foreground">{s.label}</p>
+                        <p className="mt-1 font-mono text-base font-semibold text-foreground tabular-nums">{s.val}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="grid gap-5 lg:grid-cols-2">
                 <section className="rounded-xl border border-border bg-card p-5 space-y-3">
@@ -1212,6 +1268,7 @@ export default function HrmsSelfServicePortalPage() {
             <label htmlFor="wf-type" className="block text-xs font-medium text-muted-foreground">Request type</label>
             <select id="wf-type" value={wfForm.requestType} onChange={(e) => setWfForm((f) => ({ ...f, requestType: e.target.value as any }))} className="mt-1 h-9 w-full rounded-lg border border-border bg-background px-3 text-sm">
               <option value="WORK_FROM_HOME">Work from home</option>
+              <option value="ON_DUTY">On-duty / client site assignment</option>
               <option value="OVERTIME">Overtime</option>
               <option value="ATTENDANCE_REGULARIZATION">Attendance correction</option>
             </select>

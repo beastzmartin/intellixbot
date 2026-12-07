@@ -74,10 +74,23 @@ export class HttpExceptionFilter implements ExceptionFilter {
           'approvalRequestId',
           'checkpoint',
           'changed',
+          'distanceMeters',
+          'radiusMeters',
+          'maxAccuracyMeters',
+          'accuracyMeters',
+          'workMode',
+          'currentState',
+          'openSessionType',
+          'reasonCode',
+          'placeName',
         ]) {
           if (resObj[allowedKey] !== undefined) {
             structuredFields[allowedKey] = resObj[allowedKey];
           }
+        }
+
+        if (Array.isArray(resObj.details)) {
+          details = resObj.details as Array<{ field?: string; message: string; code?: string }>;
         }
 
         // Validation error array from class-validator

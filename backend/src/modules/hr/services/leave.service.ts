@@ -31,31 +31,45 @@ export class LeaveService {
   async listLeaveRequests(
     actorId: string,
     workspaceId: string,
-    query?: { status?: string; userId?: string; departmentId?: string },
+    query?: { status?: string; userId?: string; employeeId?: string; departmentId?: string },
   ) {
     await this.authz.assertPermission(actorId, PermissionKey.LEAVE_VIEW, { workspaceId });
     const scope = await this.authz.getEffectiveScope(actorId, PermissionKey.LEAVE_VIEW, {
       workspaceId,
     });
     try {
-      const visibleUserIds = await this.employeesService.getVisibleUserIdsForScope(
-        actorId,
-        workspaceId,
-        scope,
-      );
+      const visibleEmployeeIds =
+        typeof (this.employeesService as any).getVisibleEmployeeIdsForScope === 'function'
+          ? await (this.employeesService as any).getVisibleEmployeeIdsForScope(actorId, workspaceId, scope)
+          : await this.employeesService.getVisibleUserIdsForScope(actorId, workspaceId, scope);
 
-      if (visibleUserIds && visibleUserIds.length === 0) {
+      if (visibleEmployeeIds && visibleEmployeeIds.length === 0) {
         return [];
       }
 
       const where: any = { workspaceId };
-      if (visibleUserIds) {
-        if (query?.userId && !visibleUserIds.includes(query.userId)) {
-          throw new ForbiddenException('You cannot view leave requests outside your scope.');
+      if (visibleEmployeeIds) {
+        if (query?.employeeId) {
+          if (!visibleEmployeeIds.includes(query.employeeId)) {
+            throw new ForbiddenException('You cannot view leave requests outside your scope.');
+          }
+          where.employeeId = query.employeeId;
+        } else {
+          where.employeeId = { in: visibleEmployeeIds };
         }
-        where.userId = query?.userId ? query.userId : { in: visibleUserIds };
-      } else if (query?.userId) {
-        where.userId = query.userId;
+        if (query?.userId) {
+          const targetEmps = await this.prisma.employee.findMany({
+            where: { workspaceId, userId: query.userId, deletedAt: null },
+            select: { id: true },
+          });
+          if (!targetEmps.some((e) => visibleEmployeeIds.includes(e.id))) {
+            throw new ForbiddenException('You cannot view leave requests outside your scope.');
+          }
+          where.userId = query.userId;
+        }
+      } else {
+        if (query?.employeeId) where.employeeId = query.employeeId;
+        if (query?.userId) where.userId = query.userId;
       }
 
       if (query?.status && query.status !== 'ALL') {
@@ -114,6 +128,25 @@ export class LeaveService {
       let employee = dto.employeeId
         ? await this.prisma.employee.findFirst({ where: { id: dto.employeeId, workspaceId, deletedAt: null } })
         : await this.prisma.employee.findUnique({ where: { workspaceId_userId: { workspaceId, userId: actorId } } });
+
+      if (dto.employeeId && !employee) {
+        throw new NotFoundException('Employee profile not found in this workspace.');
+      }
+      if (employee && employee.userId !== actorId) {
+        await this.authz.assertPermission(actorId, PermissionKey.LEAVE_MANAGE, { workspaceId });
+        const manageScope = await this.authz.getEffectiveScope(actorId, PermissionKey.LEAVE_MANAGE, { workspaceId });
+        const visibleEmpIds =
+          typeof (this.employeesService as any).getVisibleEmployeeIdsForScope === 'function'
+            ? await (this.employeesService as any).getVisibleEmployeeIdsForScope(actorId, workspaceId, manageScope)
+            : null;
+        if (visibleEmpIds && !visibleEmpIds.includes(employee.id)) {
+          throw new ForbiddenException({
+            code: 'LEAVE_IMPERSONATION_FORBIDDEN',
+            message: 'You cannot submit leave requests on behalf of employees outside your authorized scope.',
+          });
+        }
+      }
+
       if (!employee) {
         const user = await this.prisma.user.findUnique({
           where: { id: actorId },
@@ -158,14 +191,64 @@ export class LeaveService {
       }
 
       const durationMode = (dto.durationMode || 'FULL_DAY').toUpperCase();
+      if (!['FULL_DAY', 'HALF_DAY', 'HOURLY'].includes(durationMode)) {
+        throw new BadRequestException({ code: 'INVALID_DURATION_MODE', message: `Unsupported durationMode "${durationMode}".` });
+      }
+      if ((durationMode === 'HALF_DAY' || durationMode === 'HOURLY') && startDate.toISOString().slice(0, 10) !== endDate.toISOString().slice(0, 10)) {
+        throw new BadRequestException({
+          code: 'SINGLE_DAY_REQUIRED',
+          message: `${durationMode} leave requests must start and end on the same calendar date.`,
+        });
+      }
+
+      const wsSettings =
+        typeof this.prisma.workspaceSettings?.findUnique === 'function'
+          ? await this.prisma.workspaceSettings
+              .findUnique({ where: { workspaceId }, select: { workStartTime: true, workEndTime: true } })
+              .catch(() => null)
+          : null;
+      let standardDailyHours = 8;
+      if (wsSettings?.workStartTime && wsSettings?.workEndTime) {
+        const [sh, sm] = wsSettings.workStartTime.split(':').map(Number);
+        const [eh, em] = wsSettings.workEndTime.split(':').map(Number);
+        if (Number.isFinite(sh) && Number.isFinite(sm) && Number.isFinite(eh) && Number.isFinite(em)) {
+          const span = eh * 60 + em - (sh * 60 + sm);
+          if (span > 60) standardDailyHours = Math.max(4, Math.min(16, (span - 60) / 60));
+        }
+      }
+
+      let resolvedTotalHours: number | null = null;
+      if (durationMode === 'HOURLY') {
+        if (typeof dto.totalHours === 'number' && Number.isFinite(dto.totalHours) && dto.totalHours > 0) {
+          resolvedTotalHours = Number(dto.totalHours.toFixed(2));
+        } else if (dto.startTime && dto.endTime) {
+          const [sh, sm] = dto.startTime.split(':').map(Number);
+          const [eh, em] = dto.endTime.split(':').map(Number);
+          if (!Number.isFinite(sh) || !Number.isFinite(sm) || !Number.isFinite(eh) || !Number.isFinite(em) || eh * 60 + em <= sh * 60 + sm) {
+            throw new BadRequestException({
+              code: 'INVALID_HOURLY_RANGE',
+              message: 'Hourly leave endTime must be after startTime (HH:mm).',
+            });
+          }
+          resolvedTotalHours = Number(((eh * 60 + em - (sh * 60 + sm)) / 60).toFixed(2));
+        } else if (typeof dto.totalDays === 'number' && Number.isFinite(dto.totalDays) && dto.totalDays > 0 && dto.totalDays <= 1) {
+          resolvedTotalHours = Number((dto.totalDays * standardDailyHours).toFixed(2));
+        } else {
+          resolvedTotalHours = 1;
+        }
+      }
+
       const msPerDay = 24 * 60 * 60 * 1000;
       const calculatedDays =
         durationMode === 'HALF_DAY'
           ? 0.5
           : durationMode === 'HOURLY'
-            ? 0.25
+            ? Number(Math.min(1, (resolvedTotalHours || 1) / standardDailyHours).toFixed(3))
             : Math.max(1, Math.round((endDate.getTime() - startDate.getTime()) / msPerDay) + 1);
-      const totalDays = dto.totalDays ?? calculatedDays;
+      const totalDays =
+        durationMode === 'HOURLY'
+          ? dto.totalDays ?? calculatedDays
+          : dto.totalDays ?? calculatedDays;
 
       const normalizedCode = dto.leaveType.toUpperCase();
       const matchedType = await this.prisma.hrmsLeaveType.findFirst({
@@ -220,6 +303,7 @@ export class LeaveService {
           halfDaySlot: dto.halfDaySlot || null,
           startTime: dto.startTime || null,
           endTime: dto.endTime || null,
+          totalHours: resolvedTotalHours,
           totalDays,
           workingDaysCount: totalDays,
           reason: dto.reason,
@@ -304,11 +388,13 @@ export class LeaveService {
       workspaceId,
     });
     try {
-      const visibleUserIds = await this.employeesService.getVisibleUserIdsForScope(
-        actorId,
-        workspaceId,
-        scope,
-      );
+      const visibleEmployeeIds =
+        typeof (this.employeesService as any).getVisibleEmployeeIdsForScope === 'function'
+          ? await (this.employeesService as any).getVisibleEmployeeIdsForScope(actorId, workspaceId, scope)
+          : null;
+      const visibleUserIds = visibleEmployeeIds
+        ? null
+        : await this.employeesService.getVisibleUserIdsForScope(actorId, workspaceId, scope);
 
       const leave = await this.prisma.leaveRequest.findFirst({
         where: { id: leaveId, workspaceId },
@@ -318,6 +404,9 @@ export class LeaveService {
         throw new NotFoundException('Leave request not found.');
       }
 
+      if (visibleEmployeeIds && !visibleEmployeeIds.includes(leave.employeeId)) {
+        throw new ForbiddenException('You do not have authority to approve this leave request.');
+      }
       if (visibleUserIds && (!leave.userId || !visibleUserIds.includes(leave.userId))) {
         throw new ForbiddenException('You do not have authority to approve this leave request.');
       }
@@ -326,66 +415,92 @@ export class LeaveService {
         throw new BadRequestException(`Leave request is already '${leave.status}'.`);
       }
 
-      const updated = await this.prisma.leaveRequest.update({
-        where: { id: leaveId },
-        data: {
-          status: 'APPROVED',
-          reviewedById: actorId,
-          reviewedAt: new Date(),
-          reviewComment: dto?.comment,
-        },
-      });
-
-      // Sync linked HRMS leave balance & ledger if configured
-      if (leave.leaveTypeId) {
-        const year = leave.startDate.getUTCFullYear();
-        const bal = await this.prisma.hrmsLeaveBalance.findUnique({
+      const runTx = async (tx: any) => {
+        const overlappingApproved = await tx.leaveRequest.findFirst({
           where: {
-            workspaceId_employeeId_leaveTypeId_year: {
-              workspaceId,
-              employeeId: leave.employeeId,
-              leaveTypeId: leave.leaveTypeId,
-              year,
-            },
+            workspaceId,
+            employeeId: leave.employeeId,
+            id: { not: leave.id },
+            status: 'APPROVED',
+            startDate: { lte: leave.endDate },
+            endDate: { gte: leave.startDate },
           },
         });
-        if (bal) {
-          const nextPending = Math.max(0, bal.pending - leave.totalDays);
-          const nextUsed = bal.used + leave.totalDays;
-          await this.prisma.hrmsLeaveBalance.update({
-            where: { id: bal.id },
-            data: { pending: nextPending, used: nextUsed },
-          });
-          const balanceAfter =
-            bal.allocated + bal.accrued + bal.carriedForward + bal.adjusted - (nextUsed + bal.encashed + bal.expired);
-          await this.prisma.hrmsLeaveLedger.create({
-            data: {
-              workspaceId,
-              employeeId: leave.employeeId,
-              leaveTypeId: leave.leaveTypeId,
-              year,
-              entryType: 'LEAVE_DEBIT',
-              deltaDays: -leave.totalDays,
-              balanceAfter,
-              referenceType: 'LEAVE_REQUEST',
-              referenceId: leave.id,
-              idempotencyKey: `hr_leave_debit:${leave.id}`,
-              note: `Approved leave ${leave.startDate.toISOString().slice(0, 10)} to ${leave.endDate.toISOString().slice(0, 10)}`,
-              actorId,
-            },
+        if (overlappingApproved) {
+          throw new BadRequestException({
+            code: 'LEAVE_OVERLAP_CONFLICT',
+            message: 'Another approved leave already covers one or more of these dates.',
           });
         }
-      }
 
-      // Authoritatively reconcile AttendanceRecord for every date in [startDate, endDate]
-      const keys = eachDateKey(leave.startDate.toISOString().slice(0, 10), leave.endDate.toISOString().slice(0, 10));
-      for (const dk of keys) {
-        await this.reconciliation.recalculateEmployeeDay(workspaceId, leave.employeeId, dk, {
-          actorId,
-          createIfMissing: true,
-          reason: `Leave approved (${leave.leaveType})`,
+        const row = await tx.leaveRequest.update({
+          where: { id: leaveId },
+          data: {
+            status: 'APPROVED',
+            reviewedById: actorId,
+            reviewedAt: new Date(),
+            reviewComment: dto?.comment,
+          },
         });
-      }
+
+        // Sync linked HRMS leave balance & ledger if configured
+        if (leave.leaveTypeId) {
+          const year = leave.startDate.getUTCFullYear();
+          const bal = await tx.hrmsLeaveBalance.findUnique({
+            where: {
+              workspaceId_employeeId_leaveTypeId_year: {
+                workspaceId,
+                employeeId: leave.employeeId,
+                leaveTypeId: leave.leaveTypeId,
+                year,
+              },
+            },
+          });
+          if (bal) {
+            const nextPending = Math.max(0, bal.pending - leave.totalDays);
+            const nextUsed = bal.used + leave.totalDays;
+            await tx.hrmsLeaveBalance.update({
+              where: { id: bal.id },
+              data: { pending: nextPending, used: nextUsed },
+            });
+            const balanceAfter =
+              bal.allocated + bal.accrued + bal.carriedForward + bal.adjusted - (nextUsed + bal.encashed + bal.expired);
+            await tx.hrmsLeaveLedger.create({
+              data: {
+                workspaceId,
+                employeeId: leave.employeeId,
+                leaveTypeId: leave.leaveTypeId,
+                year,
+                entryType: 'LEAVE_DEBIT',
+                deltaDays: -leave.totalDays,
+                balanceAfter,
+                referenceType: 'LEAVE_REQUEST',
+                referenceId: leave.id,
+                idempotencyKey: `hr_leave_debit:${leave.id}`,
+                note: `Approved leave ${leave.startDate.toISOString().slice(0, 10)} to ${leave.endDate.toISOString().slice(0, 10)}`,
+                actorId,
+              },
+            });
+          }
+        }
+
+        // Authoritatively reconcile AttendanceRecord for every date in [startDate, endDate]
+        const keys = eachDateKey(leave.startDate.toISOString().slice(0, 10), leave.endDate.toISOString().slice(0, 10));
+        for (const dk of keys) {
+          await this.reconciliation.recalculateEmployeeDay(workspaceId, leave.employeeId, dk, {
+            actorId,
+            createIfMissing: true,
+            reason: `Leave approved (${leave.leaveType})`,
+            prismaTx: tx !== this.prisma ? tx : undefined,
+          });
+        }
+        return row;
+      };
+
+      const updated =
+        typeof (this.prisma as any).$transaction === 'function'
+          ? await this.prisma.$transaction((tx: any) => runTx(tx?.leaveRequest ? tx : this.prisma))
+          : await runTx(this.prisma);
 
       await this.audit.logEvent({
         userId: actorId,
@@ -438,11 +553,13 @@ export class LeaveService {
       workspaceId,
     });
     try {
-      const visibleUserIds = await this.employeesService.getVisibleUserIdsForScope(
-        actorId,
-        workspaceId,
-        scope,
-      );
+      const visibleEmployeeIds =
+        typeof (this.employeesService as any).getVisibleEmployeeIdsForScope === 'function'
+          ? await (this.employeesService as any).getVisibleEmployeeIdsForScope(actorId, workspaceId, scope)
+          : null;
+      const visibleUserIds = visibleEmployeeIds
+        ? null
+        : await this.employeesService.getVisibleUserIdsForScope(actorId, workspaceId, scope);
 
       const leave = await this.prisma.leaveRequest.findFirst({
         where: { id: leaveId, workspaceId },
@@ -452,6 +569,9 @@ export class LeaveService {
         throw new NotFoundException('Leave request not found.');
       }
 
+      if (visibleEmployeeIds && !visibleEmployeeIds.includes(leave.employeeId)) {
+        throw new ForbiddenException('You do not have authority to reject this leave request.');
+      }
       if (visibleUserIds && (!leave.userId || !visibleUserIds.includes(leave.userId))) {
         throw new ForbiddenException('You do not have authority to reject this leave request.');
       }
@@ -541,6 +661,14 @@ export class LeaveService {
 
     if (leave.userId !== actorId) {
       await this.authz.assertPermission(actorId, PermissionKey.LEAVE_MANAGE, { workspaceId });
+      const manageScope = await this.authz.getEffectiveScope(actorId, PermissionKey.LEAVE_MANAGE, { workspaceId });
+      const visibleEmployeeIds =
+        typeof (this.employeesService as any).getVisibleEmployeeIdsForScope === 'function'
+          ? await (this.employeesService as any).getVisibleEmployeeIdsForScope(actorId, workspaceId, manageScope)
+          : null;
+      if (visibleEmployeeIds && !visibleEmployeeIds.includes(leave.employeeId)) {
+        throw new ForbiddenException('You do not have authority to cancel this leave request.');
+      }
     }
 
     if (!['PENDING', 'APPROVED'].includes(leave.status)) {
@@ -548,70 +676,80 @@ export class LeaveService {
     }
 
     const wasApproved = leave.status === 'APPROVED';
-    const updated = await this.prisma.leaveRequest.update({
-      where: { id: leaveId },
-      data: {
-        status: 'CANCELLED',
-        cancelledById: actorId,
-        cancelledAt: new Date(),
-      },
-    });
-
-    if (leave.leaveTypeId) {
-      const year = leave.startDate.getUTCFullYear();
-      const bal = await this.prisma.hrmsLeaveBalance.findUnique({
-        where: {
-          workspaceId_employeeId_leaveTypeId_year: {
-            workspaceId,
-            employeeId: leave.employeeId,
-            leaveTypeId: leave.leaveTypeId,
-            year,
-          },
+    const runCancelTx = async (tx: any) => {
+      const row = await tx.leaveRequest.update({
+        where: { id: leaveId },
+        data: {
+          status: 'CANCELLED',
+          cancelledById: actorId,
+          cancelledAt: new Date(),
         },
       });
-      if (bal) {
-        if (wasApproved) {
-          const nextUsed = Math.max(0, bal.used - leave.totalDays);
-          await this.prisma.hrmsLeaveBalance.update({
-            where: { id: bal.id },
-            data: { used: nextUsed },
-          });
-          const balanceAfter =
-            bal.allocated + bal.accrued + bal.carriedForward + bal.adjusted - (nextUsed + bal.encashed + bal.expired);
-          await this.prisma.hrmsLeaveLedger.create({
-            data: {
+
+      if (leave.leaveTypeId) {
+        const year = leave.startDate.getUTCFullYear();
+        const bal = await tx.hrmsLeaveBalance.findUnique({
+          where: {
+            workspaceId_employeeId_leaveTypeId_year: {
               workspaceId,
               employeeId: leave.employeeId,
               leaveTypeId: leave.leaveTypeId,
               year,
-              entryType: 'LEAVE_REVERSAL',
-              deltaDays: leave.totalDays,
-              balanceAfter,
-              referenceType: 'LEAVE_REQUEST',
-              referenceId: leave.id,
-              idempotencyKey: `hr_leave_cancel:${leave.id}`,
-              note: `Approved leave cancelled (${leave.startDate.toISOString().slice(0, 10)})`,
-              actorId,
             },
-          });
-        } else {
-          await this.prisma.hrmsLeaveBalance.update({
-            where: { id: bal.id },
-            data: { pending: Math.max(0, bal.pending - leave.totalDays) },
+          },
+        });
+        if (bal) {
+          if (wasApproved) {
+            const nextUsed = Math.max(0, bal.used - leave.totalDays);
+            await tx.hrmsLeaveBalance.update({
+              where: { id: bal.id },
+              data: { used: nextUsed },
+            });
+            const balanceAfter =
+              bal.allocated + bal.accrued + bal.carriedForward + bal.adjusted - (nextUsed + bal.encashed + bal.expired);
+            await tx.hrmsLeaveLedger.create({
+              data: {
+                workspaceId,
+                employeeId: leave.employeeId,
+                leaveTypeId: leave.leaveTypeId,
+                year,
+                entryType: 'LEAVE_REVERSAL',
+                deltaDays: leave.totalDays,
+                balanceAfter,
+                referenceType: 'LEAVE_REQUEST',
+                referenceId: leave.id,
+                idempotencyKey: `hr_leave_cancel:${leave.id}`,
+                note: `Approved leave cancelled (${leave.startDate.toISOString().slice(0, 10)})`,
+                actorId,
+              },
+            });
+          } else {
+            await tx.hrmsLeaveBalance.update({
+              where: { id: bal.id },
+              data: { pending: Math.max(0, bal.pending - leave.totalDays) },
+            });
+          }
+        }
+      }
+
+      if (wasApproved) {
+        const keys = eachDateKey(leave.startDate.toISOString().slice(0, 10), leave.endDate.toISOString().slice(0, 10));
+        for (const dk of keys) {
+          await this.reconciliation.recalculateEmployeeDay(workspaceId, leave.employeeId, dk, {
+            actorId,
+            reason: `Approved leave cancelled (${leave.leaveType})`,
+            prismaTx: tx !== this.prisma ? tx : undefined,
           });
         }
       }
-    }
 
-    if (wasApproved) {
-      const keys = eachDateKey(leave.startDate.toISOString().slice(0, 10), leave.endDate.toISOString().slice(0, 10));
-      for (const dk of keys) {
-        await this.reconciliation.recalculateEmployeeDay(workspaceId, leave.employeeId, dk, {
-          actorId,
-          reason: `Approved leave cancelled (${leave.leaveType})`,
-        });
-      }
-    }
+      return row;
+    };
+
+    const updated =
+      typeof (this.prisma as any).$transaction === 'function'
+        ? await this.prisma.$transaction((tx: any) => runCancelTx(tx?.leaveRequest ? tx : this.prisma))
+        : await runCancelTx(this.prisma);
 
     return updated;
   }

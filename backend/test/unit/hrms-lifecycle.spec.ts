@@ -603,6 +603,10 @@ describe('HRMS Employee Lifecycle & Talent Management (Part 04)', () => {
       const tx = {
         workspaceMembership: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
         employee: { update: jest.fn().mockResolvedValue({}) },
+        hrmsShiftRosterEntry: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+        hrmsShiftAssignment: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+        leaveRequest: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+        hrmsWorkforceRequest: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
         hrmsEmploymentHistory: { create: jest.fn().mockResolvedValue({}) },
         hrmsOffboardingCase: {
           update: jest.fn().mockResolvedValue({ id: 'off-1', status: 'COMPLETED', accessRevokedAt: new Date() }),

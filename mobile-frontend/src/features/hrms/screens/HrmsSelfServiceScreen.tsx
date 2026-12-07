@@ -163,6 +163,29 @@ export function HrmsSelfServiceScreen(): React.JSX.Element {
             )}
           </Panel>
 
+          {(portal as {attendanceSummary?: {present?: number; onDuty?: number; totalWorkMinutes?: number; approvedOvertimeMinutes?: number}} | null)?.attendanceSummary != null && (
+            <Panel title="Attendance 2.0 (30 days)">
+              <MetricGrid>
+                <MetricCard
+                  label="Present"
+                  value={String((portal as {attendanceSummary?: {present?: number}}).attendanceSummary?.present ?? 0)}
+                />
+                <MetricCard
+                  label="On-Duty"
+                  value={String((portal as {attendanceSummary?: {onDuty?: number}}).attendanceSummary?.onDuty ?? 0)}
+                />
+                <MetricCard
+                  label="Worked hrs"
+                  value={`${(((portal as {attendanceSummary?: {totalWorkMinutes?: number}}).attendanceSummary?.totalWorkMinutes ?? 0) / 60).toFixed(1)}h`}
+                />
+                <MetricCard
+                  label="Approved OT"
+                  value={`${(((portal as {attendanceSummary?: {approvedOvertimeMinutes?: number}}).attendanceSummary?.approvedOvertimeMinutes ?? 0) / 60).toFixed(1)}h`}
+                />
+              </MetricGrid>
+            </Panel>
+          )}
+
           {portal?.compensationSummary != null && (
             <Panel title="Compensation & payslips">
               <MetricGrid>

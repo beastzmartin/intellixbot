@@ -103,6 +103,74 @@ export function intersectVisibleUserIds(a: string[] | null, b: string[] | null):
   return a.filter((id) => setB.has(id));
 }
 
+/**
+ * Resolves Employee IDs visible to the actor (including account-less employees in managed departments/teams/subtrees).
+ * Returns `null` when scope is unrestricted within the workspace (`ALL`).
+ */
+export async function resolveVisibleEmployeeIds(
+  prisma: any,
+  actorId: string,
+  workspaceId: string,
+  scope: PermissionScope,
+  devStore?: DevFallbackStore,
+): Promise<string[] | null> {
+  if (scope === PermissionScope.ALL || scope === PermissionScope.SELECTED_PROJECTS) {
+    return null;
+  }
+  if (scope === PermissionScope.NO_ACCESS) {
+    return [];
+  }
+  if (scope === PermissionScope.OWN || scope === PermissionScope.ASSIGNED) {
+    if (!prisma?.employee?.findMany) return [];
+    const own = await prisma.employee
+      .findMany({
+        where: { workspaceId, deletedAt: null, userId: actorId },
+        select: { id: true },
+      })
+      .catch(() => []);
+    return (own || []).map((e: any) => e.id);
+  }
+
+  const [visibleUserIds, deptScope] = await Promise.all([
+    resolveVisibleEmployeeUserIds(prisma, actorId, workspaceId, scope, devStore),
+    resolveManagedAndMemberDepartmentIds(prisma, workspaceId, actorId, devStore),
+  ]);
+  if (visibleUserIds === null) return null;
+
+  const actorEmps = prisma?.employee?.findMany
+    ? await prisma.employee
+        .findMany({
+          where: { workspaceId, deletedAt: null, userId: actorId },
+          select: { id: true },
+        })
+        .catch(() => [])
+    : [];
+  const actorEmpIds = (actorEmps || []).map((e: any) => e.id);
+  const managedDeptIds = deptScope.managedDepartmentIds;
+
+  if (!prisma?.employee?.findMany) return [];
+  const orConditions: any[] = [];
+  if (visibleUserIds.length > 0) {
+    orConditions.push({ userId: { in: visibleUserIds } });
+  }
+  if (managedDeptIds.length > 0) {
+    orConditions.push({ departmentId: { in: managedDeptIds } });
+  }
+  if (actorEmpIds.length > 0) {
+    orConditions.push({ primaryManagerEmployeeId: { in: actorEmpIds } });
+    orConditions.push({ secondaryManagerEmployeeId: { in: actorEmpIds } });
+  }
+  if (orConditions.length === 0) return [];
+
+  const matched = await prisma.employee
+    .findMany({
+      where: { workspaceId, deletedAt: null, OR: orConditions },
+      select: { id: true },
+    })
+    .catch(() => []);
+  return (matched || []).map((e: any) => e.id);
+}
+
 /** Throws ForbiddenException if `targetUserId` falls outside the actor's allowed employee scope. */
 export function assertUserInVisibleScope(
   visibleUserIds: string[] | null,

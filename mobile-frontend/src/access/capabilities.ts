@@ -347,6 +347,7 @@ export const CAPABILITIES = {
   'hrms.leaveApply': {scope: 'workspace', all: [], any: ['hrms.leave.apply', 'leave.create'], notInPersonal: true, source: 'hrms-leave.service.ts applyLeave()'},
   'hrms.leaveApprove': {scope: 'workspace', all: [], any: ['hrms.leave.approve', 'leave.approve'], notInPersonal: true, source: 'hrms-leave.service.ts decideLeave()'},
   'hrms.shifts': {scope: 'workspace', all: [], any: ['hrms.shifts.view', 'attendance.view'], notInPersonal: true, source: 'hrms-shifts-holidays.service.ts getWeeklyRoster()'},
+  'hrms.shiftsManage': {scope: 'workspace', all: [], any: ['hrms.shifts.manage', 'attendance.manage'], notInPersonal: true, source: 'hrms-scheduling.service.ts publishRoster(), createOpenShift(), assignOpenShift()'},
   'hrms.workforceRequest': {scope: 'workspace', all: [], any: ['hrms.workforce.request', 'attendance.create'], notInPersonal: true, source: 'hrms-shifts-holidays.service.ts createWorkforceRequest()'},
   'hrms.workforceApprove': {scope: 'workspace', all: [], any: ['hrms.workforce.approve', 'attendance.approve'], notInPersonal: true, source: 'hrms-shifts-holidays.service.ts decideWorkforceRequest()'},
   'hrms.policies': {scope: 'workspace', all: [], any: ['hrms.policies.view', 'hrms.view'], notInPersonal: true, source: 'hrms-policies.service.ts listPolicies()'},

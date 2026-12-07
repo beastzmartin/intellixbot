@@ -7,8 +7,10 @@ import {
 import { NotificationDeliveryService } from '../../notifications/services/notification-delivery.service';
 import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
+import { AttendanceReconciliationService } from '../../hr/services/attendance-reconciliation.service';
 import { HrmsAccessService } from './hrms-access.service';
 import { HrmsAuditService } from './hrms-audit.service';
+import { HrmsSchedulingService } from './hrms-scheduling.service';
 
 export interface HrmsSweepDomainSummary {
   probationReminders: number;
@@ -21,6 +23,10 @@ export interface HrmsSweepDomainSummary {
   performanceDeadlines: number;
   recurringTrainingReminders: number;
   policyAcknowledgmentsPending: number;
+  missingPunchAlerts: number;
+  scheduledPublicationsReleased: number;
+  expiredSwapRequestsClosed: number;
+  upcomingShiftReminders: number;
 }
 
 const HRMS_AUTOMATION_CAPABILITIES: readonly CapabilityDescriptor[] = [
@@ -135,6 +141,40 @@ const HRMS_AUTOMATION_CAPABILITIES: readonly CapabilityDescriptor[] = [
     billing: { mode: 'NONE' },
     implementation: { state: 'IMPLEMENTED', executor: 'STUDIO_WORKER' },
   },
+  {
+    kind: 'TRIGGER',
+    key: 'hrms.roster_published',
+    version: 1,
+    title: 'HRMS roster schedule published',
+    description: 'Fires when a drafted or scheduled roster version is published to affected employees.',
+    ownerModule: 'HRMS',
+    inputs: [],
+    outputs: [
+      { name: 'publicationId', type: 'uuid', label: 'Publication ID' },
+      { name: 'version', type: 'integer', label: 'Version' },
+    ],
+    sourceEvents: ['hrms.roster.published'],
+    requires: { permissions: [PermissionKey.HRMS_AUTOMATION_MANAGE], module: 'HRMS', features: ['hrms_automation'] },
+    billing: { mode: 'NONE' },
+    implementation: { state: 'IMPLEMENTED', executor: 'STUDIO_WORKER' },
+  },
+  {
+    kind: 'TRIGGER',
+    key: 'hrms.staffing_below_requirement',
+    version: 1,
+    title: 'HRMS staffing coverage below minimum threshold',
+    description: 'Fires when scheduled available employees fall below the configured minimum staffing threshold.',
+    ownerModule: 'HRMS',
+    inputs: [],
+    outputs: [
+      { name: 'shiftName', type: 'string', label: 'Shift Name' },
+      { name: 'shortageCount', type: 'integer', label: 'Shortage Count' },
+    ],
+    sourceEvents: ['hrms.staffing.below_requirement'],
+    requires: { permissions: [PermissionKey.HRMS_AUTOMATION_MANAGE], module: 'HRMS', features: ['hrms_automation'] },
+    billing: { mode: 'NONE' },
+    implementation: { state: 'IMPLEMENTED', executor: 'STUDIO_WORKER' },
+  },
 ];
 
 @Injectable()
@@ -150,6 +190,8 @@ export class HrmsAutomationService implements OnModuleInit, OnModuleDestroy {
     @Optional() private readonly notifications?: NotificationEngineService,
     @Optional() private readonly delivery?: NotificationDeliveryService,
     @Optional() private readonly capabilityRegistry?: AutomationCapabilityRegistry,
+    @Optional() private readonly attendanceReconciliation?: AttendanceReconciliationService,
+    @Optional() private readonly scheduling?: HrmsSchedulingService,
   ) {}
 
   onModuleInit(): void {
@@ -392,6 +434,10 @@ export class HrmsAutomationService implements OnModuleInit, OnModuleDestroy {
       performanceDeadlines: 0,
       recurringTrainingReminders: 0,
       policyAcknowledgmentsPending: 0,
+      missingPunchAlerts: 0,
+      scheduledPublicationsReleased: 0,
+      expiredSwapRequestsClosed: 0,
+      upcomingShiftReminders: 0,
     };
 
     let eventsEvaluated = 0;
@@ -870,6 +916,76 @@ export class HrmsAutomationService implements OnModuleInit, OnModuleDestroy {
           }
         }
       }
+    }
+
+    // Domain 8: Attendance missing-punch discrepancy sweep
+    if (enabled('missingPunchAlerts') && this.attendanceReconciliation) {
+      try {
+        const sweepRes = await this.attendanceReconciliation.runMissingPunchSweep(workspaceId, 3, triggeredById);
+        summary.missingPunchAlerts = sweepRes.flaggedMissingPunch;
+      } catch (err: any) {
+        errorsCount += 1;
+        this.logger.warn(`Missing punch sweep failed for ${workspaceId}: ${err?.message}`);
+      }
+    }
+
+    // Domain 9: Scheduling Lifecycle (release scheduled publications, close expired swaps/open shifts, remind tomorrow's shifts)
+    try {
+      if (this.scheduling) {
+        const pubRes = await this.scheduling.processScheduledPublications(now);
+        summary.scheduledPublicationsReleased = pubRes.publishedCount;
+      }
+      const [expSwapRes] = await Promise.all([
+        (this.prisma.hrmsWorkforceRequest as any).updateMany({
+          where: { workspaceId, status: 'PENDING', expiresAt: { lt: now } },
+          data: { status: 'EXPIRED', reviewComment: 'Expired automatically after swap/claim window.' },
+        }),
+        (this.prisma as any).hrmsOpenShift
+          ?.updateMany({
+            where: { workspaceId, status: 'OPEN', expiresAt: { lt: now } },
+            data: { status: 'EXPIRED' },
+          })
+          .catch(() => null),
+      ]);
+      summary.expiredSwapRequestsClosed = expSwapRes?.count ?? 0;
+
+      if (enabled('upcomingShiftReminders')) {
+        const tomorrow = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0, 0));
+        const tomorrowKey = tomorrow.toISOString().slice(0, 10);
+        const upcomingEntries = await (this.prisma.hrmsShiftRosterEntry as any).findMany({
+          where: {
+            workspaceId,
+            date: tomorrow,
+            publishState: 'PUBLISHED',
+            status: { in: ['SCHEDULED', 'MODIFIED', 'SWAPPED'] },
+          },
+          include: {
+            employee: { select: { id: true, userId: true, fullName: true } },
+            shift: { select: { id: true, name: true, startTime: true, endTime: true } },
+          },
+          take: 100,
+        });
+        for (const ent of upcomingEntries) {
+          if (!ent.employee?.userId || !ent.shift) continue;
+          const sent = await emitSafe({
+            eventKey: 'hrms.shift.upcoming',
+            resourceType: 'HRMS_SHIFT_ROSTER_ENTRY',
+            resourceId: ent.id,
+            occurrenceKey: `hrms:upcoming_shift:${ent.employeeId}:${tomorrowKey}:${ent.shift.id}`,
+            recipientUserIds: [ent.employee.userId],
+            priority: 'LOW',
+            variables: {
+              user_name: ent.employee.fullName,
+              shift_name: `${ent.shift.name} (${ent.shift.startTime}–${ent.shift.endTime})`,
+              date_range: tomorrowKey,
+            },
+          });
+          if (sent) summary.upcomingShiftReminders += 1;
+        }
+      }
+    } catch (err: any) {
+      errorsCount += 1;
+      this.logger.warn(`Scheduling sweep failed for ${workspaceId}: ${err?.message}`);
     }
 
     const durationMs = Date.now() - startedAt;

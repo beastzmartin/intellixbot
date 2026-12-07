@@ -1,5 +1,7 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
+import { PlatformSettingsService } from '../../saas/core/platform-settings.service';
 import { LocationAccessService } from './location-access.service';
 
 export interface RetentionResult {
@@ -28,6 +30,7 @@ export class LocationRetentionService implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly prisma: PrismaService,
     private readonly access: LocationAccessService,
+    @Optional() private readonly platformSettings?: PlatformSettingsService,
   ) {}
 
   onModuleInit() {
@@ -66,9 +69,13 @@ export class LocationRetentionService implements OnModuleInit, OnModuleDestroy {
       const withData = await this.prisma.locationTrackerState.findMany({ distinct: ['workspaceId'], select: { workspaceId: true } });
       const days = new Map<string, number>(withData.map((w) => [w.workspaceId, platform.maxRetentionDays]));
       configs.forEach((c) => days.set(c.workspaceId, Math.min(c.retentionDays, platform.maxRetentionDays)));
+      const platformMaxAttDays = this.platformSettings
+        ? await this.platformSettings.get('attendance.platform.maxLocationRetentionDays').catch(() => platform.maxRetentionDays)
+        : platform.maxRetentionDays;
       for (const [workspaceId, retentionDays] of days) {
         result.workspaces++;
         const cutoff = new Date(now.getTime() - retentionDays * 86_400_000);
+        const punchCutoff = new Date(now.getTime() - Math.min(retentionDays, Number(platformMaxAttDays || retentionDays)) * 86_400_000);
         // Batched deletes (by id) so a large backlog never holds one long lock
         for (;;) {
           const batch = await this.prisma.locationPoint.findMany({
@@ -92,6 +99,16 @@ export class LocationRetentionService implements OnModuleInit, OnModuleDestroy {
             data: { latitude: null, longitude: null, accuracyMeters: null, coordinatesPurgedAt: now },
           })
         ).count;
+        if ((this.prisma as any).attendancePunchEvent?.updateMany) {
+          result.stampsPurged += (
+            await (this.prisma as any).attendancePunchEvent
+              .updateMany({
+                where: { workspaceId, occurredAt: { lt: punchCutoff }, locationPurgedAt: null, locationData: { not: Prisma.JsonNull } },
+                data: { locationData: Prisma.JsonNull, locationPurgedAt: now },
+              })
+              .catch(() => ({ count: 0 }))
+          ).count;
+        }
         // The live "last known" position goes too once it is older than retention
         await this.prisma.locationTrackerState.updateMany({
           where: { workspaceId, recordedAt: { lt: cutoff } },

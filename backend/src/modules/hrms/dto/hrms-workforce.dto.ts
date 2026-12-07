@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
   IsArray,
   IsBoolean,
@@ -10,6 +11,7 @@ import {
   IsString,
   MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
 
 export class UpsertLeaveTypeDto {
@@ -154,27 +156,67 @@ export class UpsertHolidayDto {
   @ApiPropertyOptional() @IsOptional() @IsString() description?: string;
 }
 
+export class SplitShiftSegmentDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() id?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() key?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() label?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() name?: string;
+  @ApiProperty() @IsString() startTime!: string;
+  @ApiProperty() @IsString() endTime!: string;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() isPaid?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() isOptional?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() required?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() crossesMidnight?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) flexibleStartMinutes?: number;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) flexibleEndMinutes?: number;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) graceMinutes?: number;
+}
+
 export class UpsertShiftDefinitionDto {
   @ApiProperty() @IsString() @MaxLength(120) name!: string;
   @ApiProperty() @IsString() @MaxLength(40) code!: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) description?: string | null;
+  @ApiPropertyOptional({ enum: ['DRAFT', 'ACTIVE', 'ARCHIVED'] }) @IsOptional() @IsString() status?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() shiftType?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() startTime?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() endTime?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() flexibleWindowStart?: string | null;
   @ApiPropertyOptional() @IsOptional() @IsString() flexibleWindowEnd?: string | null;
-  @ApiPropertyOptional() @IsOptional() @IsArray() splitSegments?: Array<{ startTime: string; endTime: string; label?: string }>;
+  @ApiPropertyOptional() @IsOptional() @IsString() flexCoreStart?: string | null;
+  @ApiPropertyOptional() @IsOptional() @IsString() flexCoreEnd?: string | null;
+  @ApiPropertyOptional({ type: [SplitShiftSegmentDto] })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => SplitShiftSegmentDto)
+  splitSegments?: SplitShiftSegmentDto[];
   @ApiPropertyOptional() @IsOptional() @IsBoolean() isOvernight?: boolean;
-  @ApiPropertyOptional() @IsOptional() @IsInt() breakMinutes?: number;
-  @ApiPropertyOptional() @IsOptional() @IsInt() graceMinutes?: number;
-  @ApiPropertyOptional() @IsOptional() @IsInt() minWorkMinutes?: number;
-  @ApiPropertyOptional() @IsOptional() @IsInt() overtimeThresholdMinutes?: number;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) breakMinutes?: number;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) paidBreakMinutes?: number;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) graceMinutes?: number;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) earlyDepartureGraceMinutes?: number;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(30) minWorkMinutes?: number;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(30) halfDayMinutes?: number | null;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(30) maxDailyWorkMinutes?: number | null;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) minRestMinutesAfter?: number | null;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(30) overtimeThresholdMinutes?: number;
+  @ApiPropertyOptional() @IsOptional() @IsObject() requiredMethods?: Record<string, unknown> | null;
   @ApiPropertyOptional() @IsOptional() @IsArray() weeklyOffDays?: number[];
+  @ApiPropertyOptional() @IsOptional() @IsArray() workingDays?: number[] | null;
+  @ApiPropertyOptional() @IsOptional() @IsArray() applicableBranchIds?: string[] | null;
+  @ApiPropertyOptional() @IsOptional() @IsArray() applicableDepartmentIds?: string[] | null;
+  @ApiPropertyOptional() @IsOptional() @IsArray() compatiblePolicyIds?: string[] | null;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) minStaffingCount?: number;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) targetStaffingCount?: number;
+  @ApiPropertyOptional() @IsOptional() @IsDateString() effectiveFrom?: string | null;
+  @ApiPropertyOptional() @IsOptional() @IsDateString() effectiveTo?: string | null;
   @ApiPropertyOptional() @IsOptional() @IsString() timezone?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() color?: string;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() isDefault?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() isActive?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) shiftAllowanceAmount?: number;
-  @ApiPropertyOptional({ enum: ['NONE', 'PER_DAY', 'PER_MONTH', 'OVERNIGHT_BONUS'] }) @IsOptional() @IsString() shiftAllowanceMode?: string;
+  @ApiPropertyOptional({ enum: ['NONE', 'PER_DAY', 'PER_HOUR', 'PER_MONTH', 'OVERNIGHT_BONUS'] }) @IsOptional() @IsString() shiftAllowanceMode?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(300) changeReason?: string;
 }
 
 export class CreateShiftAssignmentDto {
@@ -190,6 +232,8 @@ export class CreateShiftAssignmentDto {
   @ApiPropertyOptional() @IsOptional() @IsString() rotationGroup?: string | null;
   @ApiPropertyOptional() @IsOptional() @IsInt() rotationCycleDays?: number | null;
   @ApiPropertyOptional() @IsOptional() @IsInt() rotationOrder?: number;
+  @ApiPropertyOptional() @IsOptional() @IsString() rotationPatternId?: string | null;
+  @ApiPropertyOptional() @IsOptional() @IsInt() rotationOffsetDays?: number;
 }
 
 export class UpsertRosterEntryDto {
@@ -199,19 +243,28 @@ export class UpsertRosterEntryDto {
   @ApiPropertyOptional() @IsOptional() @IsString() status?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() workMode?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() notes?: string;
+  @ApiPropertyOptional({ enum: ['DRAFT', 'PUBLISHED'] }) @IsOptional() @IsString() publishState?: 'DRAFT' | 'PUBLISHED';
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() isLockedOverride?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(300) overrideConflictReason?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() source?: string;
 }
 
 export class CreateWorkforceRequestDto {
   @ApiPropertyOptional() @IsOptional() @IsString() employeeId?: string;
-  @ApiProperty() @IsString() requestType!: string; // SHIFT_EXCHANGE, OVERTIME, WORK_FROM_HOME, ATTENDANCE_REGULARIZATION, POLICY_EXCEPTION
+  @ApiProperty({ description: 'SHIFT_EXCHANGE | SHIFT_REPLACEMENT | OPEN_SHIFT_CLAIM | EMERGENCY_SHIFT_CHANGE | SHIFT_CHANGE | OVERTIME | WORK_FROM_HOME | ON_DUTY | ATTENDANCE_REGULARIZATION | POLICY_EXCEPTION' })
+  @IsString()
+  requestType!: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(200) title?: string;
   @ApiPropertyOptional() @IsOptional() @IsDateString() targetDate?: string;
   @ApiPropertyOptional() @IsOptional() @IsDateString() endDate?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() targetEmployeeId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() shiftId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() openShiftId?: string;
   @ApiPropertyOptional() @IsOptional() @IsInt() requestedMinutes?: number;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() grantCompOff?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsNumber() compOffDays?: number;
   @ApiPropertyOptional() @IsOptional() @IsString() workMode?: string;
+  @ApiPropertyOptional() @IsOptional() @IsDateString() expiresAt?: string;
   @ApiPropertyOptional() @IsOptional() @IsObject() payload?: Record<string, unknown>;
   @ApiPropertyOptional() @IsOptional() @IsString() reason?: string;
 }
@@ -251,4 +304,22 @@ export class UpsertWorkforcePolicyDto {
 
 export class AcknowledgeWorkforcePolicyDto {
   @ApiPropertyOptional() @IsOptional() @IsString() note?: string;
+}
+
+export class PrepareAttendancePeriodDto {
+  @ApiProperty({ example: '2026-12' }) @IsString() periodKey!: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() notes?: string;
+}
+
+export class AttendancePeriodActionDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() comment?: string;
+}
+
+export class DecideAttendancePeriodDto {
+  @ApiProperty({ enum: ['APPROVE', 'REJECT'] }) @IsString() decision!: 'APPROVE' | 'REJECT';
+  @ApiPropertyOptional() @IsOptional() @IsString() comment?: string;
+}
+
+export class ReopenAttendancePeriodDto {
+  @ApiProperty() @IsString() reason!: string;
 }

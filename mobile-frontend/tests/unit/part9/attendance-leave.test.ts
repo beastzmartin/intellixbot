@@ -3,6 +3,7 @@ const mockScopedWrite = jest.fn();
 jest.mock('../../../src/api/scoped', () => ({
   scopedRead: (...a: unknown[]) => mockScopedRead(...a),
   scopedWrite: (...a: unknown[]) => mockScopedWrite(...a),
+  invalidateScoped: jest.fn(),
 }));
 
 import {isValidDayKey} from '../../../src/components/dates';
@@ -13,8 +14,10 @@ import {
   deriveTodayState,
   fetchAttendance,
   isAlreadyRecorded,
+  syncOfflineAttendance,
   type AttendanceRecord,
 } from '../../../src/features/attendance/api';
+import {replayAttendancePunch} from '../../../src/features/attendance/attendanceOfflineService';
 import {
   LeaveRequestSchema,
   applyForLeave,
@@ -23,6 +26,7 @@ import {
   validateApplication,
 } from '../../../src/features/leave/api';
 import type {ConfirmedScope} from '../../../src/features/workspaces/types';
+import {outboxQueue} from '../../../src/infrastructure/offline/outboxQueue';
 
 const scope: ConfirmedScope = {
   epoch: 1,
@@ -93,6 +97,33 @@ describe('attendance', () => {
     // A closed record from yesterday does not count as today.
     const old = rec({date: '2026-12-02T00:00:00.000Z', checkInAt: 'a', checkOutAt: 'b'});
     expect(deriveTodayState([old], '2026-12-03', '2026-12-02', '2026-12-04').kind).toBe('not-checked-in');
+  });
+
+  it('keeps checked-in state across multi-session check-ins and active breaks even if stale checkOutAt exists', () => {
+    const multiOpen = rec({
+      date: '2026-12-03T00:00:00.000Z',
+      checkInAt: '2026-12-03T04:00:00.000Z',
+      checkOutAt: '2026-12-03T08:00:00.000Z',
+      liveState: 'ON_BREAK',
+      sessions: [
+        {id: 's1', sessionType: 'WORK', startedAt: '2026-12-03T04:00:00.000Z', endedAt: '2026-12-03T08:00:00.000Z'},
+        {id: 's2', sessionType: 'WORK', startedAt: '2026-12-03T09:00:00.000Z', endedAt: null},
+        {id: 's3', sessionType: 'BREAK', startedAt: '2026-12-03T10:00:00.000Z', endedAt: null},
+      ],
+    });
+    expect(deriveTodayState([multiOpen], '2026-12-03', '2026-12-02', '2026-12-04').kind).toBe('checked-in');
+
+    const closedAll = rec({
+      date: '2026-12-03T00:00:00.000Z',
+      checkInAt: '2026-12-03T04:00:00.000Z',
+      checkOutAt: '2026-12-03T11:30:00.000Z',
+      liveState: 'CHECKED_OUT',
+      sessions: [
+        {id: 's1', sessionType: 'WORK', startedAt: '2026-12-03T04:00:00.000Z', endedAt: '2026-12-03T08:00:00.000Z'},
+        {id: 's2', sessionType: 'WORK', startedAt: '2026-12-03T09:00:00.000Z', endedAt: '2026-12-03T11:30:00.000Z'},
+      ],
+    });
+    expect(deriveTodayState([closedAll], '2026-12-03', '2026-12-02', '2026-12-04').kind).toBe('checked-out');
   });
 
   it('counts records by server status', () => {
@@ -175,5 +206,95 @@ describe('leave', () => {
       employee: {id: 'e1', employeeCode: 'EMP-1', fullName: 'Ana'},
     });
     expect(r.totalDays).toBe(2);
+  });
+});
+
+describe('Attendance 2.0 offline punch queue & replay', () => {
+  beforeEach(async () => {
+    mockScopedRead.mockReset();
+    mockScopedWrite.mockReset();
+    await outboxQueue.__resetForTests();
+  });
+
+  it('parses Attendance 2.0 fields (expected, paid/unpaid break, undertime, qrVerified, offlineSynced)', () => {
+    const parsed = AttendanceListSchema.parse([
+      {
+        id: 'att-v2',
+        userId: 'user-1',
+        date: '2026-12-06T00:00:00.000Z',
+        status: 'PRESENT',
+        workMode: 'ON_SITE',
+        checkInAt: '2026-12-06T04:00:00.000Z',
+        checkOutAt: '2026-12-06T12:30:00.000Z',
+        workMinutes: 465,
+        expectedMinutes: 480,
+        breakMinutes: 60,
+        paidBreakMinutes: 15,
+        unpaidBreakMinutes: 45,
+        undertimeMinutes: 15,
+        qrVerified: true,
+        offlineSynced: true,
+      },
+    ]);
+    expect(parsed[0]?.paidBreakMinutes).toBe(15);
+    expect(parsed[0]?.unpaidBreakMinutes).toBe(45);
+    expect(parsed[0]?.expectedMinutes).toBe(480);
+    expect(parsed[0]?.undertimeMinutes).toBe(15);
+    expect(parsed[0]?.qrVerified).toBe(true);
+    expect(parsed[0]?.offlineSynced).toBe(true);
+  });
+
+  it('queues offline attendance punches and replays conflicts cleanly via replayAttendancePunch', async () => {
+    const entry = await outboxQueue.enqueueAttendancePunch(scope, {
+      eventType: 'CHECK_IN',
+      occurredAt: '2026-12-06T03:30:00.000Z',
+      clientEventId: 'client-1',
+      workMode: 'FIELD',
+    });
+    expect(entry.kind).toBe('attendance.punch');
+
+    mockScopedWrite.mockResolvedValueOnce({
+      result: {
+        ok: true,
+        status: 200,
+        data: {
+          total: 1,
+          syncedCount: 0,
+          conflictCount: 1,
+          outcomes: [
+            {
+              idempotencyKey: entry.idempotencyKey,
+              eventType: 'CHECK_IN',
+              outcome: 'CONFLICT',
+              code: 'ALREADY_CHECKED_IN',
+              message: 'Already checked in on server',
+            },
+          ],
+        },
+      },
+      stillCurrent: true,
+    });
+
+    const outcome = await replayAttendancePunch(scope, entry);
+    expect(outcome.outcome).toBe('conflict');
+    expect(outcome.code).toBe('ALREADY_CHECKED_IN');
+
+    mockScopedWrite.mockResolvedValueOnce({
+      result: {
+        ok: true,
+        status: 200,
+        data: {
+          total: 1,
+          syncedCount: 1,
+          conflictCount: 0,
+          outcomes: [{idempotencyKey: entry.idempotencyKey, eventType: 'CHECK_IN', outcome: 'SYNCED'}],
+        },
+      },
+      stillCurrent: true,
+    });
+
+    const okOutcome = await replayAttendancePunch(scope, entry);
+    expect(okOutcome.outcome).toBe('succeeded');
+    expect(syncOfflineAttendance).toBeDefined();
   });
 });

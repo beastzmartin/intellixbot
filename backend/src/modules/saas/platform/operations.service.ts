@@ -7,11 +7,12 @@ import { IntellixService } from '../../auth/providers/intellix/intellix.service'
 import { EmailService } from '../../invitations/services/email.service';
 import { PlatformIntegrationsService } from '../../integrations/platform-integrations.service';
 import { BillingService } from '../billing/billing.service';
-import { BillingCycle, CYCLE_MONTHS, PlanTerms, SUBSCRIPTION_STATUSES, parseJson } from '../core/catalog';
+import { BillingCycle, CATALOG_BY_KEY, CYCLE_MONTHS, PlanTerms, SUBSCRIPTION_STATUSES, parseJson } from '../core/catalog';
+import { EntitlementsService } from '../core/entitlements.service';
 import { PlatformAuditService } from '../core/platform-audit.service';
 import { PlatformSettingsService, SETTING_DEFAULTS, SettingKey } from '../core/platform-settings.service';
 import { AdminContext, mfaOptional } from './platform-admin.guard';
-import { ListQuery } from './platform.dto';
+import { ATTENDANCE_PLATFORM_METHODS, ListQuery, UpdateAttendancePlatformDto } from './platform.dto';
 import { pageOf, paging, range } from './util';
 
 /** Loading screen styles the web app knows how to draw. */
@@ -46,7 +47,9 @@ export class OperationsService {
     @Optional()
     @Inject(forwardRef(() => PlatformIntegrationsService))
     private readonly managedIntegrations?: PlatformIntegrationsService,
-  ) {}
+    @Optional()
+    private readonly entitlements?: EntitlementsService,
+  ) { }
 
   // -------------------------------------------------------------- Analytics
 
@@ -439,23 +442,23 @@ export class OperationsService {
       ...(range(q) ? { createdAt: range(q) } : {}),
       ...(q.search
         ? {
-            OR: [
-              { ipAddress: contains(q.search) },
-              { userAgent: contains(q.search) },
-              { type: contains(q.search) },
-              {
-                user: {
-                  is: {
-                    OR: [
-                      { displayName: contains(q.search) },
-                      { email: contains(q.search) },
-                      { phoneNumber: contains(q.search) },
-                    ],
-                  },
+          OR: [
+            { ipAddress: contains(q.search) },
+            { userAgent: contains(q.search) },
+            { type: contains(q.search) },
+            {
+              user: {
+                is: {
+                  OR: [
+                    { displayName: contains(q.search) },
+                    { email: contains(q.search) },
+                    { phoneNumber: contains(q.search) },
+                  ],
                 },
               },
-            ],
-          }
+            },
+          ],
+        }
         : {}),
     };
     const { skip, take } = paging(q);
@@ -509,13 +512,13 @@ export class OperationsService {
           suspicious: suspiciousTypes.includes(r.type) || r.result === 'FAILURE',
           user: r.user
             ? {
-                id: r.user.id,
-                displayName: r.user.displayName,
-                email: r.user.email,
-                phoneNumber: r.user.phoneNumber,
-                status: r.user.status,
-                phoneVerified: Boolean(r.user.phoneVerifiedAt),
-              }
+              id: r.user.id,
+              displayName: r.user.displayName,
+              email: r.user.email,
+              phoneNumber: r.user.phoneNumber,
+              status: r.user.status,
+              phoneVerified: Boolean(r.user.phoneVerifiedAt),
+            }
             : null,
         })),
         total,
@@ -579,8 +582,15 @@ export class OperationsService {
       'maintenance.mode': ['OFF', 'READ_ONLY', 'FULL'],
       'billing.taxMode': ['NONE', 'GST', 'FLAT'],
       'billing.provider': [null, 'RAZORPAY', 'STRIPE'],
+      'attendance.platform.expiredAccess': ['INHERIT', 'READ_ONLY', 'BLOCKED'],
     };
     if (choices[key]) return choices[key]!.includes(v) ? v : bad('choose one of the listed values.');
+    if (key === 'attendance.platform.allowedMethods') {
+      const allowed = new Set<string>(ATTENDANCE_PLATFORM_METHODS);
+      return Array.isArray(v) && v.every((m) => typeof m === 'string' && allowed.has(m))
+        ? Array.from(new Set(v))
+        : bad(`choose allowed attendance methods from ${ATTENDANCE_PLATFORM_METHODS.join(', ')}.`);
+    }
     if (key === 'saas.defaultPlanCode') {
       const plan = await this.prisma.subscriptionPlan.findFirst({ where: { code: String(v), status: 'PUBLISHED', isSystem: false } });
       return plan ? v : bad('choose a published plan.');
@@ -615,6 +625,8 @@ export class OperationsService {
       if (key === 'auth.session.shortTtlSeconds' && (n < 1800 || n > 604800)) bad('choose between 1800 and 604800 seconds.');
       if (key === 'auth.session.absoluteTtlSeconds' && (n < 86400 || n > 31536000)) bad('choose between 86400 and 31536000 seconds.');
       if (key === 'auth.session.maxConcurrentSessions' && (n < 1 || n > 50)) bad('choose between 1 and 50 concurrent sessions.');
+      if (key === 'attendance.platform.defaultOfflineMaxHours' && (n < 1 || n > 720)) bad('choose between 1 and 720 hours.');
+      if (key === 'attendance.platform.maxLocationRetentionDays' && (n < 1 || n > 3650)) bad('choose between 1 and 3650 days.');
       return v;
     }
     if (typeof def === 'boolean') return typeof v === 'boolean' ? v : bad('must be on or off.');
@@ -664,5 +676,136 @@ export class OperationsService {
     if (!days) return 0;
     const r = await this.prisma.messageDelivery.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - days * DAY) } } });
     return r.count;
+  }
+
+  /** Super Admin overview of Attendance 2.0 availability, pricing module, feature flags, metered rates & telemetry. */
+  async attendanceOverview() {
+    const since = new Date(Date.now() - 30 * DAY);
+    const [
+      enabled,
+      allowedMethods,
+      defaultOfflineMaxHours,
+      locationConsentRequired,
+      maxLocationRetentionDays,
+      expiredAccess,
+      billingModule,
+      activeModuleSubscriptions,
+      flags,
+      usageRates,
+      activeDevices,
+      punches30d,
+      regularizations30d,
+      outboxEvents30d,
+      notifications30d,
+      workspacesWithAttendance,
+    ] = await Promise.all([
+      this.settings.get('attendance.platform.enabled'),
+      this.settings.get('attendance.platform.allowedMethods'),
+      this.settings.get('attendance.platform.defaultOfflineMaxHours'),
+      this.settings.get('attendance.platform.locationConsentRequired'),
+      this.settings.get('attendance.platform.maxLocationRetentionDays'),
+      this.settings.get('attendance.platform.expiredAccess'),
+      this.prisma.billingModule.findUnique({ where: { code: 'ATTENDANCE_MANAGEMENT' } }),
+      this.prisma.subscriptionItem.count({
+        where: { moduleCode: 'ATTENDANCE_MANAGEMENT', status: { in: ['ACTIVE', 'SCHEDULED_REMOVAL'] } },
+      }),
+      this.prisma.featureFlag.findMany({
+        where: {
+          OR: [
+            { key: { in: ['attendance', 'leave', 'hr_reports', 'fingerprint_devices'] } },
+            { key: { startsWith: 'attendance_' } },
+          ],
+        },
+        orderBy: [{ isModule: 'desc' }, { name: 'asc' }],
+      }),
+      this.prisma.usageRate.findMany({
+        where: {
+          metric: {
+            in: [
+              'whatsapp_messages',
+              'platform_email_messages',
+              'platform_push_messages',
+              'automation_runs',
+              'attendance_automation_actions',
+            ],
+          },
+        },
+        orderBy: { metric: 'asc' },
+      }),
+      this.prisma.attendanceDeviceAdapter.count({ where: { isActive: true } }),
+      this.prisma.attendancePunchEvent.count({ where: { createdAt: { gte: since } } }),
+      this.prisma.hrmsWorkforceRequest.count({
+        where: { requestType: 'ATTENDANCE_REGULARIZATION', createdAt: { gte: since } },
+      }),
+      this.prisma.outboxEvent.count({
+        where: { eventType: { startsWith: 'attendance.' }, createdAt: { gte: since } },
+      }),
+      this.prisma.notificationDelivery.count({
+        where: { eventKey: { startsWith: 'attendance.' }, createdAt: { gte: since } },
+      }),
+      this.prisma.workspace.count({
+        where: { deletedAt: null, enabledModules: { contains: '"attendance"' } },
+      }),
+    ]);
+
+    return {
+      config: {
+        enabled,
+        allowedMethods: Array.isArray(allowedMethods) ? allowedMethods : [...ATTENDANCE_PLATFORM_METHODS],
+        availableMethods: [...ATTENDANCE_PLATFORM_METHODS],
+        defaultOfflineMaxHours,
+        locationConsentRequired,
+        maxLocationRetentionDays,
+        expiredAccess,
+      },
+      billingModule: billingModule
+        ? {
+            id: billingModule.id,
+            code: billingModule.code,
+            name: billingModule.name,
+            description: billingModule.description,
+            status: billingModule.status,
+            currency: billingModule.currency,
+            baseMonthlyMinor: billingModule.baseMonthlyMinor,
+            baseYearlyMinor: billingModule.baseYearlyMinor,
+            seatMonthlyMinor: billingModule.seatMonthlyMinor,
+            seatYearlyMinor: billingModule.seatYearlyMinor,
+            minSeats: billingModule.minSeats,
+            includedSeats: billingModule.includedSeats,
+            maxSeats: billingModule.maxSeats,
+            trialEligible: billingModule.trialEligible,
+            entitlementKeys: parseJson<string[]>(billingModule.entitlementKeys, []),
+            activeSubscriptions: activeModuleSubscriptions,
+          }
+        : null,
+      flags: (flags as Array<any>).map((f) => ({
+        ...f,
+        rules: parseJson<Record<string, unknown>>(f.rules, {}),
+        group: CATALOG_BY_KEY.get(f.key)?.group ?? 'Attendance',
+      })),
+      usageRates,
+      telemetry: {
+        workspacesWithAttendance,
+        activeDevices,
+        punches30d,
+        regularizations30d,
+        outboxEvents30d,
+        notifications30d,
+      },
+    };
+  }
+
+  /** Updates Super Admin Attendance 2.0 platform controls with full audit logging and entitlement cache invalidation. */
+  async updateAttendanceConfig(admin: AdminContext, dto: UpdateAttendancePlatformDto) {
+    const values: Record<string, unknown> = {};
+    if (dto.enabled !== undefined) values['attendance.platform.enabled'] = dto.enabled;
+    if (dto.allowedMethods !== undefined) values['attendance.platform.allowedMethods'] = dto.allowedMethods;
+    if (dto.defaultOfflineMaxHours !== undefined) values['attendance.platform.defaultOfflineMaxHours'] = dto.defaultOfflineMaxHours;
+    if (dto.locationConsentRequired !== undefined) values['attendance.platform.locationConsentRequired'] = dto.locationConsentRequired;
+    if (dto.maxLocationRetentionDays !== undefined) values['attendance.platform.maxLocationRetentionDays'] = dto.maxLocationRetentionDays;
+    if (dto.expiredAccess !== undefined) values['attendance.platform.expiredAccess'] = dto.expiredAccess;
+    await this.setSettings(admin, values, dto.reason, 'SETTINGS');
+    this.entitlements?.invalidate();
+    return this.attendanceOverview();
   }
 }

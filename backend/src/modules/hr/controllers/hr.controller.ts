@@ -22,19 +22,27 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { EmployeesService } from '../services/employees.service';
+import { AttendanceAutomationService } from '../services/attendance-automation.service';
+import { AttendanceChannelsService } from '../services/attendance-channels.service';
 import { AttendanceService } from '../services/attendance.service';
 import { LeaveService } from '../services/leave.service';
 import {
-  CreateEmployeeDto,
-  UpdateEmployeeDto,
+  BulkAttendanceCorrectionDto,
   CheckInDto,
-  ManualAttendanceDto,
-  UpdateAttendanceSettingsDto,
   CreateAttendanceCorrectionDto,
-  DecideAttendanceCorrectionDto,
-  ResolveDiscrepancyDto,
+  CreateDeviceAdapterDto,
+  CreateEmployeeDto,
   CreateLeaveRequestDto,
+  CreateQrTerminalDto,
+  DecideAttendanceCorrectionDto,
+  EnrollEmployeeCredentialDto,
+  ManualAttendanceDto,
+  OfflineAttendanceSyncDto,
+  ResolveDiscrepancyDto,
   ReviewLeaveRequestDto,
+  UpdateAttendanceSettingsDto,
+  UpdateEmployeeDto,
+  UpdateLocationConsentDto,
 } from '../dto/hr.dto';
 
 @ApiTags('Employees, Attendance & Leave')
@@ -46,6 +54,8 @@ export class HrController {
     private readonly employeesService: EmployeesService,
     private readonly attendanceService: AttendanceService,
     private readonly leaveService: LeaveService,
+    private readonly channelsService: AttendanceChannelsService,
+    private readonly attendanceAutomation: AttendanceAutomationService,
   ) {}
 
   // --- Employees ---
@@ -205,9 +215,9 @@ export class HrController {
   async startBreak(
     @CurrentUser('id') userId: string,
     @Param('workspaceId') workspaceId: string,
-    @Body() dto?: { notes?: string },
+    @Body() dto?: { notes?: string; breakCategory?: string },
   ) {
-    return this.attendanceService.startBreak(userId, workspaceId, dto?.notes);
+    return this.attendanceService.startBreak(userId, workspaceId, dto?.notes, 'WEB', undefined, dto?.breakCategory);
   }
 
   @Post('attendance/break-end')
@@ -246,6 +256,36 @@ export class HrController {
     @Param('workspaceId') workspaceId: string,
   ) {
     return this.attendanceService.getAttendanceSources(userId, workspaceId);
+  }
+
+  @Get('attendance/privacy')
+  @ApiOperation({ summary: 'Get Location Privacy Policy, Consent Status & Coordinate Retention Summary' })
+  async getAttendancePrivacy(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+  ) {
+    return this.attendanceService.getAttendancePrivacyOverview(userId, workspaceId);
+  }
+
+  @Post('attendance/location-consent')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Grant or Withdraw Location Collection Consent for Attendance' })
+  async updateAttendanceLocationConsent(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: UpdateLocationConsentDto,
+  ) {
+    return this.attendanceService.updateMyLocationConsent(userId, workspaceId, Boolean(dto.granted), dto.note);
+  }
+
+  @Post('attendance/purge-expired-locations')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Purge Expired Raw GPS Coordinates Beyond Retention Window' })
+  async purgeExpiredAttendanceLocations(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+  ) {
+    return this.attendanceService.purgeExpiredLocationData(userId, workspaceId);
   }
 
   @Get('attendance/corrections')
@@ -315,6 +355,205 @@ export class HrController {
     return this.attendanceService.approveAttendance(userId, workspaceId, recordId);
   }
 
+  // --- Attendance 2.0 Channels: Selfie, Offline Sync, Punch Ledger, Bulk Corrections, QR & Devices ---
+
+  @Post('attendance/selfie')
+  @HttpCode(HttpStatus.CREATED)
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }))
+  @ApiOperation({ summary: 'Upload Private Attendance Selfie Verification Photo' })
+  async uploadAttendanceSelfie(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @UploadedFile() file: any,
+  ) {
+    if (!file || !file.buffer) {
+      throw new BadRequestException({ code: 'FILE_REQUIRED', message: 'Attach a selfie image under form field "file".' });
+    }
+    return this.channelsService.uploadSelfie(userId, workspaceId, file);
+  }
+
+  @Get('attendance/selfie/:assetId')
+  @ApiOperation({ summary: 'Authorized Private Attendance Selfie Download' })
+  async getAttendanceSelfie(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('assetId') assetId: string,
+    @Res() res: Response,
+  ) {
+    const { asset, stream, sizeBytes } = await this.channelsService.openSelfieStream(userId, workspaceId, assetId);
+    res.setHeader('Content-Type', asset.mimeType || 'image/jpeg');
+    if (sizeBytes !== undefined) res.setHeader('Content-Length', String(sizeBytes));
+    res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(asset.originalFileName || 'selfie.jpg')}"`);
+    return stream.pipe(res);
+  }
+
+  @Post('attendance/offline-sync')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Synchronize Queued Offline Attendance Punches Idempotently' })
+  async syncOfflineAttendance(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: OfflineAttendanceSyncDto,
+  ) {
+    return this.attendanceService.syncOfflineEvents(userId, workspaceId, dto);
+  }
+
+  @Get('attendance/punch-events')
+  @ApiOperation({ summary: 'List Immutable Raw Attendance Punch Events (Scope-Enforced)' })
+  async listAttendancePunchEvents(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query('employeeId') employeeId?: string,
+    @Query('dateKey') dateKey?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.attendanceService.listPunchEvents(userId, workspaceId, {
+      employeeId,
+      dateKey,
+      limit: limit ? Number(limit) : undefined,
+    });
+  }
+
+  @Post('attendance/bulk-correct')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Bulk Regularize or Correct Multiple Attendance Records (Authorized & Audited)' })
+  async bulkCorrectAttendance(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: BulkAttendanceCorrectionDto,
+  ) {
+    return this.attendanceService.bulkCorrections(userId, workspaceId, dto);
+  }
+
+  @Post('attendance/sweep-missing')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Scan Recent Open Punches & Flag Overdue Missing-Punch Discrepancies' })
+  async sweepMissingPunches(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+  ) {
+    return this.attendanceService.runMissingPunchSweep(userId, workspaceId);
+  }
+
+  @Get('attendance/automation/overview')
+  @ApiOperation({ summary: 'List Attendance Automation Capabilities, Active Rules & Recent Events' })
+  async getAttendanceAutomationOverview(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+  ) {
+    return this.attendanceAutomation.getOverview(userId, workspaceId);
+  }
+
+  @Post('attendance/automation/sweep')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Run Attendance Automation Sweeps (Shift Reminders, Missing Checkouts & Repeated Exceptions)' })
+  async runAttendanceAutomationSweep(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body()
+    body?: {
+      shiftReminderLeadMinutes?: number;
+      repeatedExceptionThreshold?: number;
+      repeatedExceptionWindowDays?: number;
+    },
+  ) {
+    return this.attendanceAutomation.triggerWorkspaceSweep(userId, workspaceId, body);
+  }
+
+  @Get('attendance/qr-terminals')
+  @ApiOperation({ summary: 'List Office / Branch QR Attendance Terminals' })
+  async listQrTerminals(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+  ) {
+    return this.channelsService.listQrTerminals(userId, workspaceId);
+  }
+
+  @Post('attendance/qr-terminals')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Create Office / Branch QR Attendance Terminal' })
+  async createQrTerminal(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: CreateQrTerminalDto,
+  ) {
+    return this.channelsService.createQrTerminal(userId, workspaceId, dto);
+  }
+
+  @Patch('attendance/qr-terminals/:terminalId/toggle')
+  @ApiOperation({ summary: 'Enable or Disable Office QR Terminal' })
+  async toggleQrTerminal(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('terminalId') terminalId: string,
+    @Body() body: { isActive: boolean },
+  ) {
+    return this.channelsService.setQrTerminalActive(userId, workspaceId, terminalId, Boolean(body?.isActive));
+  }
+
+  @Post('attendance/qr-terminals/:terminalId/token')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Issue Expiring HMAC-Signed Office QR Code Token' })
+  async issueQrToken(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('terminalId') terminalId: string,
+  ) {
+    return this.channelsService.issueQrToken(userId, workspaceId, terminalId);
+  }
+
+  @Get('attendance/device-adapters')
+  @ApiOperation({ summary: 'List Registered Biometric / Device Push Adapters' })
+  async listDeviceAdapters(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+  ) {
+    return this.channelsService.listDeviceAdapters(userId, workspaceId);
+  }
+
+  @Post('attendance/device-adapters')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Register Extensible Biometric / External Attendance Device Adapter' })
+  async createDeviceAdapter(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: CreateDeviceAdapterDto,
+  ) {
+    return this.channelsService.createDeviceAdapter(userId, workspaceId, dto);
+  }
+
+  @Get('attendance/credentials')
+  @ApiOperation({ summary: 'List Employee Biometric / Device Credential Mappings' })
+  async listEmployeeCredentials(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query('employeeId') employeeId?: string,
+  ) {
+    return this.channelsService.listEmployeeCredentials(userId, workspaceId, employeeId);
+  }
+
+  @Post('attendance/credentials')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Enroll Employee Biometric Badge / Device ID Credential' })
+  async enrollEmployeeCredential(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: EnrollEmployeeCredentialDto,
+  ) {
+    return this.channelsService.enrollEmployeeCredential(userId, workspaceId, dto);
+  }
+
+  @Delete('attendance/credentials/:credentialId')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Revoke Employee Biometric / Device Credential' })
+  async revokeEmployeeCredential(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('credentialId') credentialId: string,
+  ) {
+    return this.channelsService.revokeEmployeeCredential(userId, workspaceId, credentialId);
+  }
+
   // --- Leave Management ---
 
   @Get('leave-requests')
@@ -324,11 +563,13 @@ export class HrController {
     @Param('workspaceId') workspaceId: string,
     @Query('status') status?: string,
     @Query('userId') targetUserId?: string,
+    @Query('employeeId') employeeId?: string,
     @Query('departmentId') departmentId?: string,
   ) {
     return this.leaveService.listLeaveRequests(userId, workspaceId, {
       status,
       userId: targetUserId,
+      employeeId,
       departmentId,
     });
   }

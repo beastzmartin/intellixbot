@@ -1,3 +1,43 @@
+# AI Agent Handoff Brief — 2026-12-07 (Attendance 3.0 Part 03 Complete)
+
+## State
+- **Attendance 3.0 Part 03 (Advanced Shift, Roster & Workforce Scheduling Engine)** is complete and verified across `backend/`, `web-frontend/`, `mobile-frontend/`, and `contracts/api/openapi.json` alongside Automation Studio Parts 5–8 and Attendance 3.0 Parts 01–02 in `feat/mobile-app` (**uncommitted — commit by explicit file lists**; see [`ATTENDANCE_V3_PART_03_REPORT.md`](ATTENDANCE_V3_PART_03_REPORT.md), `DEC-265`–`DEC-268`, `.ai/KNOWN_ISSUES.md` §71).
+- **Database**: Additive migration `20270103000000_attendance_scheduling_engine` (rollback in `backend/prisma/rollbacks/20270103000000_attendance_scheduling_engine.down.sql`) adds `hrms_shift_definition_versions`, `hrms_rotation_patterns`, `hrms_roster_publications`, `hrms_staffing_requirements`, `hrms_open_shifts`, `hrms_employee_availability`, plus additive columns on `attendance_records`, `hrms_workspace_settings`, `hrms_shift_definitions`, `hrms_shift_assignments`, `hrms_shift_roster_entries`, and `hrms_workforce_requests`. Applied cleanly to `task_management_hierarchy_test` (`59` migrations). Run `npx prisma migrate deploy` on `task_management_dev` before booting local dev servers (`ATT-V3-P3-002`).
+- **Verified**:
+  - **Backend**: `prisma validate`, `prisma generate`, and `prisma migrate deploy` (`59` migrations on `task_management_hierarchy_test`) exit 0; `tsc --noEmit` exit 0; `nest build` exit 0; `openapi:export` updated `contracts/api/openapi.json`; Unit **4/4 suites, 36/36 PASS** (`attendance-calculator.spec.ts`, `attendance-policy.domain.spec.ts`, `scheduling-engine.domain.spec.ts`, `hrms-workforce.spec.ts`); PG16 E2E sequential on `task_management_hierarchy_test` after final backend edit: **7/7 Attendance/HRMS suites PASS (`31/31` tests)** (`attendance-v3-part03-postgres` `4/4`, `attendance-v3-part01-postgres` `3/3`, `attendance-v3-part02-postgres` `6/6`, `attendance-workforce-v2` `5/5`, `attendance-platform-ecosystem` `4/4`, `hrms-attendance-deep-integration` `5/5`, `hrms-attendance-v2-deep-integration` `4/4`).
+  - **Web**: `npm run build` (`112/112` pages) & `npm run typecheck` exit 0; `npm run test` **43/43 suites, 231/231 PASS** (`0` failed, `0` skipped).
+  - **Mobile**: `check:api-drift` OK; `check:permissions-drift` (`300/300` OK); `typecheck` exit 0; ESLint `0` errors & `0` warnings on touched files (`src/access/capabilities.ts`, `src/config/api.ts`, `src/features/hrms/api.ts`, `src/features/hrms/screens/HrmsShiftsScreen.tsx`, `tests/unit/hrms.test.ts`); `npx jest tests/unit/hrms.test.ts tests/unit/capabilities.test.ts` **2/2 suites, 15/15 PASS**; `npm test` **64 passed, 12 skipped / 1,073 passed, 72 skipped**.
+- **Next**: Apply `prisma migrate deploy` on `task_management_dev`, run manual signed-in Web/Mobile QA (`ATT-V3-P3-001`), and proceed when next roadmap phase is supplied.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-07 (Attendance 3.0 Part 02 Complete)
+
+## State
+- **Attendance 3.0 Part 02 (Advanced Attendance Policy & Rules Engine)** is complete and verified across `backend/`, `web-frontend/`, `mobile-frontend/`, and `contracts/api/openapi.json` alongside Automation Studio Parts 5–8 and Attendance 3.0 Part 01 in `feat/mobile-app` (**uncommitted — commit by explicit file lists**; see [`ATTENDANCE_V3_PART_02_REPORT.md`](ATTENDANCE_V3_PART_02_REPORT.md), `DEC-259`–`DEC-262`, `.ai/KNOWN_ISSUES.md` §69).
+- **Database**: Additive migration `20270102000000_attendance_policy_engine` (rollback in `backend/prisma/rollbacks/20270102000000_attendance_policy_engine.down.sql`) adds `attendance_policies`, `attendance_policy_versions`, `attendance_policy_assignments`, `attendance_policy_waivers`, `attendance_sessions.break_category`, and `hrms_leave_ledgers.expires_at`. Applied cleanly to `task_management_hierarchy_test` (`58` migrations). Run `npx prisma migrate deploy` on `task_management_dev` before booting local dev servers (`ATT-V3-P2-002`).
+- **Verified (Post-Final Edit)**:
+  - **Backend**: `prisma validate` exit 0; `tsc --noEmit` exit 0; `nest build` exit 0; Unit **3/3 attendance suites, 29/29 PASS** (`attendance-calculator`, `attendance-policy.domain`, `attendance-v3-part01`); PG16 E2E sequential on `task_management_hierarchy_test`: **6/6 Attendance/HRMS suites PASS (`27/27` tests)** (`hrms-attendance-deep-integration` `5/5`, `hrms-attendance-v2-deep-integration` `4/4`, `attendance-platform-ecosystem` `4/4`, `attendance-workforce-v2` `5/5`, `attendance-v3-part01-postgres` `3/3`, `attendance-v3-part02-postgres` `6/6`).
+  - **Web**: `next build` (`112/112` pages) exit 0; `tsc --noEmit` exit 0; `npm run test` **42/42 suites, 229/229 PASS** (`0` failed, `0` skipped).
+  - **Mobile**: `check:api-drift` OK; `check:permissions-drift` (`300/300` OK); `tsc --noEmit` exit 0; ESLint `0` errors & `0` warnings on `src/features/attendance src/config/api.ts`; `npm test -- --runInBand` **64 passed, 12 skipped / 1,072 passed, 72 skipped**.
+- **Next**: Apply `prisma migrate deploy` on `task_management_dev`, run manual signed-in Web/Mobile QA (`ATT-V3-P2-001`), and proceed when next roadmap phase is supplied.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-07 (Attendance 3.0 Part 01 — Part 02 next)
+
+## State
+- **Attendance 3.0 Part 01 (Core Engine Stabilization, Security & Data Integrity)** is complete across `backend/`, `web-frontend/`, and `mobile-frontend/`, uncommitted on `feat/mobile-app` alongside concurrent Automation Studio Parts 5–7 edits (**commit by explicit path slice only** — see `ATTENDANCE_V3_PART_01_REPORT.md`). Read `ATTENDANCE_V3_PART_01_REPORT.md`, `DEC-255`–`DEC-258`, and `.ai/KNOWN_ISSUES.md` §68 before starting Part 02.
+- **DEC-215 Fixed (`AUTO-P6-001` RESOLVED)**: `AttendanceAutomationService` now sets `verified: false` on `ATTENDANCE_CENTRAL_WALLET_POLICY_REF`; `attendance.action.send_notification` stays `UNAVAILABLE` (`BILLING_CONTRACT_MISSING`) until explicit owner sign-off on `CentralWalletService`.
+- **Database**: Zero schema changes introduced; `task_management_hierarchy_test` has all `57` migrations applied (including `20270101000000_automation_studio_governance`). Run `prisma migrate deploy` on `task_management_dev` before starting local dev servers.
+- **Verified (Post-Final Edit)**:
+  - **Backend**: `prisma validate` exit 0; `nest build` exit 0; `openapi:export` updated `contracts/api/openapi.json`; Unit **11/11 suites, 128/128 PASS** (`attendance-calculator` + new `attendance-v3-part01` + `attendance-platform-integration` + HRMS/Dashboard/Location suites); PG16 E2E on `task_management_hierarchy_test`: **6/6 Attendance/HRMS/Location suites PASS (`31/31` tests)** (`attendance-workforce-v2` `5/5`, `attendance-platform-ecosystem` `4/4`, `hrms-attendance-deep-integration` `5/5`, `hrms-attendance-v2-deep-integration` `4/4`, `location-intelligence-postgres` `10/10`, `attendance-v3-part01-postgres` `3/3`); pre-existing `modular-billing.e2e-spec.ts` failed `27/29` at line 186 expecting 2 seeded billing modules instead of 3.
+  - **Web**: `tsc --noEmit` `0` errors; `npm test` **42/42 suites, 229/229 PASS** (including `attendance-v3.test.ts`); `next build` exit 0.
+  - **Mobile**: `tsc --noEmit` `0` errors; `generate:api` + `check:api-drift` OK; `check:permissions-drift` (`300/300`) OK; ESLint `0` errors on touched Attendance files/tests (`11` pre-existing test warnings); `npm test` **63 passed, 12 skipped (`1,067` passed, `72` skipped)**.
+- **Next**: Attendance 3.0 Part 02 + manual live browser/device QA (`ATT-V3-001`).
+
+---
+
 # AI Agent Handoff Brief — 2026-12-07 (Automation Studio Part 8 — release engineering done; verdict READY FOR NAMED SCOPE)
 
 ## State
@@ -47,6 +87,30 @@
   - `web-frontend`: `npm run typecheck` (`0` errors — also resolved `ATT-V2-002`), `npm test` (**39/39 suites, 221/221 PASS** incl. `automation-advanced-graph.test.ts` `10/10` & `automation-studio-simple.test.ts` `5/5`), `npm run build` (`next build` exit `0`).
   - `mobile-frontend`: `generate:api` + `check:api-drift` (`OK`), `check:permissions-drift` (`300/300 OK`), `npm run typecheck` (`0` errors), ESLint on touched automation files (`0` errors), automation unit suites **3/3 PASS** (`automation-studio-definition.test.ts` `5/5`; full `npm run test:unit` `58/59` suites, `1,035/1,036` PASS; 1 unrelated pre-existing failure in `part9/hooks.test.ts` from concurrent Attendance edits).
 - **Blocked / Next**: Live production `PER_USE` capabilities remain gated (`BILLING_CONTRACT_MISSING`) pending owner approval of `CentralWalletService` (`AUTO-BLK-001` / `DEC-215`). Ready for **Automation Studio Part 5**. Uncommitted concurrent Attendance/HRMS files share the working tree — commit by explicit path slices only.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-06 (Attendance 2.0 Verification & Deep HRMS Integration)
+
+## State
+- **Attendance Audit Repairs / Attendance 2.0 Verification** and **Deep Integration of Attendance 2.0 with HRMS** are complete across `backend/`, `web-frontend/`, and `mobile-frontend/`. Reports: `docs/product/ATTENDANCE_MODULE_AUDIT_REPORT.md` §5 and `docs/product/HRMS_ATTENDANCE_DEEP_INTEGRATION_REPORT.md` §5; `DEC-238`–`DEC-240`; `.ai/KNOWN_ISSUES.md` §64.
+- **Database**: `20261231020000_attendance_workforce_v2` and `20261231030000_hrms_attendance_period_closing` (with `rollback.sql`) are deployed on both `task_management_dev` and `task_management_hierarchy_test` (`55 migrations` total; `prisma validate` & `prisma generate` exit 0).
+- **Verified (Post-Final Code Edit)**:
+  - `backend`: `nest build` exit 0; `TS_NODE_TRANSPILE_ONLY=1 npm run openapi:export` updated `contracts/api/openapi.json`; Unit **7/7 suites, 81/81 PASS** (`attendance-calculator.spec.ts`, `hrms.spec.ts`, `hrms-workforce.spec.ts`, `hrms-payroll.spec.ts`, `hrms-lifecycle.spec.ts`, `hrms-part05-ecosystem.spec.ts`, `multi-workspace-rbac-hr.spec.ts`); PG16 E2E **3/3 suites, 14/14 PASS** (`attendance-workforce-v2.e2e-spec.ts` `5/5`, `hrms-attendance-deep-integration.e2e-spec.ts` `5/5`, `hrms-attendance-v2-deep-integration.e2e-spec.ts` `4/4`).
+  - `mobile-frontend`: `check:api-drift` OK, `check:permissions-drift` (`300` keys OK), ESLint (`0` errors; `5` pre-existing warnings), `tsc --noEmit` (`0` errors), Jest **3/3 suites, 23/23 PASS** (`attendance-leave.test.ts`, `hrms.test.ts`, `prompt7-parity-cache-offline.test.ts`).
+  - `web-frontend`: `tsc --noEmit` (`0` errors across HRMS & Attendance files; `4` unrelated concurrent errors in `AdvancedBuilder.tsx` & `graph.ts`), `npm test` **37/38 suites, 211/212 PASS** (`hrms.test.ts` + `hrms-payroll.test.ts` `8/8 PASS`; `1` unrelated concurrent failure in `automation-advanced-graph.test.ts`).
+- **Next**: Interactive browser/native device walkthrough (`ATT-V2-001`) and concurrent Automation Studio web TS cleanup (`ATT-V2-002`).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-06 (Web frontend on Vercel)
+
+## State
+- `web-frontend/` is deployed on Vercel: team BeastTech Solutions, project `intellixbot-web` (`prj_cuCfUX8dgDp3WICC0rUR9aTcmQDh`), root directory `web-frontend`, linked to `beastzmartin/intellixbot`. Production URL `https://intellixbot-web-beast-tech-solutions.vercel.app`, deployed from `feat/mobile-app` @ `40b38e2` (DEC-236).
+- Vercel env (all targets): `NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_API_URL` = the owner's Cloudflare quick-tunnel backend URL. Websocket URL is derived from the API URL. Values are baked in at build time: change → redeploy.
+- Fixed `web-frontend/src/app/notifications/page.tsx` (broken JSX from `fc896fd` failed `next build`); `tsc` and `next build` pass.
+- **Owner action**: backend `CORS_ALLOWED_ORIGINS` must include the Vercel origin, and the quick-tunnel URL changes on every tunnel restart (VERCEL-001/002).
+- **Next**: Vercel production branch is `main`; pushes to `main` will replace the production deployment with older code until `feat/mobile-app` is merged.
 
 ---
 

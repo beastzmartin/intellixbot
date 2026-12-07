@@ -18,12 +18,16 @@ import {
   SlidersHorizontal,
   Search,
   MapPin,
+  QrCode,
+  Camera,
+  ShieldCheck,
 } from 'lucide-react';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { hrApi, AttendanceRecord } from '@/lib/api/hr.api';
 import { dashboardsApi, DashboardOverviewResponse } from '@/lib/api/dashboards.api';
 import { HrAttendanceOverviewView } from '@/components/dashboards/DashboardRoleViews';
+import { EmployeePolicySummaryCards } from '@/components/attendance/policies/EmployeePolicySummaryCards';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/Card';
@@ -50,7 +54,12 @@ export default function AttendancePage() {
   const [hrOverview, setHrOverview] = useState<DashboardOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
-  const [workMode, setWorkMode] = useState<'ON_SITE' | 'REMOTE' | 'FIELD'>('ON_SITE');
+  const [workMode, setWorkMode] = useState<'ON_SITE' | 'REMOTE' | 'HYBRID' | 'FIELD'>('ON_SITE');
+  const [qrTokenInput, setQrTokenInput] = useState('');
+  const [selfieAssetId, setSelfieAssetId] = useState<string | null>(null);
+  const [gpsCoords, setGpsCoords] = useState<{ lat: number; lng: number; acc: number } | null>(null);
+  const [showProofOptions, setShowProofOptions] = useState(false);
+  const [breakCategory, setBreakCategory] = useState('LUNCH');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [discrepancyOnly, setDiscrepancyOnly] = useState(false);
@@ -61,6 +70,7 @@ export default function AttendancePage() {
 
   const canCreate = hasPermission('attendance.create');
   const canApprove = hasPermission('attendance.approve');
+  const canManage = hasPermission('attendance.manage');
   const hasHrms = Boolean(activeWorkspace?.enabledModules?.includes('hrms'));
 
   const notify = (type: 'success' | 'error', text: string) => {
@@ -105,18 +115,73 @@ export default function AttendancePage() {
 
   const myOpenRecord = useMemo(() => {
     if (!user?.id) return null;
-    return records.find((r) => r.userId === user.id && r.checkInAt && !r.checkOutAt) || null;
+    return (
+      records.find((r) => {
+        if (r.userId !== user.id) return false;
+        if (r.liveState === 'WORKING' || r.liveState === 'ON_BREAK' || r.liveState === 'PENDING_VERIFICATION') {
+          return true;
+        }
+        if (r.sessions?.some((s) => !s.endedAt)) {
+          return true;
+        }
+        return Boolean(r.checkInAt && !r.checkOutAt && r.discrepancyCode !== 'MISSING_PUNCH');
+      }) || null
+    );
   }, [records, user?.id]);
 
   const activeBreak = useMemo(() => {
     return myOpenRecord?.sessions?.find((s) => s.sessionType === 'BREAK' && !s.endedAt) || null;
   }, [myOpenRecord]);
 
+  const handleAttachGps = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      notify('error', 'Browser geolocation unavailable.');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setGpsCoords({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          acc: pos.coords.accuracy,
+        });
+        notify('success', `GPS coordinates attached (±${Math.round(pos.coords.accuracy)}m).`);
+      },
+      (err) => notify('error', err?.message || 'Unable to read GPS location.'),
+      { enableHighAccuracy: true, timeout: 10000 },
+    );
+  };
+
+  const handleUploadSelfieFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !activeWorkspaceId) return;
+    try {
+      setActionLoading(true);
+      const uploaded = await hrApi.uploadSelfie(activeWorkspaceId, file);
+      setSelfieAssetId(uploaded.assetId);
+      notify('success', `Selfie uploaded (${uploaded.originalFileName}).`);
+    } catch (err: any) {
+      notify('error', err?.message || 'Selfie upload failed.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   const handleCheckIn = async () => {
     if (!activeWorkspaceId) return;
     try {
       setActionLoading(true);
-      await hrApi.checkIn(activeWorkspaceId, { workMode });
+      await hrApi.checkIn(activeWorkspaceId, {
+        workMode,
+        qrToken: qrTokenInput.trim() || undefined,
+        selfieAssetId: selfieAssetId || undefined,
+        latitude: gpsCoords?.lat,
+        longitude: gpsCoords?.lng,
+        accuracyMeters: gpsCoords?.acc,
+      });
+      setQrTokenInput('');
+      setSelfieAssetId(null);
+      setShowProofOptions(false);
       await loadAttendance();
       notify('success', `Checked in (${workMode.replace('_', ' ')}).`);
     } catch (err: any) {
@@ -130,11 +195,34 @@ export default function AttendancePage() {
     if (!activeWorkspaceId) return;
     try {
       setActionLoading(true);
-      await hrApi.checkOut(activeWorkspaceId);
+      await hrApi.checkOut(activeWorkspaceId, {
+        qrToken: qrTokenInput.trim() || undefined,
+        selfieAssetId: selfieAssetId || undefined,
+        latitude: gpsCoords?.lat,
+        longitude: gpsCoords?.lng,
+        accuracyMeters: gpsCoords?.acc,
+      });
+      setQrTokenInput('');
+      setSelfieAssetId(null);
+      setShowProofOptions(false);
       await loadAttendance();
       notify('success', 'Checked out cleanly.');
     } catch (err: any) {
       notify('error', err?.message || 'Check-out failed');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleSweepMissing = async () => {
+    if (!activeWorkspaceId) return;
+    try {
+      setActionLoading(true);
+      const res = await hrApi.sweepMissingPunches(activeWorkspaceId);
+      await loadAttendance();
+      notify('success', `Scanned ${res.evaluated} open shifts: ${res.flaggedMissingPunch} missing punch flag(s).`);
+    } catch (err: any) {
+      notify('error', err?.message || 'Sweep failed.');
     } finally {
       setActionLoading(false);
     }
@@ -148,8 +236,8 @@ export default function AttendancePage() {
         await hrApi.endBreak(activeWorkspaceId);
         notify('success', 'Break ended and logged.');
       } else {
-        await hrApi.startBreak(activeWorkspaceId);
-        notify('success', 'Break started.');
+        await hrApi.startBreak(activeWorkspaceId, undefined, breakCategory);
+        notify('success', `${breakCategory.toLowerCase()} break started.`);
       }
       await loadAttendance();
     } catch (err: any) {
@@ -245,50 +333,115 @@ export default function AttendancePage() {
         </div>
 
         {canCreate && activeWorkspaceId && (
-          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-            {!myOpenRecord ? (
-              <>
-                <label htmlFor="attendance-work-mode" className="sr-only">
-                  Work mode
+          <div className="flex flex-col items-start sm:items-end gap-2 self-start sm:self-auto">
+            <div className="flex flex-wrap items-center gap-2">
+              {canManage && (
+                <Button size="sm" variant="ghost" onClick={handleSweepMissing} disabled={actionLoading} className="text-xs">
+                  Scan Missing Punches
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setShowProofOptions((v) => !v)}
+                className="gap-1.5 text-xs"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <span>{showProofOptions ? 'Hide Proof' : 'QR / Selfie / GPS'}</span>
+              </Button>
+              {!myOpenRecord ? (
+                <>
+                  <label htmlFor="attendance-work-mode" className="sr-only">
+                    Work mode
+                  </label>
+                  <select
+                    id="attendance-work-mode"
+                    value={workMode}
+                    onChange={(e) => setWorkMode(e.target.value as 'ON_SITE' | 'REMOTE' | 'HYBRID' | 'FIELD')}
+                    className="h-8 rounded-lg border border-border bg-input px-2.5 text-xs text-foreground"
+                  >
+                    <option value="ON_SITE">On-site</option>
+                    <option value="HYBRID">Hybrid</option>
+                    <option value="REMOTE">Remote / WFH</option>
+                    <option value="FIELD">Field</option>
+                  </select>
+                  <Button size="sm" onClick={handleCheckIn} loading={actionLoading} className="gap-1.5 text-xs font-medium">
+                    <LogIn className="w-4 h-4" strokeWidth={1.5} />
+                    <span>Check In</span>
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Badge variant={activeBreak ? 'warning' : 'success'} className="text-[11px] h-7 px-2">
+                    {activeBreak
+                      ? 'On Break'
+                      : myOpenRecord.liveState === 'PENDING_VERIFICATION'
+                        ? 'Pending Verification'
+                        : 'Working'}
+                  </Badge>
+                  {!activeBreak && (
+                    <>
+                      <label htmlFor="attendance-break-category" className="sr-only">Break Category</label>
+                      <select
+                        id="attendance-break-category"
+                        value={breakCategory}
+                        onChange={(e) => setBreakCategory(e.target.value)}
+                        className="h-8 rounded-lg border border-border bg-input px-2 text-xs text-foreground"
+                      >
+                        <option value="LUNCH">Lunch</option>
+                        <option value="TEA">Tea / Coffee</option>
+                        <option value="PERSONAL">Personal</option>
+                        <option value="REST">Rest</option>
+                      </select>
+                    </>
+                  )}
+                  <Button
+                    size="sm"
+                    variant={activeBreak ? 'secondary' : 'outline'}
+                    onClick={handleToggleBreak}
+                    loading={actionLoading}
+                    className="gap-1.5 text-xs font-medium"
+                  >
+                    <Coffee className="w-4 h-4" strokeWidth={1.5} />
+                    <span>{activeBreak ? 'End Break' : 'Start Break'}</span>
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={handleCheckOut}
+                    loading={actionLoading}
+                    disabled={myOpenRecord.canCheckOut === false}
+                    className="gap-1.5 text-xs font-medium"
+                  >
+                    <LogOut className="w-4 h-4" strokeWidth={1.5} />
+                    <span>Check Out</span>
+                  </Button>
+                </>
+              )}
+            </div>
+
+            {showProofOptions && (
+              <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-lg border border-border bg-surface text-xs">
+                <div className="inline-flex items-center gap-1.5">
+                  <QrCode className="w-3.5 h-3.5 text-muted-foreground" />
+                  <Input
+                    aria-label="Office QR token"
+                    placeholder="Paste Office QR token..."
+                    value={qrTokenInput}
+                    onChange={(e) => setQrTokenInput(e.target.value)}
+                    className="h-7 w-44 text-[11px]"
+                  />
+                </div>
+                <label className="inline-flex items-center gap-1 px-2.5 h-7 rounded-md border border-border bg-background hover:bg-muted cursor-pointer text-[11px]">
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>{selfieAssetId ? 'Selfie Ready' : 'Upload Selfie'}</span>
+                  <input type="file" accept="image/*" capture="user" className="sr-only" onChange={handleUploadSelfieFile} />
                 </label>
-                <select
-                  id="attendance-work-mode"
-                  value={workMode}
-                  onChange={(e) => setWorkMode(e.target.value as 'ON_SITE' | 'REMOTE' | 'FIELD')}
-                  className="h-8 rounded-lg border border-border bg-input px-2.5 text-xs text-foreground"
-                >
-                  <option value="ON_SITE">On-site</option>
-                  <option value="REMOTE">Remote / WFH</option>
-                  <option value="FIELD">Field</option>
-                </select>
-                <Button size="sm" onClick={handleCheckIn} loading={actionLoading} className="gap-1.5 text-xs font-medium">
-                  <LogIn className="w-4 h-4" strokeWidth={1.5} />
-                  <span>Check In</span>
+                <Button type="button" size="sm" variant="outline" onClick={handleAttachGps} className="h-7 gap-1 text-[11px]">
+                  <MapPin className="w-3 h-3" />
+                  <span>{gpsCoords ? 'GPS Ready' : 'Attach GPS'}</span>
                 </Button>
-              </>
-            ) : (
-              <>
-                <Button
-                  size="sm"
-                  variant={activeBreak ? 'secondary' : 'outline'}
-                  onClick={handleToggleBreak}
-                  loading={actionLoading}
-                  className="gap-1.5 text-xs font-medium"
-                >
-                  <Coffee className="w-4 h-4" strokeWidth={1.5} />
-                  <span>{activeBreak ? 'End Break' : 'Start Break'}</span>
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={handleCheckOut}
-                  loading={actionLoading}
-                  className="gap-1.5 text-xs font-medium"
-                >
-                  <LogOut className="w-4 h-4" strokeWidth={1.5} />
-                  <span>Check Out</span>
-                </Button>
-              </>
+              </div>
             )}
           </div>
         )}
@@ -359,6 +512,14 @@ export default function AttendancePage() {
       )}
 
       {/* Quick Navigation Cards */}
+      {activeWorkspaceId && (
+        <EmployeePolicySummaryCards
+          workspaceId={activeWorkspaceId}
+          showTeamOverview={canApprove || canManage}
+          refreshNonce={records.length}
+        />
+      )}
+
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
         {[
           { label: 'Leave Hub', href: hasHrms ? '/hrms/leave' : '/attendance/leave', icon: CalendarOff, desc: hasHrms ? 'Balances & policies' : 'Leave requests' },
@@ -537,9 +698,22 @@ export default function AttendancePage() {
                           )}
                         </td>
                         <td className="px-3 py-3 text-right font-mono tabular-nums">
-                          <div>{r.workMinutes > 0 ? `${Math.floor(r.workMinutes / 60)}h ${r.workMinutes % 60}m` : '—'}</div>
+                          <div>
+                            {r.workMinutes > 0 ? `${Math.floor(r.workMinutes / 60)}h ${r.workMinutes % 60}m` : '—'}
+                            {(r.expectedMinutes || 0) > 0 && (
+                              <span className="text-[10px] text-muted-foreground">
+                                {' '}/ {Math.floor((r.expectedMinutes || 0) / 60)}h {(r.expectedMinutes || 0) % 60}m
+                              </span>
+                            )}
+                          </div>
                           {(r.breakMinutes || 0) > 0 && (
-                            <div className="text-[10px] text-muted-foreground">{r.breakMinutes}m break</div>
+                            <div className="text-[10px] text-muted-foreground">
+                              {r.breakMinutes}m break
+                              {(r.paidBreakMinutes || 0) > 0 ? ` (${r.paidBreakMinutes}m paid)` : ''}
+                            </div>
+                          )}
+                          {(r.undertimeMinutes || 0) > 0 && (
+                            <div className="text-[10px] text-amber-600 dark:text-amber-400">-{r.undertimeMinutes}m undertime</div>
                           )}
                         </td>
                         <td className="px-3 py-3 text-right font-mono tabular-nums text-foreground">

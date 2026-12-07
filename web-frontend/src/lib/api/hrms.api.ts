@@ -638,14 +638,38 @@ export const hrmsApi = {
   deleteHoliday: (workspaceId: string, holidayId: string) =>
     apiClient<{ deleted: boolean }>(`/workspaces/${workspaceId}/hrms/holidays/${holidayId}`, { method: 'DELETE' }),
 
-  listShifts: (workspaceId: string) =>
-    apiClient<any[]>(`/workspaces/${workspaceId}/hrms/shifts`),
+  listShifts: (
+    workspaceId: string,
+    params?: { status?: string; search?: string; shiftType?: string; branchId?: string; departmentId?: string },
+  ) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params || {})) {
+      if (v && v !== 'ALL') qs.set(k, v);
+    }
+    const q = qs.toString();
+    return apiClient<any[]>(`/workspaces/${workspaceId}/hrms/shifts${q ? `?${q}` : ''}`);
+  },
 
   saveShift: (workspaceId: string, payload: Record<string, unknown>, id?: string) =>
     apiClient<any>(`/workspaces/${workspaceId}/hrms/shifts${id ? `/${id}` : ''}`, {
       method: id ? 'PUT' : 'POST',
       body: JSON.stringify(payload),
     }),
+
+  duplicateShift: (workspaceId: string, id: string, payload?: { code?: string; name?: string; saveAsDraft?: boolean }) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/shifts/${id}/duplicate`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+
+  updateShiftStatus: (workspaceId: string, id: string, status: 'DRAFT' | 'ACTIVE' | 'ARCHIVED', changeReason?: string) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/shifts/${id}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status, changeReason }),
+    }),
+
+  listShiftVersions: (workspaceId: string, id: string) =>
+    apiClient<{ shift: any; versions: any[]; diff?: any }>(`/workspaces/${workspaceId}/hrms/shifts/${id}/versions`),
 
   listShiftAssignments: (workspaceId: string) =>
     apiClient<any[]>(`/workspaces/${workspaceId}/hrms/shifts/assignments`),
@@ -656,15 +680,48 @@ export const hrmsApi = {
       body: JSON.stringify(payload),
     }),
 
-  getWeeklyRoster: (workspaceId: string, params?: { from?: string; to?: string; departmentId?: string; branchId?: string }) => {
+  getWeeklyRoster: (
+    workspaceId: string,
+    params?: {
+      from?: string;
+      to?: string;
+      view?: 'daily' | 'weekly' | 'monthly';
+      groupBy?: 'employee' | 'team' | 'department' | 'branch' | 'shift';
+      departmentId?: string;
+      branchId?: string;
+      teamId?: string;
+      shiftId?: string;
+      search?: string;
+      includeDrafts?: boolean;
+      page?: number;
+      limit?: number;
+    },
+  ) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params || {})) {
-      if (v) qs.set(k, v);
+      if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
     }
     const q = qs.toString();
-    return apiClient<{ from: string; to: string; dateKeys: string[]; shifts: any[]; rows: any[] }>(
-      `/workspaces/${workspaceId}/hrms/roster${q ? `?${q}` : ''}`,
-    );
+    return apiClient<{
+      from: string;
+      to: string;
+      view?: string;
+      groupBy?: string;
+      dateKeys: string[];
+      shifts: any[];
+      rows: any[];
+      groups?: Array<{ key: string; label: string; count: number; rows: any[] }>;
+      pagination?: { page: number; limit: number; total: number; totalPages: number };
+      draftCount?: number;
+      summary?: {
+        totalEmployees: number;
+        scheduledCells: number;
+        offCells: number;
+        leaveCells: number;
+        holidayCells: number;
+        unassignedCells: number;
+      };
+    }>(`/workspaces/${workspaceId}/hrms/roster${q ? `?${q}` : ''}`);
   },
 
   upsertRosterEntry: (workspaceId: string, payload: Record<string, unknown>) =>
@@ -672,6 +729,202 @@ export const hrmsApi = {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
+
+  bulkAssignRoster: (workspaceId: string, payload: Record<string, unknown>) =>
+    apiClient<{ updatedCount: number; skippedLockedOverrideCount: number; warnings?: any[] }>(
+      `/workspaces/${workspaceId}/hrms/roster/bulk-assign`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+
+  copyRosterPeriod: (workspaceId: string, payload: Record<string, unknown>) =>
+    apiClient<{ copiedCount: number; skippedLockedOverrideCount: number; targetFrom: string; targetTo: string; warnings?: any[] }>(
+      `/workspaces/${workspaceId}/hrms/roster/copy`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+
+  saveDraftBatch: (workspaceId: string, payload: { entries: Array<Record<string, unknown>>; overrideConflictReason?: string }) =>
+    apiClient<{ savedCount: number; entries: any[]; warnings?: any[] }>(
+      `/workspaces/${workspaceId}/hrms/roster/draft-batch`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+
+  getPublicationDiff: (workspaceId: string, params: { from: string; to: string; departmentId?: string; branchId?: string }) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) {
+      if (v) qs.set(k, v);
+    }
+    return apiClient<{
+      from: string;
+      to: string;
+      changeCount: number;
+      affectedEmployees: any[];
+      changes: any[];
+      blockingConflicts: any[];
+      warningConflicts: any[];
+    }>(`/workspaces/${workspaceId}/hrms/roster/publish-diff?${qs.toString()}`);
+  },
+
+  publishRoster: (workspaceId: string, payload: Record<string, unknown>) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/roster/publish`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  listPublications: (workspaceId: string) =>
+    apiClient<any[]>(`/workspaces/${workspaceId}/hrms/roster/publications`),
+
+  acknowledgeRoster: (workspaceId: string, payload: { publicationId?: string; from?: string; to?: string }) =>
+    apiClient<{ acknowledgedCount: number; acknowledgedAt: string }>(
+      `/workspaces/${workspaceId}/hrms/roster/acknowledge`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+
+  getSchedulingConfig: (workspaceId: string) =>
+    apiClient<{ workspaceId: string; timezone: string; config: Record<string, any> }>(
+      `/workspaces/${workspaceId}/hrms/scheduling/config`,
+    ),
+
+  updateSchedulingConfig: (workspaceId: string, payload: Record<string, unknown>) =>
+    apiClient<{ workspaceId: string; config: Record<string, any> }>(
+      `/workspaces/${workspaceId}/hrms/scheduling/config`,
+      { method: 'PUT', body: JSON.stringify(payload) },
+    ),
+
+  listRotationPatterns: (workspaceId: string) =>
+    apiClient<any[]>(`/workspaces/${workspaceId}/hrms/scheduling/rotations`),
+
+  saveRotationPattern: (workspaceId: string, payload: Record<string, unknown>, id?: string) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/scheduling/rotations${id ? `/${id}` : ''}`, {
+      method: id ? 'PUT' : 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  previewRotationSchedule: (workspaceId: string, payload: Record<string, unknown>) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/scheduling/rotations/preview`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  applyRotationSchedule: (workspaceId: string, payload: Record<string, unknown>) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/scheduling/rotations/apply`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  listStaffingRequirements: (workspaceId: string) =>
+    apiClient<any[]>(`/workspaces/${workspaceId}/hrms/scheduling/staffing-requirements`),
+
+  saveStaffingRequirement: (workspaceId: string, payload: Record<string, unknown>, id?: string) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/scheduling/staffing-requirements${id ? `/${id}` : ''}`, {
+      method: id ? 'PUT' : 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteStaffingRequirement: (workspaceId: string, id: string) =>
+    apiClient<{ deleted: boolean }>(`/workspaces/${workspaceId}/hrms/scheduling/staffing-requirements/${id}`, {
+      method: 'DELETE',
+    }),
+
+  getStaffingCoverage: (
+    workspaceId: string,
+    params?: { from?: string; to?: string; branchId?: string; departmentId?: string; teamId?: string; shiftId?: string },
+  ) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params || {})) {
+      if (v && v !== 'ALL') qs.set(k, v);
+    }
+    const q = qs.toString();
+    return apiClient<any>(`/workspaces/${workspaceId}/hrms/scheduling/coverage${q ? `?${q}` : ''}`);
+  },
+
+  suggestCandidates: (
+    workspaceId: string,
+    params: { date: string; shiftId: string; branchId?: string; departmentId?: string; teamId?: string; limit?: number },
+  ) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+    }
+    return apiClient<{ date: string; shiftId: string; shiftName: string; deterministicEngine: boolean; candidates: any[] }>(
+      `/workspaces/${workspaceId}/hrms/scheduling/suggest-candidates?${qs.toString()}`,
+    );
+  },
+
+  listOpenShifts: (
+    workspaceId: string,
+    params?: { from?: string; to?: string; status?: string; departmentId?: string; branchId?: string },
+  ) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params || {})) {
+      if (v && v !== 'ALL') qs.set(k, v);
+    }
+    const q = qs.toString();
+    return apiClient<any[]>(`/workspaces/${workspaceId}/hrms/scheduling/open-shifts${q ? `?${q}` : ''}`);
+  },
+
+  createOpenShift: (workspaceId: string, payload: Record<string, unknown>) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/scheduling/open-shifts`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  claimOpenShift: (workspaceId: string, openShiftId: string, payload?: { employeeId?: string; reason?: string }) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/scheduling/open-shifts/${openShiftId}/claim`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+
+  assignOpenShift: (workspaceId: string, openShiftId: string, payload: { employeeId: string; notes?: string; overrideConflictReason?: string }) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/scheduling/open-shifts/${openShiftId}/assign`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  cancelOpenShift: (workspaceId: string, openShiftId: string) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/scheduling/open-shifts/${openShiftId}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  getMyAvailability: (workspaceId: string, employeeId?: string) =>
+    apiClient<any>(
+      `/workspaces/${workspaceId}/hrms/scheduling/availability/me${employeeId ? `?employeeId=${encodeURIComponent(employeeId)}` : ''}`,
+    ),
+
+  saveMyAvailability: (workspaceId: string, payload: Record<string, unknown>) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/scheduling/availability/me`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  listTeamAvailability: (workspaceId: string, params?: { departmentId?: string; branchId?: string }) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params || {})) {
+      if (v && v !== 'ALL') qs.set(k, v);
+    }
+    const q = qs.toString();
+    return apiClient<any[]>(`/workspaces/${workspaceId}/hrms/scheduling/availability/team${q ? `?${q}` : ''}`);
+  },
+
+  getSchedulingConflicts: (workspaceId: string, params?: { from?: string; to?: string; departmentId?: string; branchId?: string }) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params || {})) {
+      if (v && v !== 'ALL') qs.set(k, v);
+    }
+    const q = qs.toString();
+    return apiClient<{ from: string; to: string; counts: { total: number; blocking: number; warnings: number; hints: number }; blocking: any[]; warnings: any[]; hints: any[] }>(
+      `/workspaces/${workspaceId}/hrms/scheduling/conflicts${q ? `?${q}` : ''}`,
+    );
+  },
+
+  getSchedulingAnalytics: (workspaceId: string, params?: { from?: string; to?: string; departmentId?: string; branchId?: string }) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params || {})) {
+      if (v && v !== 'ALL') qs.set(k, v);
+    }
+    const q = qs.toString();
+    return apiClient<any>(`/workspaces/${workspaceId}/hrms/scheduling/analytics${q ? `?${q}` : ''}`);
+  },
 
   listWorkforceRequests: (workspaceId: string, params?: { requestType?: string; status?: string; employeeId?: string }) => {
     const qs = new URLSearchParams();
@@ -696,6 +949,18 @@ export const hrmsApi = {
 
   rejectWorkforceRequest: (workspaceId: string, id: string, comment?: string) =>
     apiClient<any>(`/workspaces/${workspaceId}/hrms/workforce-requests/${id}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ comment }),
+    }),
+
+  peerRespondWorkforceRequest: (workspaceId: string, id: string, decision: 'ACCEPT' | 'DECLINE', comment?: string) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/workforce-requests/${id}/peer-respond`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, comment }),
+    }),
+
+  withdrawWorkforceRequest: (workspaceId: string, id: string, comment?: string) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/workforce-requests/${id}/withdraw`, {
       method: 'POST',
       body: JSON.stringify({ comment }),
     }),
@@ -790,5 +1055,60 @@ export const hrmsApi = {
     apiClient<any>(`/workspaces/${workspaceId}/hrms/payroll/retro-adjustments/${adjustmentId}/decide`, {
       method: 'POST',
       body: JSON.stringify({ decision, note }),
+    }),
+
+  syncWorkspaceEmployees: (workspaceId: string, lookbackDays = 30) =>
+    apiClient<{
+      totalActiveMembers: number;
+      createdCount: number;
+      linkedCount: number;
+      alreadySyncedCount: number;
+      reconciledAttendanceCount: number;
+    }>(`/workspaces/${workspaceId}/hrms/employees/sync-workspace?lookbackDays=${lookbackDays}`, {
+      method: 'POST',
+    }),
+
+  grantHolidayCompOff: (workspaceId: string, attendanceRecordId: string, days?: number) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/attendance/${attendanceRecordId}/comp-off`, {
+      method: 'POST',
+      body: JSON.stringify(days !== undefined ? { days } : {}),
+    }),
+
+  // --- Monthly Attendance Closing & Snapshots ---
+
+  listAttendancePeriods: (workspaceId: string) =>
+    apiClient<any[]>(`/workspaces/${workspaceId}/hrms/attendance-periods`),
+
+  getAttendancePeriodDetail: (workspaceId: string, periodKey: string) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/attendance-periods/${encodeURIComponent(periodKey)}`),
+
+  prepareAttendancePeriod: (workspaceId: string, periodKey: string, notes?: string) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/attendance-periods/prepare`, {
+      method: 'POST',
+      body: JSON.stringify({ periodKey, notes }),
+    }),
+
+  submitAttendancePeriod: (workspaceId: string, periodKey: string, comment?: string) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/attendance-periods/${encodeURIComponent(periodKey)}/submit`, {
+      method: 'POST',
+      body: JSON.stringify({ comment }),
+    }),
+
+  decideAttendancePeriod: (workspaceId: string, periodKey: string, decision: 'APPROVE' | 'REJECT', comment?: string) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/attendance-periods/${encodeURIComponent(periodKey)}/decide`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, comment }),
+    }),
+
+  lockAttendancePeriod: (workspaceId: string, periodKey: string) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/attendance-periods/${encodeURIComponent(periodKey)}/lock`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  reopenAttendancePeriod: (workspaceId: string, periodKey: string, reason: string) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/attendance-periods/${encodeURIComponent(periodKey)}/reopen`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
     }),
 };

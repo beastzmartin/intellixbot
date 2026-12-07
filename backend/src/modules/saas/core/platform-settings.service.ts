@@ -58,6 +58,22 @@ export const SETTING_DEFAULTS = {
   'billing.expiredAccess': 'READ_ONLY' as 'READ_ONLY' | 'BLOCKED',
   /** HRMS-specific expired subscription policy (INHERIT uses billing.expiredAccess). */
   'billing.hrms.expiredPolicy': 'INHERIT' as 'INHERIT' | 'READ_ONLY' | 'RESTRICTED_SELF_SERVICE' | 'BLOCKED',
+  /** Super Admin global controls for Attendance 2.0 availability, allowed capture methods, offline & privacy defaults. */
+  'attendance.platform.enabled': true as boolean,
+  'attendance.platform.allowedMethods': [
+    'WEB',
+    'MOBILE',
+    'GPS',
+    'QR',
+    'SELFIE',
+    'OFFLINE_SYNC',
+    'MANUAL',
+    'BIOMETRIC_WEBHOOK',
+  ] as string[],
+  'attendance.platform.defaultOfflineMaxHours': 72 as number,
+  'attendance.platform.locationConsentRequired': true as boolean,
+  'attendance.platform.maxLocationRetentionDays': 90 as number,
+  'attendance.platform.expiredAccess': 'INHERIT' as 'INHERIT' | 'READ_ONLY' | 'BLOCKED',
   'billing.trial.days': 14,
   'billing.trial.memberLimit': 5,
   /** Entitlement keys withheld while a modular trial runs. */

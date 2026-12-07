@@ -377,6 +377,24 @@ export const apiPaths = {
     `/workspaces/${enc(workspaceId)}/attendance/break-start`,
   workspaceAttendanceBreakEnd: (workspaceId: string): string =>
     `/workspaces/${enc(workspaceId)}/attendance/break-end`,
+  workspaceAttendanceOfflineSync: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/offline-sync`,
+  workspaceAttendanceSelfie: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/selfie`,
+  workspaceAttendanceSettings: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/settings`,
+  workspaceAttendancePrivacy: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/privacy`,
+  workspaceAttendanceLocationConsent: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/location-consent`,
+  workspaceAttendancePunchEvents: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/punch-events`,
+  workspaceAttendanceBulkCorrect: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/bulk-correct`,
+  workspaceAttendancePolicyAllowances: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/policies/my-allowances`,
+  workspaceAttendancePolicyTeamOverview: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/policies/team-overview`,
   workspaceLeaveRequests: (workspaceId: string): string =>
     `/workspaces/${enc(workspaceId)}/leave-requests`,
   workspaceLeaveApprove: (workspaceId: string, leaveId: string): string =>
@@ -634,9 +652,20 @@ export const apiPaths = {
   workspaceHrmsLeaveDecision: (w: string, id: string, action: 'approve' | 'reject' | 'cancel'): string =>
     `/workspaces/${enc(w)}/hrms/leave/requests/${enc(id)}/${action}`,
   workspaceHrmsRoster: (w: string): string => `/workspaces/${enc(w)}/hrms/roster`,
+  workspaceHrmsRosterAcknowledge: (w: string): string => `/workspaces/${enc(w)}/hrms/roster/acknowledge`,
   workspaceHrmsWorkforceRequests: (w: string): string => `/workspaces/${enc(w)}/hrms/workforce-requests`,
   workspaceHrmsWorkforceDecision: (w: string, id: string, action: 'approve' | 'reject'): string =>
     `/workspaces/${enc(w)}/hrms/workforce-requests/${enc(id)}/${action}`,
+  workspaceHrmsWorkforcePeerRespond: (w: string, id: string): string =>
+    `/workspaces/${enc(w)}/hrms/workforce-requests/${enc(id)}/peer-respond`,
+  workspaceHrmsWorkforceWithdraw: (w: string, id: string): string =>
+    `/workspaces/${enc(w)}/hrms/workforce-requests/${enc(id)}/withdraw`,
+  workspaceHrmsOpenShifts: (w: string): string => `/workspaces/${enc(w)}/hrms/scheduling/open-shifts`,
+  workspaceHrmsOpenShiftClaim: (w: string, id: string): string =>
+    `/workspaces/${enc(w)}/hrms/scheduling/open-shifts/${enc(id)}/claim`,
+  workspaceHrmsAvailabilityMe: (w: string): string => `/workspaces/${enc(w)}/hrms/scheduling/availability/me`,
+  workspaceHrmsSchedulingCoverage: (w: string): string => `/workspaces/${enc(w)}/hrms/scheduling/coverage`,
+  workspaceHrmsSchedulingConflicts: (w: string): string => `/workspaces/${enc(w)}/hrms/scheduling/conflicts`,
   workspaceHrmsHolidays: (w: string): string => `/workspaces/${enc(w)}/hrms/holiday-calendars`,
   workspaceHrmsPolicies: (w: string): string => `/workspaces/${enc(w)}/hrms/policies`,
   workspaceHrmsPolicyAcknowledge: (w: string, policyId: string): string =>
@@ -683,4 +712,8 @@ export const apiPaths = {
   workspaceHrmsAnalyticsReport: (w: string): string => `/workspaces/${enc(w)}/hrms/analytics/report`,
   workspaceHrmsAutomationOverview: (w: string): string => `/workspaces/${enc(w)}/hrms/automation/overview`,
   workspaceHrmsAutomationRunSweep: (w: string): string => `/workspaces/${enc(w)}/hrms/automation/run-sweep`,
+  workspaceHrmsAttendancePeriods: (w: string): string => `/workspaces/${enc(w)}/hrms/attendance-periods`,
+  workspaceHrmsAttendancePeriod: (w: string, periodKey: string): string =>
+    `/workspaces/${enc(w)}/hrms/attendance-periods/${enc(periodKey)}`,
+  workspaceHrmsEmployeesSyncWorkspace: (w: string): string => `/workspaces/${enc(w)}/hrms/employees/sync-workspace`,
 } as const;

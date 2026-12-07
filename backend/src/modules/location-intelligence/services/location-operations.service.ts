@@ -397,14 +397,33 @@ export class LocationOperationsService {
       throw new BadRequestException({ code: 'STALE_READING', message: 'Take a fresh location reading (less than 5 minutes old).' });
     }
     // Nearest active place: inside wins, otherwise the closest within 5 km
-    const config = await this.access.workspaceConfig(workspaceId);
+    const [config, attSettings, consentRow] = await Promise.all([
+      this.access.workspaceConfig(workspaceId),
+      this.attendanceReconciliation ? this.attendanceReconciliation.getAttendanceSettings(workspaceId).catch(() => null) : Promise.resolve(null),
+      this.prisma.locationConsent.findUnique({ where: { workspaceId_userId: { workspaceId, userId } } }),
+    ]);
+    if (attSettings?.locationPolicy?.consentRequired && consentRow?.status !== 'GRANTED') {
+      throw new ForbiddenException({
+        code: 'LOCATION_CONSENT_REQUIRED',
+        message: 'Location collection consent must be granted before GPS attendance verification can proceed.',
+      });
+    }
+    const storeRawCoords = attSettings?.locationPolicy?.storeRawCoordinates !== false;
     const places = await this.prisma.workspaceLocation.findMany({ where: { workspaceId, archivedAt: null }, take: 2000 });
+    const geofencedPlaces = places.filter((p) => p.geofenceEnabled);
+    const candidatePlaces = geofencedPlaces.length > 0 ? geofencedPlaces : places;
     let best: { place: any; distance: number; inside: boolean | null } | null = null;
-    for (const place of places) {
+    for (const place of candidatePlaces) {
       const shape = placeShapeOf(place);
       const c = containment(shape, lat, lng, acc);
       const distance = haversineMeters(lat, lng, place.latitude, place.longitude);
-      const inside = c === 'INSIDE' ? true : c === 'OUTSIDE' ? false : null;
+      const inside = place.geofenceEnabled
+        ? c === 'INSIDE'
+          ? true
+          : c === 'OUTSIDE'
+            ? false
+            : null
+        : null;
       const score = inside ? -1 : distance;
       const bestScore = best ? (best.inside ? -1 : best.distance) : Infinity;
       if (score < bestScore && (inside || distance <= 5000)) best = { place, distance, inside };
@@ -415,13 +434,22 @@ export class LocationOperationsService {
       phase === 'CHECK_IN'
         ? await this.attendance.checkIn(userId, workspaceId, {
             notes: dto.notes,
-            insidePlace: best ? best.inside ?? undefined : undefined,
-            locationFlags: flags ?? undefined,
+            latitude: lat,
+            longitude: lng,
+            accuracyMeters: acc,
+            isMocked: Boolean(dto.isMocked),
+            clientRecordedAt: recordedAt.toISOString(),
+            method: 'GPS',
+            workMode: (dto as any).workMode,
           })
         : await this.attendance.checkOut(userId, workspaceId, {
             notes: dto.notes,
-            insidePlace: best ? best.inside ?? undefined : undefined,
-            locationFlags: flags ?? undefined,
+            latitude: lat,
+            longitude: lng,
+            accuracyMeters: acc,
+            isMocked: Boolean(dto.isMocked),
+            clientRecordedAt: recordedAt.toISOString(),
+            method: 'GPS',
           });
     const recordId = record?.id ?? record?.record?.id;
     const employeeId = record?.employeeId ?? record?.record?.employeeId;
@@ -435,40 +463,64 @@ export class LocationOperationsService {
         userId,
         attendanceRecordId: recordId,
         phase,
-        latitude: lat,
-        longitude: lng,
-        accuracyMeters: acc,
+        latitude: storeRawCoords ? lat : null,
+        longitude: storeRawCoords ? lng : null,
+        accuracyMeters: storeRawCoords ? acc : null,
+        coordinatesPurgedAt: storeRawCoords ? null : new Date(),
         recordedAt,
         placeId: best?.place.id ?? null,
         placeName: best?.place.name ?? null,
         insidePlace: best ? best.inside : null,
         distanceMeters: best ? Math.round(best.distance) : null,
-        flags,
+        flags: storeRawCoords ? flags : ([flags, 'COORDINATES_REDACTED'].filter(Boolean).join(',') || null),
       },
       update: {
-        latitude: lat,
-        longitude: lng,
-        accuracyMeters: acc,
+        latitude: storeRawCoords ? lat : null,
+        longitude: storeRawCoords ? lng : null,
+        accuracyMeters: storeRawCoords ? acc : null,
+        coordinatesPurgedAt: storeRawCoords ? null : new Date(),
         recordedAt,
         placeId: best?.place.id ?? null,
         placeName: best?.place.name ?? null,
         insidePlace: best ? best.inside : null,
         distanceMeters: best ? Math.round(best.distance) : null,
-        flags,
+        flags: storeRawCoords ? flags : ([flags, 'COORDINATES_REDACTED'].filter(Boolean).join(',') || null),
       },
     });
 
-    await this.prisma.attendanceSession
-      .updateMany({
-        where: { workspaceId, attendanceRecordId: recordId, endedAt: phase === 'CHECK_IN' ? null : undefined },
-        data: {
-          locationStampId: stamp.id,
-          geofenceStatus: best ? (best.inside ? 'INSIDE' : 'OUTSIDE') : 'UNVERIFIED',
-          distanceMeters: stamp.distanceMeters,
-          locationFlags: flags,
-        },
-      })
-      .catch(() => null);
+    // Isolate stamp attachment: CHECK_IN stamps the active open session; CHECK_OUT stamps only an unstamped session so CHECK_IN evidence is never overwritten.
+    const computedGeofenceStatus = best
+      ? best.inside === true
+        ? 'INSIDE'
+        : best.inside === false
+          ? 'OUTSIDE'
+          : 'UNVERIFIED'
+      : 'UNVERIFIED';
+    if (phase === 'CHECK_IN') {
+      await this.prisma.attendanceSession
+        .updateMany({
+          where: { workspaceId, attendanceRecordId: recordId, endedAt: null },
+          data: {
+            locationStampId: stamp.id,
+            geofenceStatus: computedGeofenceStatus,
+            distanceMeters: stamp.distanceMeters,
+            locationFlags: flags,
+          },
+        })
+        .catch(() => null);
+    } else {
+      await this.prisma.attendanceSession
+        .updateMany({
+          where: { workspaceId, attendanceRecordId: recordId, locationStampId: null },
+          data: {
+            locationStampId: stamp.id,
+            geofenceStatus: computedGeofenceStatus,
+            distanceMeters: stamp.distanceMeters,
+            locationFlags: flags,
+          },
+        })
+        .catch(() => null);
+    }
 
     let recalculatedRecord = record;
     if (this.attendanceReconciliation && employeeId && recordDate) {

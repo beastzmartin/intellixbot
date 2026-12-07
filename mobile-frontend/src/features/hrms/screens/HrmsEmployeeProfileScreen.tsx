@@ -111,8 +111,18 @@ export function HrmsEmployeeProfileScreen({route}: Props): React.JSX.Element {
               />
               <ListRow
                 title="Attendance summary"
-                meta={`Present ${attSummary.summary?.present ?? 0} · Late ${attSummary.summary?.late ?? 0} · Leave ${attSummary.summary?.onLeave ?? 0}`}
+                meta={`Present ${attSummary.summary?.present ?? 0} · Late ${attSummary.summary?.late ?? 0} · On-Duty ${attSummary.summary?.onDuty ?? 0} · Leave ${attSummary.summary?.onLeave ?? 0}`}
               />
+              <ListRow
+                title="Hours & breaks (30d)"
+                meta={`Worked ${Math.round((attSummary.summary?.totalWorkMinutes ?? 0) / 60)}h / Exp ${Math.round((attSummary.summary?.totalExpectedMinutes ?? 0) / 60)}h · Breaks ${attSummary.summary?.totalPaidBreakMinutes ?? 0}m paid / ${attSummary.summary?.totalUnpaidBreakMinutes ?? 0}m unpaid`}
+              />
+              {attSummary.currentPeriod != null && (
+                <ListRow
+                  title={`Monthly closing (${attSummary.currentPeriod.periodKey})`}
+                  meta={`${attSummary.currentPeriod.status} (v${attSummary.currentPeriod.version})`}
+                />
+              )}
             </>
           )}
 

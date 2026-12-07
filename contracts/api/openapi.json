@@ -5698,6 +5698,103 @@
         ]
       }
     },
+    "/api/v1/workspaces/{workspaceId}/attendance/privacy": {
+      "get": {
+        "operationId": "HrController_getAttendancePrivacy",
+        "summary": "Get Location Privacy Policy, Consent Status & Coordinate Retention Summary",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/location-consent": {
+      "post": {
+        "operationId": "HrController_updateAttendanceLocationConsent",
+        "summary": "Grant or Withdraw Location Collection Consent for Attendance",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateLocationConsentDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/purge-expired-locations": {
+      "post": {
+        "operationId": "HrController_purgeExpiredAttendanceLocations",
+        "summary": "Purge Expired Raw GPS Coordinates Beyond Retention Window",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{workspaceId}/attendance/corrections": {
       "get": {
         "operationId": "HrController_listCorrections",
@@ -5950,6 +6047,607 @@
         ]
       }
     },
+    "/api/v1/workspaces/{workspaceId}/attendance/selfie": {
+      "post": {
+        "operationId": "HrController_uploadAttendanceSelfie",
+        "summary": "Upload Private Attendance Selfie Verification Photo",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/selfie/{assetId}": {
+      "get": {
+        "operationId": "HrController_getAttendanceSelfie",
+        "summary": "Authorized Private Attendance Selfie Download",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "assetId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/offline-sync": {
+      "post": {
+        "operationId": "HrController_syncOfflineAttendance",
+        "summary": "Synchronize Queued Offline Attendance Punches Idempotently",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OfflineAttendanceSyncDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/punch-events": {
+      "get": {
+        "operationId": "HrController_listAttendancePunchEvents",
+        "summary": "List Immutable Raw Attendance Punch Events (Scope-Enforced)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "employeeId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dateKey",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/bulk-correct": {
+      "post": {
+        "operationId": "HrController_bulkCorrectAttendance",
+        "summary": "Bulk Regularize or Correct Multiple Attendance Records (Authorized & Audited)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkAttendanceCorrectionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/sweep-missing": {
+      "post": {
+        "operationId": "HrController_sweepMissingPunches",
+        "summary": "Scan Recent Open Punches & Flag Overdue Missing-Punch Discrepancies",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/automation/overview": {
+      "get": {
+        "operationId": "HrController_getAttendanceAutomationOverview",
+        "summary": "List Attendance Automation Capabilities, Active Rules & Recent Events",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/automation/sweep": {
+      "post": {
+        "operationId": "HrController_runAttendanceAutomationSweep",
+        "summary": "Run Attendance Automation Sweeps (Shift Reminders, Missing Checkouts & Repeated Exceptions)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/qr-terminals": {
+      "get": {
+        "operationId": "HrController_listQrTerminals",
+        "summary": "List Office / Branch QR Attendance Terminals",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "HrController_createQrTerminal",
+        "summary": "Create Office / Branch QR Attendance Terminal",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateQrTerminalDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/qr-terminals/{terminalId}/toggle": {
+      "patch": {
+        "operationId": "HrController_toggleQrTerminal",
+        "summary": "Enable or Disable Office QR Terminal",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "terminalId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/qr-terminals/{terminalId}/token": {
+      "post": {
+        "operationId": "HrController_issueQrToken",
+        "summary": "Issue Expiring HMAC-Signed Office QR Code Token",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "terminalId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/device-adapters": {
+      "get": {
+        "operationId": "HrController_listDeviceAdapters",
+        "summary": "List Registered Biometric / Device Push Adapters",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "HrController_createDeviceAdapter",
+        "summary": "Register Extensible Biometric / External Attendance Device Adapter",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDeviceAdapterDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/credentials": {
+      "get": {
+        "operationId": "HrController_listEmployeeCredentials",
+        "summary": "List Employee Biometric / Device Credential Mappings",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "employeeId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "HrController_enrollEmployeeCredential",
+        "summary": "Enroll Employee Biometric Badge / Device ID Credential",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnrollEmployeeCredentialDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/credentials/{credentialId}": {
+      "delete": {
+        "operationId": "HrController_revokeEmployeeCredential",
+        "summary": "Revoke Employee Biometric / Device Credential",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "credentialId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{workspaceId}/leave-requests": {
       "get": {
         "operationId": "HrController_listLeaveRequests",
@@ -5973,6 +6671,14 @@
           },
           {
             "name": "userId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "employeeId",
             "required": true,
             "in": "query",
             "schema": {
@@ -6163,6 +6869,1039 @@
         },
         "tags": [
           "Employees, Attendance & Leave"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/webhooks/attendance/{workspaceId}/{adapterId}": {
+      "post": {
+        "operationId": "AttendanceWebhookController_ingest",
+        "summary": "Ingest signed biometric or access-control attendance punches",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "adapterId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestDeviceWebhookDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Attendance Device Webhooks"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/policies": {
+      "get": {
+        "operationId": "AttendancePoliciesController_listPolicies",
+        "summary": "List Workspace Attendance Policy Profiles & Assignment Conflicts",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scopeType",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Attendance Policies"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "AttendancePoliciesController_createPolicy",
+        "summary": "Create New Attendance Policy Profile",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAttendancePolicyDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Attendance Policies"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/templates": {
+      "get": {
+        "operationId": "AttendancePoliciesController_listTemplates",
+        "summary": "List Built-in Reusable Attendance Policy Templates",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Attendance Policies"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/metadata": {
+      "get": {
+        "operationId": "AttendancePoliciesController_getMetadataOptions",
+        "summary": "Get Organizational Scopes, Priority Order & Policy Options",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Attendance Policies"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/my-allowances": {
+      "get": {
+        "operationId": "AttendancePoliciesController_getMyAllowances",
+        "summary": "Get Current Employee Effective Policy, Quotas & Monthly Allowances",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Attendance Policies"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/team-overview": {
+      "get": {
+        "operationId": "AttendancePoliciesController_getTeamPolicyOverview",
+        "summary": "Get Manager Team Policy Assignments, Waivers & Exception Overview",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Attendance Policies"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/assignments": {
+      "get": {
+        "operationId": "AttendancePoliciesController_listAssignments",
+        "summary": "List Workspace Attendance Policy Scope Assignments",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "policyId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Attendance Policies"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/priority-order": {
+      "put": {
+        "operationId": "AttendancePoliciesController_updateScopePriorityOrder",
+        "summary": "Update Workspace Policy Scope Priority Precedence",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateScopePriorityOrderDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Attendance Policies"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/waivers": {
+      "get": {
+        "operationId": "AttendancePoliciesController_listWaivers",
+        "summary": "List Time-Bounded Employee Attendance Policy Waivers",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "employeeId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Attendance Policies"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "AttendancePoliciesController_createWaiver",
+        "summary": "Create Time-Bounded Employee Attendance Policy Waiver",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAttendancePolicyWaiverDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Attendance Policies"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/waivers/{waiverId}/revoke": {
+      "post": {
+        "operationId": "AttendancePoliciesController_revokeWaiver",
+        "summary": "Revoke Employee Attendance Policy Waiver",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "waiverId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Attendance Policies"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/effective/{employeeId}": {
+      "get": {
+        "operationId": "AttendancePoliciesController_inspectEffectivePolicy",
+        "summary": "Inspect Resolved Effective Attendance Policy & Rule Precedence for Employee",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "employeeId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "date",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Attendance Policies"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/simulate": {
+      "post": {
+        "operationId": "AttendancePoliciesController_simulatePolicy",
+        "summary": "Run Side-Effect-Free What-If Attendance Policy Simulation",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SimulateAttendancePolicyDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Attendance Policies"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/recalculate-unlocked": {
+      "post": {
+        "operationId": "AttendancePoliciesController_recalculateUnlocked",
+        "summary": "Preview or Re-Evaluate Unlocked Attendance Days Under Policy Rules",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecalculateUnlockedRangeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Attendance Policies"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/from-template": {
+      "post": {
+        "operationId": "AttendancePoliciesController_createFromTemplate",
+        "summary": "Create Attendance Policy from Built-In Template",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePolicyFromTemplateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Attendance Policies"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/process-scheduled": {
+      "post": {
+        "operationId": "AttendancePoliciesController_processScheduled",
+        "summary": "Process Due Scheduled Attendance Policy Activations",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Attendance Policies"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/assignments/{assignmentId}": {
+      "delete": {
+        "operationId": "AttendancePoliciesController_deleteAssignment",
+        "summary": "Remove Attendance Policy Scope Assignment",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "assignmentId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Attendance Policies"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/{policyId}": {
+      "get": {
+        "operationId": "AttendancePoliciesController_getPolicyDetail",
+        "summary": "Get Attendance Policy Profile, Versions & Assignments",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "policyId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Attendance Policies"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "AttendancePoliciesController_updatePolicyMeta",
+        "summary": "Update Attendance Policy Profile Metadata & Default Designation",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "policyId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAttendancePolicyMetaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Attendance Policies"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/{policyId}/archive": {
+      "post": {
+        "operationId": "AttendancePoliciesController_archivePolicy",
+        "summary": "Archive Attendance Policy Profile",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "policyId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Attendance Policies"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/{policyId}/duplicate": {
+      "post": {
+        "operationId": "AttendancePoliciesController_duplicatePolicy",
+        "summary": "Duplicate Attendance Policy Profile into New Draft",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "policyId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DuplicateAttendancePolicyDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Attendance Policies"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/{policyId}/versions": {
+      "post": {
+        "operationId": "AttendancePoliciesController_createVersion",
+        "summary": "Create New Immutable Version of Attendance Policy",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "policyId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAttendancePolicyVersionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Attendance Policies"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/{policyId}/versions/{versionId}/activate": {
+      "post": {
+        "operationId": "AttendancePoliciesController_activateVersion",
+        "summary": "Activate or Schedule Attendance Policy Version",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "policyId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "versionId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActivateAttendancePolicyVersionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Attendance Policies"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/{policyId}/assignments": {
+      "post": {
+        "operationId": "AttendancePoliciesController_createAssignment",
+        "summary": "Create Hierarchical Scope Assignment for Attendance Policy",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "policyId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertPolicyAssignmentDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Attendance Policies"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/{policyId}/assignments/{assignmentId}": {
+      "patch": {
+        "operationId": "AttendancePoliciesController_updateAssignment",
+        "summary": "Update Hierarchical Scope Assignment for Attendance Policy",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "policyId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "assignmentId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertPolicyAssignmentDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Attendance Policies"
         ],
         "security": [
           {
@@ -32277,12 +34016,52 @@
     "/api/v1/workspaces/{workspaceId}/hrms/shifts": {
       "get": {
         "operationId": "HrmsController_listShifts",
-        "summary": "List configured shift definitions (fixed, flexible, rotational, overnight, split)",
+        "summary": "List configured shift definitions (fixed, flexible, rotational, overnight, split, part-time, temporary, custom)",
         "parameters": [
           {
             "name": "workspaceId",
             "required": true,
             "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "shiftType",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "branchId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "departmentId",
+            "required": true,
+            "in": "query",
             "schema": {
               "type": "string"
             }
@@ -32327,53 +34106,6 @@
         },
         "responses": {
           "201": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "HRMS"
-        ],
-        "security": [
-          {
-            "JWT-Auth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/workspaces/{workspaceId}/hrms/shifts/{id}": {
-      "put": {
-        "operationId": "HrmsController_updateShift",
-        "summary": "Update a shift definition",
-        "parameters": [
-          {
-            "name": "workspaceId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpsertShiftDefinitionDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
             "description": ""
           }
         },
@@ -32453,10 +34185,467 @@
         ]
       }
     },
+    "/api/v1/workspaces/{workspaceId}/hrms/shifts/{id}": {
+      "put": {
+        "operationId": "HrmsController_updateShift",
+        "summary": "Update a shift definition",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertShiftDefinitionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/shifts/{id}/duplicate": {
+      "post": {
+        "operationId": "HrmsController_duplicateShift",
+        "summary": "Duplicate a shift definition into a new draft or active shift",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DuplicateShiftDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/shifts/{id}/status": {
+      "patch": {
+        "operationId": "HrmsController_updateShiftStatus",
+        "summary": "Transition shift template status (DRAFT, ACTIVE, ARCHIVED)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateShiftStatusDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/shifts/{id}/versions": {
+      "get": {
+        "operationId": "HrmsController_listShiftVersions",
+        "summary": "List immutable shift version history snapshots",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{workspaceId}/hrms/roster": {
       "get": {
         "operationId": "HrmsController_getWeeklyRoster",
-        "summary": "Get weekly/multi-day employee shift roster integrating holidays and approved leaves",
+        "summary": "Get daily/weekly/monthly employee shift roster integrating rotations, holidays and approved leaves",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "view",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "groupBy",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "departmentId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "branchId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "shiftId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "includeDrafts",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "HrmsController_upsertRosterEntry",
+        "summary": "Upsert a single day roster entry for an employee",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertRosterEntryDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/roster/bulk-assign": {
+      "post": {
+        "operationId": "HrmsController_bulkAssignRoster",
+        "summary": "Bulk assign shift/off/work-mode across multiple employees and dates",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkAssignRosterDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/roster/copy": {
+      "post": {
+        "operationId": "HrmsController_copyRosterPeriod",
+        "summary": "Copy roster schedule from one week/period into another",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CopyRosterPeriodDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/roster/draft-batch": {
+      "post": {
+        "operationId": "HrmsController_saveDraftBatch",
+        "summary": "Save planner roster cell edits into unpublished draft state",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveRosterDraftBatchDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/roster/publish-diff": {
+      "get": {
+        "operationId": "HrmsController_getPublicationDiff",
+        "summary": "Preview unpublished roster draft diff and scheduling conflicts prior to publishing",
         "parameters": [
           {
             "name": "workspaceId",
@@ -32512,10 +34701,12 @@
             "JWT-Auth": []
           }
         ]
-      },
-      "put": {
-        "operationId": "HrmsController_upsertRosterEntry",
-        "summary": "Upsert a single day roster entry for an employee",
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/roster/publish": {
+      "post": {
+        "operationId": "HrmsController_publishRoster",
+        "summary": "Publish drafted roster immediately or schedule future release and notify impacted employees",
         "parameters": [
           {
             "name": "workspaceId",
@@ -32531,11 +34722,1124 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/UpsertRosterEntryDto"
+                "$ref": "#/components/schemas/PublishRosterDto"
               }
             }
           }
         },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/roster/publications": {
+      "get": {
+        "operationId": "HrmsController_listPublications",
+        "summary": "List roster publication history & versions",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/roster/acknowledge": {
+      "post": {
+        "operationId": "HrmsController_acknowledgeRoster",
+        "summary": "Acknowledge published roster schedule as an employee",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcknowledgeRosterDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/config": {
+      "get": {
+        "operationId": "HrmsController_getSchedulingConfig",
+        "summary": "Get workspace scheduling compliance and swap configuration",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "HrmsController_updateSchedulingConfig",
+        "summary": "Update workspace scheduling compliance and swap configuration",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSchedulingConfigDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/rotations": {
+      "get": {
+        "operationId": "HrmsController_listRotationPatterns",
+        "summary": "List shift rotation patterns",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "HrmsController_createRotationPattern",
+        "summary": "Create a shift rotation pattern",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertRotationPatternDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/rotations/{id}": {
+      "put": {
+        "operationId": "HrmsController_updateRotationPattern",
+        "summary": "Update a shift rotation pattern",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertRotationPatternDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/rotations/preview": {
+      "post": {
+        "operationId": "HrmsController_previewRotationSchedule",
+        "summary": "Preview deterministic rotation expansion and conflicts without writing",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateRotationScheduleDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/rotations/apply": {
+      "post": {
+        "operationId": "HrmsController_applyRotationSchedule",
+        "summary": "Idempotently apply rotation pattern slots into roster while honoring locked manual overrides",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateRotationScheduleDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/staffing-requirements": {
+      "get": {
+        "operationId": "HrmsController_listStaffingRequirements",
+        "summary": "List staffing coverage minimum and target rules",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "HrmsController_createStaffingRequirement",
+        "summary": "Create a staffing coverage rule",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertStaffingRequirementDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/staffing-requirements/{id}": {
+      "put": {
+        "operationId": "HrmsController_updateStaffingRequirement",
+        "summary": "Update a staffing coverage rule",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertStaffingRequirementDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "HrmsController_deleteStaffingRequirement",
+        "summary": "Delete a staffing coverage rule",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/coverage": {
+      "get": {
+        "operationId": "HrmsController_getStaffingCoverage",
+        "summary": "Get branch/department/shift staffing coverage and shortage report",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "branchId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "departmentId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "shiftId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/suggest-candidates": {
+      "get": {
+        "operationId": "HrmsController_suggestCandidates",
+        "summary": "Suggest ranked eligible candidates deterministically for an open or understaffed slot",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "date",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "shiftId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "branchId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "departmentId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "designationId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/open-shifts": {
+      "get": {
+        "operationId": "HrmsController_listOpenShifts",
+        "summary": "List open and emergency shift slots",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "departmentId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "branchId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "HrmsController_createOpenShift",
+        "summary": "Post an open or emergency shift slot",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOpenShiftDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/open-shifts/{id}/claim": {
+      "post": {
+        "operationId": "HrmsController_claimOpenShift",
+        "summary": "Claim or volunteer for an open shift (concurrency-safe atomic claim or approval request)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimOpenShiftDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/open-shifts/{id}/assign": {
+      "post": {
+        "operationId": "HrmsController_assignOpenShift",
+        "summary": "Directly assign an employee to fill an open shift slot",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssignOpenShiftDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/open-shifts/{id}/cancel": {
+      "post": {
+        "operationId": "HrmsController_cancelOpenShift",
+        "summary": "Cancel an open shift slot",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/availability/me": {
+      "get": {
+        "operationId": "HrmsController_getMyAvailability",
+        "summary": "Get employee own availability & shift preferences",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "employeeId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "HrmsController_upsertMyAvailability",
+        "summary": "Update employee availability & shift preferences",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertEmployeeAvailabilityDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/availability/team": {
+      "get": {
+        "operationId": "HrmsController_listTeamAvailability",
+        "summary": "List team availability & preferences within caller RBAC scope",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "departmentId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "branchId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/conflicts": {
+      "get": {
+        "operationId": "HrmsController_getConflictCenter",
+        "summary": "Scan roster window for overlaps, rest-gap, leave, holiday and policy conflicts",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "departmentId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "branchId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/analytics": {
+      "get": {
+        "operationId": "HrmsController_getSchedulingAnalytics",
+        "summary": "Get workforce scheduling adherence, coverage, workload & conflict analytics",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "departmentId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "branchId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -32735,6 +36039,100 @@
         ]
       }
     },
+    "/api/v1/workspaces/{workspaceId}/hrms/workforce-requests/{id}/peer-respond": {
+      "post": {
+        "operationId": "HrmsController_peerRespondWorkforceRequest",
+        "summary": "Peer accept or decline a shift swap / replacement request before manager approval",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PeerRespondSwapDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/workforce-requests/{id}/withdraw": {
+      "post": {
+        "operationId": "HrmsController_withdrawWorkforceRequest",
+        "summary": "Withdraw a pending workforce request submitted by the caller",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideHrmsLeaveDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{workspaceId}/hrms/attendance/overview": {
       "get": {
         "operationId": "HrmsController_getAttendanceOverview",
@@ -32859,6 +36257,363 @@
         },
         "responses": {
           "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/employees/sync-workspace": {
+      "post": {
+        "operationId": "HrmsController_syncWorkspaceEmployees",
+        "summary": "Idempotently sync active workspace members to HRMS employees and backfill Attendance 2.0 records",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "lookbackDays",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/attendance-periods": {
+      "get": {
+        "operationId": "HrmsController_listAttendancePeriods",
+        "summary": "List monthly HRMS attendance closing periods and lock snapshots",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/attendance-periods/{periodKey}": {
+      "get": {
+        "operationId": "HrmsController_getAttendancePeriodDetail",
+        "summary": "Get monthly attendance closing period details, blockers, and snapshot rows",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "periodKey",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/attendance-periods/prepare": {
+      "post": {
+        "operationId": "HrmsController_prepareAttendancePeriod",
+        "summary": "Prepare or review monthly attendance summary and reconcile blockers prior to approval",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrepareAttendancePeriodDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/attendance-periods/{periodKey}/submit": {
+      "post": {
+        "operationId": "HrmsController_submitAttendancePeriod",
+        "summary": "Submit monthly attendance closing for approval workflow (blocks if unresolved discrepancies remain)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "periodKey",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttendancePeriodActionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/attendance-periods/{periodKey}/decide": {
+      "post": {
+        "operationId": "HrmsController_decideAttendancePeriod",
+        "summary": "Approve or reject a submitted monthly attendance closing period",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "periodKey",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideAttendancePeriodDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/attendance-periods/{periodKey}/lock": {
+      "post": {
+        "operationId": "HrmsController_lockAttendancePeriod",
+        "summary": "Lock an approved monthly attendance period and freeze immutable payroll-ready employee snapshots",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "periodKey",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/attendance-periods/{periodKey}/reopen": {
+      "post": {
+        "operationId": "HrmsController_reopenAttendancePeriod",
+        "summary": "Controlled reopen of a locked monthly attendance period with mandatory reason and version bump",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "periodKey",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReopenAttendancePeriodDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HRMS"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/hrms/attendance/{recordId}/comp-off": {
+      "post": {
+        "operationId": "HrmsController_grantHolidayCompOff",
+        "summary": "Idempotently credit compensatory leave for working on a holiday or weekly off",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "recordId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
             "description": ""
           }
         },
@@ -45418,6 +49173,56 @@
         ]
       }
     },
+    "/api/v1/platform/attendance/overview": {
+      "get": {
+        "operationId": "PlatformAdminController_attendanceOverview",
+        "summary": "Attendance 2.0 platform availability, billing module, flags, rates, and telemetry",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/attendance/config": {
+      "put": {
+        "operationId": "PlatformAdminController_updateAttendanceConfig",
+        "summary": "Update global Attendance 2.0 platform controls",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAttendancePlatformDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/platform/notifications/overview": {
       "get": {
         "operationId": "PlatformNotificationsController_overview",
@@ -45511,7 +49316,16 @@
       "put": {
         "operationId": "PlatformNotificationsController_updateChannel",
         "summary": "Update global notification channel availability, limits & routing",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "channel",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -45541,7 +49355,16 @@
       "post": {
         "operationId": "PlatformNotificationsController_emergencyKillSwitch",
         "summary": "Toggle emergency channel disable switch across entire platform",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "channel",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -60980,10 +64803,54 @@
             ]
           },
           "insidePlace": {
-            "type": "boolean"
+            "type": "boolean",
+            "deprecated": true
           },
           "locationFlags": {
+            "type": "string",
+            "deprecated": true
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "WEB",
+              "MOBILE",
+              "GPS",
+              "QR",
+              "SELFIE",
+              "OFFLINE_SYNC",
+              "MANUAL"
+            ]
+          },
+          "idempotencyKey": {
             "type": "string"
+          },
+          "clientEventId": {
+            "type": "string"
+          },
+          "qrToken": {
+            "type": "string"
+          },
+          "selfieAssetId": {
+            "type": "string"
+          },
+          "latitude": {
+            "type": "number"
+          },
+          "longitude": {
+            "type": "number"
+          },
+          "accuracyMeters": {
+            "type": "number"
+          },
+          "clientRecordedAt": {
+            "type": "string"
+          },
+          "isMocked": {
+            "type": "boolean"
+          },
+          "isWfh": {
+            "type": "boolean"
           }
         }
       },
@@ -61040,10 +64907,97 @@
           "allowWfh": {
             "type": "boolean"
           },
+          "paidBreakMinutes": {
+            "type": "number"
+          },
+          "selfieVerificationMode": {
+            "type": "string",
+            "enum": [
+              "OFF",
+              "OPTIONAL",
+              "REQUIRED_ON_SITE",
+              "REQUIRED_ALL"
+            ]
+          },
+          "qrVerificationMode": {
+            "type": "string",
+            "enum": [
+              "OFF",
+              "OPTIONAL",
+              "REQUIRED_ON_SITE"
+            ]
+          },
+          "gpsMode": {
+            "type": "string",
+            "enum": [
+              "OFF",
+              "OPTIONAL",
+              "REQUIRED_ON_SITE",
+              "REQUIRED_ALL"
+            ]
+          },
+          "allowedWorkModes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "allowOfflineCheckIn": {
+            "type": "boolean"
+          },
+          "offlineMaxAgeHours": {
+            "type": "number"
+          },
           "lateDeduction": {
             "type": "object"
+          },
+          "allowedMethods": {
+            "type": "array",
+            "items": {
+              "type": "array"
+            }
+          },
+          "approvalChainConfig": {
+            "type": "object"
+          },
+          "locationPolicy": {
+            "type": "object"
+          },
+          "absencePolicy": {
+            "type": "string",
+            "enum": [
+              "AUTO_ABSENT_LOP",
+              "FLAG_FOR_REVIEW"
+            ]
+          },
+          "checkoutDuringBreakPolicy": {
+            "type": "string",
+            "enum": [
+              "AUTO_CLOSE_BREAK",
+              "BLOCK"
+            ]
+          },
+          "allowMultipleSessionsPerDay": {
+            "type": "boolean"
+          },
+          "implicitBreakMinWorkedMinutes": {
+            "type": "number"
           }
         }
+      },
+      "UpdateLocationConsentDto": {
+        "type": "object",
+        "properties": {
+          "granted": {
+            "type": "boolean"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "granted"
+        ]
       },
       "CreateAttendanceCorrectionDto": {
         "type": "object",
@@ -61068,6 +65022,14 @@
           },
           "employeeId": {
             "type": "string"
+          },
+          "attachmentAssetId": {
+            "type": "string",
+            "description": "Optional private attachment/document asset ID supporting this correction request."
+          },
+          "proofUrl": {
+            "type": "string",
+            "description": "Optional proof URL or evidence reference when policy requires evidence."
           }
         },
         "required": [
@@ -61165,6 +65127,229 @@
           "note"
         ]
       },
+      "OfflineAttendanceEventDto": {
+        "type": "object",
+        "properties": {
+          "eventType": {
+            "type": "string",
+            "enum": [
+              "CHECK_IN",
+              "CHECK_OUT",
+              "BREAK_START",
+              "BREAK_END"
+            ]
+          },
+          "occurredAt": {
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "type": "string"
+          },
+          "clientEventId": {
+            "type": "string"
+          },
+          "workMode": {
+            "type": "string",
+            "enum": [
+              "ON_SITE",
+              "REMOTE",
+              "HYBRID",
+              "FIELD"
+            ]
+          },
+          "notes": {
+            "type": "string"
+          },
+          "latitude": {
+            "type": "number"
+          },
+          "longitude": {
+            "type": "number"
+          },
+          "accuracyMeters": {
+            "type": "number"
+          },
+          "isMocked": {
+            "type": "boolean"
+          },
+          "selfieAssetId": {
+            "type": "string"
+          },
+          "qrToken": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "eventType",
+          "occurredAt",
+          "idempotencyKey"
+        ]
+      },
+      "OfflineAttendanceSyncDto": {
+        "type": "object",
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OfflineAttendanceEventDto"
+            }
+          }
+        },
+        "required": [
+          "events"
+        ]
+      },
+      "BulkAttendanceCorrectionItemDto": {
+        "type": "object",
+        "properties": {
+          "employeeId": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string",
+            "example": "2026-12-05"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PRESENT",
+              "LATE",
+              "HALF_DAY",
+              "ABSENT",
+              "ON_LEAVE",
+              "HOLIDAY",
+              "WEEKLY_OFF",
+              "REMOTE"
+            ]
+          },
+          "checkInAt": {
+            "type": "string"
+          },
+          "checkOutAt": {
+            "type": "string"
+          },
+          "workMode": {
+            "type": "string",
+            "enum": [
+              "ON_SITE",
+              "REMOTE",
+              "HYBRID",
+              "FIELD"
+            ]
+          },
+          "notes": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "employeeId",
+          "date"
+        ]
+      },
+      "BulkAttendanceCorrectionDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BulkAttendanceCorrectionItemDto"
+            }
+          }
+        },
+        "required": [
+          "reason",
+          "items"
+        ]
+      },
+      "CreateQrTerminalDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "branchId": {
+            "type": "string"
+          },
+          "locationId": {
+            "type": "string"
+          },
+          "rotationSeconds": {
+            "type": "number",
+            "default": 60
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "CreateDeviceAdapterDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "providerType": {
+            "type": "string",
+            "enum": [
+              "WEBHOOK_PUSH",
+              "GENERIC_REST_POLL",
+              "CSV_BRIDGE"
+            ]
+          },
+          "endpointUrl": {
+            "type": "string"
+          },
+          "webhookSecret": {
+            "type": "string"
+          },
+          "branchId": {
+            "type": "string"
+          },
+          "employeeMappingField": {
+            "type": "string",
+            "enum": [
+              "employeeCode",
+              "biometricBadgeId"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "EnrollEmployeeCredentialDto": {
+        "type": "object",
+        "properties": {
+          "employeeId": {
+            "type": "string"
+          },
+          "adapterId": {
+            "type": "string"
+          },
+          "externalBadgeId": {
+            "type": "string"
+          },
+          "credentialType": {
+            "type": "string",
+            "enum": [
+              "BIOMETRIC_BADGE",
+              "RFID_CARD",
+              "DEVICE_PIN",
+              "SELFIE_ENROLLED"
+            ]
+          }
+        },
+        "required": [
+          "employeeId",
+          "externalBadgeId"
+        ]
+      },
       "CreateLeaveRequestDto": {
         "type": "object",
         "properties": {
@@ -61204,6 +65389,9 @@
           "employeeId": {
             "type": "string"
           },
+          "totalHours": {
+            "type": "number"
+          },
           "totalDays": {
             "type": "number"
           },
@@ -61224,6 +65412,391 @@
             "type": "string"
           }
         }
+      },
+      "BiometricWebhookEventDto": {
+        "type": "object",
+        "properties": {
+          "identifier": {
+            "type": "string"
+          },
+          "eventType": {
+            "type": "string",
+            "enum": [
+              "CHECK_IN",
+              "CHECK_OUT",
+              "BREAK_START",
+              "BREAK_END",
+              "AUTO"
+            ]
+          },
+          "occurredAt": {
+            "type": "string"
+          },
+          "externalEventId": {
+            "type": "string"
+          },
+          "workMode": {
+            "type": "string"
+          },
+          "deviceMeta": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "identifier",
+          "eventType",
+          "occurredAt"
+        ]
+      },
+      "IngestDeviceWebhookDto": {
+        "type": "object",
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BiometricWebhookEventDto"
+            }
+          }
+        },
+        "required": [
+          "events"
+        ]
+      },
+      "UpdateScopePriorityOrderDto": {
+        "type": "object",
+        "properties": {
+          "scopePriorityOrder": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "EMPLOYEE",
+                "TEAM",
+                "DEPARTMENT",
+                "BRANCH",
+                "LOCATION",
+                "DESIGNATION",
+                "EMPLOYMENT_TYPE",
+                "WORK_MODE",
+                "CATEGORY",
+                "WORKSPACE"
+              ]
+            }
+          }
+        },
+        "required": [
+          "scopePriorityOrder"
+        ]
+      },
+      "CreateAttendancePolicyWaiverDto": {
+        "type": "object",
+        "properties": {
+          "employeeId": {
+            "type": "string"
+          },
+          "policyId": {
+            "type": "object"
+          },
+          "waiverType": {
+            "type": "string",
+            "default": "RULE_OVERRIDE"
+          },
+          "overrideRules": {
+            "type": "object"
+          },
+          "effectiveFrom": {
+            "type": "string"
+          },
+          "effectiveTo": {
+            "type": "object"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "employeeId",
+          "overrideRules",
+          "effectiveFrom",
+          "reason"
+        ]
+      },
+      "SimulateAttendancePolicyDto": {
+        "type": "object",
+        "properties": {
+          "employeeId": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string",
+            "example": "2026-12-10"
+          },
+          "checkInAt": {
+            "type": "object"
+          },
+          "checkOutAt": {
+            "type": "object"
+          },
+          "breaks": {
+            "type": "array",
+            "items": {
+              "type": "array"
+            }
+          },
+          "workMode": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "hasValidCoords": {
+            "type": "boolean"
+          },
+          "accuracyMeters": {
+            "type": "object"
+          },
+          "hasQr": {
+            "type": "boolean"
+          },
+          "hasSelfie": {
+            "type": "boolean"
+          },
+          "isHoliday": {
+            "type": "boolean"
+          },
+          "isWeeklyOff": {
+            "type": "boolean"
+          },
+          "approvedOvertimeMinutes": {
+            "type": "object"
+          },
+          "proposedPolicyId": {
+            "type": "string"
+          },
+          "proposedVersionId": {
+            "type": "string"
+          },
+          "proposedRules": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "date"
+        ]
+      },
+      "RecalculateUnlockedRangeDto": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "example": "2026-12-01"
+          },
+          "to": {
+            "type": "string",
+            "example": "2026-12-10"
+          },
+          "employeeIds": {
+            "type": "array",
+            "items": {
+              "type": "array"
+            }
+          },
+          "applyCurrentPolicyVersion": {
+            "type": "boolean",
+            "default": false
+          },
+          "dryRun": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ]
+      },
+      "CreatePolicyFromTemplateDto": {
+        "type": "object",
+        "properties": {
+          "templateKey": {
+            "type": "string",
+            "example": "HYBRID_FLEX"
+          },
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "activateImmediately": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "templateKey"
+        ]
+      },
+      "CreateAttendancePolicyDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "example": "ENG_HYBRID"
+          },
+          "name": {
+            "type": "string",
+            "example": "Engineering Hybrid Policy"
+          },
+          "description": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string",
+            "default": "#2563EB"
+          },
+          "isDefault": {
+            "type": "boolean"
+          },
+          "templateKey": {
+            "type": "string"
+          },
+          "rules": {
+            "type": "object"
+          },
+          "changeReason": {
+            "type": "string"
+          },
+          "effectiveFrom": {
+            "type": "string"
+          },
+          "effectiveTo": {
+            "type": "string"
+          },
+          "activateImmediately": {
+            "type": "boolean",
+            "description": "If true, immediately activates v1 upon creation when conflict-free."
+          }
+        },
+        "required": [
+          "code",
+          "name"
+        ]
+      },
+      "UpdateAttendancePolicyMetaDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string"
+          },
+          "isDefault": {
+            "type": "boolean"
+          }
+        }
+      },
+      "DuplicateAttendancePolicyDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "CreateAttendancePolicyVersionDto": {
+        "type": "object",
+        "properties": {
+          "rules": {
+            "type": "object"
+          },
+          "changeReason": {
+            "type": "string"
+          },
+          "effectiveFrom": {
+            "type": "object"
+          },
+          "effectiveTo": {
+            "type": "object"
+          },
+          "scheduledFor": {
+            "type": "object"
+          },
+          "activateImmediately": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "rules"
+        ]
+      },
+      "ActivateAttendancePolicyVersionDto": {
+        "type": "object",
+        "properties": {
+          "effectiveFrom": {
+            "type": "object"
+          },
+          "effectiveTo": {
+            "type": "object"
+          },
+          "scheduledFor": {
+            "type": "object"
+          },
+          "changeReason": {
+            "type": "string"
+          }
+        }
+      },
+      "UpsertPolicyAssignmentDto": {
+        "type": "object",
+        "properties": {
+          "scopeType": {
+            "type": "string",
+            "enum": [
+              "EMPLOYEE",
+              "TEAM",
+              "DEPARTMENT",
+              "BRANCH",
+              "LOCATION",
+              "DESIGNATION",
+              "EMPLOYMENT_TYPE",
+              "WORK_MODE",
+              "CATEGORY",
+              "WORKSPACE"
+            ]
+          },
+          "scopeTargetId": {
+            "type": "object"
+          },
+          "scopeTargetLabel": {
+            "type": "object"
+          },
+          "priority": {
+            "type": "number",
+            "default": 500
+          },
+          "effectiveFrom": {
+            "type": "object"
+          },
+          "effectiveTo": {
+            "type": "object"
+          },
+          "isActive": {
+            "type": "boolean"
+          },
+          "notes": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "scopeType"
+        ]
       },
       "CreateClientDto": {
         "type": "object",
@@ -71620,6 +76193,54 @@
           "date"
         ]
       },
+      "SplitShiftSegmentDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "startTime": {
+            "type": "string"
+          },
+          "endTime": {
+            "type": "string"
+          },
+          "isPaid": {
+            "type": "boolean"
+          },
+          "isOptional": {
+            "type": "boolean"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "crossesMidnight": {
+            "type": "boolean"
+          },
+          "flexibleStartMinutes": {
+            "type": "number"
+          },
+          "flexibleEndMinutes": {
+            "type": "number"
+          },
+          "graceMinutes": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "startTime",
+          "endTime"
+        ]
+      },
       "UpsertShiftDefinitionDto": {
         "type": "object",
         "properties": {
@@ -71628,6 +76249,17 @@
           },
           "code": {
             "type": "string"
+          },
+          "description": {
+            "type": "object"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "DRAFT",
+              "ACTIVE",
+              "ARCHIVED"
+            ]
           },
           "shiftType": {
             "type": "string"
@@ -71644,10 +76276,16 @@
           "flexibleWindowEnd": {
             "type": "object"
           },
+          "flexCoreStart": {
+            "type": "object"
+          },
+          "flexCoreEnd": {
+            "type": "object"
+          },
           "splitSegments": {
             "type": "array",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/SplitShiftSegmentDto"
             }
           },
           "isOvernight": {
@@ -71656,20 +76294,62 @@
           "breakMinutes": {
             "type": "number"
           },
+          "paidBreakMinutes": {
+            "type": "number"
+          },
           "graceMinutes": {
+            "type": "number"
+          },
+          "earlyDepartureGraceMinutes": {
             "type": "number"
           },
           "minWorkMinutes": {
             "type": "number"
           },
+          "halfDayMinutes": {
+            "type": "object"
+          },
+          "maxDailyWorkMinutes": {
+            "type": "object"
+          },
+          "minRestMinutesAfter": {
+            "type": "object"
+          },
           "overtimeThresholdMinutes": {
             "type": "number"
+          },
+          "requiredMethods": {
+            "type": "object"
           },
           "weeklyOffDays": {
             "type": "array",
             "items": {
               "type": "string"
             }
+          },
+          "workingDays": {
+            "type": "object"
+          },
+          "applicableBranchIds": {
+            "type": "object"
+          },
+          "applicableDepartmentIds": {
+            "type": "object"
+          },
+          "compatiblePolicyIds": {
+            "type": "object"
+          },
+          "minStaffingCount": {
+            "type": "number"
+          },
+          "targetStaffingCount": {
+            "type": "number"
+          },
+          "effectiveFrom": {
+            "type": "object"
+          },
+          "effectiveTo": {
+            "type": "object"
           },
           "timezone": {
             "type": "string"
@@ -71691,9 +76371,13 @@
             "enum": [
               "NONE",
               "PER_DAY",
+              "PER_HOUR",
               "PER_MONTH",
               "OVERNIGHT_BONUS"
             ]
+          },
+          "changeReason": {
+            "type": "string"
           }
         },
         "required": [
@@ -71739,12 +76423,51 @@
           },
           "rotationOrder": {
             "type": "number"
+          },
+          "rotationPatternId": {
+            "type": "object"
+          },
+          "rotationOffsetDays": {
+            "type": "number"
           }
         },
         "required": [
           "shiftId",
           "scopeType",
           "effectiveFrom"
+        ]
+      },
+      "DuplicateShiftDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "saveAsDraft": {
+            "type": "boolean"
+          }
+        }
+      },
+      "UpdateShiftStatusDto": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "DRAFT",
+              "ACTIVE",
+              "ARCHIVED"
+            ]
+          },
+          "changeReason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
         ]
       },
       "UpsertRosterEntryDto": {
@@ -71767,12 +76490,591 @@
           },
           "notes": {
             "type": "string"
+          },
+          "publishState": {
+            "type": "string",
+            "enum": [
+              "DRAFT",
+              "PUBLISHED"
+            ]
+          },
+          "isLockedOverride": {
+            "type": "boolean"
+          },
+          "overrideConflictReason": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
           }
         },
         "required": [
           "employeeId",
           "date"
         ]
+      },
+      "BulkAssignRosterDto": {
+        "type": "object",
+        "properties": {
+          "employeeIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "shiftId": {
+            "type": "object"
+          },
+          "status": {
+            "type": "string"
+          },
+          "workMode": {
+            "type": "string"
+          },
+          "daysOfWeek": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "notes": {
+            "type": "string"
+          },
+          "publishState": {
+            "type": "string",
+            "enum": [
+              "DRAFT",
+              "PUBLISHED"
+            ]
+          },
+          "isLockedOverride": {
+            "type": "boolean"
+          },
+          "overwriteManual": {
+            "type": "boolean"
+          },
+          "overrideConflictReason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "employeeIds",
+          "from",
+          "to"
+        ]
+      },
+      "CopyRosterPeriodDto": {
+        "type": "object",
+        "properties": {
+          "sourceFrom": {
+            "type": "string"
+          },
+          "sourceTo": {
+            "type": "string"
+          },
+          "targetFrom": {
+            "type": "string"
+          },
+          "employeeIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "departmentId": {
+            "type": "string"
+          },
+          "branchId": {
+            "type": "string"
+          },
+          "overwriteManual": {
+            "type": "boolean"
+          },
+          "publishState": {
+            "type": "string",
+            "enum": [
+              "DRAFT",
+              "PUBLISHED"
+            ]
+          }
+        },
+        "required": [
+          "sourceFrom",
+          "sourceTo",
+          "targetFrom"
+        ]
+      },
+      "RosterDraftEntryItemDto": {
+        "type": "object",
+        "properties": {
+          "employeeId": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "shiftId": {
+            "type": "object"
+          },
+          "status": {
+            "type": "string"
+          },
+          "workMode": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "isLockedOverride": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "employeeId",
+          "date"
+        ]
+      },
+      "SaveRosterDraftBatchDto": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RosterDraftEntryItemDto"
+            }
+          },
+          "overrideConflictReason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "entries"
+        ]
+      },
+      "PublishRosterDto": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "employeeIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "departmentId": {
+            "type": "string"
+          },
+          "branchId": {
+            "type": "string"
+          },
+          "scheduledFor": {
+            "type": "object"
+          },
+          "requiresAcknowledgment": {
+            "type": "boolean"
+          },
+          "notifyEmployees": {
+            "type": "boolean"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "overrideConflictReason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ]
+      },
+      "AcknowledgeRosterDto": {
+        "type": "object",
+        "properties": {
+          "publicationId": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        }
+      },
+      "UpdateSchedulingConfigDto": {
+        "type": "object",
+        "properties": {
+          "minRestBetweenShiftsMinutes": {
+            "type": "number"
+          },
+          "maxConsecutiveWorkingDays": {
+            "type": "number"
+          },
+          "maxWeeklyScheduledMinutes": {
+            "type": "number"
+          },
+          "maxDailyScheduledMinutes": {
+            "type": "number"
+          },
+          "allowEmployeeShiftSwap": {
+            "type": "boolean"
+          },
+          "requirePeerAcceptanceForSwap": {
+            "type": "boolean"
+          },
+          "swapExpiryHours": {
+            "type": "number"
+          },
+          "requireScheduleAcknowledgment": {
+            "type": "boolean"
+          },
+          "conflictEnforcement": {
+            "type": "object"
+          }
+        }
+      },
+      "RotationSequenceSlotDto": {
+        "type": "object",
+        "properties": {
+          "dayOffset": {
+            "type": "number"
+          },
+          "shiftId": {
+            "type": "object"
+          },
+          "isOff": {
+            "type": "boolean"
+          },
+          "workMode": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "dayOffset"
+        ]
+      },
+      "UpsertRotationPatternDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "patternType": {
+            "type": "string",
+            "enum": [
+              "WEEKLY",
+              "MONTHLY",
+              "FOUR_ON_TWO_OFF",
+              "ALTERNATING_WEEKS",
+              "CUSTOM"
+            ]
+          },
+          "cycleDays": {
+            "type": "number"
+          },
+          "sequence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RotationSequenceSlotDto"
+            }
+          },
+          "scopeType": {
+            "type": "string",
+            "enum": [
+              "EMPLOYEE",
+              "TEAM",
+              "DEPARTMENT",
+              "BRANCH",
+              "WORKSPACE"
+            ]
+          },
+          "scopeTargetId": {
+            "type": "object"
+          },
+          "effectiveFrom": {
+            "type": "string"
+          },
+          "effectiveTo": {
+            "type": "object"
+          },
+          "defaultOffsetDays": {
+            "type": "number"
+          },
+          "isActive": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "code",
+          "patternType",
+          "cycleDays",
+          "sequence",
+          "effectiveFrom"
+        ]
+      },
+      "GenerateRotationScheduleDto": {
+        "type": "object",
+        "properties": {
+          "patternId": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "employeeIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "departmentId": {
+            "type": "string"
+          },
+          "branchId": {
+            "type": "string"
+          },
+          "teamId": {
+            "type": "string"
+          },
+          "offsetDays": {
+            "type": "number"
+          },
+          "overwriteManual": {
+            "type": "boolean"
+          },
+          "publishState": {
+            "type": "string",
+            "enum": [
+              "DRAFT",
+              "PUBLISHED"
+            ]
+          },
+          "overrideConflictReason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "patternId",
+          "from",
+          "to"
+        ]
+      },
+      "UpsertStaffingRequirementDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "scopeType": {
+            "type": "string",
+            "enum": [
+              "WORKSPACE",
+              "BRANCH",
+              "DEPARTMENT",
+              "TEAM"
+            ]
+          },
+          "branchId": {
+            "type": "object"
+          },
+          "departmentId": {
+            "type": "object"
+          },
+          "teamId": {
+            "type": "object"
+          },
+          "shiftId": {
+            "type": "object"
+          },
+          "segmentKey": {
+            "type": "object"
+          },
+          "designationId": {
+            "type": "object"
+          },
+          "dayOfWeek": {
+            "type": "object"
+          },
+          "minStaffCount": {
+            "type": "number"
+          },
+          "targetStaffCount": {
+            "type": "number"
+          },
+          "isActive": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "scopeType",
+          "minStaffCount",
+          "targetStaffCount"
+        ]
+      },
+      "CreateOpenShiftDto": {
+        "type": "object",
+        "properties": {
+          "shiftId": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "branchId": {
+            "type": "object"
+          },
+          "departmentId": {
+            "type": "object"
+          },
+          "teamId": {
+            "type": "object"
+          },
+          "designationId": {
+            "type": "object"
+          },
+          "workMode": {
+            "type": "string"
+          },
+          "slotsRequired": {
+            "type": "number"
+          },
+          "isEmergency": {
+            "type": "boolean"
+          },
+          "claimMode": {
+            "type": "string",
+            "enum": [
+              "INSTANT",
+              "APPROVAL_REQUIRED"
+            ]
+          },
+          "expiresAt": {
+            "type": "object"
+          },
+          "notes": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "shiftId",
+          "date"
+        ]
+      },
+      "ClaimOpenShiftDto": {
+        "type": "object",
+        "properties": {
+          "employeeId": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "AssignOpenShiftDto": {
+        "type": "object",
+        "properties": {
+          "employeeId": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "overrideConflictReason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "employeeId"
+        ]
+      },
+      "TemporaryAvailabilityBlockDto": {
+        "type": "object",
+        "properties": {
+          "fromDate": {
+            "type": "string"
+          },
+          "toDate": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "fromDate",
+          "toDate"
+        ]
+      },
+      "UpsertEmployeeAvailabilityDto": {
+        "type": "object",
+        "properties": {
+          "employeeId": {
+            "type": "string"
+          },
+          "preferredShiftIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "availableDays": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "unavailableDays": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "preferredOffDays": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "overtimeOptIn": {
+            "type": "boolean"
+          },
+          "temporaryBlocks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TemporaryAvailabilityBlockDto"
+            }
+          },
+          "notes": {
+            "type": "string"
+          }
+        }
       },
       "CreateWorkforceRequestDto": {
         "type": "object",
@@ -71781,7 +77083,8 @@
             "type": "string"
           },
           "requestType": {
-            "type": "string"
+            "type": "string",
+            "description": "SHIFT_EXCHANGE | SHIFT_REPLACEMENT | OPEN_SHIFT_CLAIM | EMERGENCY_SHIFT_CHANGE | SHIFT_CHANGE | OVERTIME | WORK_FROM_HOME | ON_DUTY | ATTENDANCE_REGULARIZATION | POLICY_EXCEPTION"
           },
           "title": {
             "type": "string"
@@ -71793,6 +77096,12 @@
             "type": "string"
           },
           "targetEmployeeId": {
+            "type": "string"
+          },
+          "shiftId": {
+            "type": "string"
+          },
+          "openShiftId": {
             "type": "string"
           },
           "requestedMinutes": {
@@ -71807,6 +77116,9 @@
           "workMode": {
             "type": "string"
           },
+          "expiresAt": {
+            "type": "string"
+          },
           "payload": {
             "type": "object"
           },
@@ -71816,6 +77128,24 @@
         },
         "required": [
           "requestType"
+        ]
+      },
+      "PeerRespondSwapDto": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "ACCEPT",
+              "DECLINE"
+            ]
+          },
+          "comment": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision"
         ]
       },
       "BulkImportHrmsAttendanceDto": {
@@ -71830,6 +77160,58 @@
         },
         "required": [
           "rows"
+        ]
+      },
+      "PrepareAttendancePeriodDto": {
+        "type": "object",
+        "properties": {
+          "periodKey": {
+            "type": "string",
+            "example": "2026-12"
+          },
+          "notes": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "periodKey"
+        ]
+      },
+      "AttendancePeriodActionDto": {
+        "type": "object",
+        "properties": {
+          "comment": {
+            "type": "string"
+          }
+        }
+      },
+      "DecideAttendancePeriodDto": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "APPROVE",
+              "REJECT"
+            ]
+          },
+          "comment": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision"
+        ]
+      },
+      "ReopenAttendancePeriodDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
         ]
       },
       "UpsertWorkforcePolicyDto": {
@@ -74288,6 +79670,39 @@
             "description": "Free members per business workspace; null = no rule"
           }
         }
+      },
+      "UpdateAttendancePlatformDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Recorded in the audit log"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "allowedMethods": {
+            "type": "array",
+            "items": {
+              "type": "array"
+            }
+          },
+          "defaultOfflineMaxHours": {
+            "type": "number"
+          },
+          "locationConsentRequired": {
+            "type": "boolean"
+          },
+          "maxLocationRetentionDays": {
+            "type": "number"
+          },
+          "expiredAccess": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ]
       },
       "UpdatePlatformChannelConfigDto": {
         "type": "object",

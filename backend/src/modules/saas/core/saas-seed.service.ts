@@ -72,7 +72,20 @@ export class SaasSeedService implements OnApplicationBootstrap {
             entitlements: {
               create: [
                 ...GRANTABLE_KEYS.filter(
-                  (key) => p.code !== PERSONAL_PLAN || (!key.startsWith('hrms') && !['employees', 'departments', 'clients', 'attendance', 'leave', 'approvals', 'automation'].includes(key)),
+                  (key) =>
+                    p.code !== PERSONAL_PLAN ||
+                    (!key.startsWith('hrms') &&
+                      !key.startsWith('attendance') &&
+                      ![
+                        'employees',
+                        'departments',
+                        'clients',
+                        'leave',
+                        'approvals',
+                        'automation',
+                        'hr_reports',
+                        'fingerprint_devices',
+                      ].includes(key)),
                 ).map((key) => ({ key, enabled: true })),
                 ...Object.entries(p.limits).map(([key, limitValue]) => ({ key, limitValue })),
               ],
@@ -96,15 +109,23 @@ export class SaasSeedService implements OnApplicationBootstrap {
         update: {},
       });
     }
-    await this.prisma.usageRate.upsert({
-      where: { metric: 'whatsapp_messages' },
-      create: { metric: 'whatsapp_messages', currency },
-      update: {},
-    });
+    for (const metric of [
+      'whatsapp_messages',
+      'platform_email_messages',
+      'platform_push_messages',
+      'automation_runs',
+      'attendance_automation_actions',
+    ]) {
+      await this.prisma.usageRate.upsert({
+        where: { metric },
+        create: { metric, currency },
+        update: {},
+      });
+    }
   }
 
   /**
-   * The two sellable modules, created once as unpublished drafts without prices. The platform owner sets
+   * The sellable modules, created once as unpublished drafts without prices. The platform owner sets
    * prices and publishes them from Billing > Modules; nothing is sold before that.
    */
   async seedModules(): Promise<void> {
@@ -120,8 +141,20 @@ export class SaasSeedService implements OnApplicationBootstrap {
       {
         code: 'ATTENDANCE_MANAGEMENT',
         name: 'Attendance Management',
-        description: 'Attendance, shifts and leave management for your team.',
-        keys: ['attendance', 'leave'],
+        description: 'Attendance 2.0, shifts, leave management, geofencing, QR/selfie verification, offline sync, overtime and attendance automations.',
+        keys: [
+          'attendance',
+          'leave',
+          'attendance_corrections',
+          'attendance_geofencing',
+          'attendance_qr',
+          'attendance_selfie',
+          'attendance_offline',
+          'attendance_overtime',
+          'attendance_automation',
+          'hr_reports',
+          'fingerprint_devices',
+        ],
         sortOrder: 20,
       },
       {
@@ -161,7 +194,11 @@ export class SaasSeedService implements OnApplicationBootstrap {
     for (const m of modules) {
       const existing = await this.prisma.billingModule.findUnique({ where: { code: m.code } });
       if (existing) {
-        if (m.code === 'HRMS') {
+        if (
+          m.code === 'HRMS' ||
+          (m.code === 'ATTENDANCE_MANAGEMENT' &&
+            (existing.status === 'DRAFT' || (existing.revision ?? 1) <= 1))
+        ) {
           try {
             const currentKeys: string[] = JSON.parse(existing.entitlementKeys || '[]');
             const merged = Array.from(new Set([...currentKeys, ...m.keys]));

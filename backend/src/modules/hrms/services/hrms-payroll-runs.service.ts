@@ -42,8 +42,8 @@ import { HrmsAuditService } from './hrms-audit.service';
 import { HrmsCompensationService } from './hrms-compensation.service';
 import { HrmsStatutoryService } from './hrms-statutory.service';
 import { AttendanceReconciliationService } from '../../hr/services/attendance-reconciliation.service';
-import { resolveAttendancePolicy } from '../../hr/domain/attendance-calculator';
-import { eachDateKey } from '../domain/workforce-calculator';
+import { resolveAssignedShiftAssignment, resolveAttendancePolicy } from '../../hr/domain/attendance-calculator';
+import { eachDateKey, formatDateKeyInTz, getIsoWeekdayForKey, resolveTimeZone } from '../domain/workforce-calculator';
 
 @Injectable()
 export class HrmsPayrollRunsService {
@@ -577,6 +577,15 @@ export class HrmsPayrollRunsService {
 
     const statResolved = await this.statutory.resolveEffectiveStatutoryRules(workspaceId, periodEnd, false);
     const settings = statResolved.settings;
+    const inheritedScopedIds = Array.isArray((run.statutorySnapshot as any)?.scopedEmployeeIds)
+      ? ((run.statutorySnapshot as any).scopedEmployeeIds as string[])
+      : undefined;
+    const targetEmployeeIds =
+      options?.employeeIds && options.employeeIds.length > 0
+        ? options.employeeIds
+        : inheritedScopedIds && inheritedScopedIds.length > 0
+          ? inheritedScopedIds
+          : undefined;
 
     const statusFilter =
       run.runType === 'FULL_AND_FINAL'
@@ -592,7 +601,7 @@ export class HrmsPayrollRunsService {
         ...(run.legalEntityId ? { legalEntityId: run.legalEntityId } : {}),
         ...(run.branchId ? { branchId: run.branchId } : {}),
         ...(run.departmentId ? { departmentId: run.departmentId } : {}),
-        ...(options?.employeeIds && options.employeeIds.length > 0 ? { id: { in: options.employeeIds } } : {}),
+        ...(targetEmployeeIds && targetEmployeeIds.length > 0 ? { id: { in: targetEmployeeIds } } : {}),
       },
       include: {
         branch: { select: { id: true, name: true, state: true } },
@@ -615,6 +624,11 @@ export class HrmsPayrollRunsService {
       attendanceRecords,
       leaveRequests,
       overtimeRequests,
+      onDutyRequests,
+      holidays,
+      shiftAssignments,
+      defaultShift,
+      workspaceMeta,
       payrollInputs,
       approvedExpenses,
       dueLoanRepayments,
@@ -626,6 +640,9 @@ export class HrmsPayrollRunsService {
       existingItems,
       existingAdjustments,
       prevFinalizedRun,
+      lockedPeriod,
+      publishedRosterRows,
+      shiftVersionRows,
     ] = await Promise.all([
       this.prisma.attendanceRecord.findMany({
         where: { workspaceId, employeeId: { in: empIds }, date: { gte: periodStart, lte: periodEnd } },
@@ -662,6 +679,36 @@ export class HrmsPayrollRunsService {
           targetDate: { gte: periodStart, lte: periodEnd },
         },
       }),
+      this.prisma.hrmsWorkforceRequest.findMany({
+        where: {
+          workspaceId,
+          employeeId: { in: empIds },
+          requestType: 'ON_DUTY',
+          status: 'APPROVED',
+          targetDate: { lte: periodEnd },
+        },
+      }),
+      this.prisma.hrmsHoliday.findMany({
+        where: { workspaceId, date: { gte: periodStart, lte: periodEnd }, isOptional: false },
+        include: { calendar: true },
+      }),
+      this.prisma.hrmsShiftAssignment.findMany({
+        where: {
+          workspaceId,
+          isActive: true,
+          effectiveFrom: { lte: periodEnd },
+          OR: [{ effectiveTo: null }, { effectiveTo: { gte: periodStart } }],
+        },
+        include: { shift: true },
+      }),
+      this.prisma.hrmsShiftDefinition.findFirst({
+        where: { workspaceId, deletedAt: null, isActive: true },
+        orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
+      }),
+      this.prisma.workspace.findUnique({
+        where: { id: workspaceId },
+        select: { timezone: true },
+      }),
       this.prisma.hrmsPayrollInput.findMany({ where: { workspaceId, periodKey: run.periodKey, employeeId: { in: empIds } } }),
       this.prisma.hrmsExpenseClaim.findMany({
         where: { workspaceId, employeeId: { in: empIds }, status: 'APPROVED', payoutMode: 'PAYROLL', payrollRunId: null },
@@ -689,7 +736,7 @@ export class HrmsPayrollRunsService {
       }),
       this.prisma.workspaceSettings.findUnique({
         where: { workspaceId },
-        select: { workStartTime: true, workEndTime: true, attendanceRules: true },
+        select: { workStartTime: true, workEndTime: true, attendanceRules: true, weeklyHolidays: true },
       }),
       this.prisma.hrmsPayrollRunItem.findMany({ where: { payrollRunId: run.id } }),
       this.prisma.hrmsPayrollAdjustment.findMany({ where: { payrollRunId: run.id } }),
@@ -706,11 +753,57 @@ export class HrmsPayrollRunsService {
           items: { include: { employee: { select: { employeeCode: true, fullName: true } } } },
         },
       }),
+      (this.prisma as any).hrmsAttendancePeriod.findFirst({
+        where: { workspaceId, periodKey: run.periodKey, status: 'LOCKED' },
+      }),
+      this.prisma.hrmsShiftRosterEntry.findMany({
+        where: {
+          workspaceId,
+          employeeId: { in: empIds },
+          date: { gte: periodStart, lte: periodEnd },
+          publishState: 'PUBLISHED',
+        },
+        include: { shift: true },
+      }),
+      typeof (this.prisma as any).hrmsShiftDefinitionVersion?.findMany === 'function'
+        ? (this.prisma as any).hrmsShiftDefinitionVersion.findMany({
+            where: { workspaceId },
+            select: { shiftId: true, version: true, snapshot: true },
+          })
+        : Promise.resolve([]),
     ]);
 
-    const benefitEnrollments = await this.prisma.hrmsEmployeeBenefitEnrollment.findMany({
-      where: { workspaceId, employeeId: { in: empIds }, status: 'ENROLLED', effectiveFrom: { lte: periodEnd } },
-    });
+    const wsTz = resolveTimeZone(workspaceMeta?.timezone);
+    const todayKey = formatDateKeyInTz(new Date(), wsTz);
+    let wsWeeklyOffNums = [6, 7];
+    try {
+      if (wsSettingsRow?.weeklyHolidays) {
+        const parsed = JSON.parse(wsSettingsRow.weeklyHolidays);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          wsWeeklyOffNums = parsed.map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= 7);
+        }
+      }
+    } catch {
+      // default weekly offs
+    }
+
+    const [benefitEnrollments, lockedSnapshots] = await Promise.all([
+      this.prisma.hrmsEmployeeBenefitEnrollment.findMany({
+        where: { workspaceId, employeeId: { in: empIds }, status: 'ENROLLED', effectiveFrom: { lte: periodEnd } },
+      }),
+      lockedPeriod
+        ? (this.prisma as any).hrmsAttendancePeriodSnapshot.findMany({
+            where: { periodId: lockedPeriod.id, version: lockedPeriod.version, employeeId: { in: empIds } },
+          })
+        : Promise.resolve([]),
+    ]);
+    const snapshotByEmp = new Map<string, any>(lockedSnapshots.map((s: any) => [s.employeeId, s]));
+    const publishedRosterMap = new Map<string, any>(
+      (publishedRosterRows || []).map((r: any) => [`${r.employeeId}:${r.date.toISOString().slice(0, 10)}`, r]),
+    );
+    const shiftVersionMap = new Map<string, any>(
+      (shiftVersionRows || []).map((sv: any) => [`${sv.shiftId}:${sv.version}`, sv.snapshot]),
+    );
 
     // YTD taxable & TDS from earlier finalized runs in current fiscal year
     const fyStartMonth = settings.fiscalYearStartMonth || 4;
@@ -843,9 +936,26 @@ export class HrmsPayrollRunsService {
         let shiftAllowanceAmt = D(0);
         const monthlyAllowanceSeen = new Set<string>();
 
+        // Index approved OT requests by dateKey so approved OT is counted cleanly without double-counting AttendanceRecord.approvedOvertimeMinutes
+        const approvedOtReqByDate = new Map<string, number>();
+        for (const ot of empOt) {
+          if (!ot.targetDate) continue;
+          const otKey = ot.targetDate.toISOString().slice(0, 10);
+          approvedOtReqByDate.set(otKey, (approvedOtReqByDate.get(otKey) || 0) + Math.max(0, ot.requestedMinutes || 0));
+        }
+        const countedOtDates = new Set<string>();
+
         for (const a of empAtt) {
+          const attDk = a.date.toISOString().slice(0, 10);
           attWorkMins += a.workMinutes || 0;
-          attOtMins += a.overtimeMinutes || 0;
+          if (effPolicy.overtimeEnabled) {
+            const approvedRecOt = effPolicy.overtimeRequiresApproval
+              ? Number((a as any).approvedOvertimeMinutes ?? 0)
+              : Number((a as any).approvedOvertimeMinutes || (a as any).rawOvertimeMinutes || a.overtimeMinutes || 0);
+            const approvedReqOt = approvedOtReqByDate.get(attDk) || 0;
+            attOtMins += Math.max(approvedRecOt, approvedReqOt);
+            countedOtDates.add(attDk);
+          }
           const baseDayMins = a.shift?.minWorkMinutes || Number(settings.standardDailyHours || 8) * 60 || 480;
           if ((a.paidLeaveMinutes || 0) > 0) {
             paidLeaveDays = paidLeaveDays.plus(D(a.paidLeaveMinutes / baseDayMins).toDecimalPlaces(2));
@@ -860,18 +970,29 @@ export class HrmsPayrollRunsService {
           if (a.discrepancyStatus === 'OPEN') {
             openEmpDiscrepancies++;
           }
-          if (a.shift && Number(a.shift.shiftAllowanceAmount || 0) > 0 && ['PRESENT', 'LATE', 'REMOTE', 'HALF_DAY'].includes(a.status)) {
-            const sAmt = D(a.shift.shiftAllowanceAmount);
-            if (a.shift.shiftAllowanceMode === 'PER_DAY' || a.shift.shiftAllowanceMode === 'OVERNIGHT_BONUS') {
+          const pinnedSnap =
+            a.shiftId && (a as any).shiftVersion != null
+              ? shiftVersionMap.get(`${a.shiftId}:${(a as any).shiftVersion}`)
+              : null;
+          const effShiftAmt = Number(pinnedSnap?.shiftAllowanceAmount ?? a.shift?.shiftAllowanceAmount ?? 0);
+          const effShiftMode = String(pinnedSnap?.shiftAllowanceMode ?? a.shift?.shiftAllowanceMode ?? 'NONE').toUpperCase();
+          if ((a.shift || pinnedSnap) && effShiftAmt > 0 && ['PRESENT', 'LATE', 'REMOTE', 'HALF_DAY'].includes(a.status)) {
+            const sAmt = D(effShiftAmt);
+            if (effShiftMode === 'PER_DAY' || effShiftMode === 'OVERNIGHT_BONUS') {
               shiftAllowanceAmt = shiftAllowanceAmt.plus(a.status === 'HALF_DAY' ? sAmt.dividedBy(2) : sAmt);
-            } else if (a.shift.shiftAllowanceMode === 'PER_MONTH' && !monthlyAllowanceSeen.has(a.shift.id)) {
+            } else if (effShiftMode === 'PER_HOUR') {
+              const hrs = D(a.workMinutes || 0).dividedBy(60);
+              shiftAllowanceAmt = shiftAllowanceAmt.plus(sAmt.times(hrs).toDecimalPlaces(2));
+            } else if (effShiftMode === 'PER_MONTH' && a.shift && !monthlyAllowanceSeen.has(a.shift.id)) {
               monthlyAllowanceSeen.add(a.shift.id);
               shiftAllowanceAmt = shiftAllowanceAmt.plus(sAmt);
             }
           }
         }
 
-        // Only fold in approved LeaveRequest days that do NOT already have a reconciled AttendanceRecord row (prevents double-counting!)
+        // Only fold in approved LeaveRequest days that do NOT already have a reconciled AttendanceRecord row (deduplicated per dateKey)
+        const fallbackLeaveWeightByDate = new Map<string, number>();
+        const stdDailyHrs = Math.max(1, Number(settings.standardDailyHours || 8));
         for (const lr of empLeaves) {
           const isPaid = lr.leaveTypeConfig ? lr.leaveTypeConfig.isPaid : lr.leaveType !== 'UNPAID';
           const lStart = lr.startDate.toISOString().slice(0, 10);
@@ -879,12 +1000,87 @@ export class HrmsPayrollRunsService {
           const boundedStart = lStart < periodStartKey ? periodStartKey : lStart;
           const boundedEnd = lEnd > periodEndKey ? periodEndKey : lEnd;
           const keys = eachDateKey(boundedStart, boundedEnd, 45);
-          const weightPerDay = lr.durationMode === 'HALF_DAY' ? 0.5 : lr.durationMode === 'HOURLY' ? Math.min(1, (lr.totalHours || 2) / (Number(settings.standardDailyHours || 8))) : 1;
+          const mode = (lr.durationMode || 'FULL_DAY').toUpperCase();
+          let hourlyHours = typeof lr.totalHours === 'number' && lr.totalHours > 0 ? lr.totalHours : 0;
+          if (mode === 'HOURLY' && hourlyHours <= 0 && lr.startTime && lr.endTime) {
+            const [sh, sm] = lr.startTime.split(':').map(Number);
+            const [eh, em] = lr.endTime.split(':').map(Number);
+            if (Number.isFinite(sh) && Number.isFinite(sm) && Number.isFinite(eh) && Number.isFinite(em)) {
+              const diff = eh * 60 + em - (sh * 60 + sm);
+              if (diff > 0) hourlyHours = diff / 60;
+            }
+          }
+          if (mode === 'HOURLY' && hourlyHours <= 0) hourlyHours = 1;
+          const weightPerDay =
+            mode === 'HALF_DAY' ? 0.5 : mode === 'HOURLY' ? Math.min(1, hourlyHours / stdDailyHrs) : 1;
+
           for (const dk of keys) {
             if (!attByDateKey.has(dk)) {
-              if (isPaid) paidLeaveDays = paidLeaveDays.plus(D(weightPerDay));
-              else lopDays = lopDays.plus(D(weightPerDay));
+              const already = fallbackLeaveWeightByDate.get(dk) || 0;
+              const remainingRoom = Math.max(0, 1 - already);
+              const appliedWeight = Math.min(remainingRoom, weightPerDay);
+              if (appliedWeight <= 0) continue;
+              fallbackLeaveWeightByDate.set(dk, already + appliedWeight);
+              if (isPaid) paidLeaveDays = paidLeaveDays.plus(D(appliedWeight));
+              else lopDays = lopDays.plus(D(appliedWeight));
             }
+          }
+        }
+
+        // In Attendance-subscribed mode without a locked period snapshot, unlogged past scheduled working days are LOP (not silently paid 100%)
+        if (auth.state.features.attendanceModuleSubscribed && !snapshotByEmp.has(emp.id)) {
+          const empOnDuty = onDutyRequests.filter((r) => r.employeeId === emp.id);
+          const joinKey = emp.joiningDate ? emp.joiningDate.toISOString().slice(0, 10) : null;
+          const exitKey = emp.exitDate ? emp.exitDate.toISOString().slice(0, 10) : null;
+          let unloggedWorkingDays = 0;
+
+          for (const dk of eachDateKey(periodStartKey, periodEndKey, 45)) {
+            if (dk > todayKey) continue;
+            if ((joinKey && dk < joinKey) || (exitKey && dk > exitKey)) continue;
+            if (attByDateKey.has(dk)) continue;
+
+            const isOnDuty = empOnDuty.some((r) => {
+              if (!r.targetDate) return false;
+              const s = r.targetDate.toISOString().slice(0, 10);
+              const e = (r.endDate || r.targetDate).toISOString().slice(0, 10);
+              return s <= dk && e >= dk;
+            });
+            if (isOnDuty) continue;
+
+            const isHol = holidays.some(
+              (h) =>
+                h.date.toISOString().slice(0, 10) === dk &&
+                (h.calendar?.scopeType === 'WORKSPACE' ||
+                  (h.calendar?.scopeType === 'BRANCH' && emp.branchId && h.calendar.branchId === emp.branchId) ||
+                  (h.calendar?.scopeType === 'DEPARTMENT' && emp.departmentId && h.calendar.departmentId === emp.departmentId)),
+            );
+            const publishedRoster = publishedRosterMap.get(`${emp.id}:${dk}`);
+            if (publishedRoster?.status === 'OFF' || publishedRoster?.status === 'HOLIDAY' || publishedRoster?.status === 'LEAVE') {
+              continue;
+            }
+            const matchedShiftAsg = publishedRoster?.shift ? null : resolveAssignedShiftAssignment(shiftAssignments, emp, new Date(`${dk}T00:00:00Z`));
+            const empShift = publishedRoster?.shift || matchedShiftAsg?.shift || defaultShift;
+            let empWeeklyOffs = wsWeeklyOffNums;
+            if (Array.isArray(empShift?.weeklyOffDays) && (empShift.weeklyOffDays as unknown[]).length > 0) {
+              empWeeklyOffs = (empShift.weeklyOffDays as number[]).filter((n) => n >= 1 && n <= 7);
+            }
+            const isWeeklyOff = !isHol && empWeeklyOffs.includes(getIsoWeekdayForKey(dk));
+            if (isHol || isWeeklyOff) continue;
+
+            const coveredByLeave = fallbackLeaveWeightByDate.get(dk) || 0;
+            const unloggedPortion = Math.max(0, 1 - coveredByLeave);
+            if (unloggedPortion > 0) {
+              lopDays = lopDays.plus(D(unloggedPortion).toDecimalPlaces(2));
+              unloggedWorkingDays += 1;
+            }
+          }
+
+          if (unloggedWorkingDays > 0) {
+            itemExceptions.push({
+              code: 'UNLOGGED_SCHEDULED_WORKING_DAYS',
+              severity: 'WARNING',
+              message: `${unloggedWorkingDays} past scheduled working day(s) had no attendance punch or approved leave and were marked unpaid LOP.`,
+            });
           }
         }
 
@@ -915,8 +1111,13 @@ export class HrmsPayrollRunsService {
           });
         }
 
-        for (const ot of empOt) {
-          attOtMins += ot.requestedMinutes || 0;
+        // Include approved OT requests whose dates have no AttendanceRecord yet (never double-counting dates already covered above)
+        if (effPolicy.overtimeEnabled) {
+          for (const [otDk, mins] of approvedOtReqByDate.entries()) {
+            if (!countedOtDates.has(otDk)) {
+              attOtMins += mins;
+            }
+          }
         }
         paidHours = D(attWorkMins).dividedBy(60).toDecimalPlaces(2);
         overtimeHours = D(attOtMins).dividedBy(60).toDecimalPlaces(2);
@@ -940,6 +1141,16 @@ export class HrmsPayrollRunsService {
             }
           }
           retroEarningAmt = roundMoney(retroEarningAmt, (settings.roundingMode as any) || 'NEAREST_UNIT');
+        }
+
+        const snap: any = snapshotByEmp.get(emp.id);
+        if (snap) {
+          attendanceSource = 'ATTENDANCE_PERIOD_SNAPSHOT';
+          payableDays = D(snap.payableDays);
+          lopDays = D(snap.lopDays);
+          paidLeaveDays = D(snap.paidLeaveDays);
+          paidHours = D(snap.totalWorkMinutes || 0).dividedBy(60).toDecimalPlaces(2);
+          overtimeHours = D(snap.approvedOvertimeMinutes || 0).dividedBy(60).toDecimalPlaces(2);
         }
 
         // Overlay authorized payroll inputs (required when Attendance module is unsubscribed or for manual overrides)
@@ -1201,9 +1412,15 @@ export class HrmsPayrollRunsService {
           totalArrears: roundMoney(totalArrears, 'TWO_DECIMALS'),
           totalNetPay: roundMoney(totalNetPay, 'TWO_DECIMALS'),
           totalCtcCost: roundMoney(totalCtcCost, 'TWO_DECIMALS'),
-          statutorySnapshot: statResolved.snapshot as unknown as Prisma.InputJsonValue,
+          statutorySnapshot: {
+            ...(statResolved.snapshot as unknown as Record<string, unknown>),
+            ...(targetEmployeeIds && targetEmployeeIds.length > 0 ? { scopedEmployeeIds: targetEmployeeIds } : {}),
+          } as unknown as Prisma.InputJsonValue,
           exceptionsSummary: allExceptions as unknown as Prisma.InputJsonValue,
           varianceSummary: (varianceSummary ?? undefined) as unknown as Prisma.InputJsonValue | undefined,
+          attendancePeriodId: lockedPeriod?.id || null,
+          attendancePeriodVersion: lockedPeriod?.version ?? null,
+          attendanceSnapshotHash: lockedPeriod?.snapshotHash || null,
           calculatedAt: new Date(),
         },
       });
@@ -1542,6 +1759,16 @@ export class HrmsPayrollRunsService {
       await this.statutory.resolveEffectiveStatutoryRules(workspaceId, run.periodEnd, true);
 
       const authState = await this.access.getSubscriptionState(workspaceId);
+      const attendancePeriod = await (tx as any).hrmsAttendancePeriod.findUnique({
+        where: { workspaceId_periodKey: { workspaceId, periodKey: run.periodKey } },
+        select: { id: true, status: true, version: true },
+      });
+      if (attendancePeriod && attendancePeriod.status !== 'LOCKED') {
+        throw new ConflictException({
+          code: 'ATTENDANCE_PERIOD_NOT_LOCKED',
+          message: `Monthly attendance closing for ${run.periodKey} is ${attendancePeriod.status}. Approve and lock the monthly attendance period before finalizing payroll.`,
+        });
+      }
       if (authState.features.attendanceModuleSubscribed && !run.attendanceReconciledAt) {
         const openDiscrepancyCount = await tx.attendanceRecord.count({
           where: {
@@ -1804,7 +2031,7 @@ export class HrmsPayrollRunsService {
     const run = await this.prisma.hrmsPayrollRun.findFirst({ where: { id: runId, workspaceId } });
     if (!run) throw new NotFoundException({ code: 'PAYROLL_RUN_NOT_FOUND', message: 'Payroll run not found.' });
 
-    const [openDiscrepancies, pendingLeaves, pendingRequests, retroAdjustments] = await Promise.all([
+    const [openDiscrepancies, pendingLeaves, pendingRequests, retroAdjustments, attendancePeriod] = await Promise.all([
       this.prisma.attendanceRecord.findMany({
         where: { workspaceId, date: { gte: run.periodStart, lte: run.periodEnd }, discrepancyStatus: 'OPEN' },
         include: { employee: { select: { id: true, employeeCode: true, fullName: true } } },
@@ -1818,7 +2045,7 @@ export class HrmsPayrollRunsService {
         where: {
           workspaceId,
           status: 'PENDING',
-          requestType: { in: ['ATTENDANCE_REGULARIZATION', 'OVERTIME', 'WORK_FROM_HOME'] },
+          requestType: { in: ['ATTENDANCE_REGULARIZATION', 'OVERTIME', 'WORK_FROM_HOME', 'ON_DUTY'] },
           targetDate: { gte: run.periodStart, lte: run.periodEnd },
         },
         include: { employee: { select: { id: true, employeeCode: true, fullName: true } } },
@@ -1827,6 +2054,10 @@ export class HrmsPayrollRunsService {
         where: { workspaceId, status: { in: ['PENDING_REVIEW', 'APPROVED'] }, targetPeriodKey: { lte: run.periodKey } },
         include: { employee: { select: { id: true, employeeCode: true, fullName: true } } },
         orderBy: { createdAt: 'desc' },
+      }),
+      (this.prisma as any).hrmsAttendancePeriod.findUnique({
+        where: { workspaceId_periodKey: { workspaceId, periodKey: run.periodKey } },
+        select: { id: true, periodKey: true, status: true, version: true, snapshotHash: true, lockedAt: true },
       }),
     ]);
 
@@ -1837,14 +2068,16 @@ export class HrmsPayrollRunsService {
       attendanceCutoffAt: run.attendanceCutoffAt,
       attendanceReconciledAt: run.attendanceReconciledAt,
       attendanceReconciledById: run.attendanceReconciledById,
+      attendancePeriod: attendancePeriod || null,
       openDiscrepancies,
       pendingLeaves,
       pendingWorkforceRequests: pendingRequests,
       retroAdjustments,
       readyForFinalization:
-        !auth.state.features.attendanceModuleSubscribed ||
-        Boolean(run.attendanceReconciledAt) ||
-        openDiscrepancies.length === 0,
+        (!attendancePeriod || attendancePeriod.status === 'LOCKED') &&
+        (!auth.state.features.attendanceModuleSubscribed ||
+          Boolean(run.attendanceReconciledAt) ||
+          openDiscrepancies.length === 0),
     };
   }
 

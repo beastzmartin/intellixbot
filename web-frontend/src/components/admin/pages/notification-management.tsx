@@ -312,11 +312,10 @@ function ChannelsSection({ flash }: { flash: (t: 'ok' | 'err' | 'info', m: strin
                       flash(next ? 'err' : 'ok', `${ch.channel} emergency kill switch ${next ? 'ENGAGED' : 'CLEARED'}.`);
                       void load();
                     }}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
-                      ch.isForcedDisabled
-                        ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                        : 'bg-red-600 text-white hover:bg-red-700'
-                    }`}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${ch.isForcedDisabled
+                      ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                      : 'bg-red-600 text-white hover:bg-red-700'
+                      }`}
                   >
                     {ch.isForcedDisabled ? 'Restore Channel' : 'Emergency Disable'}
                   </button>
@@ -880,18 +879,7 @@ function PushSection({ flash }: { flash: (t: 'ok' | 'err' | 'info', m: string) =
   const [providers, setProviders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [webForm, setWebForm] = useState({ subject: 'mailto:support@taskflow.local', publicKey: '', privateKey: '', isEnabled: false });
-  const [mobileForm, setMobileForm] = useState({
-    credentialMode: 'SERVICE_ACCOUNT',
-    environment: 'production',
-    projectId: '',
-    serviceAccountEmail: '',
-    serviceAccountJson: '',
-    androidChannelId: 'general',
-    defaultTtlSeconds: '86400',
-    isEnabled: false,
-  });
-  const [mobileBusy, setMobileBusy] = useState<'' | 'save' | 'verify' | 'test'>('');
-  const [testResults, setTestResults] = useState<Array<{ deviceId: string; platform: string; deviceName: string | null; ok: boolean; message?: string }>>([]);
+  const [mobileForm, setMobileForm] = useState({ providerType: 'FCM', projectId: '', serviceAccountEmail: '', privateKeyPem: '', apnsBundleId: '', isEnabled: false });
 
   const load = async () => {
     setLoading(true);
@@ -909,13 +897,11 @@ function PushSection({ flash }: { flash: (t: 'ok' | 'err' | 'info', m: string) =
       const mp = mobList[0];
       if (mp) {
         setMobileForm({
-          credentialMode: mp.config?.credentialMode || 'SERVICE_ACCOUNT',
-          environment: mp.config?.environment || 'production',
+          providerType: mp.config?.providerType || 'FCM',
           projectId: mp.config?.projectId || '',
           serviceAccountEmail: mp.config?.serviceAccountEmail || '',
-          serviceAccountJson: '',
-          androidChannelId: mp.config?.androidChannelId || 'general',
-          defaultTtlSeconds: String(mp.config?.defaultTtlSeconds ?? 86400),
+          privateKeyPem: '',
+          apnsBundleId: mp.config?.apnsBundleId || '',
           isEnabled: mp.isEnabled,
         });
       }
@@ -972,137 +958,32 @@ function PushSection({ flash }: { flash: (t: 'ok' | 'err' | 'info', m: string) =
         </Panel>
 
         <Panel
-          title="Firebase Cloud Messaging"
-          hint="Android and iOS apps (and Chrome) receive push through FCM. iOS needs your APNs key uploaded in the Firebase console."
+          title="Mobile App Push (FCM / APNs)"
+          hint="Stays disabled until Mobile Master Prompt build & FCM/APNs credentials are provided."
         >
           <div className="space-y-3">
-            <Facts
-              items={[
-                ['Status', mp?.status || 'DISABLED'],
-                ['Private key', mp?.credentialHints?.privateKeyPem || 'Not set'],
-                ['Last check', mp?.lastTestedAt ? `${mp.lastTestStatus === 'SUCCESS' ? 'Passed' : 'Failed'} ${new Date(mp.lastTestedAt).toLocaleString()}` : 'Never'],
-              ]}
-            />
-            {mp?.lastError && <p className="rounded bg-red-50 px-2 py-1 text-xs text-red-700 dark:bg-red-950 dark:text-red-300">{mp.lastError}</p>}
-            <Choice
-              name="Credentials"
-              value={mobileForm.credentialMode}
-              onChange={(v) => setMobileForm({ ...mobileForm, credentialMode: v })}
-              options={[['SERVICE_ACCOUNT', 'Service account key'], ['ADC_METADATA', 'Application Default Credentials (Google Cloud host)']]}
-            />
-            <Choice
-              name="Environment"
-              value={mobileForm.environment}
-              onChange={(v) => setMobileForm({ ...mobileForm, environment: v })}
-              options={[['production', 'Production'], ['staging', 'Staging'], ['development', 'Development']]}
-            />
-            <Field name="Firebase project ID" value={mobileForm.projectId} onChange={(v) => setMobileForm({ ...mobileForm, projectId: v })} />
-            {mobileForm.credentialMode === 'SERVICE_ACCOUNT' && (
-              <>
-                <Field name="Service account email" value={mobileForm.serviceAccountEmail} onChange={(v) => setMobileForm({ ...mobileForm, serviceAccountEmail: v })} />
-                <label className="block text-xs">
-                  <span className="mb-1 block font-medium">Service account key file (JSON) — paste to replace the stored key</span>
-                  <textarea
-                    value={mobileForm.serviceAccountJson}
-                    onChange={(e) => setMobileForm({ ...mobileForm, serviceAccountJson: e.target.value })}
-                    rows={3}
-                    aria-label="Service account key file (JSON)"
-                    autoComplete="off"
-                    spellCheck={false}
-                    placeholder='{"type": "service_account", ...}'
-                    className="w-full rounded border border-slate-300 px-2 py-1 font-mono text-[11px] dark:border-slate-700 dark:bg-slate-900"
-                  />
-                  <span className="mt-1 block text-[11px] text-slate-500">The key is encrypted on the server and never shown again.</span>
-                </label>
-              </>
-            )}
-            <Field name="Default Android channel" value={mobileForm.androidChannelId} onChange={(v) => setMobileForm({ ...mobileForm, androidChannelId: v })} />
-            <Field name="Default time to live (seconds)" value={mobileForm.defaultTtlSeconds} onChange={(v) => setMobileForm({ ...mobileForm, defaultTtlSeconds: v })} />
-            <Check name="Enable mobile push" checked={mobileForm.isEnabled} onChange={(v) => setMobileForm({ ...mobileForm, isEnabled: v })} />
-            <div className="flex flex-wrap gap-2">
-              <button
-                disabled={!mp || mobileBusy !== ''}
-                onClick={async () => {
-                  if (!mp) return;
-                  setMobileBusy('save');
-                  try {
-                    await platformNotificationsApi.updateProvider(mp.id, {
-                      isEnabled: mobileForm.isEnabled,
-                      config: {
-                        providerType: 'FCM',
-                        credentialMode: mobileForm.credentialMode,
-                        environment: mobileForm.environment,
-                        projectId: mobileForm.projectId.trim(),
-                        serviceAccountEmail: mobileForm.serviceAccountEmail.trim(),
-                        androidChannelId: mobileForm.androidChannelId.trim(),
-                        defaultTtlSeconds: Number(mobileForm.defaultTtlSeconds) || 86400,
-                      },
-                      ...(mobileForm.serviceAccountJson.trim() ? { credentials: { serviceAccountJson: mobileForm.serviceAccountJson.trim() } } : {}),
-                    });
-                    flash('ok', 'Saved Firebase settings.');
-                    void load();
-                  } catch (e: any) {
-                    flash('err', e?.message || 'Firebase settings could not be saved.');
-                  } finally {
-                    setMobileBusy('');
-                  }
-                }}
-                className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-60"
-              >
-                {mobileBusy === 'save' ? 'Saving…' : 'Save'}
-              </button>
-              <button
-                disabled={!mp || mobileBusy !== ''}
-                onClick={async () => {
-                  if (!mp) return;
-                  setMobileBusy('verify');
-                  try {
-                    const r = await platformNotificationsApi.testProviderConnection(mp.id);
-                    flash(r.ok ? 'ok' : 'err', r.message || (r.ok ? 'Firebase accepted the credentials.' : 'Firebase rejected the credentials.'));
-                    void load();
-                  } catch (e: any) {
-                    flash('err', e?.message || 'Connection check failed.');
-                  } finally {
-                    setMobileBusy('');
-                  }
-                }}
-                className="rounded-lg border px-3 py-2 text-xs font-medium disabled:opacity-60"
-              >
-                {mobileBusy === 'verify' ? 'Checking…' : 'Check connection'}
-              </button>
-              <button
-                disabled={!mp || mobileBusy !== ''}
-                onClick={async () => {
-                  if (!mp) return;
-                  setMobileBusy('test');
-                  try {
-                    const r = await platformNotificationsApi.sendTestPush(mp.id);
-                    setTestResults(r.results || []);
-                    flash(r.ok ? 'ok' : 'err', r.message);
-                  } catch (e: any) {
-                    flash('err', e?.message || 'Test push failed.');
-                  } finally {
-                    setMobileBusy('');
-                  }
-                }}
-                className="rounded-lg border px-3 py-2 text-xs font-medium disabled:opacity-60"
-              >
-                {mobileBusy === 'test' ? 'Sending…' : 'Send test to my devices'}
-              </button>
-            </div>
-            {testResults.length > 0 && (
-              <ul className="space-y-1 text-xs">
-                {testResults.map((t) => (
-                  <li key={t.deviceId} className="flex justify-between gap-2">
-                    <span>{t.deviceName || t.platform}</span>
-                    <span className={t.ok ? 'text-emerald-600' : 'text-red-600'}>{t.message || (t.ok ? 'Accepted' : 'Failed')}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <p className="text-[11px] text-slate-500">
-              "Accepted" means Firebase took the message. A push counts as delivered only when the app confirms it arrived.
-            </p>
+            <Facts items={[['Status', mp?.status || 'DISABLED'], ['Service Key PEM', mp?.credentialHints?.privateKeyPem || 'Not set']]} />
+            <Choice name="Provider Type" value={mobileForm.providerType} onChange={(v) => setMobileForm({ ...mobileForm, providerType: v })} options={[['FCM', 'Firebase Cloud Messaging (Android/iOS)'], ['APNS', 'Apple Push Notification Service']]} />
+            <Field name="Firebase Project ID" value={mobileForm.projectId} onChange={(v) => setMobileForm({ ...mobileForm, projectId: v })} />
+            <Field name="Service Account Email" value={mobileForm.serviceAccountEmail} onChange={(v) => setMobileForm({ ...mobileForm, serviceAccountEmail: v })} />
+            <Field name="Service Account Private Key PEM" type="password" value={mobileForm.privateKeyPem} onChange={(v) => setMobileForm({ ...mobileForm, privateKeyPem: v })} />
+            <Field name="APNs Bundle ID (optional)" value={mobileForm.apnsBundleId} onChange={(v) => setMobileForm({ ...mobileForm, apnsBundleId: v })} />
+            <Check name="Enable Mobile Push Channel" checked={mobileForm.isEnabled} onChange={(v) => setMobileForm({ ...mobileForm, isEnabled: v })} />
+            <button
+              onClick={async () => {
+                if (!mp) return;
+                await platformNotificationsApi.updateProvider(mp.id, {
+                  isEnabled: mobileForm.isEnabled,
+                  config: { providerType: mobileForm.providerType, projectId: mobileForm.projectId, serviceAccountEmail: mobileForm.serviceAccountEmail, apnsBundleId: mobileForm.apnsBundleId },
+                  ...(mobileForm.privateKeyPem ? { credentials: { privateKeyPem: mobileForm.privateKeyPem } } : {}),
+                });
+                flash('ok', 'Saved Mobile Push configuration.');
+                void load();
+              }}
+              className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white"
+            >
+              Save Mobile Push Config
+            </button>
           </div>
         </Panel>
       </div>
@@ -1402,12 +1283,14 @@ function QueueSection({ flash }: { flash: (t: 'ok' | 'err' | 'info', m: string) 
             { key: 'status', name: 'Status', render: (r) => <Status value={r.status} /> },
             { key: 'retry', name: 'Retries', render: (r) => `${r.retryCount}/${r.maxRetries}` },
             { key: 'sched', name: 'Next Run', render: (r) => when(r.nextRetryAt || r.scheduledFor || r.createdAt) },
-            { key: 'act', name: '', render: (r) => (
-              <div className="flex gap-2">
-                <button onClick={async () => { await platformNotificationsApi.retryDelivery(r.id); void load(); }} className="text-xs text-indigo-600 underline">Send Now</button>
-                <button onClick={async () => { await platformNotificationsApi.cancelDelivery(r.id, 'Cancelled from Queue view'); void load(); }} className="text-xs text-red-600 underline">Cancel</button>
-              </div>
-            ) },
+            {
+              key: 'act', name: '', render: (r) => (
+                <div className="flex gap-2">
+                  <button onClick={async () => { await platformNotificationsApi.retryDelivery(r.id); void load(); }} className="text-xs text-indigo-600 underline">Send Now</button>
+                  <button onClick={async () => { await platformNotificationsApi.cancelDelivery(r.id, 'Cancelled from Queue view'); void load(); }} className="text-xs text-red-600 underline">Cancel</button>
+                </div>
+              )
+            },
           ]}
         />
       </Panel>
@@ -1468,10 +1351,22 @@ function DeliveriesSection({ flash, failedOnly }: { flash: (t: 'ok' | 'err' | 'i
         columns={[
           { key: 'ev', name: 'Event & Channel', render: (r) => <div><div className="font-medium">{r.eventKey}</div><div className="text-xs text-slate-500">{r.channel} · {r.recipientMasked}</div></div> },
           { key: 'status', name: 'Status', render: (r) => <Status value={r.status} /> },
+          {
+            key: 'billing',
+            name: 'Channel Billing',
+            render: (r) => (
+              <div className="text-xs">
+                <div className="font-medium">{r.isWorkspaceOwnedChannel ? 'Workspace-Owned (0 fee)' : (r.billingMode || 'FREE')}</div>
+                {Number(r.billingAmountMinor || 0) > 0 && (
+                  <div className="tabular-nums text-slate-500">{r.billingCurrency || ''} {(Number(r.billingAmountMinor) / 100).toFixed(2)}</div>
+                )}
+              </div>
+            ),
+          },
           { key: 'err', name: 'Message / Error', render: (r) => r.errorMessage || r.providerMessageId || '—' },
           { key: 'at', name: 'Created', render: (r) => when(r.createdAt) },
           { key: 'act', name: '', render: (r) => (
-            <button onClick={async (e) => { e.stopPropagation(); await platformNotificationsApi.retryDelivery(r.id); flash('ok', 'Retried delivery.'); void load(); }} className="text-xs text-indigo-600 underline">
+            <button type="button" onClick={async (e) => { e.stopPropagation(); await platformNotificationsApi.retryDelivery(r.id); flash('ok', 'Retried delivery.'); void load(); }} className="text-xs text-indigo-600 underline">
               Retry
             </button>
           ) },
@@ -1486,6 +1381,10 @@ function DeliveriesSection({ flash, failedOnly }: { flash: (t: 'ok' | 'err' | 'i
                 ['Status', <Status key="s" value={selected.status} />],
                 ['Recipient (Masked)', selected.recipientMasked],
                 ['Provider Key', selected.providerKey || '—'],
+                ['Billing Mode', selected.isWorkspaceOwnedChannel ? 'Workspace-Owned Channel (Zero Platform Fee)' : (selected.billingMode || 'FREE')],
+                ['Billed Charge', Number(selected.billingAmountMinor || 0) > 0 ? `${selected.billingCurrency || ''} ${(Number(selected.billingAmountMinor) / 100).toFixed(2)}` : '0 (No platform fee)'],
+                ['Wallet Hold Ref', selected.holdReference || '—'],
+                ['Wallet Transaction Ref', selected.walletTransactionRef || '—'],
                 ['Provider Message ID', selected.providerMessageId || '—'],
                 ['Error Category', selected.errorCategory || '—'],
                 ['Error Detail', selected.errorMessage || '—'],

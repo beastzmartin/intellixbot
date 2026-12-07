@@ -107,6 +107,12 @@ export const saasApi = {
   details: (w: string, d: object) => apiClient<any>(`/workspaces/${w}/billing/details`, { method: 'PATCH', body: JSON.stringify(d) }),
   payment: (w: string, id: string) => get<Checkout>(`/workspaces/${w}/billing/payments/${id}`),
   ledger: (w: string) => get<any[]>(`/workspaces/${w}/billing/wallet`),
+  spendControls: (w: string) => get<Record<'AUTOMATION' | 'NOTIFICATION', any>>(`/workspaces/${w}/billing/spend-controls`),
+  updateSpendControl: (
+    w: string,
+    scope: 'AUTOMATION' | 'NOTIFICATION',
+    body: { paused?: boolean; pausedReason?: string | null; monthlyBudgetMinor?: number | null },
+  ) => apiClient<any>(`/workspaces/${w}/billing/spend-controls/${scope}`, { method: 'PUT', body: JSON.stringify(body) }),
 
   tickets: () => get<any[]>('/support/tickets'),
   ticket: (id: string) => get<any>(`/support/tickets/${id}`),

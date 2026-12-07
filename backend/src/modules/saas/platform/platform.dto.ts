@@ -232,3 +232,27 @@ export class AuthLogQueryDto extends ListQuery {
   @ApiPropertyOptional() @IsOptional() @IsIn(['SUCCESS', 'FAILURE']) result?: 'SUCCESS' | 'FAILURE';
   @ApiPropertyOptional() @IsOptional() @IsIn(['true', 'false']) suspicious?: 'true' | 'false';
 }
+
+export const ATTENDANCE_PLATFORM_METHODS = [
+  'WEB',
+  'MOBILE',
+  'GPS',
+  'QR',
+  'SELFIE',
+  'OFFLINE_SYNC',
+  'MANUAL',
+  'BIOMETRIC_WEBHOOK',
+] as const;
+
+export class UpdateAttendancePlatformDto extends ReasonDto {
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() @bool() enabled?: boolean;
+  @ApiPropertyOptional({ isArray: true })
+  @IsOptional()
+  @IsArray()
+  @IsIn(ATTENDANCE_PLATFORM_METHODS, { each: true })
+  allowedMethods?: string[];
+  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(720) defaultOfflineMaxHours?: number;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() @bool() locationConsentRequired?: boolean;
+  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(3650) maxLocationRetentionDays?: number;
+  @ApiPropertyOptional() @IsOptional() @IsIn(['INHERIT', 'READ_ONLY', 'BLOCKED']) expiredAccess?: 'INHERIT' | 'READ_ONLY' | 'BLOCKED';
+}

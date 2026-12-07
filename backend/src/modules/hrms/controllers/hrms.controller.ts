@@ -45,25 +45,49 @@ import {
   UpsertLegalEntityDto,
 } from '../dto/hrms.dto';
 import { HrmsAccessService } from '../services/hrms-access.service';
+import { HrmsAttendancePeriodService } from '../services/hrms-attendance-period.service';
 import { HrmsAuditService } from '../services/hrms-audit.service';
 import { HrmsDocumentsService } from '../services/hrms-documents.service';
 import { HrmsEmployeesService } from '../services/hrms-employees.service';
 import { HrmsLeaveService } from '../services/hrms-leave.service';
 import { HrmsOrgService } from '../services/hrms-org.service';
 import { HrmsPoliciesService } from '../services/hrms-policies.service';
+import { HrmsSchedulingService } from '../services/hrms-scheduling.service';
 import { HrmsSettingsService } from '../services/hrms-settings.service';
 import { HrmsShiftsHolidaysService } from '../services/hrms-shifts-holidays.service';
+import {
+  AcknowledgeRosterDto,
+  AssignOpenShiftDto,
+  BulkAssignRosterDto,
+  ClaimOpenShiftDto,
+  CopyRosterPeriodDto,
+  CreateOpenShiftDto,
+  DuplicateShiftDto,
+  GenerateRotationScheduleDto,
+  PeerRespondSwapDto,
+  PublishRosterDto,
+  SaveRosterDraftBatchDto,
+  UpdateSchedulingConfigDto,
+  UpdateShiftStatusDto,
+  UpsertEmployeeAvailabilityDto,
+  UpsertRotationPatternDto,
+  UpsertStaffingRequirementDto,
+} from '../dto/hrms-scheduling.dto';
 import {
   AcknowledgeWorkforcePolicyDto,
   AdjustLeaveBalanceDto,
   ApplyHrmsLeaveDto,
+  AttendancePeriodActionDto,
   BulkImportHrmsAttendanceDto,
   CreateBlackoutDateDto,
   CreateShiftAssignmentDto,
   CreateWorkforceRequestDto,
+  DecideAttendancePeriodDto,
   DecideHrmsLeaveDto,
   EncashLeaveDto,
   ExtendHrmsLeaveDto,
+  PrepareAttendancePeriodDto,
+  ReopenAttendancePeriodDto,
   RunAccrualOrCarryForwardDto,
   UpsertHolidayCalendarDto,
   UpsertHolidayDto,
@@ -88,7 +112,9 @@ export class HrmsController {
     private readonly audit: HrmsAuditService,
     private readonly leave: HrmsLeaveService,
     private readonly shiftsHolidays: HrmsShiftsHolidaysService,
+    private readonly scheduling: HrmsSchedulingService,
     private readonly policies: HrmsPoliciesService,
+    private readonly attendancePeriods: HrmsAttendancePeriodService,
   ) {}
 
   // --- Status & Dashboard ---
@@ -990,9 +1016,17 @@ export class HrmsController {
   }
 
   @Get('shifts')
-  @ApiOperation({ summary: 'List configured shift definitions (fixed, flexible, rotational, overnight, split)' })
-  async listShifts(@CurrentUser('id') userId: string, @Param('workspaceId') workspaceId: string) {
-    return this.shiftsHolidays.listShifts(userId, workspaceId);
+  @ApiOperation({ summary: 'List configured shift definitions (fixed, flexible, rotational, overnight, split, part-time, temporary, custom)' })
+  async listShifts(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query('status') status?: string,
+    @Query('search') search?: string,
+    @Query('shiftType') shiftType?: string,
+    @Query('branchId') branchId?: string,
+    @Query('departmentId') departmentId?: string,
+  ) {
+    return this.shiftsHolidays.listShifts(userId, workspaceId, { status, search, shiftType, branchId, departmentId });
   }
 
   @Post('shifts')
@@ -1003,17 +1037,6 @@ export class HrmsController {
     @Body() dto: UpsertShiftDefinitionDto,
   ) {
     return this.shiftsHolidays.upsertShift(userId, workspaceId, dto);
-  }
-
-  @Put('shifts/:id')
-  @ApiOperation({ summary: 'Update a shift definition' })
-  async updateShift(
-    @CurrentUser('id') userId: string,
-    @Param('workspaceId') workspaceId: string,
-    @Param('id') id: string,
-    @Body() dto: UpsertShiftDefinitionDto,
-  ) {
-    return this.shiftsHolidays.upsertShift(userId, workspaceId, dto, id);
   }
 
   @Get('shifts/assignments')
@@ -1032,17 +1055,81 @@ export class HrmsController {
     return this.shiftsHolidays.assignShift(userId, workspaceId, dto);
   }
 
+  @Put('shifts/:id')
+  @ApiOperation({ summary: 'Update a shift definition' })
+  async updateShift(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('id') id: string,
+    @Body() dto: UpsertShiftDefinitionDto,
+  ) {
+    return this.shiftsHolidays.upsertShift(userId, workspaceId, dto, id);
+  }
+
+  @Post('shifts/:id/duplicate')
+  @ApiOperation({ summary: 'Duplicate a shift definition into a new draft or active shift' })
+  async duplicateShift(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('id') id: string,
+    @Body() dto: DuplicateShiftDto,
+  ) {
+    return this.shiftsHolidays.duplicateShift(userId, workspaceId, id, dto);
+  }
+
+  @Patch('shifts/:id/status')
+  @ApiOperation({ summary: 'Transition shift template status (DRAFT, ACTIVE, ARCHIVED)' })
+  async updateShiftStatus(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('id') id: string,
+    @Body() dto: UpdateShiftStatusDto,
+  ) {
+    return this.shiftsHolidays.updateShiftStatus(userId, workspaceId, id, dto);
+  }
+
+  @Get('shifts/:id/versions')
+  @ApiOperation({ summary: 'List immutable shift version history snapshots' })
+  async listShiftVersions(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('id') id: string,
+  ) {
+    return this.shiftsHolidays.listShiftVersions(userId, workspaceId, id);
+  }
+
   @Get('roster')
-  @ApiOperation({ summary: 'Get weekly/multi-day employee shift roster integrating holidays and approved leaves' })
+  @ApiOperation({ summary: 'Get daily/weekly/monthly employee shift roster integrating rotations, holidays and approved leaves' })
   async getWeeklyRoster(
     @CurrentUser('id') userId: string,
     @Param('workspaceId') workspaceId: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
+    @Query('view') view?: string,
+    @Query('groupBy') groupBy?: string,
     @Query('departmentId') departmentId?: string,
     @Query('branchId') branchId?: string,
+    @Query('teamId') teamId?: string,
+    @Query('shiftId') shiftId?: string,
+    @Query('search') search?: string,
+    @Query('includeDrafts') includeDrafts?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
   ) {
-    return this.shiftsHolidays.getWeeklyRoster(userId, workspaceId, { from, to, departmentId, branchId });
+    return this.shiftsHolidays.getWeeklyRoster(userId, workspaceId, {
+      from,
+      to,
+      view,
+      groupBy,
+      departmentId,
+      branchId,
+      teamId,
+      shiftId,
+      search,
+      includeDrafts,
+      page,
+      limit,
+    });
   }
 
   @Put('roster')
@@ -1053,6 +1140,327 @@ export class HrmsController {
     @Body() dto: UpsertRosterEntryDto,
   ) {
     return this.shiftsHolidays.upsertRosterEntry(userId, workspaceId, dto);
+  }
+
+  @Post('roster/bulk-assign')
+  @ApiOperation({ summary: 'Bulk assign shift/off/work-mode across multiple employees and dates' })
+  async bulkAssignRoster(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: BulkAssignRosterDto,
+  ) {
+    return this.scheduling.bulkAssignRoster(userId, workspaceId, dto);
+  }
+
+  @Post('roster/copy')
+  @ApiOperation({ summary: 'Copy roster schedule from one week/period into another' })
+  async copyRosterPeriod(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: CopyRosterPeriodDto,
+  ) {
+    return this.scheduling.copyRosterPeriod(userId, workspaceId, dto);
+  }
+
+  @Post('roster/draft-batch')
+  @ApiOperation({ summary: 'Save planner roster cell edits into unpublished draft state' })
+  async saveDraftBatch(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: SaveRosterDraftBatchDto,
+  ) {
+    return this.scheduling.saveDraftBatch(userId, workspaceId, dto);
+  }
+
+  @Get('roster/publish-diff')
+  @ApiOperation({ summary: 'Preview unpublished roster draft diff and scheduling conflicts prior to publishing' })
+  async getPublicationDiff(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query('from') from: string,
+    @Query('to') to: string,
+    @Query('departmentId') departmentId?: string,
+    @Query('branchId') branchId?: string,
+  ) {
+    return this.scheduling.getPublicationDiff(userId, workspaceId, { from, to, departmentId, branchId });
+  }
+
+  @Post('roster/publish')
+  @ApiOperation({ summary: 'Publish drafted roster immediately or schedule future release and notify impacted employees' })
+  async publishRoster(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: PublishRosterDto,
+  ) {
+    return this.scheduling.publishRoster(userId, workspaceId, dto);
+  }
+
+  @Get('roster/publications')
+  @ApiOperation({ summary: 'List roster publication history & versions' })
+  async listPublications(@CurrentUser('id') userId: string, @Param('workspaceId') workspaceId: string) {
+    return this.scheduling.listPublications(userId, workspaceId);
+  }
+
+  @Post('roster/acknowledge')
+  @ApiOperation({ summary: 'Acknowledge published roster schedule as an employee' })
+  async acknowledgeRoster(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: AcknowledgeRosterDto,
+  ) {
+    return this.scheduling.acknowledgeRoster(userId, workspaceId, dto);
+  }
+
+  @Get('scheduling/config')
+  @ApiOperation({ summary: 'Get workspace scheduling compliance and swap configuration' })
+  async getSchedulingConfig(@CurrentUser('id') userId: string, @Param('workspaceId') workspaceId: string) {
+    return this.scheduling.getSchedulingConfig(userId, workspaceId);
+  }
+
+  @Put('scheduling/config')
+  @ApiOperation({ summary: 'Update workspace scheduling compliance and swap configuration' })
+  async updateSchedulingConfig(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: UpdateSchedulingConfigDto,
+  ) {
+    return this.scheduling.updateSchedulingConfig(userId, workspaceId, dto);
+  }
+
+  @Get('scheduling/rotations')
+  @ApiOperation({ summary: 'List shift rotation patterns' })
+  async listRotationPatterns(@CurrentUser('id') userId: string, @Param('workspaceId') workspaceId: string) {
+    return this.scheduling.listRotationPatterns(userId, workspaceId);
+  }
+
+  @Post('scheduling/rotations')
+  @ApiOperation({ summary: 'Create a shift rotation pattern' })
+  async createRotationPattern(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: UpsertRotationPatternDto,
+  ) {
+    return this.scheduling.upsertRotationPattern(userId, workspaceId, dto);
+  }
+
+  @Put('scheduling/rotations/:id')
+  @ApiOperation({ summary: 'Update a shift rotation pattern' })
+  async updateRotationPattern(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('id') id: string,
+    @Body() dto: UpsertRotationPatternDto,
+  ) {
+    return this.scheduling.upsertRotationPattern(userId, workspaceId, dto, id);
+  }
+
+  @Post('scheduling/rotations/preview')
+  @ApiOperation({ summary: 'Preview deterministic rotation expansion and conflicts without writing' })
+  async previewRotationSchedule(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: GenerateRotationScheduleDto,
+  ) {
+    return this.scheduling.previewRotationSchedule(userId, workspaceId, dto);
+  }
+
+  @Post('scheduling/rotations/apply')
+  @ApiOperation({ summary: 'Idempotently apply rotation pattern slots into roster while honoring locked manual overrides' })
+  async applyRotationSchedule(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: GenerateRotationScheduleDto,
+  ) {
+    return this.scheduling.applyRotationSchedule(userId, workspaceId, dto);
+  }
+
+  @Get('scheduling/staffing-requirements')
+  @ApiOperation({ summary: 'List staffing coverage minimum and target rules' })
+  async listStaffingRequirements(@CurrentUser('id') userId: string, @Param('workspaceId') workspaceId: string) {
+    return this.scheduling.listStaffingRequirements(userId, workspaceId);
+  }
+
+  @Post('scheduling/staffing-requirements')
+  @ApiOperation({ summary: 'Create a staffing coverage rule' })
+  async createStaffingRequirement(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: UpsertStaffingRequirementDto,
+  ) {
+    return this.scheduling.upsertStaffingRequirement(userId, workspaceId, dto);
+  }
+
+  @Put('scheduling/staffing-requirements/:id')
+  @ApiOperation({ summary: 'Update a staffing coverage rule' })
+  async updateStaffingRequirement(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('id') id: string,
+    @Body() dto: UpsertStaffingRequirementDto,
+  ) {
+    return this.scheduling.upsertStaffingRequirement(userId, workspaceId, dto, id);
+  }
+
+  @Delete('scheduling/staffing-requirements/:id')
+  @ApiOperation({ summary: 'Delete a staffing coverage rule' })
+  async deleteStaffingRequirement(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('id') id: string,
+  ) {
+    return this.scheduling.deleteStaffingRequirement(userId, workspaceId, id);
+  }
+
+  @Get('scheduling/coverage')
+  @ApiOperation({ summary: 'Get branch/department/shift staffing coverage and shortage report' })
+  async getStaffingCoverage(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('branchId') branchId?: string,
+    @Query('departmentId') departmentId?: string,
+    @Query('teamId') teamId?: string,
+    @Query('shiftId') shiftId?: string,
+  ) {
+    return this.scheduling.getStaffingCoverage(userId, workspaceId, { from, to, branchId, departmentId, teamId, shiftId });
+  }
+
+  @Get('scheduling/suggest-candidates')
+  @ApiOperation({ summary: 'Suggest ranked eligible candidates deterministically for an open or understaffed slot' })
+  async suggestCandidates(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query('date') date: string,
+    @Query('shiftId') shiftId: string,
+    @Query('branchId') branchId?: string,
+    @Query('departmentId') departmentId?: string,
+    @Query('teamId') teamId?: string,
+    @Query('designationId') designationId?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.scheduling.suggestCandidatesForSlot(userId, workspaceId, {
+      date,
+      shiftId,
+      branchId,
+      departmentId,
+      teamId,
+      designationId,
+      limit: limit ? Number(limit) : undefined,
+    });
+  }
+
+  @Get('scheduling/open-shifts')
+  @ApiOperation({ summary: 'List open and emergency shift slots' })
+  async listOpenShifts(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('status') status?: string,
+    @Query('departmentId') departmentId?: string,
+    @Query('branchId') branchId?: string,
+  ) {
+    return this.scheduling.listOpenShifts(userId, workspaceId, { from, to, status, departmentId, branchId });
+  }
+
+  @Post('scheduling/open-shifts')
+  @ApiOperation({ summary: 'Post an open or emergency shift slot' })
+  async createOpenShift(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: CreateOpenShiftDto,
+  ) {
+    return this.scheduling.createOpenShift(userId, workspaceId, dto);
+  }
+
+  @Post('scheduling/open-shifts/:id/claim')
+  @ApiOperation({ summary: 'Claim or volunteer for an open shift (concurrency-safe atomic claim or approval request)' })
+  async claimOpenShift(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('id') id: string,
+    @Body() dto: ClaimOpenShiftDto,
+  ) {
+    return this.scheduling.claimOpenShift(userId, workspaceId, id, dto);
+  }
+
+  @Post('scheduling/open-shifts/:id/assign')
+  @ApiOperation({ summary: 'Directly assign an employee to fill an open shift slot' })
+  async assignOpenShift(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('id') id: string,
+    @Body() dto: AssignOpenShiftDto,
+  ) {
+    return this.scheduling.assignOpenShift(userId, workspaceId, id, dto);
+  }
+
+  @Post('scheduling/open-shifts/:id/cancel')
+  @ApiOperation({ summary: 'Cancel an open shift slot' })
+  async cancelOpenShift(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('id') id: string,
+  ) {
+    return this.scheduling.cancelOpenShift(userId, workspaceId, id);
+  }
+
+  @Get('scheduling/availability/me')
+  @ApiOperation({ summary: 'Get employee own availability & shift preferences' })
+  async getMyAvailability(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query('employeeId') employeeId?: string,
+  ) {
+    return this.scheduling.getAvailability(userId, workspaceId, employeeId);
+  }
+
+  @Put('scheduling/availability/me')
+  @ApiOperation({ summary: 'Update employee availability & shift preferences' })
+  async upsertMyAvailability(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: UpsertEmployeeAvailabilityDto,
+  ) {
+    return this.scheduling.upsertAvailability(userId, workspaceId, dto);
+  }
+
+  @Get('scheduling/availability/team')
+  @ApiOperation({ summary: 'List team availability & preferences within caller RBAC scope' })
+  async listTeamAvailability(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query('departmentId') departmentId?: string,
+    @Query('branchId') branchId?: string,
+  ) {
+    return this.scheduling.listTeamAvailability(userId, workspaceId, { departmentId, branchId });
+  }
+
+  @Get('scheduling/conflicts')
+  @ApiOperation({ summary: 'Scan roster window for overlaps, rest-gap, leave, holiday and policy conflicts' })
+  async getConflictCenter(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('departmentId') departmentId?: string,
+    @Query('branchId') branchId?: string,
+  ) {
+    return this.scheduling.getConflictCenter(userId, workspaceId, { from, to, departmentId, branchId });
+  }
+
+  @Get('scheduling/analytics')
+  @ApiOperation({ summary: 'Get workforce scheduling adherence, coverage, workload & conflict analytics' })
+  async getSchedulingAnalytics(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('departmentId') departmentId?: string,
+    @Query('branchId') branchId?: string,
+  ) {
+    return this.scheduling.getSchedulingAnalytics(userId, workspaceId, { from, to, departmentId, branchId });
   }
 
   @Get('workforce-requests')
@@ -1100,6 +1508,28 @@ export class HrmsController {
     return this.shiftsHolidays.decideWorkforceRequest(userId, workspaceId, id, 'REJECT', dto?.comment);
   }
 
+  @Post('workforce-requests/:id/peer-respond')
+  @ApiOperation({ summary: 'Peer accept or decline a shift swap / replacement request before manager approval' })
+  async peerRespondWorkforceRequest(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('id') id: string,
+    @Body() dto: PeerRespondSwapDto,
+  ) {
+    return this.shiftsHolidays.peerRespondWorkforceRequest(userId, workspaceId, id, dto.decision === 'ACCEPT', dto.comment);
+  }
+
+  @Post('workforce-requests/:id/withdraw')
+  @ApiOperation({ summary: 'Withdraw a pending workforce request submitted by the caller' })
+  async withdrawWorkforceRequest(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('id') id: string,
+    @Body() dto: DecideHrmsLeaveDto,
+  ) {
+    return this.shiftsHolidays.withdrawWorkforceRequest(userId, workspaceId, id, dto?.comment);
+  }
+
   @Get('attendance/overview')
   @ApiOperation({ summary: 'Get attendance records and Attendance module subscription sync status' })
   async getAttendanceOverview(
@@ -1131,6 +1561,107 @@ export class HrmsController {
     @Body() dto: BulkImportHrmsAttendanceDto,
   ) {
     return this.shiftsHolidays.importManualAttendance(userId, workspaceId, dto);
+  }
+
+  @Post('employees/sync-workspace')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Idempotently sync active workspace members to HRMS employees and backfill Attendance 2.0 records' })
+  async syncWorkspaceEmployees(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query('lookbackDays') lookbackDays?: string,
+  ) {
+    return this.employees.syncWorkspaceMembershipsAndAttendance(
+      userId,
+      workspaceId,
+      lookbackDays ? Number(lookbackDays) : 30,
+    );
+  }
+
+  @Get('attendance-periods')
+  @ApiOperation({ summary: 'List monthly HRMS attendance closing periods and lock snapshots' })
+  async listAttendancePeriods(@CurrentUser('id') userId: string, @Param('workspaceId') workspaceId: string) {
+    return this.attendancePeriods.listPeriods(userId, workspaceId);
+  }
+
+  @Get('attendance-periods/:periodKey')
+  @ApiOperation({ summary: 'Get monthly attendance closing period details, blockers, and snapshot rows' })
+  async getAttendancePeriodDetail(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('periodKey') periodKey: string,
+  ) {
+    return this.attendancePeriods.getPeriodDetail(userId, workspaceId, periodKey);
+  }
+
+  @Post('attendance-periods/prepare')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Prepare or review monthly attendance summary and reconcile blockers prior to approval' })
+  async prepareAttendancePeriod(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: PrepareAttendancePeriodDto,
+  ) {
+    return this.attendancePeriods.prepareOrReviewPeriod(userId, workspaceId, dto.periodKey, dto.notes);
+  }
+
+  @Post('attendance-periods/:periodKey/submit')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Submit monthly attendance closing for approval workflow (blocks if unresolved discrepancies remain)' })
+  async submitAttendancePeriod(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('periodKey') periodKey: string,
+    @Body() dto?: AttendancePeriodActionDto,
+  ) {
+    return this.attendancePeriods.submitPeriodForApproval(userId, workspaceId, periodKey, dto?.comment);
+  }
+
+  @Post('attendance-periods/:periodKey/decide')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Approve or reject a submitted monthly attendance closing period' })
+  async decideAttendancePeriod(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('periodKey') periodKey: string,
+    @Body() dto: DecideAttendancePeriodDto,
+  ) {
+    return this.attendancePeriods.decidePeriodApproval(userId, workspaceId, periodKey, dto.decision, dto.comment);
+  }
+
+  @Post('attendance-periods/:periodKey/lock')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Lock an approved monthly attendance period and freeze immutable payroll-ready employee snapshots' })
+  async lockAttendancePeriod(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('periodKey') periodKey: string,
+  ) {
+    return this.attendancePeriods.lockPeriod(userId, workspaceId, periodKey);
+  }
+
+  @Post('attendance-periods/:periodKey/reopen')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Controlled reopen of a locked monthly attendance period with mandatory reason and version bump' })
+  async reopenAttendancePeriod(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('periodKey') periodKey: string,
+    @Body() dto: ReopenAttendancePeriodDto,
+  ) {
+    return this.attendancePeriods.reopenPeriod(userId, workspaceId, periodKey, dto.reason);
+  }
+
+  @Post('attendance/:recordId/comp-off')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Idempotently credit compensatory leave for working on a holiday or weekly off' })
+  async grantHolidayCompOff(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('recordId') recordId: string,
+    @Body() body?: { days?: number },
+  ) {
+    return this.shiftsHolidays.grantHolidayCompOff(userId, workspaceId, recordId, body?.days);
   }
 
   @Get('tasks/availability')

@@ -2662,6 +2662,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/attendance/privacy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Location Privacy Policy, Consent Status & Coordinate Retention Summary */
+        get: operations["HrController_getAttendancePrivacy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/location-consent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Grant or Withdraw Location Collection Consent for Attendance */
+        post: operations["HrController_updateAttendanceLocationConsent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/purge-expired-locations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Purge Expired Raw GPS Coordinates Beyond Retention Window */
+        post: operations["HrController_purgeExpiredAttendanceLocations"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspaceId}/attendance/corrections": {
         parameters: {
             query?: never;
@@ -2748,6 +2799,247 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/attendance/selfie": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload Private Attendance Selfie Verification Photo */
+        post: operations["HrController_uploadAttendanceSelfie"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/selfie/{assetId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Authorized Private Attendance Selfie Download */
+        get: operations["HrController_getAttendanceSelfie"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/offline-sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Synchronize Queued Offline Attendance Punches Idempotently */
+        post: operations["HrController_syncOfflineAttendance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/punch-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Immutable Raw Attendance Punch Events (Scope-Enforced) */
+        get: operations["HrController_listAttendancePunchEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/bulk-correct": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Bulk Regularize or Correct Multiple Attendance Records (Authorized & Audited) */
+        post: operations["HrController_bulkCorrectAttendance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/sweep-missing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Scan Recent Open Punches & Flag Overdue Missing-Punch Discrepancies */
+        post: operations["HrController_sweepMissingPunches"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/automation/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Attendance Automation Capabilities, Active Rules & Recent Events */
+        get: operations["HrController_getAttendanceAutomationOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/automation/sweep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run Attendance Automation Sweeps (Shift Reminders, Missing Checkouts & Repeated Exceptions) */
+        post: operations["HrController_runAttendanceAutomationSweep"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/qr-terminals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Office / Branch QR Attendance Terminals */
+        get: operations["HrController_listQrTerminals"];
+        put?: never;
+        /** Create Office / Branch QR Attendance Terminal */
+        post: operations["HrController_createQrTerminal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/qr-terminals/{terminalId}/toggle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Enable or Disable Office QR Terminal */
+        patch: operations["HrController_toggleQrTerminal"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/qr-terminals/{terminalId}/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Issue Expiring HMAC-Signed Office QR Code Token */
+        post: operations["HrController_issueQrToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/device-adapters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Registered Biometric / Device Push Adapters */
+        get: operations["HrController_listDeviceAdapters"];
+        put?: never;
+        /** Register Extensible Biometric / External Attendance Device Adapter */
+        post: operations["HrController_createDeviceAdapter"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Employee Biometric / Device Credential Mappings */
+        get: operations["HrController_listEmployeeCredentials"];
+        put?: never;
+        /** Enroll Employee Biometric Badge / Device ID Credential */
+        post: operations["HrController_enrollEmployeeCredential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/credentials/{credentialId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke Employee Biometric / Device Credential */
+        delete: operations["HrController_revokeEmployeeCredential"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspaceId}/leave-requests": {
         parameters: {
             query?: never;
@@ -2815,6 +3107,400 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/webhooks/attendance/{workspaceId}/{adapterId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ingest signed biometric or access-control attendance punches */
+        post: operations["AttendanceWebhookController_ingest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Workspace Attendance Policy Profiles & Assignment Conflicts */
+        get: operations["AttendancePoliciesController_listPolicies"];
+        put?: never;
+        /** Create New Attendance Policy Profile */
+        post: operations["AttendancePoliciesController_createPolicy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Built-in Reusable Attendance Policy Templates */
+        get: operations["AttendancePoliciesController_listTemplates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/metadata": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Organizational Scopes, Priority Order & Policy Options */
+        get: operations["AttendancePoliciesController_getMetadataOptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/my-allowances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Current Employee Effective Policy, Quotas & Monthly Allowances */
+        get: operations["AttendancePoliciesController_getMyAllowances"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/team-overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Manager Team Policy Assignments, Waivers & Exception Overview */
+        get: operations["AttendancePoliciesController_getTeamPolicyOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Workspace Attendance Policy Scope Assignments */
+        get: operations["AttendancePoliciesController_listAssignments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/priority-order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Workspace Policy Scope Priority Precedence */
+        put: operations["AttendancePoliciesController_updateScopePriorityOrder"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/waivers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Time-Bounded Employee Attendance Policy Waivers */
+        get: operations["AttendancePoliciesController_listWaivers"];
+        put?: never;
+        /** Create Time-Bounded Employee Attendance Policy Waiver */
+        post: operations["AttendancePoliciesController_createWaiver"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/waivers/{waiverId}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke Employee Attendance Policy Waiver */
+        post: operations["AttendancePoliciesController_revokeWaiver"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/effective/{employeeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inspect Resolved Effective Attendance Policy & Rule Precedence for Employee */
+        get: operations["AttendancePoliciesController_inspectEffectivePolicy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/simulate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run Side-Effect-Free What-If Attendance Policy Simulation */
+        post: operations["AttendancePoliciesController_simulatePolicy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/recalculate-unlocked": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview or Re-Evaluate Unlocked Attendance Days Under Policy Rules */
+        post: operations["AttendancePoliciesController_recalculateUnlocked"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/from-template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Attendance Policy from Built-In Template */
+        post: operations["AttendancePoliciesController_createFromTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/process-scheduled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Process Due Scheduled Attendance Policy Activations */
+        post: operations["AttendancePoliciesController_processScheduled"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/assignments/{assignmentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Attendance Policy Scope Assignment */
+        delete: operations["AttendancePoliciesController_deleteAssignment"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/{policyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Attendance Policy Profile, Versions & Assignments */
+        get: operations["AttendancePoliciesController_getPolicyDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Attendance Policy Profile Metadata & Default Designation */
+        patch: operations["AttendancePoliciesController_updatePolicyMeta"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/{policyId}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Archive Attendance Policy Profile */
+        post: operations["AttendancePoliciesController_archivePolicy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/{policyId}/duplicate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Duplicate Attendance Policy Profile into New Draft */
+        post: operations["AttendancePoliciesController_duplicatePolicy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/{policyId}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create New Immutable Version of Attendance Policy */
+        post: operations["AttendancePoliciesController_createVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/{policyId}/versions/{versionId}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Activate or Schedule Attendance Policy Version */
+        post: operations["AttendancePoliciesController_activateVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/{policyId}/assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Hierarchical Scope Assignment for Attendance Policy */
+        post: operations["AttendancePoliciesController_createAssignment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/policies/{policyId}/assignments/{assignmentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Hierarchical Scope Assignment for Attendance Policy */
+        patch: operations["AttendancePoliciesController_updateAssignment"];
         trace?: never;
     };
     "/api/v1/workspaces/{workspaceId}/clients": {
@@ -12436,28 +13122,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List configured shift definitions (fixed, flexible, rotational, overnight, split) */
+        /** List configured shift definitions (fixed, flexible, rotational, overnight, split, part-time, temporary, custom) */
         get: operations["HrmsController_listShifts"];
         put?: never;
         /** Create a shift definition */
         post: operations["HrmsController_createShift"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/hrms/shifts/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Update a shift definition */
-        put: operations["HrmsController_updateShift"];
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -12482,6 +13151,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/hrms/shifts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update a shift definition */
+        put: operations["HrmsController_updateShift"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/shifts/{id}/duplicate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Duplicate a shift definition into a new draft or active shift */
+        post: operations["HrmsController_duplicateShift"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/shifts/{id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Transition shift template status (DRAFT, ACTIVE, ARCHIVED) */
+        patch: operations["HrmsController_updateShiftStatus"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/shifts/{id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List immutable shift version history snapshots */
+        get: operations["HrmsController_listShiftVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspaceId}/hrms/roster": {
         parameters: {
             query?: never;
@@ -12489,10 +13226,424 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get weekly/multi-day employee shift roster integrating holidays and approved leaves */
+        /** Get daily/weekly/monthly employee shift roster integrating rotations, holidays and approved leaves */
         get: operations["HrmsController_getWeeklyRoster"];
         /** Upsert a single day roster entry for an employee */
         put: operations["HrmsController_upsertRosterEntry"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/roster/bulk-assign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Bulk assign shift/off/work-mode across multiple employees and dates */
+        post: operations["HrmsController_bulkAssignRoster"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/roster/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Copy roster schedule from one week/period into another */
+        post: operations["HrmsController_copyRosterPeriod"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/roster/draft-batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save planner roster cell edits into unpublished draft state */
+        post: operations["HrmsController_saveDraftBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/roster/publish-diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview unpublished roster draft diff and scheduling conflicts prior to publishing */
+        get: operations["HrmsController_getPublicationDiff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/roster/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publish drafted roster immediately or schedule future release and notify impacted employees */
+        post: operations["HrmsController_publishRoster"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/roster/publications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List roster publication history & versions */
+        get: operations["HrmsController_listPublications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/roster/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Acknowledge published roster schedule as an employee */
+        post: operations["HrmsController_acknowledgeRoster"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get workspace scheduling compliance and swap configuration */
+        get: operations["HrmsController_getSchedulingConfig"];
+        /** Update workspace scheduling compliance and swap configuration */
+        put: operations["HrmsController_updateSchedulingConfig"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/rotations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List shift rotation patterns */
+        get: operations["HrmsController_listRotationPatterns"];
+        put?: never;
+        /** Create a shift rotation pattern */
+        post: operations["HrmsController_createRotationPattern"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/rotations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update a shift rotation pattern */
+        put: operations["HrmsController_updateRotationPattern"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/rotations/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview deterministic rotation expansion and conflicts without writing */
+        post: operations["HrmsController_previewRotationSchedule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/rotations/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Idempotently apply rotation pattern slots into roster while honoring locked manual overrides */
+        post: operations["HrmsController_applyRotationSchedule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/staffing-requirements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List staffing coverage minimum and target rules */
+        get: operations["HrmsController_listStaffingRequirements"];
+        put?: never;
+        /** Create a staffing coverage rule */
+        post: operations["HrmsController_createStaffingRequirement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/staffing-requirements/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update a staffing coverage rule */
+        put: operations["HrmsController_updateStaffingRequirement"];
+        post?: never;
+        /** Delete a staffing coverage rule */
+        delete: operations["HrmsController_deleteStaffingRequirement"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/coverage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get branch/department/shift staffing coverage and shortage report */
+        get: operations["HrmsController_getStaffingCoverage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/suggest-candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Suggest ranked eligible candidates deterministically for an open or understaffed slot */
+        get: operations["HrmsController_suggestCandidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/open-shifts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List open and emergency shift slots */
+        get: operations["HrmsController_listOpenShifts"];
+        put?: never;
+        /** Post an open or emergency shift slot */
+        post: operations["HrmsController_createOpenShift"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/open-shifts/{id}/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Claim or volunteer for an open shift (concurrency-safe atomic claim or approval request) */
+        post: operations["HrmsController_claimOpenShift"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/open-shifts/{id}/assign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Directly assign an employee to fill an open shift slot */
+        post: operations["HrmsController_assignOpenShift"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/open-shifts/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel an open shift slot */
+        post: operations["HrmsController_cancelOpenShift"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/availability/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get employee own availability & shift preferences */
+        get: operations["HrmsController_getMyAvailability"];
+        /** Update employee availability & shift preferences */
+        put: operations["HrmsController_upsertMyAvailability"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/availability/team": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List team availability & preferences within caller RBAC scope */
+        get: operations["HrmsController_listTeamAvailability"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/conflicts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Scan roster window for overlaps, rest-gap, leave, holiday and policy conflicts */
+        get: operations["HrmsController_getConflictCenter"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/scheduling/analytics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get workforce scheduling adherence, coverage, workload & conflict analytics */
+        get: operations["HrmsController_getSchedulingAnalytics"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -12552,6 +13703,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/hrms/workforce-requests/{id}/peer-respond": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Peer accept or decline a shift swap / replacement request before manager approval */
+        post: operations["HrmsController_peerRespondWorkforceRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/workforce-requests/{id}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Withdraw a pending workforce request submitted by the caller */
+        post: operations["HrmsController_withdrawWorkforceRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspaceId}/hrms/attendance/overview": {
         parameters: {
             query?: never;
@@ -12597,6 +13782,159 @@ export interface paths {
         put?: never;
         /** Import manual attendance records (allowed when Attendance module is not subscribed) */
         post: operations["HrmsController_importManualAttendance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/employees/sync-workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Idempotently sync active workspace members to HRMS employees and backfill Attendance 2.0 records */
+        post: operations["HrmsController_syncWorkspaceEmployees"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/attendance-periods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List monthly HRMS attendance closing periods and lock snapshots */
+        get: operations["HrmsController_listAttendancePeriods"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/attendance-periods/{periodKey}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get monthly attendance closing period details, blockers, and snapshot rows */
+        get: operations["HrmsController_getAttendancePeriodDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/attendance-periods/prepare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Prepare or review monthly attendance summary and reconcile blockers prior to approval */
+        post: operations["HrmsController_prepareAttendancePeriod"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/attendance-periods/{periodKey}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit monthly attendance closing for approval workflow (blocks if unresolved discrepancies remain) */
+        post: operations["HrmsController_submitAttendancePeriod"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/attendance-periods/{periodKey}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve or reject a submitted monthly attendance closing period */
+        post: operations["HrmsController_decideAttendancePeriod"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/attendance-periods/{periodKey}/lock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Lock an approved monthly attendance period and freeze immutable payroll-ready employee snapshots */
+        post: operations["HrmsController_lockAttendancePeriod"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/attendance-periods/{periodKey}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Controlled reopen of a locked monthly attendance period with mandatory reason and version bump */
+        post: operations["HrmsController_reopenAttendancePeriod"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/attendance/{recordId}/comp-off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Idempotently credit compensatory leave for working on a holiday or weekly off */
+        post: operations["HrmsController_grantHolidayCompOff"];
         delete?: never;
         options?: never;
         head?: never;
@@ -16548,6 +17886,40 @@ export interface paths {
         };
         get?: never;
         put: operations["PlatformAdminController_setMaintenance"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/attendance/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Attendance 2.0 platform availability, billing module, flags, rates, and telemetry */
+        get: operations["PlatformAdminController_attendanceOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/attendance/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update global Attendance 2.0 platform controls */
+        put: operations["PlatformAdminController_updateAttendanceConfig"];
         post?: never;
         delete?: never;
         options?: never;
@@ -23276,8 +24648,22 @@ export interface components {
             notes?: string;
             /** @enum {string} */
             workMode?: "ON_SITE" | "REMOTE" | "HYBRID" | "FIELD";
+            /** @deprecated */
             insidePlace?: boolean;
+            /** @deprecated */
             locationFlags?: string;
+            /** @enum {string} */
+            method?: "WEB" | "MOBILE" | "GPS" | "QR" | "SELFIE" | "OFFLINE_SYNC" | "MANUAL";
+            idempotencyKey?: string;
+            clientEventId?: string;
+            qrToken?: string;
+            selfieAssetId?: string;
+            latitude?: number;
+            longitude?: number;
+            accuracyMeters?: number;
+            clientRecordedAt?: string;
+            isMocked?: boolean;
+            isWfh?: boolean;
         };
         UpdateAttendanceSettingsDto: {
             workStartTime?: string;
@@ -23294,7 +24680,30 @@ export interface components {
             geofenceEnforcement?: "WARN" | "BLOCK" | "FLAG_DISCREPANCY";
             allowRemoteCheckIn?: boolean;
             allowWfh?: boolean;
+            paidBreakMinutes?: number;
+            /** @enum {string} */
+            selfieVerificationMode?: "OFF" | "OPTIONAL" | "REQUIRED_ON_SITE" | "REQUIRED_ALL";
+            /** @enum {string} */
+            qrVerificationMode?: "OFF" | "OPTIONAL" | "REQUIRED_ON_SITE";
+            /** @enum {string} */
+            gpsMode?: "OFF" | "OPTIONAL" | "REQUIRED_ON_SITE" | "REQUIRED_ALL";
+            allowedWorkModes?: string[];
+            allowOfflineCheckIn?: boolean;
+            offlineMaxAgeHours?: number;
             lateDeduction?: Record<string, never>;
+            allowedMethods?: unknown[][];
+            approvalChainConfig?: Record<string, never>;
+            locationPolicy?: Record<string, never>;
+            /** @enum {string} */
+            absencePolicy?: "AUTO_ABSENT_LOP" | "FLAG_FOR_REVIEW";
+            /** @enum {string} */
+            checkoutDuringBreakPolicy?: "AUTO_CLOSE_BREAK" | "BLOCK";
+            allowMultipleSessionsPerDay?: boolean;
+            implicitBreakMinWorkedMinutes?: number;
+        };
+        UpdateLocationConsentDto: {
+            granted: boolean;
+            note?: string;
         };
         CreateAttendanceCorrectionDto: {
             targetDate: string;
@@ -23304,6 +24713,10 @@ export interface components {
             workMode?: string;
             reason: string;
             employeeId?: string;
+            /** @description Optional private attachment/document asset ID supporting this correction request. */
+            attachmentAssetId?: string;
+            /** @description Optional proof URL or evidence reference when policy requires evidence. */
+            proofUrl?: string;
         };
         DecideAttendanceCorrectionDto: {
             /** @enum {string} */
@@ -23330,6 +24743,66 @@ export interface components {
             checkInAt?: string;
             checkOutAt?: string;
         };
+        OfflineAttendanceEventDto: {
+            /** @enum {string} */
+            eventType: "CHECK_IN" | "CHECK_OUT" | "BREAK_START" | "BREAK_END";
+            occurredAt: string;
+            idempotencyKey: string;
+            clientEventId?: string;
+            /** @enum {string} */
+            workMode?: "ON_SITE" | "REMOTE" | "HYBRID" | "FIELD";
+            notes?: string;
+            latitude?: number;
+            longitude?: number;
+            accuracyMeters?: number;
+            isMocked?: boolean;
+            selfieAssetId?: string;
+            qrToken?: string;
+        };
+        OfflineAttendanceSyncDto: {
+            events: components["schemas"]["OfflineAttendanceEventDto"][];
+        };
+        BulkAttendanceCorrectionItemDto: {
+            employeeId: string;
+            /** @example 2026-12-05 */
+            date: string;
+            /** @enum {string} */
+            status?: "PRESENT" | "LATE" | "HALF_DAY" | "ABSENT" | "ON_LEAVE" | "HOLIDAY" | "WEEKLY_OFF" | "REMOTE";
+            checkInAt?: string;
+            checkOutAt?: string;
+            /** @enum {string} */
+            workMode?: "ON_SITE" | "REMOTE" | "HYBRID" | "FIELD";
+            notes?: string;
+        };
+        BulkAttendanceCorrectionDto: {
+            reason: string;
+            items: components["schemas"]["BulkAttendanceCorrectionItemDto"][];
+        };
+        CreateQrTerminalDto: {
+            name: string;
+            code?: string;
+            branchId?: string;
+            locationId?: string;
+            /** @default 60 */
+            rotationSeconds?: number;
+        };
+        CreateDeviceAdapterDto: {
+            name: string;
+            /** @enum {string} */
+            providerType?: "WEBHOOK_PUSH" | "GENERIC_REST_POLL" | "CSV_BRIDGE";
+            endpointUrl?: string;
+            webhookSecret?: string;
+            branchId?: string;
+            /** @enum {string} */
+            employeeMappingField?: "employeeCode" | "biometricBadgeId";
+        };
+        EnrollEmployeeCredentialDto: {
+            employeeId: string;
+            adapterId?: string;
+            externalBadgeId: string;
+            /** @enum {string} */
+            credentialType?: "BIOMETRIC_BADGE" | "RFID_CARD" | "DEVICE_PIN" | "SELFIE_ENROLLED";
+        };
         CreateLeaveRequestDto: {
             /** @example CASUAL */
             leaveType: string;
@@ -23344,11 +24817,128 @@ export interface components {
             startTime?: string;
             endTime?: string;
             employeeId?: string;
+            totalHours?: number;
             totalDays?: number;
             reason?: string;
         };
         ReviewLeaveRequestDto: {
             comment?: string;
+        };
+        BiometricWebhookEventDto: {
+            identifier: string;
+            /** @enum {string} */
+            eventType: "CHECK_IN" | "CHECK_OUT" | "BREAK_START" | "BREAK_END" | "AUTO";
+            occurredAt: string;
+            externalEventId?: string;
+            workMode?: string;
+            deviceMeta?: Record<string, never>;
+        };
+        IngestDeviceWebhookDto: {
+            events: components["schemas"]["BiometricWebhookEventDto"][];
+        };
+        UpdateScopePriorityOrderDto: {
+            scopePriorityOrder: ("EMPLOYEE" | "TEAM" | "DEPARTMENT" | "BRANCH" | "LOCATION" | "DESIGNATION" | "EMPLOYMENT_TYPE" | "WORK_MODE" | "CATEGORY" | "WORKSPACE")[];
+        };
+        CreateAttendancePolicyWaiverDto: {
+            employeeId: string;
+            policyId?: Record<string, never>;
+            /** @default RULE_OVERRIDE */
+            waiverType?: string;
+            overrideRules: Record<string, never>;
+            effectiveFrom: string;
+            effectiveTo?: Record<string, never>;
+            reason: string;
+        };
+        SimulateAttendancePolicyDto: {
+            employeeId?: string;
+            /** @example 2026-12-10 */
+            date: string;
+            checkInAt?: Record<string, never>;
+            checkOutAt?: Record<string, never>;
+            breaks?: unknown[][];
+            workMode?: string;
+            method?: string;
+            hasValidCoords?: boolean;
+            accuracyMeters?: Record<string, never>;
+            hasQr?: boolean;
+            hasSelfie?: boolean;
+            isHoliday?: boolean;
+            isWeeklyOff?: boolean;
+            approvedOvertimeMinutes?: Record<string, never>;
+            proposedPolicyId?: string;
+            proposedVersionId?: string;
+            proposedRules?: Record<string, never>;
+        };
+        RecalculateUnlockedRangeDto: {
+            /** @example 2026-12-01 */
+            from: string;
+            /** @example 2026-12-10 */
+            to: string;
+            employeeIds?: unknown[][];
+            /** @default false */
+            applyCurrentPolicyVersion?: boolean;
+            /** @default false */
+            dryRun?: boolean;
+        };
+        CreatePolicyFromTemplateDto: {
+            /** @example HYBRID_FLEX */
+            templateKey: string;
+            code?: string;
+            name?: string;
+            activateImmediately?: boolean;
+        };
+        CreateAttendancePolicyDto: {
+            /** @example ENG_HYBRID */
+            code: string;
+            /** @example Engineering Hybrid Policy */
+            name: string;
+            description?: string;
+            /** @default #2563EB */
+            color?: string;
+            isDefault?: boolean;
+            templateKey?: string;
+            rules?: Record<string, never>;
+            changeReason?: string;
+            effectiveFrom?: string;
+            effectiveTo?: string;
+            /** @description If true, immediately activates v1 upon creation when conflict-free. */
+            activateImmediately?: boolean;
+        };
+        UpdateAttendancePolicyMetaDto: {
+            name?: string;
+            description?: string;
+            color?: string;
+            isDefault?: boolean;
+        };
+        DuplicateAttendancePolicyDto: {
+            code?: string;
+            name?: string;
+        };
+        CreateAttendancePolicyVersionDto: {
+            rules: Record<string, never>;
+            changeReason?: string;
+            effectiveFrom?: Record<string, never>;
+            effectiveTo?: Record<string, never>;
+            scheduledFor?: Record<string, never>;
+            activateImmediately?: boolean;
+        };
+        ActivateAttendancePolicyVersionDto: {
+            effectiveFrom?: Record<string, never>;
+            effectiveTo?: Record<string, never>;
+            scheduledFor?: Record<string, never>;
+            changeReason?: string;
+        };
+        UpsertPolicyAssignmentDto: {
+            /** @enum {string} */
+            scopeType: "EMPLOYEE" | "TEAM" | "DEPARTMENT" | "BRANCH" | "LOCATION" | "DESIGNATION" | "EMPLOYMENT_TYPE" | "WORK_MODE" | "CATEGORY" | "WORKSPACE";
+            scopeTargetId?: Record<string, never>;
+            scopeTargetLabel?: Record<string, never>;
+            /** @default 500 */
+            priority?: number;
+            effectiveFrom?: Record<string, never>;
+            effectiveTo?: Record<string, never>;
+            isActive?: boolean;
+            notes?: string;
         };
         CreateClientDto: {
             /**
@@ -27420,28 +29010,63 @@ export interface components {
             recurringYearly?: boolean;
             description?: string;
         };
+        SplitShiftSegmentDto: {
+            id?: string;
+            key?: string;
+            label?: string;
+            name?: string;
+            startTime: string;
+            endTime: string;
+            isPaid?: boolean;
+            isOptional?: boolean;
+            required?: boolean;
+            crossesMidnight?: boolean;
+            flexibleStartMinutes?: number;
+            flexibleEndMinutes?: number;
+            graceMinutes?: number;
+        };
         UpsertShiftDefinitionDto: {
             name: string;
             code: string;
+            description?: Record<string, never>;
+            /** @enum {string} */
+            status?: "DRAFT" | "ACTIVE" | "ARCHIVED";
             shiftType?: string;
             startTime?: string;
             endTime?: string;
             flexibleWindowStart?: Record<string, never>;
             flexibleWindowEnd?: Record<string, never>;
-            splitSegments?: string[];
+            flexCoreStart?: Record<string, never>;
+            flexCoreEnd?: Record<string, never>;
+            splitSegments?: components["schemas"]["SplitShiftSegmentDto"][];
             isOvernight?: boolean;
             breakMinutes?: number;
+            paidBreakMinutes?: number;
             graceMinutes?: number;
+            earlyDepartureGraceMinutes?: number;
             minWorkMinutes?: number;
+            halfDayMinutes?: Record<string, never>;
+            maxDailyWorkMinutes?: Record<string, never>;
+            minRestMinutesAfter?: Record<string, never>;
             overtimeThresholdMinutes?: number;
+            requiredMethods?: Record<string, never>;
             weeklyOffDays?: string[];
+            workingDays?: Record<string, never>;
+            applicableBranchIds?: Record<string, never>;
+            applicableDepartmentIds?: Record<string, never>;
+            compatiblePolicyIds?: Record<string, never>;
+            minStaffingCount?: number;
+            targetStaffingCount?: number;
+            effectiveFrom?: Record<string, never>;
+            effectiveTo?: Record<string, never>;
             timezone?: string;
             color?: string;
             isDefault?: boolean;
             isActive?: boolean;
             shiftAllowanceAmount?: number;
             /** @enum {string} */
-            shiftAllowanceMode?: "NONE" | "PER_DAY" | "PER_MONTH" | "OVERNIGHT_BONUS";
+            shiftAllowanceMode?: "NONE" | "PER_DAY" | "PER_HOUR" | "PER_MONTH" | "OVERNIGHT_BONUS";
+            changeReason?: string;
         };
         CreateShiftAssignmentDto: {
             shiftId: string;
@@ -27456,6 +29081,18 @@ export interface components {
             rotationGroup?: Record<string, never>;
             rotationCycleDays?: Record<string, never>;
             rotationOrder?: number;
+            rotationPatternId?: Record<string, never>;
+            rotationOffsetDays?: number;
+        };
+        DuplicateShiftDto: {
+            code?: string;
+            name?: string;
+            saveAsDraft?: boolean;
+        };
+        UpdateShiftStatusDto: {
+            /** @enum {string} */
+            status: "DRAFT" | "ACTIVE" | "ARCHIVED";
+            changeReason?: string;
         };
         UpsertRosterEntryDto: {
             employeeId: string;
@@ -27464,23 +29101,211 @@ export interface components {
             status?: string;
             workMode?: string;
             notes?: string;
+            /** @enum {string} */
+            publishState?: "DRAFT" | "PUBLISHED";
+            isLockedOverride?: boolean;
+            overrideConflictReason?: string;
+            source?: string;
+        };
+        BulkAssignRosterDto: {
+            employeeIds: string[];
+            from: string;
+            to: string;
+            shiftId?: Record<string, never>;
+            status?: string;
+            workMode?: string;
+            daysOfWeek?: string[];
+            notes?: string;
+            /** @enum {string} */
+            publishState?: "DRAFT" | "PUBLISHED";
+            isLockedOverride?: boolean;
+            overwriteManual?: boolean;
+            overrideConflictReason?: string;
+        };
+        CopyRosterPeriodDto: {
+            sourceFrom: string;
+            sourceTo: string;
+            targetFrom: string;
+            employeeIds?: string[];
+            departmentId?: string;
+            branchId?: string;
+            overwriteManual?: boolean;
+            /** @enum {string} */
+            publishState?: "DRAFT" | "PUBLISHED";
+        };
+        RosterDraftEntryItemDto: {
+            employeeId: string;
+            date: string;
+            shiftId?: Record<string, never>;
+            status?: string;
+            workMode?: string;
+            notes?: string;
+            isLockedOverride?: boolean;
+        };
+        SaveRosterDraftBatchDto: {
+            entries: components["schemas"]["RosterDraftEntryItemDto"][];
+            overrideConflictReason?: string;
+        };
+        PublishRosterDto: {
+            from: string;
+            to: string;
+            employeeIds?: string[];
+            departmentId?: string;
+            branchId?: string;
+            scheduledFor?: Record<string, never>;
+            requiresAcknowledgment?: boolean;
+            notifyEmployees?: boolean;
+            notes?: string;
+            overrideConflictReason?: string;
+        };
+        AcknowledgeRosterDto: {
+            publicationId?: string;
+            from?: string;
+            to?: string;
+        };
+        UpdateSchedulingConfigDto: {
+            minRestBetweenShiftsMinutes?: number;
+            maxConsecutiveWorkingDays?: number;
+            maxWeeklyScheduledMinutes?: number;
+            maxDailyScheduledMinutes?: number;
+            allowEmployeeShiftSwap?: boolean;
+            requirePeerAcceptanceForSwap?: boolean;
+            swapExpiryHours?: number;
+            requireScheduleAcknowledgment?: boolean;
+            conflictEnforcement?: Record<string, never>;
+        };
+        RotationSequenceSlotDto: {
+            dayOffset: number;
+            shiftId?: Record<string, never>;
+            isOff?: boolean;
+            workMode?: string;
+            notes?: string;
+        };
+        UpsertRotationPatternDto: {
+            name: string;
+            code: string;
+            description?: string;
+            /** @enum {string} */
+            patternType: "WEEKLY" | "MONTHLY" | "FOUR_ON_TWO_OFF" | "ALTERNATING_WEEKS" | "CUSTOM";
+            cycleDays: number;
+            sequence: components["schemas"]["RotationSequenceSlotDto"][];
+            /** @enum {string} */
+            scopeType?: "EMPLOYEE" | "TEAM" | "DEPARTMENT" | "BRANCH" | "WORKSPACE";
+            scopeTargetId?: Record<string, never>;
+            effectiveFrom: string;
+            effectiveTo?: Record<string, never>;
+            defaultOffsetDays?: number;
+            isActive?: boolean;
+        };
+        GenerateRotationScheduleDto: {
+            patternId: string;
+            from: string;
+            to: string;
+            employeeIds?: string[];
+            departmentId?: string;
+            branchId?: string;
+            teamId?: string;
+            offsetDays?: number;
+            overwriteManual?: boolean;
+            /** @enum {string} */
+            publishState?: "DRAFT" | "PUBLISHED";
+            overrideConflictReason?: string;
+        };
+        UpsertStaffingRequirementDto: {
+            name: string;
+            /** @enum {string} */
+            scopeType: "WORKSPACE" | "BRANCH" | "DEPARTMENT" | "TEAM";
+            branchId?: Record<string, never>;
+            departmentId?: Record<string, never>;
+            teamId?: Record<string, never>;
+            shiftId?: Record<string, never>;
+            segmentKey?: Record<string, never>;
+            designationId?: Record<string, never>;
+            dayOfWeek?: Record<string, never>;
+            minStaffCount: number;
+            targetStaffCount: number;
+            isActive?: boolean;
+        };
+        CreateOpenShiftDto: {
+            shiftId: string;
+            date: string;
+            branchId?: Record<string, never>;
+            departmentId?: Record<string, never>;
+            teamId?: Record<string, never>;
+            designationId?: Record<string, never>;
+            workMode?: string;
+            slotsRequired?: number;
+            isEmergency?: boolean;
+            /** @enum {string} */
+            claimMode?: "INSTANT" | "APPROVAL_REQUIRED";
+            expiresAt?: Record<string, never>;
+            notes?: string;
+        };
+        ClaimOpenShiftDto: {
+            employeeId?: string;
+            reason?: string;
+        };
+        AssignOpenShiftDto: {
+            employeeId: string;
+            notes?: string;
+            overrideConflictReason?: string;
+        };
+        TemporaryAvailabilityBlockDto: {
+            fromDate: string;
+            toDate: string;
+            reason?: string;
+        };
+        UpsertEmployeeAvailabilityDto: {
+            employeeId?: string;
+            preferredShiftIds?: string[];
+            availableDays?: string[];
+            unavailableDays?: string[];
+            preferredOffDays?: string[];
+            overtimeOptIn?: boolean;
+            temporaryBlocks?: components["schemas"]["TemporaryAvailabilityBlockDto"][];
+            notes?: string;
         };
         CreateWorkforceRequestDto: {
             employeeId?: string;
+            /** @description SHIFT_EXCHANGE | SHIFT_REPLACEMENT | OPEN_SHIFT_CLAIM | EMERGENCY_SHIFT_CHANGE | SHIFT_CHANGE | OVERTIME | WORK_FROM_HOME | ON_DUTY | ATTENDANCE_REGULARIZATION | POLICY_EXCEPTION */
             requestType: string;
             title?: string;
             targetDate?: string;
             endDate?: string;
             targetEmployeeId?: string;
+            shiftId?: string;
+            openShiftId?: string;
             requestedMinutes?: number;
             grantCompOff?: boolean;
             compOffDays?: number;
             workMode?: string;
+            expiresAt?: string;
             payload?: Record<string, never>;
             reason?: string;
         };
+        PeerRespondSwapDto: {
+            /** @enum {string} */
+            decision: "ACCEPT" | "DECLINE";
+            comment?: string;
+        };
         BulkImportHrmsAttendanceDto: {
             rows: string[];
+        };
+        PrepareAttendancePeriodDto: {
+            /** @example 2026-12 */
+            periodKey: string;
+            notes?: string;
+        };
+        AttendancePeriodActionDto: {
+            comment?: string;
+        };
+        DecideAttendancePeriodDto: {
+            /** @enum {string} */
+            decision: "APPROVE" | "REJECT";
+            comment?: string;
+        };
+        ReopenAttendancePeriodDto: {
+            reason: string;
         };
         UpsertWorkforcePolicyDto: {
             policyGroupId?: string;
@@ -28163,6 +29988,16 @@ export interface components {
             freeWorkspaces?: Record<string, never> | null;
             /** @description Free members per business workspace; null = no rule */
             freeMembers?: Record<string, never> | null;
+        };
+        UpdateAttendancePlatformDto: {
+            /** @description Recorded in the audit log */
+            reason: string;
+            enabled?: boolean;
+            allowedMethods?: unknown[][];
+            defaultOfflineMaxHours?: number;
+            locationConsentRequired?: boolean;
+            maxLocationRetentionDays?: number;
+            expiredAccess?: string;
         };
         UpdatePlatformChannelConfigDto: {
             isEnabled?: boolean;
@@ -32436,6 +34271,67 @@ export interface operations {
             };
         };
     };
+    HrController_getAttendancePrivacy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_updateAttendanceLocationConsent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateLocationConsentDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_purgeExpiredAttendanceLocations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     HrController_listCorrections: {
         parameters: {
             query: {
@@ -32572,11 +34468,365 @@ export interface operations {
             };
         };
     };
+    HrController_uploadAttendanceSelfie: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_getAttendanceSelfie: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_syncOfflineAttendance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OfflineAttendanceSyncDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_listAttendancePunchEvents: {
+        parameters: {
+            query: {
+                employeeId: string;
+                dateKey: string;
+                limit: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_bulkCorrectAttendance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkAttendanceCorrectionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_sweepMissingPunches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_getAttendanceAutomationOverview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_runAttendanceAutomationSweep: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_listQrTerminals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_createQrTerminal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateQrTerminalDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_toggleQrTerminal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                terminalId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_issueQrToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                terminalId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_listDeviceAdapters: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_createDeviceAdapter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateDeviceAdapterDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_listEmployeeCredentials: {
+        parameters: {
+            query: {
+                employeeId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_enrollEmployeeCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnrollEmployeeCredentialDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_revokeEmployeeCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                credentialId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     HrController_listLeaveRequests: {
         parameters: {
             query: {
                 status: string;
                 userId: string;
+                employeeId: string;
                 departmentId: string;
             };
             header?: never;
@@ -32677,6 +34927,576 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceWebhookController_ingest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                adapterId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IngestDeviceWebhookDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendancePoliciesController_listPolicies: {
+        parameters: {
+            query: {
+                status: string;
+                search: string;
+                scopeType: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendancePoliciesController_createPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAttendancePolicyDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendancePoliciesController_listTemplates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendancePoliciesController_getMetadataOptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendancePoliciesController_getMyAllowances: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendancePoliciesController_getTeamPolicyOverview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendancePoliciesController_listAssignments: {
+        parameters: {
+            query: {
+                policyId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendancePoliciesController_updateScopePriorityOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateScopePriorityOrderDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendancePoliciesController_listWaivers: {
+        parameters: {
+            query: {
+                employeeId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendancePoliciesController_createWaiver: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAttendancePolicyWaiverDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendancePoliciesController_revokeWaiver: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                waiverId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendancePoliciesController_inspectEffectivePolicy: {
+        parameters: {
+            query: {
+                date: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendancePoliciesController_simulatePolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SimulateAttendancePolicyDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendancePoliciesController_recalculateUnlocked: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecalculateUnlockedRangeDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendancePoliciesController_createFromTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePolicyFromTemplateDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendancePoliciesController_processScheduled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendancePoliciesController_deleteAssignment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                assignmentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendancePoliciesController_getPolicyDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                policyId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendancePoliciesController_updatePolicyMeta: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                policyId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAttendancePolicyMetaDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendancePoliciesController_archivePolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                policyId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendancePoliciesController_duplicatePolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                policyId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DuplicateAttendancePolicyDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendancePoliciesController_createVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                policyId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAttendancePolicyVersionDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendancePoliciesController_activateVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                policyId: string;
+                versionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActivateAttendancePolicyVersionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendancePoliciesController_createAssignment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                policyId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertPolicyAssignmentDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendancePoliciesController_updateAssignment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                policyId: string;
+                assignmentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertPolicyAssignmentDto"];
+            };
+        };
         responses: {
             200: {
                 headers: {
@@ -47909,7 +50729,13 @@ export interface operations {
     };
     HrmsController_listShifts: {
         parameters: {
-            query?: never;
+            query: {
+                status: string;
+                search: string;
+                shiftType: string;
+                branchId: string;
+                departmentId: string;
+            };
             header?: never;
             path: {
                 workspaceId: string;
@@ -47942,30 +50768,6 @@ export interface operations {
         };
         responses: {
             201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    HrmsController_updateShift: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpsertShiftDefinitionDto"];
-            };
-        };
-        responses: {
-            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -48015,13 +50817,113 @@ export interface operations {
             };
         };
     };
+    HrmsController_updateShift: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertShiftDefinitionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_duplicateShift: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DuplicateShiftDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_updateShiftStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateShiftStatusDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_listShiftVersions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     HrmsController_getWeeklyRoster: {
         parameters: {
             query: {
                 from: string;
                 to: string;
+                view: string;
+                groupBy: string;
                 departmentId: string;
                 branchId: string;
+                teamId: string;
+                shiftId: string;
+                search: string;
+                includeDrafts: string;
+                page: string;
+                limit: string;
             };
             header?: never;
             path: {
@@ -48053,6 +50955,687 @@ export interface operations {
                 "application/json": components["schemas"]["UpsertRosterEntryDto"];
             };
         };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_bulkAssignRoster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkAssignRosterDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_copyRosterPeriod: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CopyRosterPeriodDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_saveDraftBatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveRosterDraftBatchDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_getPublicationDiff: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+                departmentId: string;
+                branchId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_publishRoster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishRosterDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_listPublications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_acknowledgeRoster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcknowledgeRosterDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_getSchedulingConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_updateSchedulingConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSchedulingConfigDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_listRotationPatterns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_createRotationPattern: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertRotationPatternDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_updateRotationPattern: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertRotationPatternDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_previewRotationSchedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateRotationScheduleDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_applyRotationSchedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateRotationScheduleDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_listStaffingRequirements: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_createStaffingRequirement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertStaffingRequirementDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_updateStaffingRequirement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertStaffingRequirementDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_deleteStaffingRequirement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_getStaffingCoverage: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+                branchId: string;
+                departmentId: string;
+                teamId: string;
+                shiftId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_suggestCandidates: {
+        parameters: {
+            query: {
+                date: string;
+                shiftId: string;
+                branchId: string;
+                departmentId: string;
+                teamId: string;
+                designationId: string;
+                limit: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_listOpenShifts: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+                status: string;
+                departmentId: string;
+                branchId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_createOpenShift: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateOpenShiftDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_claimOpenShift: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClaimOpenShiftDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_assignOpenShift: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignOpenShiftDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_cancelOpenShift: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_getMyAvailability: {
+        parameters: {
+            query: {
+                employeeId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_upsertMyAvailability: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertEmployeeAvailabilityDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_listTeamAvailability: {
+        parameters: {
+            query: {
+                departmentId: string;
+                branchId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_getConflictCenter: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+                departmentId: string;
+                branchId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_getSchedulingAnalytics: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+                departmentId: string;
+                branchId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             200: {
                 headers: {
@@ -48156,6 +51739,54 @@ export interface operations {
             };
         };
     };
+    HrmsController_peerRespondWorkforceRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeerRespondSwapDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_withdrawWorkforceRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideHrmsLeaveDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     HrmsController_getAttendanceOverview: {
         parameters: {
             query: {
@@ -48217,6 +51848,201 @@ export interface operations {
         };
         responses: {
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_syncWorkspaceEmployees: {
+        parameters: {
+            query: {
+                lookbackDays: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_listAttendancePeriods: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_getAttendancePeriodDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                periodKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_prepareAttendancePeriod: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrepareAttendancePeriodDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_submitAttendancePeriod: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                periodKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttendancePeriodActionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_decideAttendancePeriod: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                periodKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideAttendancePeriodDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_lockAttendancePeriod: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                periodKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_reopenAttendancePeriod: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                periodKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReopenAttendancePeriodDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_grantHolidayCompOff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                recordId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -54589,6 +58415,45 @@ export interface operations {
             };
         };
     };
+    PlatformAdminController_attendanceOverview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAdminController_updateAttendanceConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAttendancePlatformDto"];
+            };
+        };
+        responses: {
+            /** @description REAUTH_REQUIRED: step-up verification needed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     PlatformNotificationsController_overview: {
         parameters: {
             query: {
@@ -54634,7 +58499,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                channel: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -54655,7 +58522,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                channel: string;
+            };
             cookie?: never;
         };
         requestBody: {

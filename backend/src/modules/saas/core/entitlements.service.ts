@@ -259,7 +259,17 @@ export class EntitlementsService {
     (overrides.revoke || []).forEach((k) => granted.delete(k));
     if (isPersonal) {
       for (const k of [...granted]) {
-        if (k === 'hrms' || k.startsWith('hrms_')) granted.delete(k);
+        if (
+          k === 'hrms' ||
+          k.startsWith('hrms_') ||
+          k === 'attendance' ||
+          k.startsWith('attendance_') ||
+          k === 'leave' ||
+          k === 'hr_reports' ||
+          k === 'fingerprint_devices'
+        ) {
+          granted.delete(k);
+        }
       }
     }
     const limits = { ...terms.limits };
@@ -274,11 +284,17 @@ export class EntitlementsService {
     const denied: WorkspaceEntitlements['denied'] = {};
     const modules = new Set<string>();
     const flags = await this.loadFlags();
+    const attendancePlatformEnabled = await this.settings.get('attendance.platform.enabled').catch(() => true);
     for (const key of CATALOG_BY_KEY.keys()) {
       const def = CATALOG_BY_KEY.get(key)!;
       if (def.kind === 'LIMIT') continue;
       if (!def.available) denied[key] = 'NOT_AVAILABLE';
-      else {
+      else if (
+        attendancePlatformEnabled === false &&
+        (key === 'attendance' || key.startsWith('attendance_') || key === 'fingerprint_devices')
+      ) {
+        denied[key] = 'PLATFORM_OFF';
+      } else {
         const flag = this.evaluate(flags.find((x) => x.key === key), workspaceId, terms.planCode);
         if (flag === 'OFF') denied[key] = 'PLATFORM_OFF';
         else if (flag === 'MAINTENANCE') denied[key] = 'MAINTENANCE';
@@ -456,6 +472,74 @@ export class EntitlementsService {
     return !e || e.modules.has(key);
   }
 
+  /** Effective Super Admin policy defaults for Attendance 2.0 across workspaces. */
+  async getAttendancePlatformPolicy() {
+    const [
+      enabled,
+      allowedMethods,
+      defaultOfflineMaxHours,
+      locationConsentRequired,
+      maxLocationRetentionDays,
+      expiredAccess,
+    ] = await Promise.all([
+      this.settings.get('attendance.platform.enabled'),
+      this.settings.get('attendance.platform.allowedMethods'),
+      this.settings.get('attendance.platform.defaultOfflineMaxHours'),
+      this.settings.get('attendance.platform.locationConsentRequired'),
+      this.settings.get('attendance.platform.maxLocationRetentionDays'),
+      this.settings.get('attendance.platform.expiredAccess'),
+    ]);
+    return {
+      enabled,
+      allowedMethods: Array.isArray(allowedMethods) ? allowedMethods : [],
+      defaultOfflineMaxHours,
+      locationConsentRequired,
+      maxLocationRetentionDays,
+      expiredAccess,
+    };
+  }
+
+  /**
+   * Authoritative server-side Attendance access gate: enforces platform switch, expired subscription policy,
+   * base `attendance` module (or HRMS attendance sync), and an optional sub-feature key (e.g., `attendance_qr`).
+   */
+  async assertAttendanceAccess(
+    workspaceId: string,
+    mode: 'READ' | 'WRITE',
+    featureKey?: string,
+  ): Promise<void> {
+    const [e, policy] = await Promise.all([
+      this.forWorkspace(workspaceId),
+      this.getAttendancePlatformPolicy(),
+    ]);
+    if (!e) return;
+    if (e.isPersonal) {
+      throw this.error(e, 'FEATURE_NOT_AVAILABLE', featureKey || 'attendance');
+    }
+    if (!policy.enabled) {
+      throw this.error(e, 'FEATURE_NOT_AVAILABLE', featureKey || 'attendance');
+    }
+    if (e.access === 'BLOCKED') {
+      throw this.error(e, 'WORKSPACE_SUSPENDED', featureKey || 'attendance');
+    }
+    if (e.status === 'EXPIRED' || e.status === 'CANCELLED') {
+      if (policy.expiredAccess === 'BLOCKED') {
+        throw this.error(e, 'WORKSPACE_SUSPENDED', featureKey || 'attendance');
+      }
+      if (mode === 'WRITE') {
+        throw this.error(e, 'WORKSPACE_READ_ONLY', featureKey || 'attendance');
+      }
+    } else if (mode === 'WRITE' && e.access === 'READ_ONLY') {
+      throw this.error(e, 'WORKSPACE_READ_ONLY', featureKey || 'attendance');
+    }
+    if (!e.modules.has('attendance') && !e.modules.has('hrms_attendance_sync')) {
+      throw this.error(e, 'FEATURE_NOT_AVAILABLE', 'attendance');
+    }
+    if (featureKey && !e.modules.has(featureKey)) {
+      throw this.error(e, 'FEATURE_NOT_AVAILABLE', featureKey);
+    }
+  }
+
   /** Coarse request gate: blocks suspended workspaces, and writes to read-only ones. */
   async assertRequest(workspaceId: string, method: string, path: string): Promise<void> {
     const e = await this.forWorkspace(workspaceId);
@@ -522,8 +606,9 @@ export class EntitlementsService {
       case 'storage_mb':
         return Math.ceil((await this.storageBytes(workspaceId)) / 1_048_576);
       case 'api_requests':
-      case 'attendance_devices':
         return 0;
+      case 'attendance_devices':
+        return p.attendanceDeviceAdapter.count({ where: { workspaceId, isActive: true } });
       default:
         return (
           (

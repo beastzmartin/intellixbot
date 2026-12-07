@@ -10,6 +10,7 @@ import { HrmsPublicCareersController } from './controllers/hrms-public-careers.c
 import { HrmsAccessService } from './services/hrms-access.service';
 import { HrmsAnalyticsService } from './services/hrms-analytics.service';
 import { HrmsAssetsHelpdeskService } from './services/hrms-assets-helpdesk.service';
+import { HrmsAttendancePeriodService } from './services/hrms-attendance-period.service';
 import { HrmsAuditService } from './services/hrms-audit.service';
 import { HrmsAutomationService } from './services/hrms-automation.service';
 import { HrmsCompensationService } from './services/hrms-compensation.service';
@@ -26,6 +27,7 @@ import { HrmsPayrollRunsService } from './services/hrms-payroll-runs.service';
 import { HrmsPerformanceService } from './services/hrms-performance.service';
 import { HrmsPoliciesService } from './services/hrms-policies.service';
 import { HrmsRecruitmentService } from './services/hrms-recruitment.service';
+import { HrmsSchedulingService } from './services/hrms-scheduling.service';
 import { HrmsSelfServiceService } from './services/hrms-self-service.service';
 import { HrmsSettingsService } from './services/hrms-settings.service';
 import { HrmsShiftsHolidaysService } from './services/hrms-shifts-holidays.service';
@@ -65,6 +67,8 @@ import { HrmsWorkforceCoordinatorService } from './services/hrms-workforce-coord
     HrmsSelfServiceService,
     HrmsAnalyticsService,
     HrmsAutomationService,
+    HrmsAttendancePeriodService,
+    HrmsSchedulingService,
     HrmsWorkforceCoordinatorService,
   ],
   exports: [
@@ -76,6 +80,7 @@ import { HrmsWorkforceCoordinatorService } from './services/hrms-workforce-coord
     HrmsSettingsService,
     HrmsLeaveService,
     HrmsShiftsHolidaysService,
+    HrmsSchedulingService,
     HrmsPoliciesService,
     HrmsStatutoryService,
     HrmsCompensationService,
@@ -91,6 +96,7 @@ import { HrmsWorkforceCoordinatorService } from './services/hrms-workforce-coord
     HrmsSelfServiceService,
     HrmsAnalyticsService,
     HrmsAutomationService,
+    HrmsAttendancePeriodService,
   ],
 })
 export class HrmsModule {}

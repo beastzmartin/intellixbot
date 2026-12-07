@@ -1246,6 +1246,25 @@ export class DashboardStatisticsService implements OnModuleInit {
       boundaries,
     });
 
+    const activeAdapters =
+      typeof (this.prisma as any).attendanceDeviceAdapter?.findMany === 'function'
+        ? await (this.prisma as any).attendanceDeviceAdapter
+            .findMany({
+              where: { workspaceId: secCtx.workspaceId, isActive: true },
+              select: {
+                id: true,
+                name: true,
+                providerType: true,
+                lastSyncAt: true,
+                lastSyncStatus: true,
+                _count: { select: { credentials: true } },
+              },
+              take: 25,
+            })
+            .catch(() => [])
+        : [];
+    const biometricAvailable = activeAdapters.length > 0;
+
     // Build 7-day trend from real records
     const trendDays: Array<{ date: string; present: number; late: number; onLeave: number; absent: number }> = [];
     for (let i = 6; i >= 0; i--) {
@@ -1254,7 +1273,7 @@ export class DashboardStatisticsService implements OnModuleInit {
       const recs = historicalRecords.filter((r) => String(r.date).slice(0, 10) === dayKey);
       trendDays.push({
         date: dayKey,
-        present: recs.filter((r) => ['PRESENT', 'HALF_DAY'].includes(r.status)).length,
+        present: recs.filter((r) => ['PRESENT', 'HALF_DAY', 'REMOTE'].includes(r.status)).length,
         late: recs.filter((r) => r.status === 'LATE').length,
         onLeave: recs.filter((r) => r.status === 'ON_LEAVE').length,
         absent: recs.filter((r) => r.status === 'ABSENT').length,
@@ -1302,17 +1321,30 @@ export class DashboardStatisticsService implements OnModuleInit {
         pendingLeaveRequests: pendingLeaves,
         upcomingApprovedLeaves,
         attendanceExceptions: summary.rows.filter((r) => r.hasException),
-        biometricDevices: {
-          available: false,
-          reason: 'BIOMETRIC_DEVICE_MODULE_UNAVAILABLE',
-          message: 'Biometric hardware registry backend is not connected in this deployment.',
-        },
+        biometricDevices: biometricAvailable
+          ? {
+              available: true,
+              activeAdaptersCount: activeAdapters.length,
+              adapters: activeAdapters.map((a: any) => ({
+                id: a.id,
+                name: a.name,
+                providerType: a.providerType,
+                lastSyncAt: a.lastSyncAt,
+                lastSyncStatus: a.lastSyncStatus,
+                enrolledCredentialsCount: a._count?.credentials ?? 0,
+              })),
+            }
+          : {
+              available: false,
+              reason: 'BIOMETRIC_DEVICE_NOT_CONFIGURED',
+              message: 'No biometric or access-control device adapters are configured in this workspace.',
+            },
         myOwnAttendance: todayRecords.find((r) => r.userId === actorId) || null,
       },
       alerts: [],
-      unavailableModules: [
-        { module: 'biometric_devices', reason: 'BIOMETRIC_DEVICE_MODULE_UNAVAILABLE' },
-      ],
+      unavailableModules: biometricAvailable
+        ? []
+        : [{ module: 'biometric_devices', reason: 'BIOMETRIC_DEVICE_NOT_CONFIGURED' }],
     };
   }
 

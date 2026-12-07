@@ -639,6 +639,16 @@ model Workspace {
   aiAddonOrders                AiAddonOrder[]                     @relation("AiAddonOrderWorkspace")
   aiBillingRequests            AiBillingRequest[]                 @relation("AiBillingRequestWorkspace")
   aiResponseCache              AiResponseCache[]
+  attendancePolicies           AttendancePolicy[]
+  attendancePolicyVersions     AttendancePolicyVersion[]
+  attendancePolicyAssignments  AttendancePolicyAssignment[]
+  attendancePolicyWaivers      AttendancePolicyWaiver[]
+  hrmsShiftDefinitionVersions  HrmsShiftDefinitionVersion[]
+  hrmsRotationPatterns         HrmsRotationPattern[]
+  hrmsRosterPublications       HrmsRosterPublication[]
+  hrmsStaffingRequirements     HrmsStaffingRequirement[]
+  hrmsOpenShifts               HrmsOpenShift[]
+  hrmsEmployeeAvailabilities   HrmsEmployeeAvailability[]
 
   @@index([organizationId, status])
   @@index([ownerId, type])
@@ -3553,6 +3563,7 @@ model Employee {
   leaveLedgers             HrmsLeaveLedger[]
   shiftAssignments         HrmsShiftAssignment[]
   shiftRosterEntries       HrmsShiftRosterEntry[]
+  availabilityPreference   HrmsEmployeeAvailability?
   workforceRequests        HrmsWorkforceRequest[]          @relation("WorkforceRequester")
   swapTargetRequests       HrmsWorkforceRequest[]          @relation("WorkforceSwapTarget")
   policyAcknowledgments    HrmsPolicyAcknowledgment[]
@@ -3647,6 +3658,7 @@ model AttendanceRecord {
   isWeeklyOff               Boolean   @default(false) @map("is_weekly_off")
   isWfh                     Boolean   @default(false) @map("is_wfh")
   shiftId                   String?   @map("shift_id")
+  shiftVersion              Int?      @map("shift_version")
   workMode                  String    @default("ON_SITE") @map("work_mode") // ON_SITE, REMOTE, HYBRID, FIELD
   source                    String    @default("TRACKER") @map("source") // TRACKER, MANUAL, IMPORT, LEAVE_SYNC, HOLIDAY_SYNC, REGULARIZATION
   reconciledLeaveId         String?   @map("reconciled_leave_id")
@@ -3699,6 +3711,7 @@ model AttendanceSession {
   endedAt            DateTime? @map("ended_at")
   durationMinutes    Int       @default(0) @map("duration_minutes")
   isPaidBreak        Boolean   @default(false) @map("is_paid_break")
+  breakCategory      String?   @map("break_category") // LUNCH, TEA, PERSONAL, REST, CUSTOM
   workMode           String    @default("ON_SITE") @map("work_mode")
   source             String    @default("TRACKER") @map("source")
   method             String    @default("WEB") @map("method") // WEB, MOBILE, GPS, QR, SELFIE, OFFLINE_SYNC, MANUAL, BIOMETRIC_WEBHOOK
@@ -7912,6 +7925,7 @@ model HrmsWorkspaceSettings {
   notificationPreferences        Json?    @map("notification_preferences")
   approvalWorkflowConfig         Json?    @map("approval_workflow_config")
   retentionAndExportPolicy       Json?    @map("retention_and_export_policy")
+  schedulingConfig               Json?    @map("scheduling_config")
   updatedById                    String?  @map("updated_by_id")
   createdAt                      DateTime @default(now()) @map("created_at")
   updatedAt                      DateTime @updatedAt @map("updated_at")
@@ -8079,6 +8093,7 @@ model HrmsLeaveLedger {
   idempotencyKey String?  @map("idempotency_key")
   actorId        String?  @map("actor_id")
   effectiveDate  DateTime  @default(now()) @map("effective_date")
+  expiresAt      DateTime? @map("expires_at")
   note           String?
   metadata       Json?
   createdAt      DateTime @default(now()) @map("created_at")
@@ -8090,6 +8105,7 @@ model HrmsLeaveLedger {
   @@unique([workspaceId, idempotencyKey])
   @@index([workspaceId, employeeId, year, createdAt])
   @@index([workspaceId, leaveTypeId, year])
+  @@index([workspaceId, entryType, expiresAt])
   @@map("hrms_leave_ledgers")
 }
 
@@ -8169,73 +8185,114 @@ model HrmsHoliday {
 }
 
 model HrmsShiftDefinition {
-  id                       String    @id @default(uuid())
-  workspaceId              String    @map("workspace_id")
-  name                     String
-  code                     String
-  shiftType                String    @default("FIXED") @map("shift_type") // FIXED, FLEXIBLE, ROTATIONAL, OVERNIGHT, SPLIT
-  startTime                String    @default("09:00") @map("start_time") // HH:mm
-  endTime                  String    @default("18:00") @map("end_time") // HH:mm
-  flexibleWindowStart      String?   @map("flexible_window_start")
-  flexibleWindowEnd        String?   @map("flexible_window_end")
-  splitSegments            Json?     @map("split_segments") // Array<{ startTime, endTime, label? }>
-  isOvernight              Boolean   @default(false) @map("is_overnight")
-  breakMinutes             Int       @default(60) @map("break_minutes")
-  paidBreakMinutes         Int       @default(0) @map("paid_break_minutes")
-  graceMinutes             Int       @default(15) @map("grace_minutes")
-  minWorkMinutes           Int       @default(480) @map("min_work_minutes")
-  halfDayMinutes           Int?      @map("half_day_minutes")
-  overtimeThresholdMinutes Int       @default(480) @map("overtime_threshold_minutes")
-  flexCoreStart            String?   @map("flex_core_start")
-  flexCoreEnd              String?   @map("flex_core_end")
-  requiredMethods          Json?     @map("required_methods")
-  weeklyOffDays            Json      @default("[6,7]") @map("weekly_off_days")
-  shiftAllowanceAmount     Decimal   @default(0) @map("shift_allowance_amount") @db.Decimal(12, 2)
-  shiftAllowanceMode       String    @default("NONE") @map("shift_allowance_mode") // NONE, PER_DAY, PER_MONTH, OVERNIGHT_BONUS
-  timezone                 String    @default("UTC")
-  color                    String    @default("#2563eb")
-  isDefault                Boolean   @default(false) @map("is_default")
-  isActive                 Boolean   @default(true) @map("is_active")
-  createdAt                DateTime  @default(now()) @map("created_at")
-  updatedAt                DateTime  @updatedAt @map("updated_at")
-  deletedAt                DateTime? @map("deleted_at")
+  id                         String    @id @default(uuid())
+  workspaceId                String    @map("workspace_id")
+  name                       String
+  code                       String
+  description                String?
+  status                     String    @default("ACTIVE") // DRAFT, ACTIVE, ARCHIVED
+  currentVersion             Int       @default(1) @map("current_version")
+  shiftType                  String    @default("FIXED") @map("shift_type") // FIXED, FLEXIBLE, ROTATIONAL, OVERNIGHT, SPLIT, PART_TIME, TEMPORARY, CUSTOM
+  startTime                  String    @default("09:00") @map("start_time") // HH:mm
+  endTime                    String    @default("18:00") @map("end_time") // HH:mm
+  flexibleWindowStart        String?   @map("flexible_window_start")
+  flexibleWindowEnd          String?   @map("flexible_window_end")
+  splitSegments              Json?     @map("split_segments") // Array<{ id?, startTime, endTime, label?, isPaid?, isOptional?, flexibleStartMinutes?, flexibleEndMinutes?, crossesMidnight?, graceMinutes? }>
+  isOvernight                Boolean   @default(false) @map("is_overnight")
+  breakMinutes               Int       @default(60) @map("break_minutes")
+  paidBreakMinutes           Int       @default(0) @map("paid_break_minutes")
+  graceMinutes               Int       @default(15) @map("grace_minutes")
+  earlyDepartureGraceMinutes Int       @default(0) @map("early_departure_grace_minutes")
+  minWorkMinutes             Int       @default(480) @map("min_work_minutes")
+  halfDayMinutes             Int?      @map("half_day_minutes")
+  maxDailyWorkMinutes        Int?      @map("max_daily_work_minutes")
+  minRestMinutesAfter        Int?      @map("min_rest_minutes_after")
+  overtimeThresholdMinutes   Int       @default(480) @map("overtime_threshold_minutes")
+  flexCoreStart              String?   @map("flex_core_start")
+  flexCoreEnd                String?   @map("flex_core_end")
+  requiredMethods            Json?     @map("required_methods")
+  weeklyOffDays              Json      @default("[6,7]") @map("weekly_off_days")
+  workingDays                Json?     @map("working_days") // Optional subset [1..7] when template is restricted to specific days
+  applicableBranchIds        Json?     @map("applicable_branch_ids")
+  applicableDepartmentIds    Json?     @map("applicable_department_ids")
+  compatiblePolicyIds        Json?     @map("compatible_policy_ids")
+  minStaffingCount           Int       @default(0) @map("min_staffing_count")
+  targetStaffingCount        Int       @default(0) @map("target_staffing_count")
+  effectiveFrom              DateTime? @map("effective_from")
+  effectiveTo                DateTime? @map("effective_to")
+  shiftAllowanceAmount       Decimal   @default(0) @map("shift_allowance_amount") @db.Decimal(12, 2)
+  shiftAllowanceMode         String    @default("NONE") @map("shift_allowance_mode") // NONE, PER_DAY, PER_HOUR, PER_MONTH, OVERNIGHT_BONUS
+  timezone                   String    @default("UTC")
+  color                      String    @default("#2563eb")
+  isDefault                  Boolean   @default(false) @map("is_default")
+  isActive                   Boolean   @default(true) @map("is_active")
+  updatedById                String?   @map("updated_by_id")
+  createdAt                  DateTime  @default(now()) @map("created_at")
+  updatedAt                  DateTime  @updatedAt @map("updated_at")
+  deletedAt                  DateTime? @map("deleted_at")
 
-  workspace         Workspace              @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  assignments       HrmsShiftAssignment[]
-  rosterEntries     HrmsShiftRosterEntry[]
-  attendanceRecords AttendanceRecord[]
+  workspace          Workspace                    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  assignments        HrmsShiftAssignment[]
+  rosterEntries      HrmsShiftRosterEntry[]
+  rosterDraftEntries HrmsShiftRosterEntry[]       @relation("RosterDraftShift")
+  attendanceRecords  AttendanceRecord[]
+  versions           HrmsShiftDefinitionVersion[]
+  openShifts         HrmsOpenShift[]
+  staffingRules      HrmsStaffingRequirement[]
 
   @@unique([workspaceId, code])
   @@index([workspaceId, isActive])
+  @@index([workspaceId, status])
   @@map("hrms_shift_definitions")
 }
 
-model HrmsShiftAssignment {
-  id                String    @id @default(uuid())
-  workspaceId       String    @map("workspace_id")
-  shiftId           String    @map("shift_id")
-  scopeType         String    @default("EMPLOYEE") @map("scope_type") // EMPLOYEE, TEAM, DEPARTMENT, BRANCH, LOCATION
-  employeeId        String?   @map("employee_id")
-  teamId            String?   @map("team_id")
-  departmentId      String?   @map("department_id")
-  branchId          String?   @map("branch_id")
-  workLocation      String?   @map("work_location")
-  effectiveFrom     DateTime  @map("effective_from")
-  effectiveTo       DateTime? @map("effective_to")
-  rotationGroup     String?   @map("rotation_group")
-  rotationCycleDays Int?      @map("rotation_cycle_days")
-  rotationOrder     Int       @default(0) @map("rotation_order")
-  isActive          Boolean   @default(true) @map("is_active")
-  assignedById      String?   @map("assigned_by_id")
-  createdAt         DateTime  @default(now()) @map("created_at")
-  updatedAt         DateTime  @updatedAt @map("updated_at")
+model HrmsShiftDefinitionVersion {
+  id           String   @id @default(uuid())
+  workspaceId  String   @map("workspace_id")
+  shiftId      String   @map("shift_id")
+  version      Int      @default(1)
+  snapshot     Json
+  changeReason String?  @map("change_reason")
+  createdById  String?  @map("created_by_id")
+  createdAt    DateTime @default(now()) @map("created_at")
 
-  workspace  Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  shift      HrmsShiftDefinition @relation(fields: [shiftId], references: [id], onDelete: Cascade)
-  employee   Employee?           @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  team       HrmsTeam?           @relation(fields: [teamId], references: [id], onDelete: Cascade)
-  department Department?         @relation(fields: [departmentId], references: [id], onDelete: Cascade)
-  branch     HrmsBranch?         @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  workspace Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  shift     HrmsShiftDefinition @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+
+  @@unique([shiftId, version])
+  @@index([workspaceId, shiftId])
+  @@map("hrms_shift_definition_versions")
+}
+
+model HrmsShiftAssignment {
+  id                 String    @id @default(uuid())
+  workspaceId        String    @map("workspace_id")
+  shiftId            String    @map("shift_id")
+  scopeType          String    @default("EMPLOYEE") @map("scope_type") // EMPLOYEE, TEAM, DEPARTMENT, BRANCH, LOCATION
+  employeeId         String?   @map("employee_id")
+  teamId             String?   @map("team_id")
+  departmentId       String?   @map("department_id")
+  branchId           String?   @map("branch_id")
+  workLocation       String?   @map("work_location")
+  effectiveFrom      DateTime  @map("effective_from")
+  effectiveTo        DateTime? @map("effective_to")
+  rotationGroup      String?   @map("rotation_group")
+  rotationCycleDays  Int?      @map("rotation_cycle_days")
+  rotationOrder      Int       @default(0) @map("rotation_order")
+  rotationPatternId  String?   @map("rotation_pattern_id")
+  rotationOffsetDays Int       @default(0) @map("rotation_offset_days")
+  isActive           Boolean   @default(true) @map("is_active")
+  assignedById       String?   @map("assigned_by_id")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  workspace       Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  shift           HrmsShiftDefinition  @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  employee        Employee?            @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  team            HrmsTeam?            @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  department      Department?          @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  branch          HrmsBranch?          @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  rotationPattern HrmsRotationPattern? @relation(fields: [rotationPatternId], references: [id], onDelete: SetNull)
 
   @@index([workspaceId, employeeId, effectiveFrom])
   @@index([workspaceId, scopeType, isActive])
@@ -8243,24 +8300,41 @@ model HrmsShiftAssignment {
 }
 
 model HrmsShiftRosterEntry {
-  id          String   @id @default(uuid())
-  workspaceId String   @map("workspace_id")
-  employeeId  String   @map("employee_id")
-  shiftId     String?  @map("shift_id")
-  date        DateTime // Normalized YYYY-MM-DDT00:00:00.000Z
-  status      String   @default("SCHEDULED") // SCHEDULED, OFF, SWAPPED, LEAVE, HOLIDAY, REMOTE
-  workMode    String   @default("ON_SITE") @map("work_mode") // ON_SITE, REMOTE, HYBRID
-  notes       String?
-  updatedById String?  @map("updated_by_id")
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
+  id                 String    @id @default(uuid())
+  workspaceId        String    @map("workspace_id")
+  employeeId         String    @map("employee_id")
+  shiftId            String?   @map("shift_id")
+  shiftVersion       Int?      @map("shift_version")
+  date               DateTime // Normalized YYYY-MM-DDT00:00:00.000Z
+  status             String    @default("SCHEDULED") // SCHEDULED, OFF, SWAPPED, LEAVE, HOLIDAY, REMOTE, ON_DUTY
+  workMode           String    @default("ON_SITE") @map("work_mode") // ON_SITE, REMOTE, HYBRID, FIELD
+  notes              String?
+  publishState       String    @default("PUBLISHED") @map("publish_state") // DRAFT, SCHEDULED, PUBLISHED
+  draftShiftId       String?   @map("draft_shift_id")
+  draftStatus        String?   @map("draft_status")
+  draftWorkMode      String?   @map("draft_work_mode")
+  draftNotes         String?   @map("draft_notes")
+  source             String    @default("MANUAL") @map("source") // MANUAL, ROTATION, COPY, OPEN_SHIFT, SWAP, TEMPORARY, AVAILABILITY
+  isLockedOverride   Boolean   @default(false) @map("is_locked_override")
+  scheduledPublishAt DateTime? @map("scheduled_publish_at")
+  publishedAt        DateTime? @map("published_at")
+  publishedById      String?   @map("published_by_id")
+  acknowledgedAt     DateTime? @map("acknowledged_at")
+  acknowledgedById   String?   @map("acknowledged_by_id")
+  publicationId      String?   @map("publication_id")
+  updatedById        String?   @map("updated_by_id")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
 
-  workspace Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  employee  Employee             @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  shift     HrmsShiftDefinition? @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+  workspace   Workspace              @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  employee    Employee               @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  shift       HrmsShiftDefinition?   @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+  draftShift  HrmsShiftDefinition?   @relation("RosterDraftShift", fields: [draftShiftId], references: [id], onDelete: SetNull)
+  publication HrmsRosterPublication? @relation(fields: [publicationId], references: [id], onDelete: SetNull)
 
   @@unique([workspaceId, employeeId, date])
   @@index([workspaceId, date])
+  @@index([workspaceId, publishState, scheduledPublishAt])
   @@map("hrms_shift_roster_entries")
 }
 
@@ -8269,19 +8343,25 @@ model HrmsWorkforceRequest {
   workspaceId       String    @map("workspace_id")
   employeeId        String    @map("employee_id")
   userId            String?   @map("user_id")
-  requestType       String    @map("request_type") // SHIFT_EXCHANGE, OVERTIME, WORK_FROM_HOME, ATTENDANCE_REGULARIZATION, POLICY_EXCEPTION
+  requestType       String    @map("request_type") // SHIFT_EXCHANGE, SHIFT_REPLACEMENT, OPEN_SHIFT_CLAIM, EMERGENCY_SHIFT_CHANGE, SHIFT_CHANGE, OVERTIME, WORK_FROM_HOME, ATTENDANCE_REGULARIZATION, POLICY_EXCEPTION
   title             String
   targetDate        DateTime? @map("target_date")
   endDate           DateTime? @map("end_date")
   targetEmployeeId  String?   @map("target_employee_id")
+  shiftId           String?   @map("shift_id")
+  openShiftId       String?   @map("open_shift_id")
   requestedMinutes  Int?      @map("requested_minutes")
   grantCompOff      Boolean   @default(false) @map("grant_comp_off")
   compOffDays       Float     @default(0) @map("comp_off_days")
   compOffGranted    Boolean   @default(false) @map("comp_off_granted")
-  workMode          String?   @map("work_mode") // REMOTE, HYBRID
+  workMode          String?   @map("work_mode") // REMOTE, HYBRID, ON_SITE, FIELD
+  peerStatus        String?   @map("peer_status") // PENDING_PEER, ACCEPTED, DECLINED
+  peerRespondedAt   DateTime? @map("peer_responded_at")
+  expiresAt         DateTime? @map("expires_at")
+  conflictSummary   Json?     @map("conflict_summary")
   payload           Json?
   reason            String?
-  status            String    @default("PENDING") // PENDING, APPROVED, REJECTED, CANCELLED
+  status            String    @default("PENDING") // PENDING, APPROVED, REJECTED, CANCELLED, EXPIRED
   approvalRequestId String?   @map("approval_request_id")
   reviewedById      String?   @map("reviewed_by_id")
   reviewedAt        DateTime? @map("reviewed_at")
@@ -10301,4 +10381,243 @@ model AutomationTemplate {
   @@index([scope, status, category])
   @@index([workspaceId, status])
   @@map("automation_templates")
+}
+
+/// Attendance 3.0 Part 02: Reusable Attendance Policy Profile
+model AttendancePolicy {
+  id                  String    @id @default(uuid())
+  workspaceId         String    @map("workspace_id")
+  code                String
+  name                String
+  description         String?
+  color               String    @default("#2563EB")
+  status              String    @default("DRAFT") // DRAFT, SCHEDULED, ACTIVE, ARCHIVED
+  isDefault           Boolean   @default(false) @map("is_default")
+  isSystemFallback    Boolean   @default(false) @map("is_system_fallback")
+  templateKey         String?   @map("template_key")
+  currentVersionId    String?   @map("current_version_id")
+  latestVersionNumber Int       @default(1) @map("latest_version_number")
+  activeEffectiveFrom DateTime? @map("active_effective_from")
+  activeEffectiveTo   DateTime? @map("active_effective_to")
+  createdById         String?   @map("created_by_id")
+  updatedById         String?   @map("updated_by_id")
+  archivedAt          DateTime? @map("archived_at")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  workspace   Workspace                    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  versions    AttendancePolicyVersion[]
+  assignments AttendancePolicyAssignment[]
+  waivers     AttendancePolicyWaiver[]
+
+  @@unique([workspaceId, code])
+  @@index([workspaceId, status, isDefault])
+  @@map("attendance_policies")
+}
+
+/// Immutable version snapshots & change audit history for AttendancePolicy
+model AttendancePolicyVersion {
+  id            String    @id @default(uuid())
+  workspaceId   String    @map("workspace_id")
+  policyId      String    @map("policy_id")
+  version       Int       @default(1)
+  status        String    @default("DRAFT") // DRAFT, SCHEDULED, ACTIVE, SUPERSEDED, ARCHIVED
+  rules         Json
+  changeReason  String?   @map("change_reason")
+  effectiveFrom DateTime? @map("effective_from")
+  effectiveTo   DateTime? @map("effective_to")
+  scheduledFor  DateTime? @map("scheduled_for")
+  activatedAt   DateTime? @map("activated_at")
+  activatedById String?   @map("activated_by_id")
+  supersededAt  DateTime? @map("superseded_at")
+  createdById   String?   @map("created_by_id")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  workspace Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  policy    AttendancePolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+
+  @@unique([policyId, version])
+  @@index([workspaceId, status, scheduledFor])
+  @@index([workspaceId, policyId, status])
+  @@map("attendance_policy_versions")
+}
+
+/// Hierarchical scope assignments linking AttendancePolicy to workspace/branch/location/dept/team/designation/type/workMode/category/employee
+model AttendancePolicyAssignment {
+  id               String    @id @default(uuid())
+  workspaceId      String    @map("workspace_id")
+  policyId         String    @map("policy_id")
+  scopeType        String    @map("scope_type") // WORKSPACE, BRANCH, LOCATION, DEPARTMENT, TEAM, DESIGNATION, EMPLOYMENT_TYPE, WORK_MODE, CATEGORY, EMPLOYEE
+  scopeTargetId    String?   @map("scope_target_id")
+  scopeTargetLabel String?   @map("scope_target_label")
+  priority         Int       @default(500)
+  effectiveFrom    DateTime? @map("effective_from")
+  effectiveTo      DateTime? @map("effective_to")
+  isActive         Boolean   @default(true) @map("is_active")
+  notes            String?
+  createdById      String?   @map("created_by_id")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  policy    AttendancePolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, scopeType, scopeTargetId, isActive])
+  @@index([workspaceId, policyId, isActive])
+  @@map("attendance_policy_assignments")
+}
+
+/// Time-bounded authorized employee attendance policy waivers / exceptions
+model AttendancePolicyWaiver {
+  id            String    @id @default(uuid())
+  workspaceId   String    @map("workspace_id")
+  policyId      String?   @map("policy_id")
+  employeeId    String    @map("employee_id")
+  waiverType    String    @default("RULE_OVERRIDE") @map("waiver_type")
+  overrideRules Json      @map("override_rules")
+  effectiveFrom DateTime  @map("effective_from")
+  effectiveTo   DateTime? @map("effective_to")
+  reason        String
+  status        String    @default("ACTIVE") // ACTIVE, REVOKED, EXPIRED
+  approvedById  String?   @map("approved_by_id")
+  createdById   String?   @map("created_by_id")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  policy    AttendancePolicy? @relation(fields: [policyId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, employeeId, status, effectiveFrom])
+  @@map("attendance_policy_waivers")
+}
+
+// ---------------------------------------------------------------- Attendance 3.0 Part 03 — Advanced Scheduling & Roster Engine
+
+model HrmsRotationPattern {
+  id                String    @id @default(uuid())
+  workspaceId       String    @map("workspace_id")
+  name              String
+  code              String
+  description       String?
+  patternType       String    @default("WEEKLY") @map("pattern_type") // WEEKLY, MONTHLY, FOUR_ON_TWO_OFF, ALTERNATING_WEEKS, CUSTOM
+  cycleDays         Int       @default(7) @map("cycle_days")
+  sequence          Json // Array<{ dayOffset, shiftId?, isOff?, workMode?, notes? }>
+  scopeType         String    @default("WORKSPACE") @map("scope_type") // EMPLOYEE, TEAM, DEPARTMENT, BRANCH, WORKSPACE
+  scopeTargetId     String?   @map("scope_target_id")
+  effectiveFrom     DateTime  @map("effective_from")
+  effectiveTo       DateTime? @map("effective_to")
+  defaultOffsetDays Int       @default(0) @map("default_offset_days")
+  isActive          Boolean   @default(true) @map("is_active")
+  createdById       String?   @map("created_by_id")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  workspace   Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  assignments HrmsShiftAssignment[]
+
+  @@unique([workspaceId, code])
+  @@index([workspaceId, isActive])
+  @@map("hrms_rotation_patterns")
+}
+
+model HrmsRosterPublication {
+  id                    String    @id @default(uuid())
+  workspaceId           String    @map("workspace_id")
+  version               Int       @default(1)
+  fromDate              DateTime  @map("from_date")
+  toDate                DateTime  @map("to_date")
+  status                String    @default("PUBLISHED") // PUBLISHED, SCHEDULED, REVISED, SUPERSEDED
+  scheduledFor          DateTime? @map("scheduled_for")
+  requiresAcknowledgment Boolean  @default(false) @map("requires_acknowledgment")
+  affectedEmployeeCount Int       @default(0) @map("affected_employee_count")
+  changeSummary         Json?     @map("change_summary")
+  notes                 String?
+  publishedById         String?   @map("published_by_id")
+  publishedAt           DateTime? @map("published_at")
+  createdAt             DateTime  @default(now()) @map("created_at")
+
+  workspace     Workspace              @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  rosterEntries HrmsShiftRosterEntry[]
+
+  @@index([workspaceId, version])
+  @@index([workspaceId, status, scheduledFor])
+  @@map("hrms_roster_publications")
+}
+
+model HrmsStaffingRequirement {
+  id               String   @id @default(uuid())
+  workspaceId      String   @map("workspace_id")
+  name             String
+  scopeType        String   @default("DEPARTMENT") @map("scope_type") // WORKSPACE, BRANCH, DEPARTMENT, TEAM
+  branchId         String?  @map("branch_id")
+  departmentId     String?  @map("department_id")
+  teamId           String?  @map("team_id")
+  shiftId          String?  @map("shift_id")
+  segmentKey       String?  @map("segment_key")
+  designationId    String?  @map("designation_id")
+  dayOfWeek        Int?     @map("day_of_week") // Optional ISO 1..7 weekday
+  minStaffCount    Int      @default(1) @map("min_staff_count")
+  targetStaffCount Int      @default(2) @map("target_staff_count")
+  isActive         Boolean  @default(true) @map("is_active")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  workspace Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  shift     HrmsShiftDefinition? @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, isActive])
+  @@index([workspaceId, shiftId])
+  @@map("hrms_staffing_requirements")
+}
+
+model HrmsOpenShift {
+  id                     String    @id @default(uuid())
+  workspaceId            String    @map("workspace_id")
+  shiftId                String    @map("shift_id")
+  date                   DateTime
+  branchId               String?   @map("branch_id")
+  departmentId           String?   @map("department_id")
+  teamId                 String?   @map("team_id")
+  designationId          String?   @map("designation_id")
+  workMode               String    @default("ON_SITE") @map("work_mode")
+  slotsRequired          Int       @default(1) @map("slots_required")
+  slotsFilled            Int       @default(0) @map("slots_filled")
+  status                 String    @default("OPEN") // OPEN, FILLED, CANCELLED, EXPIRED
+  isEmergency            Boolean   @default(false) @map("is_emergency")
+  claimMode              String    @default("APPROVAL_REQUIRED") @map("claim_mode") // INSTANT, APPROVAL_REQUIRED
+  expiresAt              DateTime? @map("expires_at")
+  notes                  String?
+  claimedByEmployeeIds   Json      @default("[]") @map("claimed_by_employee_ids")
+  createdById            String?   @map("created_by_id")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  shift     HrmsShiftDefinition @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, date, status])
+  @@map("hrms_open_shifts")
+}
+
+model HrmsEmployeeAvailability {
+  id                String   @id @default(uuid())
+  workspaceId       String   @map("workspace_id")
+  employeeId        String   @unique @map("employee_id")
+  preferredShiftIds Json     @default("[]") @map("preferred_shift_ids")
+  availableDays     Json     @default("[1,2,3,4,5]") @map("available_days")
+  unavailableDays   Json     @default("[]") @map("unavailable_days")
+  preferredOffDays  Json     @default("[6,7]") @map("preferred_off_days")
+  overtimeOptIn     Boolean  @default(false) @map("overtime_opt_in")
+  temporaryBlocks   Json     @default("[]") @map("temporary_blocks")
+  notes             String?
+  updatedById       String?  @map("updated_by_id")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  employee  Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, employeeId])
+  @@index([workspaceId, employeeId])
+  @@map("hrms_employee_availability")
 }

@@ -691,10 +691,10 @@ export class HrmsEmployeesService {
     dto: UpdateHrmsEmployeeDto,
     ctx?: { ipAddress?: string; userAgent?: string },
   ) {
-    const { scope, roleKey, isOwner } = await this.access.assertAccess(
+    const { scope, roleKey, isOwner } = await this.access.assertAnyAccess(
       actorId,
       workspaceId,
-      PermissionKey.HRMS_EMPLOYEES_EDIT,
+      [PermissionKey.HRMS_EMPLOYEES_EDIT, PermissionKey.HRMS_VIEW],
       { write: true, feature: 'hrms_directory' },
     );
 
@@ -705,13 +705,80 @@ export class HrmsEmployeesService {
       throw new NotFoundException({ code: 'EMPLOYEE_NOT_FOUND', message: 'Employee not found in this workspace.' });
     }
 
+    const isSelf = Boolean(existing.userId && existing.userId === actorId);
+    const canHrEdit =
+      isOwner || (await this.access.hasPermission(actorId, workspaceId, PermissionKey.HRMS_EMPLOYEES_EDIT));
+    if (!canHrEdit && !isSelf) {
+      throw new ForbiddenException({
+        code: 'EMPLOYEE_EDIT_FORBIDDEN',
+        message: 'You lack permission to update another employee profile.',
+      });
+    }
+
     const visibleIds = await this.access.resolveVisibleEmployeeIds(actorId, workspaceId, scope);
-    if (visibleIds !== null && !visibleIds.includes(existing.id)) {
+    if (visibleIds !== null && !visibleIds.includes(existing.id) && !isSelf) {
       throw new ForbiddenException({ code: 'EMPLOYEE_SCOPE_FORBIDDEN', message: 'Outside your HR scope.' });
     }
 
-    const isSelf = Boolean(existing.userId && existing.userId === actorId);
     const fa = await this.access.getFieldAccess(actorId, workspaceId, roleKey, isOwner, isSelf);
+
+    const restrictedEmploymentRequested = [
+      dto.fullName,
+      dto.firstName,
+      dto.lastName,
+      dto.employeeCode,
+      dto.email,
+      dto.workEmail,
+      dto.departmentId,
+      dto.teamId,
+      dto.branchId,
+      dto.legalEntityId,
+      dto.designationId,
+      dto.designation,
+      dto.jobGradeId,
+      dto.categoryId,
+      dto.primaryManagerEmployeeId,
+      dto.secondaryManagerEmployeeId,
+      dto.reportingManagerId,
+      dto.employmentType,
+      dto.status,
+      dto.workMode,
+      dto.workLocation,
+      dto.joiningDate,
+      dto.probationEndDate,
+      dto.confirmationDate,
+      dto.exitDate,
+      dto.exitReason,
+      dto.tags,
+      dto.customFieldValues,
+    ].some((value) => value !== undefined);
+
+    if (restrictedEmploymentRequested && !canHrEdit) {
+      throw new ForbiddenException({
+        code: 'RESTRICTED_FIELD_CORRECTION_REQUIRED',
+        message: 'Restricted employment and organizational fields require HR approval via a Profile Correction Request.',
+      });
+    }
+    if (
+      (dto.personalEmail !== undefined ||
+        dto.phoneNumber !== undefined ||
+        dto.alternatePhone !== undefined ||
+        dto.personalInfo !== undefined) &&
+      !canHrEdit &&
+      !fa.personal.edit
+    ) {
+      throw new ForbiddenException({ code: 'PERSONAL_EDIT_FORBIDDEN', message: 'You lack permission to update personal information.' });
+    }
+    if (dto.emergencyContacts !== undefined && !canHrEdit && !fa.emergency.edit) {
+      throw new ForbiddenException({ code: 'EMERGENCY_EDIT_FORBIDDEN', message: 'You lack permission to update emergency contacts.' });
+    }
+    if (
+      (dto.qualifications !== undefined || dto.previousEmployment !== undefined) &&
+      !canHrEdit &&
+      !fa.qualifications.edit
+    ) {
+      throw new ForbiddenException({ code: 'QUALIFICATIONS_EDIT_FORBIDDEN', message: 'You lack permission to update qualifications.' });
+    }
 
     if (dto.bankDetails !== undefined && !fa.bank.edit) {
       throw new ForbiddenException({ code: 'BANK_EDIT_FORBIDDEN', message: 'You lack permission to update bank details.' });
@@ -1258,6 +1325,24 @@ export class HrmsEmployeesService {
         .catch(() => null);
     }
 
+    await this.outbox
+      ?.recordEvent({
+        eventType: 'hrms.employee.transferred',
+        workspaceId,
+        actorId,
+        resourceType: 'employee',
+        resourceId: updated.id,
+        data: {
+          employeeId: updated.id,
+          changeType: dto.changeType,
+          departmentId: updated.departmentId,
+          branchId: updated.branchId,
+          teamId: updated.teamId,
+          effectiveDate: effectiveDate.toISOString(),
+        },
+      })
+      ?.catch(() => null);
+
     return this.stripConfidentialFromSummary(updated);
   }
 
@@ -1283,16 +1368,16 @@ export class HrmsEmployeesService {
     });
     if (!emp) throw new NotFoundException({ code: 'EMPLOYEE_NOT_FOUND', message: 'Employee not found.' });
 
-    const lookback = Math.min(90, Math.max(7, Number(days) || 30));
+    const lookback = Math.min(365, Math.max(7, Number(days) || 30));
     const since = new Date(Date.now() - lookback * 86_400_000);
     const todayKey = new Date().toISOString().slice(0, 10);
 
-    const [records, activeShiftRes, leaveBalances, pendingCorrections] = await Promise.all([
+    const [records, activeShiftRes, leaveBalances, pendingCorrections, punchEvents, currentPeriod] = await Promise.all([
       this.prisma.attendanceRecord.findMany({
         where: { workspaceId, employeeId: emp.id, date: { gte: since } },
         include: { shift: { select: { id: true, code: true, name: true, shiftType: true, startTime: true, endTime: true } } },
         orderBy: { date: 'desc' },
-        take: 45,
+        take: Math.min(lookback, 365),
       }),
       this.attendanceReconciliation
         ? this.attendanceReconciliation.resolveEffectiveShift(workspaceId, emp, todayKey).catch(() => null)
@@ -1304,6 +1389,15 @@ export class HrmsEmployeesService {
       this.prisma.hrmsWorkforceRequest.count({
         where: { workspaceId, employeeId: emp.id, requestType: 'ATTENDANCE_REGULARIZATION', status: 'PENDING' },
       }),
+      (this.prisma as any).attendancePunchEvent.findMany({
+        where: { workspaceId, employeeId: emp.id, occurredAt: { gte: since } },
+        orderBy: { occurredAt: 'desc' },
+        take: 30,
+      }),
+      (this.prisma as any).hrmsAttendancePeriod.findUnique({
+        where: { workspaceId_periodKey: { workspaceId, periodKey: todayKey.slice(0, 7) } },
+        select: { id: true, periodKey: true, status: true, version: true, lockedAt: true },
+      }),
     ]);
 
     const summary = {
@@ -1313,8 +1407,16 @@ export class HrmsEmployeesService {
       absent: records.filter((r) => r.status === 'ABSENT').length,
       onLeave: records.filter((r) => r.status === 'ON_LEAVE').length,
       remote: records.filter((r) => r.status === 'REMOTE' || r.isWfh).length,
+      onDuty: records.filter((r: any) => Boolean(r.isOnDuty)).length,
       totalWorkMinutes: records.reduce((s, r) => s + (r.workMinutes || 0), 0),
+      totalExpectedMinutes: records.reduce((s, r) => s + (r.expectedMinutes || 0), 0),
+      totalPaidBreakMinutes: records.reduce((s, r) => s + (r.paidBreakMinutes || 0), 0),
+      totalUnpaidBreakMinutes: records.reduce((s, r) => s + (r.unpaidBreakMinutes || 0), 0),
+      totalUndertimeMinutes: records.reduce((s, r) => s + (r.undertimeMinutes || 0), 0),
       totalOvertimeMinutes: records.reduce((s, r) => s + (r.overtimeMinutes || 0), 0),
+      approvedOvertimeMinutes: records.reduce((s, r: any) => s + (r.approvedOvertimeMinutes || 0), 0),
+      qrVerifiedCount: records.filter((r) => r.qrVerified).length,
+      offlineSyncedCount: records.filter((r) => r.offlineSynced).length,
       openDiscrepancies: records.filter((r) => r.discrepancyStatus === 'OPEN').length,
       pendingCorrections,
     };
@@ -1324,9 +1426,11 @@ export class HrmsEmployeesService {
       attendanceModuleSubscribed: state.features.attendanceModuleSubscribed,
       lookbackDays: lookback,
       activeShift: activeShiftRes?.shift || null,
+      currentPeriod: currentPeriod || null,
       summary,
       leaveBalances,
       recentRecords: records.slice(0, 20),
+      recentPunchEvents: punchEvents,
     };
   }
 
@@ -1403,6 +1507,31 @@ export class HrmsEmployeesService {
       summary: `Archived employee ${updated.fullName} (${updated.employeeCode}) as ${nextStatus}`,
       metadata: { status: nextStatus, exitReason: dto.exitReason },
     });
+
+    if (this.attendanceReconciliation) {
+      const todayKey = new Date().toISOString().slice(0, 10);
+      const exitKey = exitDate.toISOString().slice(0, 10);
+      if (exitKey <= todayKey) {
+        await this.attendanceReconciliation
+          .reconcileWorkspaceRange(workspaceId, exitKey, todayKey, {
+            actorId,
+            employeeIds: [emp.id],
+            createHolidayAndLeaveRows: false,
+          })
+          .catch(() => null);
+      }
+    }
+
+    await this.outbox
+      ?.recordEvent({
+        eventType: 'hrms.employee.offboarded',
+        workspaceId,
+        actorId,
+        resourceType: 'employee',
+        resourceId: updated.id,
+        data: { employeeId: updated.id, status: nextStatus, exitDate: exitDate.toISOString() },
+      })
+      ?.catch(() => null);
 
     return this.stripConfidentialFromSummary(updated);
   }
@@ -1780,5 +1909,177 @@ export class HrmsEmployeesService {
 
     const stamp = new Date().toISOString().slice(0, 10);
     return { fileName: `hrms-employees-${stamp}.csv`, csv: lines.join('\r\n') };
+  }
+
+  /**
+   * Idempotently links active workspace members to HRMS Employee profiles and backfills
+   * historical attendance metadata safely (e.g. when activating HRMS on an existing Attendance workspace).
+   */
+  async syncWorkspaceMembershipsAndAttendance(actorId: string, workspaceId: string, lookbackDays = 30) {
+    await this.access.assertAnyAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_EMPLOYEES_CREATE, PermissionKey.HRMS_ATTENDANCE_SYNC, PermissionKey.HRMS_SETTINGS_MANAGE],
+      { write: true },
+    );
+
+    const [members, existingEmployees] = await Promise.all([
+      this.prisma.workspaceMembership.findMany({
+        where: {
+          workspaceId,
+          status: 'ACTIVE',
+          memberType: { notIn: ['GUEST', 'EXTERNAL_CLIENT'] },
+        },
+        include: {
+          user: { select: { id: true, displayName: true, email: true, phoneNumber: true, avatarUrl: true } },
+        },
+        orderBy: { joinedAt: 'asc' },
+      }),
+      this.prisma.employee.findMany({
+        where: { workspaceId, deletedAt: null },
+        select: {
+          id: true,
+          userId: true,
+          membershipId: true,
+          employeeCode: true,
+          workEmail: true,
+          email: true,
+          departmentId: true,
+          designation: true,
+        },
+      }),
+    ]);
+
+    const byUserId = new Map(existingEmployees.filter((e) => e.userId).map((e) => [e.userId!, e]));
+    const byMembershipId = new Map(existingEmployees.filter((e) => e.membershipId).map((e) => [e.membershipId!, e]));
+    const byEmail = new Map(
+      existingEmployees
+        .filter((e) => e.workEmail || e.email)
+        .map((e) => [(e.workEmail || e.email)!.toLowerCase(), e]),
+    );
+    const usedCodes = new Set(existingEmployees.map((e) => e.employeeCode));
+    let nextSeq = existingEmployees.length + 1;
+    const allocCode = () => {
+      while (usedCodes.has(`EMP-${String(nextSeq).padStart(4, '0')}`)) nextSeq += 1;
+      const c = `EMP-${String(nextSeq).padStart(4, '0')}`;
+      usedCodes.add(c);
+      nextSeq += 1;
+      return c;
+    };
+
+    let createdCount = 0;
+    let linkedCount = 0;
+    let skippedCount = 0;
+
+    for (const m of members) {
+      const existingByUser = byUserId.get(m.userId) || byMembershipId.get(m.id);
+      if (existingByUser) {
+        if (!existingByUser.membershipId || m.employeeCode !== existingByUser.employeeCode) {
+          await this.prisma.employee.update({
+            where: { id: existingByUser.id },
+            data: { membershipId: m.id, userId: m.userId },
+          });
+          await this.prisma.workspaceMembership.update({
+            where: { id: m.id },
+            data: { employeeCode: existingByUser.employeeCode },
+          });
+        }
+        skippedCount += 1;
+        continue;
+      }
+
+      const emailMatch = m.user.email ? byEmail.get(m.user.email.toLowerCase()) : undefined;
+      if (emailMatch && !emailMatch.userId) {
+        await this.prisma.employee.update({
+          where: { id: emailMatch.id },
+          data: {
+            userId: m.userId,
+            membershipId: m.id,
+            departmentId: emailMatch.departmentId ?? m.departmentId ?? null,
+            designation: emailMatch.designation ?? m.designation ?? null,
+          },
+        });
+        await this.prisma.workspaceMembership.update({
+          where: { id: m.id },
+          data: { employeeCode: emailMatch.employeeCode },
+        });
+        byUserId.set(m.userId, emailMatch);
+        linkedCount += 1;
+        continue;
+      }
+
+      // Enforce seat cap before creating brand new Employee record
+      await this.access.assertEmployeeSeatCapacity(workspaceId, 1);
+      const code = m.employeeCode && !usedCodes.has(m.employeeCode) ? m.employeeCode : allocCode();
+      usedCodes.add(code);
+
+      const created = await this.prisma.employee.create({
+        data: {
+          workspaceId,
+          userId: m.userId,
+          membershipId: m.id,
+          employeeCode: code,
+          fullName: m.user.displayName || m.user.email || m.user.phoneNumber || 'Workspace Member',
+          workEmail: m.user.email || null,
+          email: m.user.email || null,
+          phoneNumber: m.user.phoneNumber || null,
+          avatarUrl: m.user.avatarUrl || null,
+          departmentId: m.departmentId || null,
+          designation: m.designation || null,
+          reportingManagerId: m.reportingManagerId || null,
+          employmentType: m.employmentType || 'FULL_TIME',
+          joiningDate: m.joinedAt,
+          status: 'ACTIVE',
+        },
+      });
+      await this.prisma.workspaceMembership.update({
+        where: { id: m.id },
+        data: { employeeCode: created.employeeCode },
+      });
+      byUserId.set(m.userId, created);
+      createdCount += 1;
+    }
+
+    // Reconcile historical Attendance 2.0 fields across active period window
+    let reconciledAttendanceCount = 0;
+    const state = await this.access.getSubscriptionState(workspaceId);
+    if (this.attendanceReconciliation && state.features.attendanceModuleSubscribed) {
+      const todayKey = new Date().toISOString().slice(0, 10);
+      const fromKey = new Date(Date.now() - Math.min(90, Math.max(7, lookbackDays)) * 86_400_000).toISOString().slice(0, 10);
+      const res = await this.attendanceReconciliation
+        .reconcileWorkspaceRange(workspaceId, fromKey, todayKey, { actorId, createHolidayAndLeaveRows: false })
+        .catch(() => ({ processed: 0 }));
+      reconciledAttendanceCount = res.processed;
+    }
+
+    await this.audit.log({
+      workspaceId,
+      actorId,
+      category: 'BULK',
+      action: 'WORKSPACE_WORKFORCE_SYNCED',
+      resourceType: 'workspace',
+      resourceId: workspaceId,
+      summary: `Synced workspace members to HRMS (${createdCount} created, ${linkedCount} linked, ${reconciledAttendanceCount} attendance days reconciled)`,
+      metadata: { createdCount, linkedCount, skippedCount, reconciledAttendanceCount },
+    });
+
+    await this.outbox
+      ?.recordEvent({
+        eventType: 'hrms.workforce.synced',
+        workspaceId,
+        actorId,
+        resourceType: 'workspace',
+        resourceId: workspaceId,
+        data: { createdCount, linkedCount, skippedCount, reconciledAttendanceCount },
+      })
+      ?.catch(() => null);
+
+    return {
+      totalActiveMembers: members.length,
+      createdCount,
+      linkedCount,
+      alreadySyncedCount: skippedCount,
+      reconciledAttendanceCount,
+    };
   }
 }

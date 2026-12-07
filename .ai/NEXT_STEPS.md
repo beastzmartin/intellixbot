@@ -1,10 +1,28 @@
 # Prioritized Next Steps Queue
 
+## Attendance 3.0 Part 03 — Post-Delivery & Verification Queue (2026-12-07)
+1. **Sync Dev Database Migration (`ATT-V3-P3-002`)**: Run `cd backend && npx prisma migrate deploy` against `task_management_dev` (preserving all existing data per `AGENTS.md` §4) so `20270103000000_attendance_scheduling_engine` is live locally before starting dev servers.
+2. **Interactive Web & Mobile QA (`ATT-V3-P3-001`)**: Perform signed-in walkthrough of `/hrms/shifts` (6-tab Scheduling Studio including split-shift segments, Roster Planner daily/weekly/monthly views, draft-to-publish diff & scheduled release, rotations, staffing coverage + suggestions, peer swap & open shift claims) and Mobile `HrmsShiftsScreen` in light and dark themes.
+3. **Commit in Explicit Path Slices**: Working tree on `feat/mobile-app` includes uncommitted Attendance 3.0 Parts 01–03 and Automation Studio Parts 5–8 files; commit by explicit module path lists (see `ATTENDANCE_V3_PART_03_REPORT.md`).
+4. **Future Attendance Roadmap (Next Prompt Scope)**: Centralized enterprise attendance/scheduling reporting & hardware biometric pull-sync connectors remain separate follow-up scopes once requested.
+
+## Attendance 3.0 Part 02 — Post-Delivery & Verification Queue (2026-12-07)
+1. **Sync Dev Database Migration (`ATT-V3-P2-002`)**: Run `cd backend && npx prisma migrate deploy` against `task_management_dev` (preserving all existing data per `AGENTS.md` §4) so `20270102000000_attendance_policy_engine` is live locally before starting dev servers.
+2. **Interactive Web & Mobile QA (`ATT-V3-P2-001`)**: Perform signed-in walkthrough of `/attendance/settings` (5-tab Policy Hub), `/attendance` & `/attendance/corrections` (`EmployeePolicySummaryCards` + regularization quota/window banners), and Mobile `AttendanceHomeScreen` / `TeamAttendanceScreen` in light and dark themes.
+3. **Commit in Explicit Path Slices**: Working tree on `feat/mobile-app` includes uncommitted Attendance 3.0 Parts 01–02 and Automation Studio Parts 5–8 files; commit by explicit module path lists (see `ATTENDANCE_V3_PART_02_REPORT.md`).
+4. **Future Attendance Roadmap (Next Prompt Scope)**: Shift roster builder enhancements, hardware biometric pull-sync connectors, and centralized enterprise reporting remain separate follow-up scopes.
+
 ## Automation Studio — release follow-ups (2026-12-07)
 1. **Owner**: sign off DEC-264 scope; decide Central Wallet (AUTO-BLK-001); review AUTO-P6-001; decide SLO targets (REL-OPEN-001); approve or reject Playwright/Detox (REL-BLK-002).
 2. **Commit** Parts 5–8 by explicit paths, then re-run the release report §9 on that commit.
 3. **Ops**: WhatsApp webhook secret in production; apply migrations with `deploy-backend.sh` only after authorization; follow the rollout plan (§11).
 4. **Mobile owner**: generate native Android/iOS projects and signing (REL-BLK-001), then device runs and accessibility.
+
+## Attendance 3.0 — Ready for Part 02 (2026-12-07)
+1. **Proceed with Attendance 3.0 Part 02**: Policy configurability UI, hardware bridge/pull connectors, enhanced analytics/reporting, and remaining UI/UX parity workflows once Part 02 scope is supplied (see [`ATTENDANCE_V3_PART_01_REPORT.md`](ATTENDANCE_V3_PART_01_REPORT.md)).
+2. **Interactive Web & Mobile QA (`ATT-V3-001`)**: Signed-in walkthrough of `/attendance`, `/attendance/employees`, and Mobile `AttendanceHomeScreen` covering multi-session check-in/out cycles, active breaks, geofence rejection details, and offline conflict/rejected banners in light & dark themes.
+3. **Sync Dev Database Migration (`ATT-V3-002`)**: Run `npx prisma migrate deploy` on `task_management_dev` before booting local backend dev servers so `20270101000000_automation_studio_governance` matches `task_management_hierarchy_test` (`57` migrations).
+4. **Update Legacy Pre-HRMS Assertion (`modular-billing.e2e-spec.ts:186`)**: Align `modular-billing.e2e-spec.ts` with `HRMS` being the 3rd seeded module in `SaasSeedService.seedModules` (separate billing maintenance commit).
 
 ## Automation Studio — Ready for Part 8 (2026-12-07)
 1. **Part 8** on the Part 7 handoff (`docs/architecture/AUTOMATION_STUDIO_GOVERNANCE.md` §9–§11): fixtures, controls matrix, reconciliation report, deep links, metric definitions.
@@ -22,6 +40,16 @@
 1. ~~**Proceed with Automation Studio Part 5**~~ **DONE (2026-12-06)** — see Part 6 section above: Register domain triggers, conditions, and actions in their owning modules (`Projects`, `Approvals`, `Ideas`, `CRM/Clients`, `Attendance/HR`, `Notifications`, plus scheduled/swept `tasks.trigger.task_overdue` `AUTO-UI-001`) using the Part 4 capability/validation contract and fixtures in `backend/test/fixtures/automation-graph.fixtures.ts` (`docs/architecture/AUTOMATION_STUDIO_ADVANCED.md` §7).
 2. **Owner Approval on Central Wallet (`AUTO-BLK-001` / `DEC-215`)**: Review and approve `CentralWalletService` (`wallet_holds`, `wallet_spend_controls`, `reconcile`) before enabling live production `PER_USE` capabilities in Part 6.
 3. **Deploy Studio Migrations to Local Dev DB Before Running Dev Servers**: Run `npx prisma migrate deploy` against `task_management_dev` when booting local dev servers so `20261230000000_automation_runtime_wallet_holds` and `20261231000000_automation_version_lineage` are active locally (`task_management_automation_rt_test`, `task_management_automation_test`, and `task_management_hierarchy_test` already have all `56` migrations applied).
+
+## Attendance 2.0 & HRMS Deep Integration Follow-Ups (2026-12-06)
+1. **Interactive Web & Mobile QA**: Signed-in walkthrough in light & dark themes of `/attendance/*`, `/hrms/shifts` (rotational shift builder & `ON_DUTY`), `/hrms/payroll/runs` (Monthly Attendance Closing blocker gate, Approval, Lock & Controlled Reopen modal), `/hrms/settings` (`Sync workspace members & attendance`), and Mobile `HrmsShiftsScreen` / `HrmsEmployeeProfileScreen` / `HrmsSelfServiceScreen` / `HrmsManagerHubScreen`.
+2. ~~**Resolve Concurrent Automation Studio TS/Test Failures**~~: **DONE (2026-12-06)** — `web-frontend` `tsc --noEmit` (`0` errors), `npm test` (`39/39` suites, `221/221` PASS), and `next build` (`exit 0`) are all clean. (Note: check `mobile-frontend/tests/unit/part9/hooks.test.ts:120` `'info'` vs `'error'` offline check-in notice expectation in Attendance Workforce v2.)
+3. **Production Deployment Readiness**: Ensure `prisma migrate deploy` applies `20261231020000_attendance_workforce_v2` and `20261231030000_hrms_attendance_period_closing` safely when deploying to VPS via `deploy-backend.sh` (`AGENTS.md` §4).
+
+## Vercel Deployment Follow-Ups (2026-12-06)
+1. Add the Vercel origin to backend `CORS_ALLOWED_ORIGINS` and restart the backend.
+2. Move the backend to a stable host/domain, then update the Vercel API env vars and redeploy.
+3. Merge `feat/mobile-app` into `main` (Vercel production branch) so automatic production deploys use current code.
 
 ## Deep Integration Follow-Ups (2026-12-05)
 1. **Interactive Web & Mobile QA**: Signed-in walkthrough across `/attendance`, `/attendance/settings`, `/attendance/corrections`, `/attendance/devices`, `/hrms/employees/[employeeId]` (`Attendance & shifts` tab), `/hrms/payroll/runs` (`Attendance cut-off` tab), and Mobile `AttendanceHomeScreen` / `HrmsEmployeeProfileScreen` in light & dark themes.

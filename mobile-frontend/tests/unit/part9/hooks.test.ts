@@ -20,10 +20,15 @@ jest.mock('../../../src/features/attendance/api', () => {
   const actual = jest.requireActual('../../../src/features/attendance/api');
   return {...actual, checkIn: (...a: unknown[]) => mockCheckIn(...a), checkOut: jest.fn()};
 });
+let mockOnline = true;
+jest.mock('../../../src/infrastructure/offline/useConnectivity', () => ({
+  useIsOnline: () => mockOnline,
+}));
 
 import {useTodayAttendance} from '../../../src/features/attendance/useTodayAttendance';
 import type {ConfirmedScope} from '../../../src/features/workspaces/types';
 import {writeScopedCache} from '../../../src/infrastructure/offline/cacheStore';
+import {outboxQueue} from '../../../src/infrastructure/offline/outboxQueue';
 import {
   resetPersistentStorageAdapter,
   setPersistentStorageAdapter,
@@ -66,8 +71,10 @@ function memoryStorage() {
   };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   setPersistentStorageAdapter(memoryStorage() as unknown as Parameters<typeof setPersistentStorageAdapter>[0]);
+  await outboxQueue.__resetForTests();
+  mockOnline = true;
   mockLive.status = 'ready';
   mockLive.data = [];
   mockLive.error = null;
@@ -118,7 +125,52 @@ describe('useTodayAttendance', () => {
     });
     expect(mockCheckIn).toHaveBeenCalledTimes(1);
     expect(result.current.notice?.kind).toBe('error');
+    expect(result.current.queuedOfflineCount).toBe(1);
     expect(mockLive.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('queues punch with info notice when intentionally offline', async () => {
+    mockOnline = false;
+    const {result} = renderHook(() => useTodayAttendance(scope, true));
+    await act(async () => {
+      await result.current.act('in', {workMode: 'FIELD'});
+    });
+    expect(mockCheckIn).not.toHaveBeenCalled();
+    expect(result.current.notice?.kind).toBe('info');
+    expect(result.current.queuedOfflineCount).toBe(1);
+  });
+
+  it('surfaces queued, conflicted, and rejected offline entries cleanly without hiding failures', async () => {
+    await outboxQueue.enqueueAttendancePunch(scope, {
+      eventType: 'CHECK_IN',
+      occurredAt: '2026-12-06T09:00:00.000Z',
+      clientEventId: 'cli-queued-1',
+    });
+    const failed = await outboxQueue.enqueueAttendancePunch(scope, {
+      eventType: 'CHECK_OUT',
+      occurredAt: '2026-12-06T12:00:00.000Z',
+      clientEventId: 'cli-failed-1',
+    });
+    await outboxQueue.updateStatus(failed.localMutationId, 'failed', {
+      lastError: 'Geofence mismatch (640m > 200m)',
+    });
+    const conflicted = await outboxQueue.enqueueAttendancePunch(scope, {
+      eventType: 'CHECK_IN',
+      occurredAt: '2026-12-06T13:00:00.000Z',
+      clientEventId: 'cli-conflict-1',
+    });
+    await outboxQueue.updateStatus(conflicted.localMutationId, 'conflict', {
+      conflictCode: 'ALREADY_CHECKED_IN',
+      lastError: 'Already checked in on server',
+    });
+
+    const {result} = renderHook(() => useTodayAttendance(scope, true));
+    await waitFor(() => {
+      expect(result.current.queuedOfflineCount).toBe(1);
+      expect(result.current.rejectedOfflineCount).toBe(1);
+      expect(result.current.conflictCount).toBe(1);
+      expect(result.current.offlineFailureMessage).toContain('Geofence mismatch');
+    });
   });
 });
 

@@ -18,10 +18,12 @@ import {fetchFilterOptions} from '../../analytics/api';
 import {useScope} from '../../workspaces';
 import {
   AttendanceListSchema,
+  TeamPolicyOverviewSchema,
   attendanceStatusLabel,
   attendanceStatusSemantic,
   countByStatus,
   fetchAttendance,
+  fetchTeamPolicyOverview,
 } from '../api';
 
 const STATUS_FILTERS = ['ALL', 'PRESENT', 'LATE', 'ON_LEAVE', 'ABSENT'] as const;
@@ -58,6 +60,14 @@ export function TeamAttendanceScreen(): React.JSX.Element {
     key: ['attendance', 'departments'],
     enabled: canTeam && canDashboard,
     load: useCallback((signal: AbortSignal) => fetchFilterOptions(scope, signal), [scope]),
+  });
+  const policyOverviewQ = useCachedScopedQuery({
+    scope,
+    key: ['attendance', 'team-policy-overview'],
+    enabled: canTeam && online,
+    namespace: 'attendance.teamPolicyOverview',
+    schema: TeamPolicyOverviewSchema,
+    load: useCallback((signal: AbortSignal) => fetchTeamPolicyOverview(scope, signal), [scope]),
   });
   const departments = options.data?.options.departments ?? [];
 
@@ -108,6 +118,13 @@ export function TeamAttendanceScreen(): React.JSX.Element {
               <Text variant="caption" color="muted" style={styles.note}>
                 Records for this day. People with no record are not listed.
               </Text>
+              {policyOverviewQ.data != null && (
+                <Text variant="caption" color="secondary" style={styles.note}>
+                  Team policy coverage: {policyOverviewQ.data.summary.totalEmployees} staff ·{' '}
+                  {policyOverviewQ.data.summary.activeWaivers} active waiver(s) ·{' '}
+                  {policyOverviewQ.data.summary.openExceptions} 30d open exception(s)
+                </Text>
+              )}
               <Chips
                 items={STATUS_FILTERS.map(s => ({id: s as string | null, name: s === 'ALL' ? 'All' : attendanceStatusLabel(s)}))}
                 selected={status}

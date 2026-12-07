@@ -121,6 +121,10 @@ export default function AttendanceReportsPage() {
         lateCount: number;
         absentCount: number;
         workMinutes: number;
+        expectedMinutes: number;
+        undertimeMinutes: number;
+        paidBreakMinutes: number;
+        unpaidBreakMinutes: number;
         excessMinutes: number;
         leaveDays: number;
       }
@@ -142,6 +146,10 @@ export default function AttendanceReportsPage() {
           lateCount: 0,
           absentCount: 0,
           workMinutes: 0,
+          expectedMinutes: 0,
+          undertimeMinutes: 0,
+          paidBreakMinutes: 0,
+          unpaidBreakMinutes: 0,
           excessMinutes: 0,
           leaveDays: 0,
         };
@@ -176,6 +184,10 @@ export default function AttendanceReportsPage() {
       }
       const mins = Math.max(0, Number(rec.workMinutes || 0));
       row.workMinutes += mins;
+      row.expectedMinutes += Math.max(0, Number(rec.expectedMinutes || 0));
+      row.undertimeMinutes += Math.max(0, Number(rec.undertimeMinutes || 0));
+      row.paidBreakMinutes += Math.max(0, Number(rec.paidBreakMinutes || 0));
+      row.unpaidBreakMinutes += Math.max(0, Number(rec.unpaidBreakMinutes || 0));
       const serverOt = Number(rec.overtimeMinutes || 0);
       if (serverOt > 0) {
         row.excessMinutes += serverOt;
@@ -211,6 +223,10 @@ export default function AttendanceReportsPage() {
           ...r,
           punctualityPct,
           totalHoursFormatted: formatDurationMinutes(r.workMinutes),
+          expectedHoursFormatted: formatDurationMinutes(r.expectedMinutes),
+          undertimeFormatted: formatDurationMinutes(r.undertimeMinutes),
+          paidBreakFormatted: formatDurationMinutes(r.paidBreakMinutes),
+          unpaidBreakFormatted: formatDurationMinutes(r.unpaidBreakMinutes),
           excessHoursFormatted: formatDurationMinutes(r.excessMinutes),
         };
       })
@@ -254,6 +270,10 @@ export default function AttendanceReportsPage() {
       'Late Count',
       'Absences',
       'Total Work Hours',
+      'Expected Hours',
+      'Undertime',
+      'Paid Break',
+      'Unpaid Break',
       'Excess (>8h/day)',
       'Approved Leave Days',
       'Punctuality %',
@@ -269,6 +289,10 @@ export default function AttendanceReportsPage() {
           r.lateCount,
           r.absentCount,
           r.totalHoursFormatted,
+          r.expectedHoursFormatted,
+          r.undertimeFormatted,
+          r.paidBreakFormatted,
+          r.unpaidBreakFormatted,
           r.excessHoursFormatted,
           r.leaveDays,
           r.punctualityPct === null ? 'N/A' : `${r.punctualityPct}%`,
@@ -475,9 +499,11 @@ export default function AttendanceReportsPage() {
                     <th className="px-4 py-3">Employee</th>
                     <th className="px-4 py-3">Days Present</th>
                     <th className="px-4 py-3">Late Count</th>
-                    <th className="px-4 py-3">Total Work Hours</th>
-                    <th className="px-4 py-3">Excess (&gt;8h/d)</th>
-                    <th className="px-4 py-3">Approved Leaves</th>
+                    <th scope="col" className="px-4 py-3">Total Work Hours</th>
+                    <th scope="col" className="px-4 py-3">Expected</th>
+                    <th scope="col" className="px-4 py-3">Breaks (Paid / Unpaid)</th>
+                    <th scope="col" className="px-4 py-3">Undertime / OT</th>
+                    <th scope="col" className="px-4 py-3">Approved Leaves</th>
                     <th className="px-4 py-3 text-right">Punctuality</th>
                   </tr>
                 </thead>
@@ -495,8 +521,15 @@ export default function AttendanceReportsPage() {
                         </span>
                       </td>
                       <td className="px-4 py-3 font-mono font-medium text-foreground">{row.totalHoursFormatted}</td>
-                      <td className="px-4 py-3 font-mono text-emerald-600 dark:text-emerald-400 font-medium">
-                        {row.excessHoursFormatted}
+                      <td className="px-4 py-3 font-mono text-muted-foreground">{row.expectedHoursFormatted}</td>
+                      <td className="px-4 py-3 font-mono text-[11px] text-muted-foreground">
+                        {row.paidBreakFormatted} / {row.unpaidBreakFormatted}
+                      </td>
+                      <td className="px-4 py-3 font-mono font-medium">
+                        {row.undertimeMinutes > 0 && (
+                          <span className="text-amber-600 dark:text-amber-400 mr-2">-{row.undertimeFormatted}</span>
+                        )}
+                        <span className="text-emerald-600 dark:text-emerald-400">+{row.excessHoursFormatted}</span>
                       </td>
                       <td className="px-4 py-3">{row.leaveDays}</td>
                       <td className="px-4 py-3 text-right">

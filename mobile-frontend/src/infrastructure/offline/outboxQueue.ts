@@ -29,7 +29,8 @@ export type OutboxMutationKind =
   | 'project.comment'
   | 'milestone.status'
   | 'notification.action'
-  | 'location.reading';
+  | 'location.reading'
+  | 'attendance.punch';
 
 export interface ApprovalDecisionPayload {
   readonly approvalId: string;
@@ -131,7 +132,20 @@ export interface LocationReadingPayload {
   readonly isMocked?: boolean | undefined;
 }
 export type LocationReadingOutboxMutation = OutboxBase & {readonly kind: 'location.reading'; readonly payload: LocationReadingPayload};
+export interface AttendancePunchPayload {
+  readonly eventType: 'CHECK_IN' | 'CHECK_OUT' | 'BREAK_START' | 'BREAK_END';
+  readonly occurredAt: string;
+  readonly clientEventId: string;
+  readonly workMode?: 'ON_SITE' | 'REMOTE' | 'HYBRID' | 'FIELD' | undefined;
+  readonly notes?: string | undefined;
+  readonly latitude?: number | undefined;
+  readonly longitude?: number | undefined;
+  readonly accuracyMeters?: number | undefined;
+  readonly qrToken?: string | undefined;
+}
+export type AttendancePunchOutboxMutation = OutboxBase & {readonly kind: 'attendance.punch'; readonly payload: AttendancePunchPayload};
 export type OutboxMutation =
+  | AttendancePunchOutboxMutation
   | LocationReadingOutboxMutation
   | NotificationActionOutboxMutation
   | ProjectCommentOutboxMutation
@@ -344,6 +358,15 @@ class OfflineOutboxQueueImpl {
         ),
     );
     const entry: LocationReadingOutboxMutation = {...this.baseFor(scope), kind: 'location.reading', payload};
+    this.items = [...this.items, entry];
+    await this.persist();
+    return entry;
+  }
+
+  /** Queues an offline attendance punch preserving exact client occurredAt timestamp & idempotency key. */
+  async enqueueAttendancePunch(scope: ConfirmedScope, payload: AttendancePunchPayload): Promise<AttendancePunchOutboxMutation> {
+    await this.ensureLoaded();
+    const entry: AttendancePunchOutboxMutation = {...this.baseFor(scope), kind: 'attendance.punch', payload};
     this.items = [...this.items, entry];
     await this.persist();
     return entry;

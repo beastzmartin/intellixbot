@@ -12,7 +12,7 @@ import {
   CreateCustomerWorkspaceDto, CreateUserDto, ExtendTrialDto, FlagDto, ListQuery, NoteDto, OfflinePaymentDto,
   OverridesDto, PayoutUpdateDto, PlanDto, PlanStatusDto, PlatformRoleDto, ReasonDto, RefundDto, RollbackDto,
   SettingsDto, SupportAccessDto, TicketReplyDto, TicketUpdateDto, TogglePlatformIntegrationDto,
-  UpdatePlanDto, UpdatePlatformIntegrationDto, IntegrationAuditQueryDto, UsageRateDto, WalletAdjustDto,
+  UpdateAttendancePlatformDto, UpdatePlanDto, UpdatePlatformIntegrationDto, IntegrationAuditQueryDto, UsageRateDto, WalletAdjustDto,
   WalletAlertDto,
 } from './platform.dto';
 import { PlatformIntegrationsService } from '../../integrations/platform-integrations.service';
@@ -32,7 +32,7 @@ export class PlatformAdminController {
     private readonly announcements: AnnouncementsService,
     private readonly billing: BillingService,
     private readonly integrationsService: PlatformIntegrationsService,
-  ) {}
+  ) { }
 
   @Get('me') @ApiOperation({ summary: 'Current administrator and permissions' })
   me(@Admin() a: AdminContext) {
@@ -187,4 +187,6 @@ export class PlatformAdminController {
   @Get('settings') @Can('settings.read') settings() { return this.ops.getSettings(); }
   @Put('settings') @Can('settings.manage') @Sensitive() setSettings(@Admin() a: AdminContext, @Body() d: SettingsDto) { return this.ops.setSettings(a, d.values, d.reason, 'SETTINGS'); }
   @Put('maintenance') @Can('maintenance.manage') @Sensitive() setMaintenance(@Admin() a: AdminContext, @Body() d: SettingsDto) { return this.ops.setSettings(a, d.values, d.reason, 'MAINTENANCE'); }
+  @Get('attendance/overview') @Can('settings.read') @ApiOperation({ summary: 'Attendance 2.0 platform availability, billing module, flags, rates, and telemetry' }) attendanceOverview() { return this.ops.attendanceOverview(); }
+  @Put('attendance/config') @Can('settings.manage') @Sensitive() @ApiOperation({ summary: 'Update global Attendance 2.0 platform controls' }) updateAttendanceConfig(@Admin() a: AdminContext, @Body() d: UpdateAttendancePlatformDto) { return this.ops.updateAttendanceConfig(a, d); }
 }

@@ -108,12 +108,12 @@ export function HrmsManagerHubScreen(): React.JSX.Element {
       )}
 
       {summary != null && (
-        <Panel title="Team availability today">
+        <Panel title={`Team availability today${(hub as {monthlyPeriodStatus?: {periodKey?: string; status?: string}} | null)?.monthlyPeriodStatus ? ` · Closing ${(hub as {monthlyPeriodStatus?: {periodKey?: string; status?: string}}).monthlyPeriodStatus?.status}` : ''}`}>
           <MetricGrid>
             <MetricCard label="Team size" value={String(summary.teamSize)} />
             <MetricCard label="Present" value={String(summary.presentToday)} />
             <MetricCard label="On leave" value={String(summary.onLeaveToday)} />
-            <MetricCard label="Remote" value={String(summary.wfhToday)} />
+            <MetricCard label="Remote / On-Duty" value={`${String(summary.wfhToday)} / ${String((summary as {onDutyToday?: number}).onDutyToday ?? 0)}`} />
           </MetricGrid>
         </Panel>
       )}
