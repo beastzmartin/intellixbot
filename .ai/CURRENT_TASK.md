@@ -1,5 +1,8 @@
 # Active Task Specification
 
+## Completed (2026-12-07): Commit and deploy pending work
+- Committed Attendance 3.0 Parts 01–03 (`c3f9eba`), merged `origin/feat/mobile-app` (`20151ae`), pushed, deployed backend to VPS (6 migrations, health 200). Vercel branch build `success`; production alias pending promotion (DEPLOY-WEB-001). Part 5A committed on its own branch only (`a44c063`).
+
 ## Completed (2026-12-07): Attendance 3.0 Part 03 — Advanced Shift, Roster & Workforce Scheduling Engine (`backend/` + `web-frontend/` + `mobile-frontend/`)
 - **Status**: `COMPLETED` in code and verified across PostgreSQL 16 E2E (**7/7 Attendance/HRMS suites, 31/31 PASS** sequentially after final backend edit), Backend Unit (**4/4 suites, 36/36 PASS**), Backend `tsc --noEmit` & `nest build` (exit 0), Web (`next build` `112/112` pages, `tsc --noEmit` 0, `npm run test` **43/43 suites, 231/231 PASS**), and Mobile (`check:api-drift` OK, `check:permissions-drift` `300/300` OK, `tsc --noEmit` 0, ESLint `0` errors / `0` warnings on touched files, `tests/unit/hrms.test.ts` + `capabilities.test.ts` **2/2 suites, 15/15 PASS**, full `npm test` `64` passed / `12` skipped, `1,073` passed / `72` skipped). Live signed-in browser/device walkthrough deferred (`ATT-V3-P3-001`), and `task_management_dev` awaits `prisma migrate deploy` (`ATT-V3-P3-002`). Report: [`ATTENDANCE_V3_PART_03_REPORT.md`](ATTENDANCE_V3_PART_03_REPORT.md); `DEC-265`–`DEC-268`.
 - **Deliverables (Attendance 3.0 Part 03)**:

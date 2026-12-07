@@ -1,5 +1,10 @@
 # Project Milestone Progress & Verification Record
 
+## Release to VPS — Automation Studio Parts 2–8 + Attendance 3.0 Parts 01–03 (2026-12-07)
+- **Status**: **DEPLOYED** backend `feat/mobile-app@20151ae` via `infrastructure/deploy/deploy-backend.sh`; 6 migrations applied (60 total), pre-deploy DB backup taken, health 200.
+- **Verified before deploy (merged tree)**: backend `tsc --noEmit` 0, `nest build` 0; web `tsc` 0; mobile `tsc` 0; `prisma validate`; migrate diff (scratch DB) — no missing tables/columns. Vercel commit status `success` for `20151ae`.
+- **Not done**: production web alias still old (DEPLOY-WEB-001); Part 5A not merged.
+
 ## Attendance 3.0 Part 03 — Advanced Shift, Roster & Workforce Scheduling Engine (2026-12-07)
 - **Status**: **COMPLETED** across `backend/`, `web-frontend/`, `mobile-frontend/`, and `contracts/api/openapi.json` (live signed-in browser & native device walkthroughs deferred to manual QA, `.ai/KNOWN_ISSUES.md` §71 `ATT-V3-P3-001`; `DEC-265`–`DEC-268`). Detailed report: [`ATTENDANCE_V3_PART_03_REPORT.md`](ATTENDANCE_V3_PART_03_REPORT.md).
 - **Database & Schema (`backend/prisma/schema.prisma`, `backend/prisma/migrations/20270103000000_attendance_scheduling_engine/migration.sql` + `backend/prisma/rollbacks/20270103000000_attendance_scheduling_engine.down.sql`)**:

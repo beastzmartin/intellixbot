@@ -1,3 +1,16 @@
+# AI Agent Handoff Brief — 2026-12-07 (Release: Automation Studio 2–8 + Attendance 3.0 01–03 deployed to VPS)
+
+## State
+- `feat/mobile-app` @ `20151ae` is pushed and **live on the VPS backend** (`/opt/intellixbot`, `DEPLOYED_COMMIT`). Commits: `01a7b2e` Automation Studio Parts 2–8, `c3f9eba` Attendance 3.0 Parts 01–03, `20151ae` merge of `origin/feat/mobile-app` (Google Calendar import + Automation Parts 2–4; conflicts resolved in favour of the Parts 2–8 versions, schema hunks kept HEAD + Calendar fields).
+- VPS DB: 6 migrations applied (`20261231020000`, `20261231030000`, `20261231040000`, `20270101000000_automation_studio_governance`, `20270102000000`, `20270103000000`) → 60 total. Pre-deploy backup `backups/pre-deploy-20261207T030336Z.sql.gz`. Health 200, 1,681 routes mapped, no startup errors.
+- Pre-deploy checks on the merged tree: backend `tsc --noEmit` 0 errors, `nest build` 0; web `tsc` 0; mobile `tsc` 0; `prisma validate` OK; migrations-vs-schema diff on a scratch DB shows no missing tables/columns (only old hand-written constraint/timestamp noise).
+- Decision ID clash fixed: the Google Calendar decision `DEC-245` renumbered to `DEC-269`.
+- **Web**: Vercel built `20151ae` on the branch alias `intellixbot-web-git-feat-mobile-app-beast-tech-solutions.vercel.app` (behind Vercel SSO). The public production alias `intellixbot-web.vercel.app` still serves an older build (DEPLOY-WEB-001) — promote/redeploy needs Vercel login.
+- **Not deployed**: Part 5A notifications increment 1, committed only on `feat/notifications-5a` @ `a44c063` (worktree `tms-notifications-5a`); needs reconciling with Automation Parts 5–8 (`task-action-executors.ts`, `automations.service.ts`) and its `DEC-246`–`DEC-250` renumbered before merging.
+- **Still owner items**: server in TEST mode (test OTP, OTP limits 1000000 — restore 5/15/30 before real users); WhatsApp webhook secret; AUTO-BLK-001 central wallet sign-off; manual QA `ATT-V3-P3-001`.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-07 (Attendance 3.0 Part 03 Complete)
 
 ## State

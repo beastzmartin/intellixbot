@@ -6,6 +6,13 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Deployed (2026-12-07)
+- Backend `feat/mobile-app@20151ae` live on the VPS: Automation Studio Parts 2–8, Attendance 3.0 Parts 01–03 (policy engine, scheduling engine), Attendance 2.0/HRMS period closing, Google Calendar import. Migrations `20261231020000`–`20270103000000` (6) applied after a database backup.
+- Google Calendar decision renumbered `DEC-245` → `DEC-269` (collided with Automation Part 5).
+
+### Fixed (Automation Studio Part 8 known issues — 2026-12-07)
+- **Mobile lint (`REL-NOTE-001`)**: fixed the 19 pre-existing ESLint errors — import order in `TaskDetailScreen.tsx` and `tests/unit/location/tracking-engine.test.ts`; unused imports and `any` casts in `tests/unit/tasks/schemas.test.ts` (now a typed `parsed()` helper). Mobile lint 0 errors, tsc 0, Jest 64 suites / 1,073 tests passed.
+
 ### Added & Changed (Attendance 3.0 Part 03: Advanced Shift, Roster & Workforce Scheduling Engine — 2026-12-07)
 - **Schema & Migration (`backend/prisma/`)**: Added additive migration `20270103000000_attendance_scheduling_engine` (with companion `backend/prisma/rollbacks/20270103000000_attendance_scheduling_engine.down.sql`) adding `HrmsShiftDefinitionVersion`, `HrmsRotationPattern`, `HrmsRosterPublication`, `HrmsStaffingRequirement`, `HrmsOpenShift`, and `HrmsEmployeeAvailability`, plus extensions on `AttendanceRecord` (`shiftVersion`), `HrmsWorkspaceSettings` (`schedulingConfig`), `HrmsShiftDefinition`, `HrmsShiftAssignment`, `HrmsShiftRosterEntry`, and `HrmsWorkforceRequest`.
 - **Shift, Split-Window & Rotation Engine (`hr/domain/attendance-calculator.ts`, `hr/domain/attendance-policy.domain.ts`, `hrms/domain/scheduling-engine.domain.ts`, `hr/services/attendance-reconciliation.service.ts`)**: Completed fixed, flex (`flexCoreStart`/`flexCoreEnd`), rotational, automatic cross-midnight, multi-segment split (`resolveSplitSegmentAnchors` with paid/unpaid/optional segments, midpoint-clamped session matching, gap exclusion, per-segment lateness/early-exit, and `MISSING_SEGMENT_PUNCH`/`OPTIONAL_SKIPPED`), part-time, and temporary shift calculation; completed DTO/DB mappings for `paidBreakMinutes`, `halfDayMinutes`, `flexCoreStart`, `flexCoreEnd`, `requiredMethods`, `earlyDepartureGraceMinutes`, and `maxDailyWorkMinutes`; pinned historical `shiftVersion` (`HrmsShiftDefinitionVersion`) across attendance reconciliation and payroll (`PER_HOUR` & versioned allowances); gave published roster overrides (`WORKING`/`OFF`/`HOLIDAY`) precedence over default weekend rules.

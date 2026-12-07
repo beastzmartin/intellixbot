@@ -1,3 +1,7 @@
+## 72. Release 2026-12-07 (VPS deploy of 20151ae)
+- **DEPLOY-WEB-001** (`DEPLOYMENT`): Public web alias `intellixbot-web.vercel.app` still serves a build from ~2026-12-06 (response `age` ≈ 20 h); the new build exists only on the SSO-protected branch alias. Promote in Vercel (needs owner login).
+- **DEPLOY-5A-001** (`MERGE`): `feat/notifications-5a` (`a44c063`) is not in the release; it edits automation files rewritten by Parts 5–8 and reuses `DEC-246`–`DEC-250`.
+
 ## 71. Attendance 3.0 Part 03 — Advanced Shift, Roster & Workforce Scheduling Engine (2026-12-07)
 - **ATT-V3-P3-001 (`OPEN`, visual & device QA)**: Interactive signed-in browser walkthrough of `/hrms/shifts` (all 6 tabs: Roster Planner daily/weekly/monthly/grouping/drag-drop/draft-publish, Shift Templates & Library, Rotations & Rules, Staffing & Open Shifts, Swaps & Availability, Conflicts & Analytics) and native iOS/Android manual QA of `HrmsShiftsScreen` (Schedule/Split Segments/Acknowledge, Open Shifts claim, Peer Swap Respond, Availability, Manager Coverage & Conflicts) remain deferred pending browser/native device sessions.
 - **ATT-V3-P3-002 (`INFO`, dev DB migration sync)**: Migration `20270103000000_attendance_scheduling_engine` (with rollback `backend/prisma/rollbacks/20270103000000_attendance_scheduling_engine.down.sql`) is applied to `task_management_hierarchy_test` (`59` migrations total); run `npx prisma migrate deploy` against `task_management_dev` (never `migrate reset`) before starting local dev servers.
@@ -14,7 +18,7 @@
 - **REL-BLK-001 (blocked)**: Android/iOS build, run and device accessibility — `mobile-frontend/android|ios` hold only `NATIVE_CONFIG.md`; no native projects or signing.
 - **REL-BLK-002 (blocked)**: web/mobile UI E2E runners (Playwright/Detox) are not in the repo; adoption needs owner approval.
 - **REL-OPEN-001**: no SLO for automation throughput/latency; measured capacity floor in the release report §5 (5.9 runs/s, p95 28.7 s on contended hardware) — target decision open.
-- **REL-NOTE-001**: mobile repo-wide lint has 19 pre-existing errors in other features (`tests/unit/tasks/schemas.test.ts`, `TaskDetailScreen.tsx`, `tests/unit/location/tracking-engine.test.ts`); automation files are clean.
+- **REL-NOTE-001 (fixed 2026-12-07)**: the 19 mobile lint errors (import order in `TaskDetailScreen.tsx` and `tracking-engine.test.ts`; unused imports and `any` casts in `tests/unit/tasks/schemas.test.ts`) are fixed. Mobile lint 0 errors, tsc 0, Jest 1,073 passed.
 - **REL-NOTE-002**: while another session's `attendance.service.ts` was mid-edit (did not compile), one release-suite run used ts-jest with diagnostics off; the suite was re-run on the normal type-checked config after it was fixed.
 
 ## 68. Attendance 3.0 Part 01 — Core Engine Stabilization, Security & Data Integrity (2026-12-07)

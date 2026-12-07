@@ -1,5 +1,11 @@
 # Prioritized Next Steps Queue
 
+## After the 2026-12-07 release
+1. **Promote web to production (DEPLOY-WEB-001)**: in Vercel, promote the `20151ae` deployment (or `vercel --prod` from `web-frontend/` on `feat/mobile-app`) so `intellixbot-web.vercel.app` serves the new pages.
+2. **Live QA on the deployed stack**: Automation Studio templates/history/settings, Attendance policies, `/hrms/shifts` Scheduling Studio (`ATT-V3-P3-001`).
+3. **Part 5A**: reconcile `feat/notifications-5a` with Automation Parts 5–8, renumber its DECs, then merge and deploy.
+4. **Before real users**: restore OTP limits 5/15/30, leave TEST mode, set WhatsApp webhook secret.
+
 ## Attendance 3.0 Part 03 — Post-Delivery & Verification Queue (2026-12-07)
 1. **Sync Dev Database Migration (`ATT-V3-P3-002`)**: Run `cd backend && npx prisma migrate deploy` against `task_management_dev` (preserving all existing data per `AGENTS.md` §4) so `20270103000000_attendance_scheduling_engine` is live locally before starting dev servers.
 2. **Interactive Web & Mobile QA (`ATT-V3-P3-001`)**: Perform signed-in walkthrough of `/hrms/shifts` (6-tab Scheduling Studio including split-shift segments, Roster Planner daily/weekly/monthly views, draft-to-publish diff & scheduled release, rotations, staffing coverage + suggestions, peer swap & open shift claims) and Mobile `HrmsShiftsScreen` in light and dark themes.
@@ -450,3 +456,6 @@
 1. Fix the notifications page syntax errors and TenantNavigator import order (owners of those sessions).
 2. Run full backend Jest and `next build` as a release gate.
 3. OTP provider remains BLOCKED pending documentation.
+
+## Automation Studio release follow-ups (2026-12-07)
+- Ready-to-paste prompts for REL-BLK-001 (native builds), REL-BLK-002 (Playwright/Detox) and REL-OPEN-001 (SLO targets) are in `docs/operations/AUTOMATION_RELEASE_FOLLOWUP_PROMPTS.md`. Each starts with an owner decision; run A → B → C.
