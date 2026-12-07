@@ -18,6 +18,7 @@ export type DeepLinkTarget =
       readonly tab?: 'comments' | 'files' | 'activity' | undefined;
     }
   | {readonly kind: 'automations_home'; readonly workspaceId?: string | undefined}
+  | {readonly kind: 'automation_run'; readonly workspaceId?: string | undefined; readonly runId: string}
   | {
       readonly kind: 'automation';
       readonly workspaceId?: string | undefined;
@@ -118,6 +119,10 @@ function parseSectionSegments(
     return {kind: 'task', workspaceId, taskId: entityId};
   }
   if (section === 'automations') {
+    // Part 8: `/automations/runs/{runId}` (the web history link) opens the run timeline
+    if (entityId === 'runs') {
+      return sub != null ? {kind: 'automation_run', workspaceId, runId: decodeURIComponent(sub)} : null;
+    }
     if (entityId != null) {
       return {
         kind: 'automation',

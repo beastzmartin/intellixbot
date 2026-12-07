@@ -1,3 +1,4 @@
+import { assertNotSimulated } from '../../../common/simulation/simulation-guard';
 import { Inject, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import * as crypto from 'crypto';
 import { PrismaService } from '../../../core/database/prisma.service';
@@ -483,6 +484,7 @@ export class NotificationEngineService implements OnModuleInit {
     suppressed: number;
     deliveryIds: string[];
   }> {
+    assertNotSimulated('notifications');
     const meta = ctx.metadata || {};
     const canonicalEventKey = normalizeNotificationEventKey(ctx.eventKey, {
       decision: ctx.variables?.decision ?? meta.decision,
@@ -606,8 +608,10 @@ export class NotificationEngineService implements OnModuleInit {
         recipientTypes: (meta.overrideRecipientTypes || desc?.defaultRecipients || ['TARGET_USER']) as NotificationRecipientType[],
         specificUserIds: meta.overrideSpecificUserIds,
         specificRoleKeys: meta.overrideSpecificRoleKeys,
+        audience: meta.overrideAudience ? normalizeAudienceSpec(meta.overrideAudience) : undefined,
         channels: meta.overrideChannels,
         templateId: meta.overrideTemplateId || null,
+        fallbackChannel: meta.overrideFallbackChannel || null,
         suppressSelf: ctx.suppressSelf,
       });
     } else if (ruleResult.matchedRules.length > 0) {
@@ -938,8 +942,20 @@ export class NotificationEngineService implements OnModuleInit {
               isMandatory: evalPolicy.isMandatory,
               bypassQuota: canonicalEventKey.startsWith('account.') && evalPolicy.isMandatory,
               safeVariables,
+              // Automation deliveries never pay for anything implicitly: only their explicit fallback, and no
+              // platform charge at all (owner decision DEC-215)
+              ...(meta.platformChargeAllowed === false
+                ? {
+                    platformChargeAllowed: false,
+                    fallbackToInAppOnBillingBlock: false,
+                    providerTemplateName: meta.providerTemplateName || undefined,
+                    bodyParams: [{ type: 'text', text: String(ctx.variables?.message ?? '') }],
+                  }
+                : {}),
               fallbackChannel:
-                evalPolicy.routingMode === 'PRIMARY_WITH_FAILOVER'
+                meta.platformChargeAllowed === false
+                  ? meta.overrideFallbackChannel || null
+                  : evalPolicy.routingMode === 'PRIMARY_WITH_FAILOVER'
                   ? evalPolicy.fallbackChannel || (evalPolicy.allowedChannels.find((c) => c !== channel) ?? null)
                   : null,
               fallbackEmail: recipient.email,

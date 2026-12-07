@@ -30,6 +30,9 @@ export interface AutomationEventEnvelope {
   causationId: string | null;
   /** How many automation hops led here; the engine stops at MAX_AUTOMATION_CHAIN_DEPTH. */
   chainDepth: number;
+  /** Rule whose Studio step caused this event (loop prevention); null for events people or schedulers caused. */
+  originRuleId?: string | null;
+  originRunId?: string | null;
 }
 
 export type EnvelopeProblem =
@@ -85,6 +88,8 @@ export function toAutomationEnvelope(
       correlationId: str(event.correlationId) ? event.correlationId : event.eventId,
       causationId: str(causation) ? causation : null,
       chainDepth: Number.isInteger(depth) && depth > 0 ? depth : 0,
+      originRuleId: str(data._originRuleId) ? data._originRuleId : null,
+      originRunId: str(data._originRunId) ? data._originRunId : null,
     },
     problem: null,
   };

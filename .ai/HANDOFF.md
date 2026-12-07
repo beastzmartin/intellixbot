@@ -1,3 +1,55 @@
+# AI Agent Handoff Brief — 2026-12-07 (Automation Studio Part 8 — release engineering done; verdict READY FOR NAMED SCOPE)
+
+## State
+- **Parts 5–8 done** on `feat/mobile-app`, **uncommitted** (shared tree with other sessions' Attendance/HRMS work — commit by explicit paths only). Read first: `docs/operations/AUTOMATION_STUDIO_RELEASE_REPORT.md` (scope/exclusions §2, traceability §3, reconciliation §4, load §5, a11y §6, defects §7, blockers §8, verdict §10, rollout §11, rollback §12); `DEC-263`, `DEC-264`; `.ai/KNOWN_ISSUES.md` §67 and §70.
+- **Part 8 changes**: mobile `features/automations/{studio/mobileEditor.ts,screens/AutomationEditScreen.tsx,screens/AutomationRunScreen.tsx,components/StudioDashboardCard.tsx,components/RecentRuns.tsx,api/automationsApi.ts,hooks/useAutomations.ts,types/governance.ts,screens/AutomationsListScreen.tsx,screens/AutomationDetailScreen.tsx}`, `navigation/{TenantNavigator.tsx,types.ts}`, `infrastructure/deep-linking/deepLinkParser.ts`, `config/api.ts`; backend `automations/controllers/automations.controller.ts`, `services/automations.service.ts` (`engineOf`), `runtime/automation-studio.service.ts` (activation policy); web `app/automations/{history,templates,settings}/page.tsx`, `components/automations/TestingStudio.tsx` (a11y); tests `backend/test/e2e/automation-release-postgres.e2e-spec.ts`, `backend/test/unit/automation-studio-foundation.spec.ts` (envelope expectation), `mobile-frontend/tests/unit/automation-mobile-editor.test.ts`. No new migration; no API removed.
+- **Next**: owner sign-off on DEC-264 scope; commit Parts 5–8; re-run the release report §9 commands on that commit; set the production WhatsApp webhook secret; deployment only with separate authorization.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-07 (Automation Studio Parts 6 and 7 — Part 8 next)
+
+## State
+- **Parts 6 and 7 done** on `feat/mobile-app`, **uncommitted**, next to other sessions' Attendance/HRMS work (commit by explicit paths only). Read first: `docs/architecture/AUTOMATION_STUDIO_GOVERNANCE.md` (paths §1, API §2, controls/permissions matrix §3, pause semantics §4, metric definitions §5, reconciliation query §6, fixtures §9, deep links §10, blockers §11) and `docs/architecture/AUTOMATION_STUDIO_CHANNELS_AI.md`; `DEC-249`–`DEC-254`; `.ai/KNOWN_ISSUES.md` §67.
+- **Owner decisions in force**: platform paid channels stay blocked for automations (DEC-215, DEC-249). Flag for owner: Attendance registers `attendance.central_wallet.v1` as `verified: true` without approval (unchanged). Production must set the WhatsApp webhook signing secret (webhooks fail closed).
+- **Migration**: `20270101000000_automation_studio_governance` (+ `prisma/rollbacks/…down.sql`); applied to `task_management_domainpack_test` only. Run `npx prisma migrate deploy` on dev/other test DBs before using them.
+- **API impact**: +16 paths (workspace templates/simulate/history/analytics/reconciliation/controls/owner, `/platform/automations/*`); `GET /automation-runs/{id}` gained `ranAs`, step timing/retries/ledger links; new platform permissions `automations.read|manage|finance` (seeded into system roles on boot). OpenAPI exported; mobile types regenerated.
+- **Test DB**: `task_management_domainpack_test`. Run: `NODE_OPTIONS=--max-old-space-size=6144 TEST_DATABASE_URL=<…/task_management_domainpack_test> npx jest --config ./test/jest-e2e.json test/e2e/automation-governance-postgres.e2e-spec.ts`.
+- **Verification**: see `.ai/PROGRESS.md` (2026-12-07).
+- **For Part 8**: fixtures `test/e2e/automation-governance-postgres.e2e-spec.ts` (sandbox paid `test.action.gov_paid`, `branching()`, `snapshot()` side-effect comparator, `setWs`/`setPlatform`), `test/unit/automation-governance.spec.ts`; reconciliation report `GET /workspaces/{ws}/automations/reconciliation`; remaining blockers in KNOWN_ISSUES §67 and AUTO-BLK-001.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-06 (Automation Studio Part 5: Cross-module triggers and actions)
+
+## State
+- **Part 5 (of 8)** done on `feat/mobile-app`, uncommitted next to other sessions' Attendance/HRMS work (commit by explicit paths only). Read first: `docs/architecture/AUTOMATION_STUDIO_DOMAIN_PACK.md` (matrix §2, event contract §3, audit disposition §4, verification §5, Part 6 handoff §6), `DEC-245`–`DEC-248`, `.ai/KNOWN_ISSUES.md` §66.
+- **API**: new `GET /api/v1/workspaces/{ws}/automations/module-matrix` (`automation.read`); no other contract change; no migration.
+- **Test DB**: `task_management_domainpack_test` (all 58 migrations; truncated by the fixture). Run: `NODE_OPTIONS=--max-old-space-size=6144 TEST_DATABASE_URL=<…/task_management_domainpack_test> npx jest --config ./test/jest-e2e.json test/e2e/automation-domain-pack-postgres.e2e-spec.ts`.
+- **Verified**:
+- Backend: `tsc --noEmit` (6 GB) exit 0; `automation-domain-pack.spec.ts` 12/12; PG16 E2E `automation-domain-pack-postgres` 12/12 on own `task_management_domainpack_test` (58 migrations); `openapi:export` +1 path only; ESLint: 0 findings on new files and on changed lines of edited files.
+- Web: `tsc --noEmit` 0 errors; `npm test` 223/223 (new `automation-module-matrix.test.ts`).
+- Mobile: `generate:api` + `check:api-drift` OK; `check:permissions-drift` 300/300; `tsc --noEmit` 0; ESLint 0 errors on touched files; automation Jest suites incl. new `automation-module-matrix.test.ts` pass.
+- Regression (PG16, own DB): domain-pack 12/12, foundation 8/8, runtime 15/15, builder-api 7/7, advanced-builder 9/9, prompt4 3/3, team-access 14/14, cross-tenant 11/11, location-intelligence 10/10, saas-platform 55/56 (known DEC-221), approvals 52/54 (2 failures reproduce with Part 5 disabled: pre-existing). Web `next build` exit 0. Full backend unit+integration run still pending (combined with Part 6).
+- **Deferred (dependency named)**: AUTO-P5-001…005 in KNOWN_ISSUES §66. **Blocked**: AUTO-BLK-001 (Central Wallet approval) for any paid step.
+- **Next**: Automation Studio Part 6.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-06 (Automation Studio Part 4: Advanced Visual Builder & Workflow Lifecycle)
+
+## State
+- **Automation Studio Part 4 (of 8)** (integrated on top of Parts 1–3 on `feat/mobile-app`) is complete and verified across `backend/`, `web-frontend/`, and `mobile-frontend/`.
+- **Read First for Part 5**: [`docs/architecture/AUTOMATION_STUDIO_ADVANCED.md`](file:///Users/muzammil/Documents/Task%20Management%20System%20/docs/architecture/AUTOMATION_STUDIO_ADVANCED.md) (§3 validation & join contract, §4–§5 version/sub-workflow/wallet semantics, §7 Part 5 handoff), [`backend/test/fixtures/automation-graph.fixtures.ts`](file:///Users/muzammil/Documents/Task%20Management%20System%20/backend/test/fixtures/automation-graph.fixtures.ts), `DEC-241`–`DEC-244`, and `.ai/KNOWN_ISSUES.md` §65.
+- **Databases**: PostgreSQL 16 running on `127.0.0.1:5432`. Disposable test DBs `task_management_automation_rt_test`, `task_management_automation_test`, and `task_management_hierarchy_test` have all **56** migrations applied (`20261230000000_automation_runtime_wallet_holds` + `20261231000000_automation_version_lineage`); `task_management_automation_rehearsal_test` verified clean (`3/3`). Run `npx prisma migrate deploy` on `task_management_dev` before booting local dev servers.
+- **Verified (Post-Final Code Edit)**:
+  - `backend`: `prisma validate` & `prisma generate` exit `0`; `tsc --noEmit` exit `0`; `nest build` exit `0`; ESLint on changed/added automation & wallet files exit `0` (`0` errors/warnings); `openapi:export` updated `contracts/api/openapi.json`; Unit + Integration **75/75 suites, 705/705 PASS** (`automation-advanced-graph.spec.ts` `8/8`, `automation-runtime-units.spec.ts` `12/12`; do NOT pass `-r dotenv/config` to unit Jest); PG16 E2E: `automation-advanced-builder-postgres` **9/9 PASS**, `automation-runtime-postgres` **15/15 PASS**, `automation-studio-builder-api-postgres` **7/7 PASS**, `automation-studio-foundation-postgres` **8/8 PASS**, `prompt4-assignment-overrides-automation-postgres` **3/3 PASS**, `automation-studio-migration-rehearsal-postgres` **3/3 PASS**, `team-access` **14/14 PASS**, `cross-tenant-security` **11/11 PASS** (`saas-platform` `55/56`, pre-existing `DEC-221` `freeMembers = 3` on `GRANDFATHERED`).
+  - `web-frontend`: `npm run typecheck` (`0` errors — also resolved `ATT-V2-002`), `npm test` (**39/39 suites, 221/221 PASS** incl. `automation-advanced-graph.test.ts` `10/10` & `automation-studio-simple.test.ts` `5/5`), `npm run build` (`next build` exit `0`).
+  - `mobile-frontend`: `generate:api` + `check:api-drift` (`OK`), `check:permissions-drift` (`300/300 OK`), `npm run typecheck` (`0` errors), ESLint on touched automation files (`0` errors), automation unit suites **3/3 PASS** (`automation-studio-definition.test.ts` `5/5`; full `npm run test:unit` `58/59` suites, `1,035/1,036` PASS; 1 unrelated pre-existing failure in `part9/hooks.test.ts` from concurrent Attendance edits).
+- **Blocked / Next**: Live production `PER_USE` capabilities remain gated (`BILLING_CONTRACT_MISSING`) pending owner approval of `CentralWalletService` (`AUTO-BLK-001` / `DEC-215`). Ready for **Automation Studio Part 5**. Uncommitted concurrent Attendance/HRMS files share the working tree — commit by explicit path slices only.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-05 (Deep Integration: Attendance Module with HRMS)
 
 ## State

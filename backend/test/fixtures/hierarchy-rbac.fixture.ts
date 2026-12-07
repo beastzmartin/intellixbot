@@ -126,7 +126,7 @@ export async function bootPostgresApp(dbUrl: string) {
     .setLogger({ log: noop, error: process.env.E2E_LOG ? console.error : noop, warn: noop })
     .compile();
 
-  const app = mod.createNestApplication();
+  const app = mod.createNestApplication({ rawBody: true });
   (app.get(PrismaService) as any).$use(async (p: any, next: any) => {
     try {
       return await next(p);

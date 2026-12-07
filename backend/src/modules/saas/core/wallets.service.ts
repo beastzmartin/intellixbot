@@ -40,6 +40,18 @@ export class WalletsService {
     return tx.wallet.findUniqueOrThrow({ where: { workspaceId_kind: { workspaceId, kind } } });
   }
 
+  /**
+   * Opens (if needed) and row-locks every wallet kind of a workspace in one fixed order, so concurrent money
+   * operations on the workspace serialize instead of deadlocking. Use inside a transaction.
+   */
+  async lockAll(tx: Tx, workspaceId: string): Promise<Wallet[]> {
+    const out: Wallet[] = [];
+    for (const kind of ['PROMO', 'PREPAID', 'CASH'] as WalletKind[]) {
+      out.push(await this.open(tx, workspaceId, kind));
+    }
+    return out;
+  }
+
   credit(workspaceId: string, entry: WalletEntry, tx?: Tx): Promise<boolean> {
     return this.apply(workspaceId, entry, 'CREDIT', tx);
   }
@@ -55,12 +67,17 @@ export class WalletsService {
     outer?: Tx,
   ): Promise<boolean> {
     if (!Number.isInteger(e.amountMinor) || e.amountMinor <= 0) {
-      throw new BadRequestException({ code: 'INVALID_AMOUNT', message: 'Enter an amount above zero.' });
+      throw new BadRequestException({
+        code: 'INVALID_AMOUNT',
+        message: 'Enter an amount above zero.',
+      });
     }
     const run = async (tx: Tx): Promise<boolean> => {
       const wallet = await this.open(tx, workspaceId, e.kind);
-      if (await tx.walletTransaction.findUnique({ where: { reference: e.reference } })) return false;
-      const balance = wallet.balanceMinor + (direction === 'CREDIT' ? e.amountMinor : -e.amountMinor);
+      if (await tx.walletTransaction.findUnique({ where: { reference: e.reference } }))
+        return false;
+      const balance =
+        wallet.balanceMinor + (direction === 'CREDIT' ? e.amountMinor : -e.amountMinor);
       if (balance < 0) {
         throw new BadRequestException({
           code: 'INSUFFICIENT_BALANCE',
@@ -137,11 +154,15 @@ export class WalletsService {
     });
   }
 
+  /** Spendable now: all wallet balances minus active holds (central wallet reservations). */
   async available(workspaceId: string): Promise<number> {
-    const r = await this.prisma.wallet.aggregate({
-      where: { workspaceId },
-      _sum: { balanceMinor: true },
-    });
-    return r._sum.balanceMinor || 0;
+    const [r, held] = await Promise.all([
+      this.prisma.wallet.aggregate({ where: { workspaceId }, _sum: { balanceMinor: true } }),
+      this.prisma.walletHold.aggregate({
+        where: { workspaceId, status: 'HELD', expiresAt: { gt: new Date() } },
+        _sum: { amountMinor: true },
+      }),
+    ]);
+    return (r._sum.balanceMinor || 0) - (held._sum.amountMinor || 0);
   }
 }

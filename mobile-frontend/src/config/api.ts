@@ -221,6 +221,28 @@ export const apiPaths = {
     `/workspaces/${enc(workspaceId)}/automations/definitions/validate`,
   automationDefinition: (automationId: string): string =>
     `/automations/${enc(automationId)}/definition`,
+  // Automation Studio Part 5: module capability matrix (server-decided states and deferred dependencies)
+  workspaceAutomationModuleMatrix: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/automations/module-matrix`,
+  // Automation Studio Parts 6–7: runs, deliveries, history, analytics, templates
+  automationRun: (runId: string): string => `/automation-runs/${enc(runId)}`,
+  // Automation Studio Part 8: authoring and control from mobile
+  workspaceAutomationStudioCreate: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/automations/studio`,
+  workspaceAutomationDashboard: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/automations/dashboard`,
+  automationDraft: (automationId: string): string => `/automations/${enc(automationId)}/draft`,
+  automationPublish: (automationId: string): string => `/automations/${enc(automationId)}/publish`,
+  automationStatus: (automationId: string): string => `/automations/${enc(automationId)}/status`,
+  automationRuns: (automationId: string): string => `/automations/${enc(automationId)}/runs`,
+  automationRunStepDeliveries: (runId: string, stepId: string): string =>
+    `/automation-runs/${enc(runId)}/steps/${enc(stepId)}/deliveries`,
+  workspaceAutomationHistory: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/automations/history`,
+  workspaceAutomationAnalytics: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/automations/analytics`,
+  workspaceAutomationTemplates: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/automations/templates`,
 
   // Part 8 — Ideas & Idea AI
   workspaceIdeas: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/ideas`,

@@ -915,24 +915,48 @@ export class NotificationProviderService implements OnModuleInit {
    * Returns provider acceptance status without claiming inbox delivery confirmation.
    */
   async sendEmailViaConfiguredProviders(
-    mail: SmtpMailMessage & { preferredProviderId?: string } & WorkspaceRouting,
-  ): Promise<SmtpSendResult & { providerId?: string; providerKey?: string }> {
-    const { workspaceId, source, deliveryId, eventKey: _eventKey, ...message } = mail;
+    mail: SmtpMailMessage & { preferredProviderId?: string } & WorkspaceRouting & { allowPlatform?: boolean },
+  ): Promise<SmtpSendResult & { providerId?: string; providerKey?: string; usedWorkspaceChannel?: boolean }> {
+    const { workspaceId, source, deliveryId, eventKey: _eventKey, allowPlatform, ...message } = mail;
     const router = channelRouterRegistry.router;
-    if (!workspaceId || !router) return this.sendEmailViaPlatformProviders(message);
+    const noPlatform = {
+      success: false,
+      status: 'CONFIGURATION_ERROR' as const,
+      errorCategory: 'CONFIG' as const,
+      errorMessage: 'PLATFORM_CHARGE_NOT_AUTHORIZED: this delivery may only use the workspace\'s own email account.',
+      usedWorkspaceChannel: false,
+    };
+    if (allowPlatform === false && (!workspaceId || !router)) return noPlatform as never;
+    if (!workspaceId || !router) {
+      const res = await this.sendEmailViaPlatformProviders(message);
+      return { ...res, usedWorkspaceChannel: false };
+    }
     const meta: RouteMeta = { workspaceId, source: source || 'OTHER', deliveryId };
     const routed = await router.sendEmail(meta, { to: message.to, subject: message.subject, html: message.html, text: message.text, headers: message.headers });
     if (routed.handled && routed.result && (routed.result.success || !routed.allowFallback)) {
-      return { ...routed.result, smtpResponseCode: routed.result.smtpResponseCode } as SmtpSendResult & { providerId?: string; providerKey?: string };
+      return {
+        ...routed.result,
+        smtpResponseCode: routed.result.smtpResponseCode,
+        usedWorkspaceChannel: true,
+      } as SmtpSendResult & { providerId?: string; providerKey?: string; usedWorkspaceChannel?: boolean };
     }
     if (!routed.handled && routed.platformBlocked) {
-      return { success: false, status: 'CONFIGURATION_ERROR', errorCategory: 'CONFIG', errorMessage: routed.platformBlocked };
+      return {
+        success: false,
+        status: 'CONFIGURATION_ERROR',
+        errorCategory: 'CONFIG',
+        errorMessage: routed.platformBlocked,
+        usedWorkspaceChannel: false,
+      };
+    }
+    if (allowPlatform === false) {
+      return (routed.handled && routed.result ? { ...routed.result, usedWorkspaceChannel: true } : noPlatform) as never;
     }
     const res = await this.sendEmailViaPlatformProviders(message);
     if (routed.handled) {
       await router.recordPlatformFallback(meta, 'EMAIL', message.to, res.success, { subject: message.subject, error: res.errorMessage, providerMessageId: res.providerMessageId });
     }
-    return res;
+    return { ...res, usedWorkspaceChannel: false };
   }
 
   private async sendEmailViaPlatformProviders(
@@ -1053,6 +1077,7 @@ export class NotificationProviderService implements OnModuleInit {
     bodyParameters?: Array<{ type: 'text'; text: string }>;
     buttonParameters?: Array<{ index?: string; subType?: 'url' | 'quick_reply'; parameters: Array<{ type: 'text'; text: string }> }>;
     correlationId?: string;
+    allowPlatform?: boolean;
   } & WorkspaceRouting): Promise<{
     success: boolean;
     status: 'ACCEPTED' | 'FAILED' | 'TIMEOUT' | 'CONFIGURATION_ERROR';
@@ -1062,10 +1087,23 @@ export class NotificationProviderService implements OnModuleInit {
     errorCategory?: 'CONFIG' | 'AUTH' | 'NETWORK' | 'TIMEOUT' | 'PROVIDER_REJECTED';
     errorCode?: string;
     errorMessage?: string;
+    usedWorkspaceChannel?: boolean;
   }> {
-    const { workspaceId, source, deliveryId, eventKey, ...message } = params;
+    const { workspaceId, source, deliveryId, eventKey, allowPlatform, ...message } = params;
     const router = channelRouterRegistry.router;
-    if (!workspaceId || !router) return this.sendWhatsAppViaPlatform(message);
+    const noPlatform = {
+      success: false,
+      status: 'CONFIGURATION_ERROR' as const,
+      errorCategory: 'CONFIG' as const,
+      errorCode: 'PLATFORM_CHARGE_NOT_AUTHORIZED',
+      errorMessage: 'This delivery may only use the workspace\'s own WhatsApp account.',
+      usedWorkspaceChannel: false,
+    };
+    if (allowPlatform === false && (!workspaceId || !router)) return noPlatform;
+    if (!workspaceId || !router) {
+      const res = await this.sendWhatsAppViaPlatform(message);
+      return { ...res, usedWorkspaceChannel: false };
+    }
     const meta: RouteMeta = { workspaceId, source: source || 'OTHER', deliveryId };
     const routed = await router.sendWhatsApp(meta, {
       toPhone: message.toPhone,
@@ -1076,15 +1114,27 @@ export class NotificationProviderService implements OnModuleInit {
       bodyParameters: message.bodyParameters,
       buttonParameters: message.buttonParameters,
     });
-    if (routed.handled && routed.result && (routed.result.success || !routed.allowFallback)) return routed.result;
+    if (routed.handled && routed.result && (routed.result.success || !routed.allowFallback)) {
+      return { ...routed.result, usedWorkspaceChannel: true };
+    }
     if (!routed.handled && routed.platformBlocked) {
-      return { success: false, status: 'CONFIGURATION_ERROR', errorCategory: 'CONFIG', errorCode: 'WORKSPACE_CHANNEL_REQUIRED', errorMessage: routed.platformBlocked };
+      return {
+        success: false,
+        status: 'CONFIGURATION_ERROR',
+        errorCategory: 'CONFIG',
+        errorCode: 'WORKSPACE_CHANNEL_REQUIRED',
+        errorMessage: routed.platformBlocked,
+        usedWorkspaceChannel: false,
+      };
+    }
+    if (allowPlatform === false) {
+      return routed.handled && routed.result ? { ...routed.result, usedWorkspaceChannel: true } : noPlatform;
     }
     const res = await this.sendWhatsAppViaPlatform(message);
     if (routed.handled) {
       await router.recordPlatformFallback(meta, 'WHATSAPP', message.toPhone, res.success, { template: message.templateName, error: res.errorMessage, providerMessageId: res.providerMessageId });
     }
-    return res;
+    return { ...res, usedWorkspaceChannel: false };
   }
 
   private async sendWhatsAppViaPlatform(params: {

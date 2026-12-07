@@ -61,6 +61,8 @@ export type WorkspaceStackParamList = {
   AutomationDetail: {automationId: string; workspaceId: string};
   AutomationSimulate: {automationId: string; workspaceId: string};
   AutomationExecutions: {automationId: string; workspaceId: string};
+  AutomationEdit: {automationId?: string | undefined; workspaceId: string};
+  AutomationRun: {runId: string; workspaceId: string};
   AiAssistant: undefined;
   AiTaskCreator:
     | {

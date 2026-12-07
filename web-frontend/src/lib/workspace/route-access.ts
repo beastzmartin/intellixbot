@@ -73,6 +73,7 @@ const ROUTE_PERMISSIONS: RouteAccessRule[] = [
   { prefix: '/members', permission: 'employees.view', requiredModule: 'employees', excludeInPersonal: true, excludeForGuest: true, section: 'Members & Roles' },
   { prefix: '/departments', permission: 'departments.view', requiredModule: 'departments', excludeInPersonal: true, excludeForGuest: true, section: 'Departments' },
   { prefix: '/workload', permission: 'workload.view', excludeInPersonal: true, excludeForGuest: true, section: 'Workload' },
+  { prefix: '/automations/new', permission: 'automation.manage', requiredModule: 'automation', excludeInPersonal: true, excludeForGuest: true, section: 'New Automation' },
   { prefix: '/automations', permission: 'automation.read', requiredModule: 'automation', excludeInPersonal: true, excludeForGuest: true, section: 'Automations' },
   { prefix: '/activity', permission: 'activity.view', requiredModule: 'activity', excludeForGuest: true, section: 'Activity' },
   { prefix: '/archive', permission: 'archive.view', requiredModule: 'tasks', excludeForGuest: true, section: 'Archive' },

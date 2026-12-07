@@ -2,6 +2,8 @@ import { forwardRef, Inject, Injectable, Logger, Optional } from '@nestjs/common
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
+import { deterministicUuid } from '../../events/deterministic-id';
+import { OutboxService } from '../../events/services/outbox.service';
 import { CATALOG_BY_KEY, currentPeriod } from './catalog';
 import { EntitlementsService } from './entitlements.service';
 import { PlatformSettingsService } from './platform-settings.service';
@@ -20,6 +22,7 @@ export class MeteringService {
     @Optional()
     @Inject(forwardRef(() => NotificationEngineService))
     private readonly notificationEngine?: NotificationEngineService,
+    @Optional() private readonly outbox?: OutboxService,
   ) {}
 
   /** Why a metered action may not run now, or null. */
@@ -108,6 +111,41 @@ export class MeteringService {
     }
   }
 
+  /**
+   * The authoritative billing alert event for automations (Part 5). Its id comes from the alert's deduplication key,
+   * so a replayed alert is one event. It is a signal only: it carries no amounts and grants no spending authority.
+   */
+  private async recordBillingAlert(
+    workspaceId: string,
+    type: string,
+    title: string,
+    dedupe: string,
+    extraVars?: { planName?: string; endsAtIso?: string },
+  ): Promise<void> {
+    if (!this.outbox || !['LOW_BALANCE', 'USAGE_ALERT', 'SUBSCRIPTION_ENDING'].includes(type))
+      return;
+    await this.outbox
+      .recordEvent({
+        eventId: deterministicUuid(`billing.alert:${dedupe}`),
+        eventType: 'billing.alert',
+        workspaceId,
+        actorId: null,
+        resourceType: 'workspace',
+        resourceId: workspaceId,
+        data: {
+          _producer: 'saas.metering',
+          alertType: type,
+          title,
+          ...(extraVars?.planName ? { planName: extraVars.planName } : {}),
+          ...(extraVars?.endsAtIso ? { endsAtIso: extraVars.endsAtIso } : {}),
+          ...(type === 'SUBSCRIPTION_ENDING' ? { isTrial: /trial/i.test(title) } : {}),
+        },
+      })
+      .catch((err) =>
+        this.logger.warn(`Billing alert event not recorded: ${(err as Error).message}`),
+      );
+  }
+
   async notifyOwner(
     workspaceId: string,
     type: string,
@@ -121,6 +159,7 @@ export class MeteringService {
       select: { ownerId: true, name: true },
     });
     if (!ws) return;
+    await this.recordBillingAlert(workspaceId, type, title, dedupe, extraVars);
 
     if (this.notificationEngine) {
       const eventKey =

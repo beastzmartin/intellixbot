@@ -676,6 +676,9 @@ describe('Automation Studio foundation — event envelope', () => {
       correlationId: 'corr-1',
       causationId: 'evt-0',
       chainDepth: 2,
+      // Part 5 (DEC-246): the rule and run whose step caused the event; null for events no automation caused
+      originRuleId: null,
+      originRunId: null,
     });
     expect(JSON.stringify(envelope)).not.toContain('not copied');
   });

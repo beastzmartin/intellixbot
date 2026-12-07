@@ -9,6 +9,8 @@ import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useState} from 'react';
 import {FlatList, Pressable, RefreshControl, StyleSheet, View} from 'react-native';
 
+import {useCapability} from '../../../access/usePermission';
+import {Button} from '../../../design/components/Button';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
@@ -16,6 +18,9 @@ import {hairlineWidth, spacing, useTheme} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
 import type {WorkspaceStackParamList} from '../../../navigation/types';
 import {useScope} from '../../workspaces';
+import {ModuleCoverage} from '../components/ModuleCoverage';
+import {RecentRuns} from '../components/RecentRuns';
+import {StudioDashboardCard} from '../components/StudioDashboardCard';
 import {useAutomationsList} from '../hooks/useAutomations';
 import {describeAction, describeTrigger} from '../types';
 
@@ -36,6 +41,7 @@ export function AutomationsListScreen({navigation}: Props): React.JSX.Element {
   const statusParam = tab === 'ALL' ? undefined : tab;
 
   const {canRead, query, items, isFromCache} = useAutomationsList(scope, statusParam);
+  const canManage = useCapability('automations.manage', scope) === 'allowed';
 
   if (!canRead) {
     return (
@@ -48,9 +54,22 @@ export function AutomationsListScreen({navigation}: Props): React.JSX.Element {
   return (
     <View style={[styles.container, {backgroundColor: tokens.canvas}]}>
       <View style={[styles.header, {backgroundColor: tokens.surface, borderBottomColor: tokens.hairline}]}>
-        <Text variant="bodySm" color="secondary" style={styles.subtitle}>
-          Manage workspace workflows
-        </Text>
+        <View style={styles.titleRow}>
+          <Text variant="bodySm" color="secondary" style={styles.flexOne}>
+            Manage workspace workflows
+          </Text>
+          {canManage && (
+            <Button
+              label="New"
+              size="sm"
+              icon="plus"
+              disabled={isFromCache}
+              accessibilityLabel="New automation"
+              onPress={() => navigation.navigate('AutomationEdit', {workspaceId: scope.workspaceId})}
+            />
+          )}
+        </View>
+        <StudioDashboardCard scope={scope} />
         <View style={styles.tabRow}>
           {FILTER_TABS.map(t => {
             const active = t.key === tab;
@@ -101,6 +120,12 @@ export function AutomationsListScreen({navigation}: Props): React.JSX.Element {
         <FlatList
           data={items}
           keyExtractor={item => item.id}
+          ListFooterComponent={
+            <>
+              <RecentRuns scope={scope} />
+              <ModuleCoverage scope={scope} />
+            </>
+          }
           refreshControl={
             <RefreshControl
               refreshing={query.refreshing}
@@ -144,7 +169,7 @@ export function AutomationsListScreen({navigation}: Props): React.JSX.Element {
                     {item.name}
                   </Text>
                   <StatusTag
-                    label={item.status === 'ACTIVE' ? 'Active' : item.status === 'PAUSED' ? 'Paused' : item.status}
+                    label={item.status === 'ACTIVE' ? 'Active' : item.status === 'PAUSED' ? 'Paused' : item.status === 'DRAFT' ? 'Draft' : item.status}
                     semantic={item.status === 'ACTIVE' ? 'success' : item.status === 'PAUSED' ? 'warning' : 'neutral'}
                   />
                 </View>
@@ -175,7 +200,8 @@ export function AutomationsListScreen({navigation}: Props): React.JSX.Element {
 const styles = StyleSheet.create({
   container: {flex: 1},
   header: {borderBottomWidth: hairlineWidth, paddingTop: spacing.sm},
-  subtitle: {paddingHorizontal: spacing.base, paddingBottom: spacing.xs},
+  titleRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.base, paddingBottom: spacing.xs},
+  flexOne: {flex: 1},
   tabRow: {flexDirection: 'row', paddingHorizontal: spacing.base},
   tabButton: {paddingVertical: spacing.sm, paddingHorizontal: spacing.md},
   cacheBanner: {paddingHorizontal: spacing.base, paddingVertical: spacing.sm},

@@ -1,4 +1,5 @@
 import { Global, Module } from '@nestjs/common';
+import { AutomationExecutorRegistry } from '../runtime/runtime.types';
 import { AutomationCapabilityRegistry } from './capability-registry';
 
 /**
@@ -6,5 +7,8 @@ import { AutomationCapabilityRegistry } from './capability-registry';
  * its automation capabilities without importing AutomationsModule and without a dependency cycle.
  */
 @Global()
-@Module({ providers: [AutomationCapabilityRegistry], exports: [AutomationCapabilityRegistry] })
+@Module({
+  providers: [AutomationCapabilityRegistry, AutomationExecutorRegistry],
+  exports: [AutomationCapabilityRegistry, AutomationExecutorRegistry],
+})
 export class AutomationRegistryModule {}

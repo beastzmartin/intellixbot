@@ -21,8 +21,10 @@ import {fontFamilies} from '../../../design/typography';
 import type {WorkspaceStackParamList} from '../../../navigation/types';
 import {useScope} from '../../workspaces';
 import {activateAutomation, archiveAutomation, pauseAutomation} from '../api/automationsApi';
+import {StudioWorkflowOutline} from '../components/StudioWorkflowOutline';
 import {WorkflowNodeGraph} from '../components/WorkflowNodeGraph';
 import {useAutomationDetail} from '../hooks/useAutomations';
+import {basicEditBlockers} from '../types/studioDefinition';
 
 type Props = NativeStackScreenProps<WorkspaceStackParamList, 'AutomationDetail'>;
 
@@ -31,7 +33,7 @@ export function AutomationDetailScreen({route, navigation}: Props): React.JSX.El
   const scope = useScope();
   const tokens = useTheme();
   const canManage = useCapability('automations.manage', scope) === 'allowed';
-  const {canRead, query, detail, isFromCache} = useAutomationDetail(scope, automationId);
+  const {canRead, query, detail, definitionView, refreshAll, isFromCache} = useAutomationDetail(scope, automationId);
   const [mutating, setMutating] = useState(false);
 
   useEffect(() => {
@@ -67,7 +69,7 @@ export function AutomationDetailScreen({route, navigation}: Props): React.JSX.El
             }
             if (res.result.ok) {
               invalidateScoped(['automations'], scope);
-              query.refresh();
+              refreshAll();
             } else {
               Alert.alert('Status change failed', res.result.problem.detail ?? 'Please verify plan entitlements and permissions.');
             }
@@ -75,7 +77,7 @@ export function AutomationDetailScreen({route, navigation}: Props): React.JSX.El
         },
       },
     ]);
-  }, [detail, mutating, isFromCache, scope, query]);
+  }, [detail, mutating, isFromCache, scope, refreshAll]);
 
   const handleArchive = useCallback(() => {
     if (detail == null || mutating || isFromCache) {
@@ -127,11 +129,21 @@ export function AutomationDetailScreen({route, navigation}: Props): React.JSX.El
         <ScreenState
           kind={query.status === 'offline' ? 'offline' : 'error'}
           message={query.error}
-          onRetry={query.refresh}
+          onRetry={refreshAll}
         />
       </View>
     );
   }
+
+  const studioDefinition =
+    definitionView?.published?.definition ?? definitionView?.draft?.definition ?? null;
+  const isStudioEngine =
+    definitionView?.engine === 'STUDIO_V1' ||
+    detail.activeVersionConfig?.trigger.triggerType === 'STUDIO_V1_ONLY';
+  const hasUnpublishedDraft = definitionView?.draft?.definition != null;
+  const preferStudioOutline =
+    studioDefinition != null &&
+    (isStudioEngine || basicEditBlockers(studioDefinition).length > 0);
 
   return (
     <ScrollView
@@ -140,7 +152,7 @@ export function AutomationDetailScreen({route, navigation}: Props): React.JSX.El
       refreshControl={
         <RefreshControl
           refreshing={query.refreshing}
-          onRefresh={query.refresh}
+          onRefresh={refreshAll}
           tintColor={tokens.brandPrimary}
         />
       }
@@ -204,7 +216,7 @@ export function AutomationDetailScreen({route, navigation}: Props): React.JSX.El
         <Button
           label="Simulate"
           variant="secondary"
-          disabled={isFromCache || detail.activeVersionConfig == null}
+          disabled={isFromCache || detail.activeVersionConfig == null || isStudioEngine}
           style={styles.flexOne}
           onPress={() =>
             navigation.navigate('AutomationSimulate', {
@@ -227,6 +239,17 @@ export function AutomationDetailScreen({route, navigation}: Props): React.JSX.El
             })
           }
         />
+        {canManage && isStudioEngine && (
+          <Button
+            label="Edit"
+            variant="secondary"
+            disabled={isFromCache}
+            style={styles.flexOne}
+            onPress={() =>
+              navigation.navigate('AutomationEdit', {automationId: detail.id, workspaceId: scope.workspaceId})
+            }
+          />
+        )}
         {canManage && (
           <Button
             label="Archive"
@@ -240,11 +263,23 @@ export function AutomationDetailScreen({route, navigation}: Props): React.JSX.El
       <Text variant="labelSm" color="secondary">
         Workflow logic
       </Text>
-      {detail.activeVersionConfig != null ? (
+      {preferStudioOutline && studioDefinition != null ? (
+        <StudioWorkflowOutline
+          definition={studioDefinition}
+          engine={definitionView?.engine}
+          hasDraft={hasUnpublishedDraft}
+        />
+      ) : detail.activeVersionConfig != null && !isStudioEngine ? (
         <WorkflowNodeGraph
           trigger={detail.activeVersionConfig.trigger}
           conditions={detail.activeVersionConfig.conditions}
           actions={detail.activeVersionConfig.actions}
+        />
+      ) : studioDefinition != null ? (
+        <StudioWorkflowOutline
+          definition={studioDefinition}
+          engine={definitionView?.engine}
+          hasDraft={hasUnpublishedDraft}
         />
       ) : (
         <ScreenState kind="empty" message="No active rule configuration found." />

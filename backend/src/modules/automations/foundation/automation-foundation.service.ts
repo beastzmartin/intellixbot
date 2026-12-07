@@ -1,5 +1,7 @@
 import {
   BadRequestException,
+  ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   Logger,
@@ -85,7 +87,10 @@ export function definitionInvalid(issues: DefinitionIssue[]): BadRequestExceptio
   });
 }
 
-type Db = Pick<PrismaService, 'taskStatus' | 'department' | 'project' | 'workspaceMembership'>;
+type Db = Pick<
+  PrismaService,
+  'taskStatus' | 'department' | 'project' | 'workspaceMembership' | 'taskList' | 'reportDefinition'
+>;
 
 /**
  * Read side of the Automation Studio foundation: capability contract for builders, definition validation, the
@@ -144,10 +149,15 @@ export class AutomationFoundationService {
       const reasons = new Set<UnavailableReason>(this.registry.staticUnavailability(d));
       if (ent) {
         if (ent.access !== 'FULL') reasons.add('WORKSPACE_READ_ONLY');
-        if (d.requires.module && !ent.modules.has(d.requires.module))
+        if (
+          d.requires.module &&
+          !ent.modules.has(d.requires.module) &&
+          !ent.modules.has(d.requires.module.toLowerCase())
+        )
           reasons.add('MODULE_NOT_ENTITLED');
         for (const f of d.requires.features || [])
-          if (!ent.modules.has(f)) reasons.add('FEATURE_NOT_ENTITLED');
+          if (!ent.modules.has(f) && !ent.modules.has(f.toLowerCase()))
+            reasons.add('FEATURE_NOT_ENTITLED');
       }
       if (d.requires.integration && !reasons.has('INTEGRATION_RESOLVER_MISSING')) {
         const key = d.requires.integration;
@@ -219,6 +229,8 @@ export class AutomationFoundationService {
       project: new Map(),
       task_status: new Map(),
       notification_event: new Map(),
+      task_list: new Map(),
+      report: new Map(),
     };
     const add = (entity: FieldEntity, id: string, path: string) => {
       const list = wanted[entity].get(id) || [];
@@ -270,6 +282,22 @@ export class AutomationFoundationService {
           select: { id: true },
         })
       ).forEach((r) => found.add(`project:${r.id}`));
+    }
+    if (ids('task_list').length) {
+      (
+        await db.taskList.findMany({
+          where: { workspaceId, id: { in: ids('task_list') }, deletedAt: null },
+          select: { id: true },
+        })
+      ).forEach((r) => found.add(`task_list:${r.id}`));
+    }
+    if (ids('report').length) {
+      (
+        await db.reportDefinition.findMany({
+          where: { workspaceId, id: { in: ids('report') } },
+          select: { id: true },
+        })
+      ).forEach((r) => found.add(`report:${r.id}`));
     }
     if (ids('user').length) {
       (
@@ -355,6 +383,9 @@ export class AutomationFoundationService {
     const draft = rule.draftDefinition ? parseDefinition(rule.draftDefinition) : null;
     return {
       ruleId: rule.id,
+      name: rule.name,
+      description: rule.description,
+      activeVersion: rule.activeVersion,
       workspaceId: rule.workspaceId,
       engine: rule.engine,
       status: rule.status,
@@ -460,6 +491,57 @@ export class AutomationFoundationService {
       );
     }
     return report;
+  }
+
+  /**
+   * Plan limit on active automations (`automations_max`), checked whenever a rule becomes ACTIVE. Entitlements are
+   * re-read, so a plan change takes effect on the next activation.
+   */
+  async assertActiveLimit(workspaceId: string, ruleId: string): Promise<void> {
+    this.entitlements?.invalidate(workspaceId);
+    const e = await this.entitlements?.forWorkspace(workspaceId);
+    const limit = e?.limits['automations_max'];
+    if (limit === null || limit === undefined) return;
+    const active = await this.prisma.automationRule.count({
+      where: { workspaceId, status: 'ACTIVE', NOT: { id: ruleId } },
+    });
+    if (active + 1 > limit) {
+      throw new ForbiddenException({
+        code: 'AUTOMATION_ACTIVE_LIMIT_REACHED',
+        message: `Your plan allows ${limit} active automations. Pause one or upgrade to activate this one.`,
+        limit,
+        used: active,
+        metric: 'automations_max',
+      });
+    }
+  }
+
+  /**
+   * A Studio rule may become ACTIVE only if its current version still passes publish validation for this person now
+   * (permissions, plan, integrations, capability state) and the active-rule limit allows it.
+   */
+  async assertActivatable(userId: string, ruleId: string): Promise<void> {
+    const rule = await this.prisma.automationRule.findUnique({ where: { id: ruleId } });
+    if (!rule || rule.engine !== 'STUDIO_V1') return;
+    if (rule.activeVersion < 1) {
+      throw new ConflictException({
+        code: 'AUTOMATION_NOT_PUBLISHED',
+        message: 'Publish this automation before activating it.',
+      });
+    }
+    const v = await this.prisma.automationRuleVersion.findFirst({
+      where: { ruleId, version: rule.activeVersion },
+    });
+    this.entitlements?.invalidate(rule.workspaceId);
+    const check = await this.validateForWorkspace(
+      userId,
+      rule.workspaceId,
+      v?.definition,
+      'PUBLISH',
+      'STUDIO_V1',
+    );
+    if (!check.valid) throw definitionInvalid(check.issues.filter((i) => i.severity === 'ERROR'));
+    if (rule.status !== 'ACTIVE') await this.assertActiveLimit(rule.workspaceId, ruleId);
   }
 
   /** Throws 400 with the issues when a classic rule's trigger/conditions/actions are not valid. */

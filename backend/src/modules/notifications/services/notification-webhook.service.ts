@@ -72,7 +72,8 @@ export class NotificationWebhookService {
       params.signatureHeader,
     );
 
-    if (rt.webhookSigningSecret && !signatureValid) {
+    // Fail closed: without a configured signing secret no callback can be trusted (delivery status drives billing)
+    if (!rt.webhookSigningSecret || !signatureValid) {
       await this.prisma.notificationWebhookEvent.create({
         data: {
           providerKey: rt.providerKey,

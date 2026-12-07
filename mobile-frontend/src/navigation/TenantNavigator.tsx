@@ -7,7 +7,6 @@
  * detail stacks, search text, cursors and selections start empty.
  */
 
-import {registerLocationSyncHandlers} from '../features/tasks/location/locationOfflineService';
 import {createBottomTabNavigator} from '@react-navigation/bottom-tabs';
 import {useNavigation} from '@react-navigation/native';
 import {createNativeStackNavigator, type NativeStackNavigationOptions} from '@react-navigation/native-stack';
@@ -39,12 +38,11 @@ import {registerApprovalSyncHandlers} from '../features/approvals/services/appro
 import {AttendanceHistoryScreen} from '../features/attendance/screens/AttendanceHistoryScreen';
 import {AttendanceHomeScreen} from '../features/attendance/screens/AttendanceHomeScreen';
 import {TeamAttendanceScreen} from '../features/attendance/screens/TeamAttendanceScreen';
-import {MyTrackingScreen} from '../features/location-intel/screens/MyTrackingScreen';
-import {TeamLocationScreen} from '../features/location-intel/screens/TeamLocationScreen';
-import {useLocationTrackingHost} from '../features/location-intel/useLocationTracking';
 import {parseAccountLink} from '../features/auth/accountFlows/logic';
 import {AutomationDetailScreen} from '../features/automations/screens/AutomationDetailScreen';
+import {AutomationEditScreen} from '../features/automations/screens/AutomationEditScreen';
 import {AutomationExecutionsScreen} from '../features/automations/screens/AutomationExecutionsScreen';
+import {AutomationRunScreen} from '../features/automations/screens/AutomationRunScreen';
 import {AutomationSimulateScreen} from '../features/automations/screens/AutomationSimulateScreen';
 import {AutomationsListScreen} from '../features/automations/screens/AutomationsListScreen';
 import {BillingScreen} from '../features/billing/BillingScreen';
@@ -81,6 +79,9 @@ import {InviteCreateScreen} from '../features/invitations/screens/InviteCreateSc
 import {LeaveApplyScreen} from '../features/leave/screens/LeaveApplyScreen';
 import {LeaveApprovalsScreen} from '../features/leave/screens/LeaveApprovalsScreen';
 import {MyLeaveScreen} from '../features/leave/screens/MyLeaveScreen';
+import {MyTrackingScreen} from '../features/location-intel/screens/MyTrackingScreen';
+import {TeamLocationScreen} from '../features/location-intel/screens/TeamLocationScreen';
+import {useLocationTrackingHost} from '../features/location-intel/useLocationTracking';
 import {notificationTarget} from '../features/notifications/logic';
 import {notificationCenter} from '../features/notifications/notificationCenter';
 import {registerNotificationSyncHandlers} from '../features/notifications/notificationOfflineService';
@@ -99,6 +100,7 @@ import {ReportsHomeScreen} from '../features/reports/screens/ReportsHomeScreen';
 import {registerChecklistSyncHandlers} from '../features/tasks/collab/checklistOfflineService';
 import {registerTaskSyncHandlers} from '../features/tasks/collab/taskOfflineService';
 import {TaskDetailScreen} from '../features/tasks/detail/TaskDetailScreen';
+import {registerLocationSyncHandlers} from '../features/tasks/location/locationOfflineService';
 import {ChecklistReviewScreen} from '../features/tasks/views/ChecklistReviewScreen';
 import {TasksHomeScreen} from '../features/tasks/views/TasksHomeScreen';
 import {TaskTemplatesScreen} from '../features/tasks/views/TaskTemplatesScreen';
@@ -168,6 +170,8 @@ function WorkspaceTabStack(): React.JSX.Element {
       <WorkspaceStack.Screen name="AutomationDetail" component={AutomationDetailScreen} options={{title: 'Automation'}} />
       <WorkspaceStack.Screen name="AutomationSimulate" component={AutomationSimulateScreen} options={{title: 'Simulate workflow'}} />
       <WorkspaceStack.Screen name="AutomationExecutions" component={AutomationExecutionsScreen} options={{title: 'Execution history'}} />
+      <WorkspaceStack.Screen name="AutomationEdit" component={AutomationEditScreen} options={{title: 'Automation'}} />
+      <WorkspaceStack.Screen name="AutomationRun" component={AutomationRunScreen} options={{title: 'Run'}} />
       <WorkspaceStack.Screen name="AiAssistant" component={AiAssistantScreen} options={{title: 'AI Assistant'}} />
       <WorkspaceStack.Screen name="AiTaskCreator" component={AiTaskCreatorScreen} options={{title: 'AI Task Creator'}} />
       {/* Part 9 */}
@@ -503,6 +507,11 @@ export function TenantNavigator(): React.JSX.Element {
         rootNavigation.navigate('Tenant', {
           screen: 'WorkspaceTab',
           params: {screen: 'AutomationsHome'},
+        });
+      } else if (target.kind === 'automation_run') {
+        rootNavigation.navigate('Tenant', {
+          screen: 'WorkspaceTab',
+          params: {screen: 'AutomationRun', params: {runId: target.runId, workspaceId: resolvedWorkspaceId}},
         });
       } else if (target.kind === 'automation') {
         rootNavigation.navigate('Tenant', {

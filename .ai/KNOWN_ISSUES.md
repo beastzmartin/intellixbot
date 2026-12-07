@@ -1,3 +1,47 @@
+## 70. Automation Studio Part 8 — release engineering (2026-12-07)
+- **P8-001 (fixed)**: Studio re-activation (Studio `/status` and classic `/activate`) skipped Part 7 policy, publish access, schedule resume and audit on the classic route. Regression: `automation-release-postgres` A4.
+- **P8-002 (fixed)**: web history rows were mouse-only; errors/notices on new automation pages were not announced.
+- **REL-BLK-001 (blocked)**: Android/iOS build, run and device accessibility — `mobile-frontend/android|ios` hold only `NATIVE_CONFIG.md`; no native projects or signing.
+- **REL-BLK-002 (blocked)**: web/mobile UI E2E runners (Playwright/Detox) are not in the repo; adoption needs owner approval.
+- **REL-OPEN-001**: no SLO for automation throughput/latency; measured capacity floor in the release report §5 (5.9 runs/s, p95 28.7 s on contended hardware) — target decision open.
+- **REL-NOTE-001**: mobile repo-wide lint has 19 pre-existing errors in other features (`tests/unit/tasks/schemas.test.ts`, `TaskDetailScreen.tsx`, `tests/unit/location/tracking-engine.test.ts`); automation files are clean.
+- **REL-NOTE-002**: while another session's `attendance.service.ts` was mid-edit (did not compile), one release-suite run used ts-jest with diagnostics off; the suite was re-run on the normal type-checked config after it was fixed.
+
+## 67. Automation Studio Parts 6–7 — Channels/AI and governance (2026-12-07)
+- **AUTO-P6-001 (owner review)**: Attendance registers chargeability policy `attendance.central_wallet.v1` as `verified: true` without DEC-215 approval. Not changed.
+- **AUTO-P6-002 (ops)**: WhatsApp status webhooks now fail closed without a signing secret — set it in production or delivery statuses stop updating.
+- **AUTO-P6-003 (deferred)**: outbound webhooks and MCP tool calls — dependency: destination allow-list + secret store; tool policy decision.
+- **AUTO-P7-001**: `maxConcurrentSteps` is enforced at claim time and may overshoot by one claim batch (≤ 5 steps).
+- **AUTO-P7-002**: Testing Studio does not apply business-hours delays and does not expand sub-workflows (labelled in results).
+- **AUTO-P7-003**: Provider cost and margin are "not recorded" for automation steps (no paid platform channel is enabled, DEC-215); the finance view will show them once a provider cost is recorded per hold.
+- **AUTO-P7-004**: Daily and per-workflow wallet limits count holds by reservation time (UTC); the monthly budget counts settled holds by settlement time (existing convention). Documented in `AUTOMATION_STUDIO_GOVERNANCE.md` §5.
+- **AUTO-P7-005**: Mobile shows run history and delivery states read-only; templates, Testing Studio and controls have shared contracts (schemas, fetchers) but no mobile screens yet.
+- **NOTIF-V2-TEAMS (pre-existing, not Parts 6–7)**: `notification-engine-v2-postgres` › "resolves selected teams…" fails 11/12: the committed `NotificationRecipientService` counts only teams linked to the workspace (`team.workspaceId = ws`), while `hierarchy-rbac.fixture.ts` creates org-only teams (no `workspaceId`). Fix belongs to the notifications owner (fixture or resolver), not changed here.
+- **APPROVALS-2 (pre-existing)**: `approvals` 52/54 — 30-concurrent-decisions timeout and assignment 403 vs 409; reproduce with Part 5 disabled (recorded 2026-12-06).
+- **AUTO-P7-006**: Ownership transfer changes the rule owner; runs keep acting as the publisher of the running version until the new owner publishes.
+
+## 66. Automation Studio Part 5 — Cross-module triggers and actions (2026-12-06)
+- **AUTO-BLK-002** → **RESOLVED**: the Part 5 domain list arrived with the Part 5 prompt; matrix in `docs/architecture/AUTOMATION_STUDIO_DOMAIN_PACK.md` §2.
+- **AUTO-004** → **PARTLY FIXED**: advisory-lock errors now fail the pick (no longer swallowed). Selection is still least-open-tasks (workspace-scoped), not strict rotation — documented as intended "least-loaded".
+- **AUTO-P5-001** (`DEFERRED`, dependency named): subtask-created and deadline-changed triggers need typed `task.subtask.created` / `task.due_date.changed` events from `TasksService`.
+- **AUTO-P5-002** (`DEFERRED`): leave submitted/decided triggers — `leave.requested` / `leave.decided` reach only the notification engine, not the outbox.
+- **AUTO-P5-003** (`DEFERRED`): team membership triggers and custom-role recipients — `TeamsService` records no outbox events; no scoped custom-role resolver.
+- **AUTO-P5-004** (`DEFERRED`): payment received/failed triggers — no authoritative payment event; field-visit/gap location triggers — recorded only as `task.updated`/notifications; `project.updated` never recorded.
+- **AUTO-P5-005** (`DEFERRED`, Part 6): email/WhatsApp report delivery and all external channels from automations.
+- **AUTO-P5-006** (`OPEN`): attendance triggers (owned by HR, Attendance 2.0) were not re-tested end to end in Part 5; overnight date keys are covered by `attendance-calculator.spec.ts`. No attendance code changed.
+- **AUTO-P5-007** (`NOTE`): billing permissions are gated by the workspace module list (`AUTO-RT-006`); the Part 5 E2E enables `billing` in `enabledModules` like the runtime E2E does.
+- **AUTO-P5-008** (`NOTE`): `notify_managers` deliveries are filtered by `NotificationsService` target access — a department manager who cannot view the project/task is not notified (verified in E2E; intended).
+- Uncommitted on `feat/mobile-app` alongside other sessions' Attendance/HRMS work; commit by explicit paths only.
+
+## 65. Automation Studio Part 4 — Advanced Visual Builder & Workflow Lifecycle (2026-12-06)
+
+- **AUTO-BLK-001** (`BLOCKED`, dependency: owner-approved Central Wallet Architecture + Part 6 provider adapters): `CentralWalletService` (`wallet_holds`, `wallet_spend_controls`, `reconcile`) is implemented and verified against isolated test funds and sandbox `test.action.sandbox_adv`, while production `PER_USE` capabilities (`ai.action.generate_text`, WhatsApp automation delivery) remain `UNAVAILABLE` (`BILLING_CONTRACT_MISSING`) until owner sign-off (`DEC-215`).
+- **AUTO-ADV-FIXES** (`RESOLVED` in Part 4): Fixed disconnected draft steps inflating `costBounds` (`UNREACHABLE` reachability), `core.condition.expression` leaves bypassing `VARIABLE_NOT_ON_ALL_PATHS`, `flow.subworkflow` child failures silently succeeding when no `failed` edge exists (`SUBWORKFLOW_FAILED`), `STOP_ON_FAILURE` / `cancelRun` leaving `WAITING` steps or child sub-workflow runs open, `retryStep` not calling `advance(runId)`, `AutomationStudioService.spendPolicy` skipping `costBounds` when paid steps lived inside a pinned `flow.subworkflow`, `Mobile` `AutomationDetailScreen` showing `STUDIO_V1_ONLY`, and `ATT-V2-002` web TypeScript/unit issues (`web tsc` `0` errors, `web npm test` `221/221` PASS, `next build` exit `0`).
+- **AUTO-ENV-NOTES** (`INFO` — unrelated pre-existing assertions in concurrent modules):
+  - `mobile-frontend/tests/unit/part9/hooks.test.ts` (`useTodayAttendance › does not retry after a lost connection`): expects `notice.kind === 'error'` while concurrent uncommitted Attendance Workforce v2 offline queueing emits `'info'` (`58/59` mobile unit suites, `1,035/1,036` tests PASS; all `3/3` mobile automation suites PASS).
+  - `backend/test/e2e/saas-platform.e2e-spec.ts:307`: expects `GRANDFATHERED` `seats` limit `null`, whereas `DEC-221` (`AllowancesService`) returns `freeMembers = 3` when a plan defines no seat cap (`55/56` PASS).
+  - Do NOT preload `-r dotenv/config` when running backend unit specs (`NODE_ENV=development` in `backend/.env` changes `DevFallbackStore` behavior in `tasks.service.spec.ts`).
+
 ## 63. OTP request limits turned off on the VPS test server (2026-12-06)
 
 - At the owner's request, `/opt/intellixbot/backend.env` sets `OTP_PHONE_MAX_REQUESTS_PER_HOUR`, `OTP_PHONE_MAX_REQUESTS_PER_DAY` and `OTP_IP_MAX_REQUESTS_PER_HOUR` to 1000000 (backup: `backend.env.bak-ratelimit`). The local `backend/.env` matches. The 60 s resend cooldown is unchanged.

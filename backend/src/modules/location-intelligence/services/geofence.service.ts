@@ -1,11 +1,13 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
+import { OutboxService } from '../../events/services/outbox.service';
 import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import { bboxOf, containment, inBBox, LatLng, PlaceShape } from '../domain/geo';
 import { isWithinWeekly, parseWeeklySchedule } from '../domain/schedule';
 import { LI_EVENTS } from '../location-intel.constants';
 import { LocationAccessService } from './location-access.service';
+import { deterministicUuid } from '../../events/deterministic-id';
 
 interface StoredPoint {
   id: bigint;
@@ -46,6 +48,7 @@ export class GeofenceService {
     private readonly prisma: PrismaService,
     private readonly access: LocationAccessService,
     @Optional() private readonly notifications?: NotificationEngineService,
+    @Optional() private readonly outbox?: OutboxService,
   ) {}
 
   async process(
@@ -176,6 +179,26 @@ export class GeofenceService {
       if (e?.code === 'P2002') return; // Already recorded: no second notification
       throw e;
     }
+    // Automations (Part 5): ids and the event kind only, never coordinates or accuracy. Consent is re-checked by the
+    // automation runtime when the event is processed and before every step.
+    const automationEvent =
+      type === 'ENTRY'
+        ? LI_EVENTS.GEOFENCE_ENTRY
+        : type === 'EXIT'
+          ? LI_EVENTS.GEOFENCE_EXIT
+          : LI_EVENTS.GEOFENCE_DWELL;
+    await this.outbox
+      ?.recordEvent({
+        eventId: deterministicUuid(`geofence:${dedupeKey}`),
+        eventType: automationEvent,
+        workspaceId,
+        actorId: userId,
+        resourceType: 'location_place',
+        resourceId: place.id,
+        occurredAt: p.recordedAt.toISOString(),
+        data: { placeId: place.id, placeName: place.name, userId, visitId, kind: type },
+      })
+      .catch((err) => this.logger.warn(`Geofence automation event not recorded: ${err?.message}`));
     const wanted =
       (type === 'ENTRY' && place.notifyOnEntry) ||
       (type === 'EXIT' && place.notifyOnExit) ||

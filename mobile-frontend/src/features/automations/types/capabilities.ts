@@ -49,9 +49,10 @@ export const CapabilitySchema = z.object({
     integration: z.string().optional(),
   }),
   billing: z.object({
-    mode: z.enum(['NONE', 'RUN_METER', 'PER_USE']),
+    mode: z.enum(['NONE', 'RUN_METER', 'PER_USE', 'SERVICE_METERED']),
     meterKey: z.string().optional(),
     chargeabilityPolicyRef: z.string().nullable().optional(),
+    owner: z.string().optional(),
   }),
   implementation: z.object({state: z.enum(['IMPLEMENTED', 'NOT_IMPLEMENTED'])}).passthrough(),
   legacyType: z.string().optional(),

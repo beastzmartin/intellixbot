@@ -1,5 +1,28 @@
 # Prioritized Next Steps Queue
 
+## Automation Studio — release follow-ups (2026-12-07)
+1. **Owner**: sign off DEC-264 scope; decide Central Wallet (AUTO-BLK-001); review AUTO-P6-001; decide SLO targets (REL-OPEN-001); approve or reject Playwright/Detox (REL-BLK-002).
+2. **Commit** Parts 5–8 by explicit paths, then re-run the release report §9 on that commit.
+3. **Ops**: WhatsApp webhook secret in production; apply migrations with `deploy-backend.sh` only after authorization; follow the rollout plan (§11).
+4. **Mobile owner**: generate native Android/iOS projects and signing (REL-BLK-001), then device runs and accessibility.
+
+## Automation Studio — Ready for Part 8 (2026-12-07)
+1. **Part 8** on the Part 7 handoff (`docs/architecture/AUTOMATION_STUDIO_GOVERNANCE.md` §9–§11): fixtures, controls matrix, reconciliation report, deep links, metric definitions.
+2. **Owner**: approve or reject the Central Wallet contract (AUTO-BLK-001 / DEC-215); review Attendance's `verified: true` policy (AUTO-P6-001); set the WhatsApp webhook secret in production (AUTO-P6-002).
+3. **Commit** Parts 5–7 by explicit paths (shared working tree) after review; apply `20270101000000_automation_studio_governance` to dev and other test DBs.
+4. **Signed-in walkthrough** of `/automations/templates`, `/automations/history`, `/automations/settings`, the builder Test panel, Super Admin › Automations, and the mobile Recent runs section.
+5. Deferred: outbound webhooks/MCP (AUTO-P6-003), business-hours/sub-workflow simulation (AUTO-P7-002), mobile screens for templates/testing/controls (AUTO-P7-005).
+
+## Automation Studio — Ready for Part 6 (Channels, AI, paid providers) (2026-12-06)
+1. **Part 6**: external channel delivery (email/WhatsApp reports, notifications), AI steps and provider metering on the Part 5 contracts (`docs/architecture/AUTOMATION_STUDIO_DOMAIN_PACK.md` §6); owner approval of `CentralWalletService` (AUTO-BLK-001 / DEC-215) still gates `PER_USE`.
+2. **Producer gaps for deferred triggers** (`.ai/KNOWN_ISSUES.md` §66 AUTO-P5-001…004): typed `task.subtask.created` / `task.due_date.changed`, leave events to the outbox, team membership events, an authoritative payment event, typed field-visit events.
+3. **Signed-in walkthrough** of the web "What automations can connect to" panel and the mobile coverage section.
+
+## Automation Studio — Ready for Part 5 (Domain Capability Packs & Event Producers) (2026-12-06)
+1. ~~**Proceed with Automation Studio Part 5**~~ **DONE (2026-12-06)** — see Part 6 section above: Register domain triggers, conditions, and actions in their owning modules (`Projects`, `Approvals`, `Ideas`, `CRM/Clients`, `Attendance/HR`, `Notifications`, plus scheduled/swept `tasks.trigger.task_overdue` `AUTO-UI-001`) using the Part 4 capability/validation contract and fixtures in `backend/test/fixtures/automation-graph.fixtures.ts` (`docs/architecture/AUTOMATION_STUDIO_ADVANCED.md` §7).
+2. **Owner Approval on Central Wallet (`AUTO-BLK-001` / `DEC-215`)**: Review and approve `CentralWalletService` (`wallet_holds`, `wallet_spend_controls`, `reconcile`) before enabling live production `PER_USE` capabilities in Part 6.
+3. **Deploy Studio Migrations to Local Dev DB Before Running Dev Servers**: Run `npx prisma migrate deploy` against `task_management_dev` when booting local dev servers so `20261230000000_automation_runtime_wallet_holds` and `20261231000000_automation_version_lineage` are active locally (`task_management_automation_rt_test`, `task_management_automation_test`, and `task_management_hierarchy_test` already have all `56` migrations applied).
+
 ## Deep Integration Follow-Ups (2026-12-05)
 1. **Interactive Web & Mobile QA**: Signed-in walkthrough across `/attendance`, `/attendance/settings`, `/attendance/corrections`, `/attendance/devices`, `/hrms/employees/[employeeId]` (`Attendance & shifts` tab), `/hrms/payroll/runs` (`Attendance cut-off` tab), and Mobile `AttendanceHomeScreen` / `HrmsEmployeeProfileScreen` in light & dark themes.
 2. **Optional Biometric Push Webhook**: If physical biometric hardware integration is prioritized later, add an authenticated ingestion webhook mapped into `AttendanceService` / `AttendanceSession` (`source: 'BIOMETRIC'`).

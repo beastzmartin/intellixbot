@@ -1,10 +1,11 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { generateStructuredPdfUnicode } from '../../reports/services/report-export.helper';
 import { BillingService, QuoteLine } from '../billing/billing.service';
 import { BillingCycle, ENTITLEMENT_CATALOG, PlanTerms, parseJson } from '../core/catalog';
+import { CentralWalletService, SPEND_SCOPES, SpendScope } from '../core/central-wallet.service';
 import { EntitlementsService } from '../core/entitlements.service';
 import { PlatformSettingsService } from '../core/platform-settings.service';
 import { SubscriptionsService } from '../core/subscriptions.service';
@@ -28,6 +29,7 @@ export class PortalService {
     private readonly entitlements: EntitlementsService,
     private readonly subscriptions: SubscriptionsService,
     private readonly settings: PlatformSettingsService,
+    @Optional() private readonly centralWallet?: CentralWalletService,
   ) {}
 
   private view = (u: string, w: string) => this.authz.assertPermission(u, PermissionKey.BILLING_VIEW, { workspaceId: w });
@@ -141,6 +143,44 @@ export class PortalService {
     await this.view(userId, workspaceId);
     const rows = await this.prisma.walletTransaction.findMany({ where: { workspaceId }, orderBy: { createdAt: 'desc' }, skip: (Math.max(1, page) - 1) * 50, take: 50, include: { wallet: { select: { kind: true, currency: true } } } });
     return rows.map(({ actorId: _a, reference: _r, ...t }) => ({ ...t, reference: t.id }));
+  }
+
+  private normalizeSpendScope(raw: string): SpendScope {
+    const scope = String(raw || '').trim().toUpperCase() as SpendScope;
+    if (!SPEND_SCOPES.includes(scope)) {
+      throw new BadRequestException({ code: 'INVALID_SPEND_SCOPE', message: `Unsupported wallet spend scope: ${raw}` });
+    }
+    return scope;
+  }
+
+  async spendControls(userId: string, workspaceId: string) {
+    await this.view(userId, workspaceId);
+    if (!this.centralWallet) return { AUTOMATION: null, NOTIFICATION: null };
+    const [automation, notification] = await Promise.all([
+      this.centralWallet.getSpendSummary(workspaceId, 'AUTOMATION'),
+      this.centralWallet.getSpendSummary(workspaceId, 'NOTIFICATION'),
+    ]);
+    return { AUTOMATION: automation, NOTIFICATION: notification };
+  }
+
+  async getSpendControl(userId: string, workspaceId: string, rawScope: string) {
+    await this.view(userId, workspaceId);
+    const scope = this.normalizeSpendScope(rawScope);
+    if (!this.centralWallet) throw new NotFoundException('Central wallet service unavailable.');
+    return this.centralWallet.getSpendSummary(workspaceId, scope);
+  }
+
+  async updateSpendControl(
+    userId: string,
+    workspaceId: string,
+    rawScope: string,
+    dto: { paused?: boolean; pausedReason?: string | null; monthlyBudgetMinor?: number | null },
+  ) {
+    await this.manage(userId, workspaceId);
+    const scope = this.normalizeSpendScope(rawScope);
+    if (!this.centralWallet) throw new NotFoundException('Central wallet service unavailable.');
+    await this.centralWallet.setControl(workspaceId, scope, dto, userId);
+    return this.centralWallet.getSpendSummary(workspaceId, scope);
   }
 
   async invoicePdf(userId: string, workspaceId: string, id: string) {

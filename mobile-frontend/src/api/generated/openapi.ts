@@ -2568,7 +2568,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Check In for Today */
+        /** Check In for Current Shift */
         post: operations["HrController_checkIn"];
         delete?: never;
         options?: never;
@@ -2585,8 +2585,112 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Check Out for Today */
+        /** Check Out for Current Shift */
         post: operations["HrController_checkOut"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/break-start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Break Session */
+        post: operations["HrController_startBreak"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/break-end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End Active Break Session */
+        post: operations["HrController_endBreak"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Workspace Attendance Rules & Shift Defaults */
+        get: operations["HrController_getAttendanceSettings"];
+        /** Update Workspace Attendance Rules & Shift Defaults */
+        put: operations["HrController_updateAttendanceSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Active Attendance Capture Sources & Sync Health */
+        get: operations["HrController_getAttendanceSources"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/corrections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Attendance Regularization & Correction Requests */
+        get: operations["HrController_listCorrections"];
+        put?: never;
+        /** Submit Attendance Correction / Regularization Request */
+        post: operations["HrController_submitCorrection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/corrections/{requestId}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve or Reject Attendance Correction Request */
+        post: operations["HrController_decideCorrection"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2604,6 +2708,23 @@ export interface paths {
         put?: never;
         /** Create or Adjust Attendance Record (Authorized) */
         post: operations["HrController_upsertManualAttendance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/{recordId}/resolve-discrepancy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve or Waive an Attendance Discrepancy */
+        post: operations["HrController_resolveDiscrepancy"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8204,18 +8325,85 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/workspaces/{workspaceId}/automations": {
+    "/api/v1/workspaces/{workspaceId}/automations/catalog": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List all active and paused automation rules for a workspace */
-        get: operations["AutomationsController_listRules"];
+        /** Rules you may see, with search, filters and paging (both engines) */
+        get: operations["AutomationStudioController_catalogList"];
         put?: never;
-        /** Create a new Automation Rule */
-        post: operations["AutomationsController_createRule"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/automations/dashboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Rule and execution totals for a window; counts use the same visibility as the lists */
+        get: operations["AutomationStudioController_dashboard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/automations/executions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Executions of both engines in the dashboard window, newest first */
+        get: operations["AutomationStudioController_executions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/automations/estimate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cost classification and current estimate per step (preview only, never authorizes spend) */
+        post: operations["AutomationStudioController_estimate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/{automationId}/duplicate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Copy a rule into a new Studio draft */
+        post: operations["AutomationStudioController_duplicate"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8233,11 +8421,370 @@ export interface paths {
         get: operations["AutomationsController_getRule"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete a rule that was never published and never ran (archive anything with history) */
+        delete: operations["AutomationStudioController_remove"];
         options?: never;
         head?: never;
         /** Update an automation rule (creates a new version) */
         patch: operations["AutomationsController_updateRule"];
+        trace?: never;
+    };
+    "/api/v1/automations/{automationId}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Activate, pause or archive, only if the status is still the one you saw */
+        post: operations["AutomationStudioController_setStatus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/automations/studio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create an Automation Studio rule (draft) */
+        post: operations["AutomationStudioController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/{automationId}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save the draft (compare-and-set on draftRevision) */
+        put: operations["AutomationStudioController_saveDraft"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/{automationId}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publish the draft as a new immutable version */
+        post: operations["AutomationStudioController_publish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/{automationId}/publish-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run every publish check (validation, references, sub-workflow chain, schedule, budget vs worst-case run cost) without publishing */
+        post: operations["AutomationStudioController_checkPublish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/{automationId}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Published versions, newest first, with lineage and run counts */
+        get: operations["AutomationStudioController_versions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/{automationId}/versions/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Differences between two versions, or a version and the draft */
+        get: operations["AutomationStudioController_compareVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/{automationId}/versions/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One published version and its definition */
+        get: operations["AutomationStudioController_version"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/{automationId}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publish an earlier version again as a new version, revalidated under current policies; running instances keep their version */
+        post: operations["AutomationStudioController_rollback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/{automationId}/cutover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move a classic rule to the Studio engine (one engine per rule) */
+        post: operations["AutomationStudioController_cutover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/{automationId}/webhook-endpoint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create or rotate the signed webhook endpoint; the secret is shown once */
+        post: operations["AutomationStudioController_webhookEndpoint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/{automationId}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a run of an on-demand automation */
+        post: operations["AutomationStudioController_start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/automation-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Runs of this workspace, newest first */
+        get: operations["AutomationStudioController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automation-runs/{runId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One run: execution state, billing state and steps */
+        get: operations["AutomationStudioController_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automation-runs/{runId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["AutomationStudioController_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automation-runs/{runId}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resume a run paused for funds, after re-checking every control */
+        post: operations["AutomationStudioController_resume"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automation-runs/{runId}/steps/{stepId}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry a dead-lettered step */
+        post: operations["AutomationStudioController_retry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automation-runs/{runId}/steps/{stepId}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm the outcome of a step whose provider result was unknown (settles or releases its hold) */
+        post: operations["AutomationStudioController_resolve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/billing/automation-spend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Automation spending pause and monthly budget */
+        get: operations["AutomationStudioController_spend"];
+        /** Pause automation spending or set a monthly budget */
+        put: operations["AutomationStudioController_setSpend"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/webhooks/{endpointId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Signed webhook into an Automation Studio rule */
+        post: operations["AutomationWebhookController_receive"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/automations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List all active and paused automation rules for a workspace */
+        get: operations["AutomationsController_listRules"];
+        put?: never;
+        /** Create a new Automation Rule */
+        post: operations["AutomationsController_createRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/automations/{automationId}/activate": {
@@ -8318,6 +8865,351 @@ export interface paths {
         /** Get execution history log for an automation rule */
         get: operations["AutomationsController_getExecutions"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/automations/module-matrix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Automation Studio module capability matrix: each domain item with its state here (available, unavailable with reasons, not permitted, or deferred with the missing dependency) */
+        get: operations["DomainPackController_matrix"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/automations/adapter-matrix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Automation Studio channel / Calendar / AI adapter matrix; billing and pricing detail only with billing.view */
+        get: operations["ChannelPackController_adapterMatrix"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automation-runs/{runId}/steps/{stepId}/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Delivery states of a "Send a message" step; cost fields only with billing.view */
+        get: operations["ChannelPackController_stepDeliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/notification-deliveries/{deliveryId}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve a delivery whose provider outcome is unknown (timeout / interrupted worker): SENT commits its hold, NOT_SENT releases it */
+        post: operations["ChannelPackController_resolve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/automations/controls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Automation controls of this workspace (and the platform limits that apply) */
+        get: operations["AutomationGovernanceController_controls"];
+        /** Change workspace automation controls, emergency pause or spending limits */
+        put: operations["AutomationGovernanceController_updateControls"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/automations/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Templates this workspace can use */
+        get: operations["AutomationGovernanceController_listTemplates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/automations/templates/{templateId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One template with its workflow */
+        get: operations["AutomationGovernanceController_getTemplate"];
+        put?: never;
+        post?: never;
+        /** Archive a workspace template */
+        delete: operations["AutomationGovernanceController_archiveTemplate"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/automations/templates/{templateId}/clone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create a private draft from a template */
+        post: operations["AutomationGovernanceController_clone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/{automationId}/save-as-template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save this workflow as a workspace template (ids become placeholders) */
+        post: operations["AutomationGovernanceController_saveAsTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/{automationId}/simulate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Testing Studio: simulate a run without side effects */
+        post: operations["AutomationGovernanceController_simulate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/{automationId}/owner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Transfer ownership of an automation */
+        post: operations["AutomationGovernanceController_transfer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/automations/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Paged execution history with timing, retries, failures and charges */
+        get: operations["AutomationGovernanceController_history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/automations/analytics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Automation performance, reliability, usage and spend */
+        get: operations["AutomationGovernanceController_metrics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/automations/reconciliation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Automation spend reconciled against the wallet ledger (billing.view) */
+        get: operations["AutomationGovernanceController_reconciliation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/automations/controls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Platform-wide automation policy */
+        get: operations["PlatformAutomationController_controls"];
+        /** Change the platform-wide policy or pause execution or spending everywhere */
+        put: operations["PlatformAutomationController_update"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/automations/workspaces/{workspaceId}/controls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Automation availability and limits for one workspace */
+        get: operations["PlatformAutomationController_workspace"];
+        /** Set availability and limits for one workspace, or pause its execution */
+        put: operations["PlatformAutomationController_updateWorkspace"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/automations/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Automation queue monitor */
+        get: operations["PlatformAutomationController_queue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/automations/finance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Automation customer charges, provider cost and margin (where recorded) */
+        get: operations["PlatformAutomationController_finance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/automations/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Global automation templates */
+        get: operations["PlatformAutomationController_listTemplates"];
+        put?: never;
+        /** Create a global template */
+        post: operations["PlatformAutomationController_createTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/automations/templates/{templateId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change, publish or archive a global template */
+        put: operations["PlatformAutomationController_updateTemplate"];
         post?: never;
         delete?: never;
         options?: never;
@@ -10621,6 +11513,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/hrms/employees/{employeeId}/attendance-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Attendance, Shift & Leave Summary for an HRMS Employee */
+        get: operations["HrmsController_getEmployeeAttendanceSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspaceId}/hrms/org/structure": {
         parameters: {
             query?: never;
@@ -12121,6 +13030,74 @@ export interface paths {
         put?: never;
         /** Lock an approved payroll run prior to finalization */
         post: operations["HrmsPayrollController_lockRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/runs/{runId}/attendance-reconciliation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get attendance cut-off reconciliation status & open discrepancies for a payroll run */
+        get: operations["HrmsPayrollController_getAttendanceCutoffStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/runs/{runId}/reconcile-attendance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run attendance reconciliation and stamp payroll cut-off readiness */
+        post: operations["HrmsPayrollController_reconcileAttendanceForRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/retro-adjustments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List post-finalization attendance retro payroll adjustments */
+        get: operations["HrmsPayrollController_listRetroAdjustments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/retro-adjustments/{adjustmentId}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve or reject a post-finalization retro payroll adjustment */
+        post: operations["HrmsPayrollController_decideRetroAdjustment"];
         delete?: never;
         options?: never;
         head?: never;
@@ -16377,6 +17354,59 @@ export interface paths {
         };
         get: operations["BillingController_wallet"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/billing/spend-controls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Central wallet spend controls & live summaries (AUTOMATION & NOTIFICATION) */
+        get: operations["BillingController_spendControls"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/billing/spend-controls/{scope}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get spend control & summary for a wallet scope */
+        get: operations["BillingController_spendControl"];
+        /** Pause or set monthly budget cap for a wallet scope */
+        put: operations["BillingController_setSpendControl"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/billing/notification-spend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Notification channel central wallet spending summary */
+        get: operations["BillingController_notificationSpend"];
+        /** Pause or set monthly budget cap for platform notification channels */
+        put: operations["BillingController_setNotificationSpend"];
         post?: never;
         delete?: never;
         options?: never;
@@ -22244,25 +23274,76 @@ export interface components {
         };
         CheckInDto: {
             notes?: string;
+            /** @enum {string} */
+            workMode?: "ON_SITE" | "REMOTE" | "HYBRID" | "FIELD";
+            insidePlace?: boolean;
+            locationFlags?: string;
+        };
+        UpdateAttendanceSettingsDto: {
+            workStartTime?: string;
+            workEndTime?: string;
+            workingDays?: string[];
+            weeklyHolidays?: string[];
+            graceMinutes?: number;
+            halfDayThresholdRatio?: number;
+            overtimeEnabled?: boolean;
+            overtimeRequiresApproval?: boolean;
+            overtimeThresholdMinutes?: Record<string, never>;
+            requireCheckoutAfterHours?: number;
+            /** @enum {string} */
+            geofenceEnforcement?: "WARN" | "BLOCK" | "FLAG_DISCREPANCY";
+            allowRemoteCheckIn?: boolean;
+            allowWfh?: boolean;
+            lateDeduction?: Record<string, never>;
+        };
+        CreateAttendanceCorrectionDto: {
+            targetDate: string;
+            title?: string;
+            requestedCheckInAt?: string;
+            requestedCheckOutAt?: string;
+            workMode?: string;
+            reason: string;
+            employeeId?: string;
+        };
+        DecideAttendanceCorrectionDto: {
+            /** @enum {string} */
+            decision: "APPROVE" | "REJECT";
+            comment?: string;
         };
         ManualAttendanceDto: {
-            userId: string;
+            userId?: string;
+            employeeId?: string;
             /** @example 2026-11-26 */
             date: string;
             /** @enum {string} */
-            status: "PRESENT" | "LATE" | "HALF_DAY" | "ABSENT" | "ON_LEAVE" | "HOLIDAY";
+            status: "PRESENT" | "LATE" | "HALF_DAY" | "ABSENT" | "ON_LEAVE" | "HOLIDAY" | "WEEKLY_OFF" | "REMOTE";
             checkInAt?: string;
             checkOutAt?: string;
             workMinutes?: number;
+            workMode?: string;
             notes?: string;
         };
-        CreateLeaveRequestDto: {
+        ResolveDiscrepancyDto: {
             /** @enum {string} */
-            leaveType: "ANNUAL" | "SICK" | "CASUAL" | "UNPAID" | "MATERNITY" | "PATERNITY" | "OTHER";
+            resolutionStatus: "RESOLVED" | "WAIVED";
+            note: string;
+            checkInAt?: string;
+            checkOutAt?: string;
+        };
+        CreateLeaveRequestDto: {
+            /** @example CASUAL */
+            leaveType: string;
             /** @example 2026-12-01 */
             startDate: string;
             /** @example 2026-12-03 */
             endDate: string;
+            /** @enum {string} */
+            durationMode?: "FULL_DAY" | "HALF_DAY" | "HOURLY";
+            /** @enum {string} */
+            halfDaySlot?: "FIRST_HALF" | "SECOND_HALF";
+            startTime?: string;
+            endTime?: string;
+            employeeId?: string;
             totalDays?: number;
             reason?: string;
         };
@@ -25258,6 +26339,75 @@ export interface components {
              */
             engine?: "STUDIO_V1" | "LEGACY";
         };
+        EstimateAutomationDto: {
+            definition: {
+                [key: string]: unknown;
+            };
+        };
+        SetAutomationStatusDto: {
+            /** @enum {string} */
+            status: "ACTIVE" | "PAUSED" | "ARCHIVED";
+            /** @description The status you saw; the change applies only if it is still that */
+            expectedStatus?: string;
+        };
+        CreateStudioAutomationDto: {
+            name: string;
+            description?: string;
+            definition?: {
+                [key: string]: unknown;
+            };
+        };
+        SaveAutomationDraftDto: {
+            definition: {
+                [key: string]: unknown;
+            };
+            /** @description draftRevision you edited */
+            expectedRevision: number;
+            name?: string;
+            description?: string;
+        };
+        PublishAutomationDto: {
+            /** @description draftRevision you publish */
+            expectedRevision: number;
+        };
+        CheckPublishAutomationDto: {
+            /** @description Definition to check; the saved draft when absent */
+            definition?: {
+                [key: string]: unknown;
+            };
+        };
+        RollbackAutomationDto: {
+            /** @description Earlier version to publish again */
+            version: number;
+            /** @description activeVersion you saw in the history */
+            expectedActiveVersion: number;
+            /** @description Replace an unpublished draft with the restored definition */
+            discardDraft?: boolean;
+            note?: string;
+        };
+        CutoverAutomationDto: {
+            /** @description activeVersion of the classic rule you checked */
+            expectedActiveVersion: number;
+        };
+        StartAutomationRunDto: {
+            taskId?: string;
+            /** @description Same key = same run */
+            idempotencyKey?: string;
+            note?: string;
+        };
+        ResolveAutomationStepDto: {
+            /**
+             * @description What the provider actually did
+             * @enum {string}
+             */
+            outcome: "SUCCEEDED" | "FAILED";
+        };
+        UpdateAutomationSpendDto: {
+            paused?: boolean;
+            pausedReason?: string;
+            /** @description Monthly cap in wallet minor units; null removes it */
+            monthlyBudgetMinor?: Record<string, never> | null;
+        };
         TriggerConfigDto: {
             /** @description Trigger type identifier e.g. TASK_CREATED, TASK_STATUS_CHANGED */
             triggerType: string;
@@ -25309,14 +26459,96 @@ export interface components {
             status?: string;
         };
         SimulateAutomationDto: {
-            /** @description Sample task UUID to test against */
-            taskId: string;
-            /** @description Trigger type */
-            triggerType: string;
-            /** @description Optional conditions */
-            conditions?: Record<string, never>;
-            /** @description Actions to simulate */
-            actions: components["schemas"]["ActionConfigDto"][];
+            /** @enum {string} */
+            source?: "DRAFT" | "ACTIVE" | "VERSION" | "DEFINITION";
+            version?: number;
+            definition?: {
+                [key: string]: unknown;
+            };
+            input?: components["schemas"]["SimulationInputDto"];
+            scenarioTime?: string;
+            waitOutcomes?: {
+                [key: string]: string;
+            };
+        };
+        ResolveDeliveryDto: Record<string, never>;
+        AutomationSpendingDto: {
+            paused?: boolean;
+            pausedReason?: Record<string, never>;
+            monthlyBudgetMinor?: Record<string, never> | null;
+            dailyLimitMinor?: Record<string, never> | null;
+            maxPerRunMinor?: Record<string, never> | null;
+            /** @description Monthly budget per automation id */
+            ruleBudgets?: {
+                [key: string]: number;
+            };
+            /** @description Percent of the monthly budget that alerts the owner */
+            warnAtPercents?: number[];
+        };
+        UpdateWorkspaceAutomationControlsDto: {
+            /** @description revision you edited */
+            expectedRevision: number;
+            /** @description Workspace controls (validated by the server) */
+            settings?: {
+                [key: string]: unknown;
+            };
+            /** @description Emergency execution pause */
+            executionPaused?: boolean;
+            executionPausedReason?: Record<string, never>;
+            /** @description Central spending limits (needs billing.manage) */
+            spending?: components["schemas"]["AutomationSpendingDto"];
+        };
+        CloneAutomationTemplateDto: {
+            name?: string;
+            /** @description Placeholder key -> value */
+            values?: {
+                [key: string]: unknown;
+            };
+        };
+        SaveAutomationTemplateDto: {
+            name: string;
+            description?: string;
+            category: string;
+            key?: string;
+        };
+        SimulationInputDto: {
+            /** @enum {string} */
+            kind: "SAMPLE" | "RECORD";
+            trigger?: {
+                [key: string]: unknown;
+            };
+            task?: {
+                [key: string]: unknown;
+            };
+            taskId?: string;
+        };
+        TransferAutomationOwnerDto: {
+            userId: string;
+        };
+        UpdatePlatformAutomationControlsDto: {
+            /** @description revision you edited */
+            expectedRevision: number;
+            settings?: {
+                [key: string]: unknown;
+            };
+            executionPaused?: boolean;
+            executionPausedReason?: Record<string, never>;
+            /** @description Platform-wide automation spending pause (global only) */
+            spendPaused?: boolean;
+            spendPausedReason?: Record<string, never>;
+        };
+        GlobalAutomationTemplateDto: {
+            name: string;
+            description?: string;
+            category: string;
+            key?: string;
+            definition: {
+                [key: string]: unknown;
+            };
+            requiredModules?: string[];
+            /** @enum {string} */
+            status?: "DRAFT" | "PUBLISHED" | "ARCHIVED";
+            expectedVersion?: number;
         };
         CreateSavedViewDto: {
             /**
@@ -26207,6 +27439,9 @@ export interface components {
             color?: string;
             isDefault?: boolean;
             isActive?: boolean;
+            shiftAllowanceAmount?: number;
+            /** @enum {string} */
+            shiftAllowanceMode?: "NONE" | "PER_DAY" | "PER_MONTH" | "OVERNIGHT_BONUS";
         };
         CreateShiftAssignmentDto: {
             shiftId: string;
@@ -27040,6 +28275,7 @@ export interface components {
         TrialDto: Record<string, never>;
         CancelDto: Record<string, never>;
         CustomerDto: Record<string, never>;
+        SpendControlDto: Record<string, never>;
         OpenTicketDto: Record<string, never>;
         DecisionDto: Record<string, never>;
         ReferralDto: Record<string, never>;
@@ -31034,8 +32270,10 @@ export interface operations {
                 from: string;
                 to: string;
                 userId: string;
+                employeeId: string;
                 departmentId: string;
                 status: string;
+                discrepancyStatus: string;
             };
             header?: never;
             path: {
@@ -31099,6 +32337,174 @@ export interface operations {
             };
         };
     };
+    HrController_startBreak: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_endBreak: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_getAttendanceSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_updateAttendanceSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAttendanceSettingsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_getAttendanceSources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_listCorrections: {
+        parameters: {
+            query: {
+                status: string;
+                employeeId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_submitCorrection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAttendanceCorrectionDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_decideCorrection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideAttendanceCorrectionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     HrController_upsertManualAttendance: {
         parameters: {
             query?: never;
@@ -31111,6 +32517,30 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ManualAttendanceDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_resolveDiscrepancy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                recordId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveDiscrepancyDto"];
             };
         };
         responses: {
@@ -40033,6 +41463,638 @@ export interface operations {
             };
         };
     };
+    AutomationStudioController_catalogList: {
+        parameters: {
+            query?: {
+                search?: string;
+                status?: "DRAFT" | "ACTIVE" | "PAUSED" | "DISABLED" | "ARCHIVED";
+                engine?: "LEGACY" | "STUDIO_V1";
+                /** @description Owning module of any step, e.g. automations, ai */
+                module?: string;
+                ownerId?: string;
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_dashboard: {
+        parameters: {
+            query?: {
+                /** @description Window in days, ending now */
+                days?: 1 | 7 | 30 | 90;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_executions: {
+        parameters: {
+            query?: {
+                /** @description Window in days, ending now */
+                days?: 1 | 7 | 30 | 90;
+                outcome?: "SUCCEEDED" | "FAILED" | "PENDING" | "OTHER";
+                ruleId?: string;
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_estimate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EstimateAutomationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_duplicate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationsController_getRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Automation Rule UUID */
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationsController_updateRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Automation Rule UUID */
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAutomationRuleDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_setStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetAutomationStatusDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateStudioAutomationDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_saveDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveAutomationDraftDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_publish: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishAutomationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_checkPublish: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckPublishAutomationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_versions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_compareVersions: {
+        parameters: {
+            query: {
+                /** @description Version number or "draft" */
+                from: string;
+                /** @description Version number or "draft" */
+                to: string;
+            };
+            header?: never;
+            path: {
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                automationId: string;
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_rollback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RollbackAutomationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_cutover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CutoverAutomationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_webhookEndpoint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartAutomationRunDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_list: {
+        parameters: {
+            query?: {
+                ruleId?: string;
+                status?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_resume: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_retry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: string;
+                stepId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_resolve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: string;
+                stepId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveAutomationStepDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_spend: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationStudioController_setSpend: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAutomationSpendDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationWebhookController_receive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                endpointId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     AutomationsController_listRules: {
         parameters: {
             query: {
@@ -40072,50 +42134,6 @@ export interface operations {
         };
         responses: {
             201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    AutomationsController_getRule: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Automation Rule UUID */
-                automationId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    AutomationsController_updateRule: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Automation Rule UUID */
-                automationId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateAutomationRuleDto"];
-            };
-        };
-        responses: {
-            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -40212,6 +42230,556 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    DomainPackController_matrix: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Workspace UUID */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ChannelPackController_adapterMatrix: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Workspace UUID */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ChannelPackController_stepDeliveries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Automation run UUID */
+                runId: string;
+                /** @description Step run UUID */
+                stepId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ChannelPackController_resolve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Workspace UUID */
+                workspaceId: string;
+                /** @description Notification delivery UUID */
+                deliveryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveDeliveryDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationGovernanceController_controls: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationGovernanceController_updateControls: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateWorkspaceAutomationControlsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationGovernanceController_listTemplates: {
+        parameters: {
+            query?: {
+                category?: string;
+                search?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationGovernanceController_getTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                templateId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationGovernanceController_archiveTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                templateId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationGovernanceController_clone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                templateId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloneAutomationTemplateDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationGovernanceController_saveAsTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveAutomationTemplateDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationGovernanceController_simulate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SimulateAutomationDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationGovernanceController_transfer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferAutomationOwnerDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationGovernanceController_history: {
+        parameters: {
+            query?: {
+                /** @description YYYY-MM-DD (local to tz) or ISO time */
+                from?: string;
+                to?: string;
+                /** @description IANA time zone; default the workspace time zone */
+                tz?: string;
+                ruleId?: string;
+                module?: string;
+                status?: string;
+                triggerKind?: string;
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationGovernanceController_metrics: {
+        parameters: {
+            query?: {
+                /** @description YYYY-MM-DD (local to tz) or ISO time */
+                from?: string;
+                to?: string;
+                /** @description IANA time zone; default the workspace time zone */
+                tz?: string;
+                ruleId?: string;
+                module?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AutomationGovernanceController_reconciliation: {
+        parameters: {
+            query?: {
+                /** @description YYYY-MM-DD (local to tz) or ISO time */
+                from?: string;
+                to?: string;
+                /** @description IANA time zone; default the workspace time zone */
+                tz?: string;
+                ruleId?: string;
+                module?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAutomationController_controls: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAutomationController_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePlatformAutomationControlsDto"];
+            };
+        };
+        responses: {
+            /** @description REAUTH_REQUIRED: step-up verification needed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAutomationController_workspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAutomationController_updateWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePlatformAutomationControlsDto"];
+            };
+        };
+        responses: {
+            /** @description REAUTH_REQUIRED: step-up verification needed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAutomationController_queue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAutomationController_finance: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAutomationController_listTemplates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAutomationController_createTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GlobalAutomationTemplateDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAutomationController_updateTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                templateId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GlobalAutomationTemplateDto"];
+            };
+        };
         responses: {
             200: {
                 headers: {
@@ -43834,6 +46402,28 @@ export interface operations {
             };
         };
     };
+    HrmsController_getEmployeeAttendanceSummary: {
+        parameters: {
+            query: {
+                days: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     HrmsController_getStructure: {
         parameters: {
             query?: never;
@@ -46354,6 +48944,87 @@ export interface operations {
             path: {
                 workspaceId: string;
                 runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_getAttendanceCutoffStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_reconcileAttendanceForRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_listRetroAdjustments: {
+        parameters: {
+            query: {
+                status: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_decideRetroAdjustment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                adjustmentId: string;
             };
             cookie?: never;
         };
@@ -52988,6 +55659,111 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    BillingController_spendControls: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    BillingController_spendControl: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                scope: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    BillingController_setSpendControl: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                scope: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpendControlDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    BillingController_notificationSpend: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    BillingController_setNotificationSpend: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpendControlDto"];
+            };
+        };
         responses: {
             200: {
                 headers: {

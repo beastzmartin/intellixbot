@@ -14,6 +14,7 @@ import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiParam } from '@ne
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { AutomationsService } from '../services/automations.service';
+import { AutomationStudioService } from '../runtime/automation-studio.service';
 import {
   CreateAutomationRuleDto,
   UpdateAutomationRuleDto,
@@ -25,7 +26,28 @@ import {
 @UseGuards(JwtAuthGuard)
 @ApiBearerAuth('JWT-Auth')
 export class AutomationsController {
-  constructor(private readonly automationsService: AutomationsService) {}
+  constructor(
+    private readonly automationsService: AutomationsService,
+    private readonly studio: AutomationStudioService,
+  ) {}
+
+  /**
+   * P8-001: a Studio rule changes status through Studio (definition, Part 7 policy, publish access, schedules and
+   * audit), whichever endpoint the client calls. Classic rules keep their behaviour.
+   */
+  private async setStatus(
+    userId: string,
+    ruleId: string,
+    status: 'ACTIVE' | 'PAUSED' | 'ARCHIVED',
+  ) {
+    if ((await this.automationsService.engineOf(ruleId)) === 'STUDIO_V1') {
+      const r = await this.studio.setStatus(userId, ruleId, { status });
+      return { success: true, status: r.status };
+    }
+    if (status === 'ACTIVE') return this.automationsService.activateRule(userId, ruleId);
+    if (status === 'PAUSED') return this.automationsService.pauseRule(userId, ruleId);
+    return this.automationsService.archiveRule(userId, ruleId);
+  }
 
   @Post('workspaces/:workspaceId/automations')
   @HttpCode(HttpStatus.CREATED)
@@ -53,10 +75,7 @@ export class AutomationsController {
   @Get('automations/:automationId')
   @ApiOperation({ summary: 'Get details and active version of an automation rule' })
   @ApiParam({ name: 'automationId', description: 'Automation Rule UUID' })
-  async getRule(
-    @CurrentUser('id') userId: string,
-    @Param('automationId') automationId: string,
-  ) {
+  async getRule(@CurrentUser('id') userId: string, @Param('automationId') automationId: string) {
     return this.automationsService.getRule(userId, automationId);
   }
 
@@ -78,17 +97,14 @@ export class AutomationsController {
     @CurrentUser('id') userId: string,
     @Param('automationId') automationId: string,
   ) {
-    return this.automationsService.activateRule(userId, automationId);
+    return this.setStatus(userId, automationId, 'ACTIVE');
   }
 
   @Post('automations/:automationId/pause')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Pause an automation rule' })
-  async pauseRule(
-    @CurrentUser('id') userId: string,
-    @Param('automationId') automationId: string,
-  ) {
-    return this.automationsService.pauseRule(userId, automationId);
+  async pauseRule(@CurrentUser('id') userId: string, @Param('automationId') automationId: string) {
+    return this.setStatus(userId, automationId, 'PAUSED');
   }
 
   @Post('automations/:automationId/archive')
@@ -98,16 +114,13 @@ export class AutomationsController {
     @CurrentUser('id') userId: string,
     @Param('automationId') automationId: string,
   ) {
-    return this.automationsService.archiveRule(userId, automationId);
+    return this.setStatus(userId, automationId, 'ARCHIVED');
   }
 
   @Post('automations/simulate')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Simulate rule evaluation on a sample task without side effects' })
-  async simulateRule(
-    @CurrentUser('id') userId: string,
-    @Body() dto: SimulateAutomationDto,
-  ) {
+  async simulateRule(@CurrentUser('id') userId: string, @Body() dto: SimulateAutomationDto) {
     return this.automationsService.simulateRule(userId, dto);
   }
 

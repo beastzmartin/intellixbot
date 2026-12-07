@@ -42,7 +42,7 @@ export const LEGACY_CONDITION_OPERATORS = [
 export const FREE_NOTIFICATION_CHANNELS = ['IN_APP', 'EMAIL', 'WEB_PUSH', 'MOBILE_PUSH'] as const;
 export const PAID_NOTIFICATION_CHANNELS = ['WHATSAPP'] as const;
 
-const TASK_TRIGGER_VARIABLES: FieldSpec[] = [
+export const TASK_TRIGGER_VARIABLES: FieldSpec[] = [
   { name: 'task.id', type: 'uuid', label: 'Task id' },
   { name: 'task.key', type: 'string', label: 'Task key' },
   { name: 'task.title', type: 'string', label: 'Task title' },
@@ -268,6 +268,14 @@ export const CORE_AUTOMATION_CAPABILITIES: readonly CapabilityDescriptor[] = [
     ownerModule: 'automations',
     inputs: [
       { name: 'userId', type: 'uuid', label: 'Member', entity: 'user' },
+      {
+        name: 'userRef',
+        type: 'string',
+        label: 'Member from an earlier step (variable)',
+        allowVariables: true,
+        maxLength: 200,
+        description: 'Studio only, e.g. {{nodes.suggest.userId}}. Re-checked like a chosen member.',
+      },
       { name: 'strategy', type: 'enum', label: 'Strategy', enum: ['DIRECT', 'ROUND_ROBIN'] },
       { name: 'departmentId', type: 'uuid', label: 'Department', entity: 'department' },
     ],
@@ -296,7 +304,7 @@ export const CORE_AUTOMATION_CAPABILITIES: readonly CapabilityDescriptor[] = [
               },
             ];
       }
-      return c.userId
+      return c.userId || c.userRef
         ? []
         : [{ path: 'userId', code: 'CONFIG_FIELD_REQUIRED', message: 'Choose who to assign.' }];
     },

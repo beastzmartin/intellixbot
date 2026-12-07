@@ -52,6 +52,7 @@ export interface RouteDecision {
 }
 
 export interface WorkspaceChannelRouter {
+  hasActiveWorkspaceConnection?(workspaceId: string, channel: 'EMAIL' | 'WHATSAPP'): Promise<boolean>;
   sendEmail(meta: RouteMeta, mail: RoutedEmail): Promise<RouteDecision>;
   sendWhatsApp(meta: RouteMeta, msg: RoutedWhatsApp): Promise<RouteDecision>;
   /** Records that the platform sender carried a message after the workspace channel failed or was absent. */

@@ -70,6 +70,18 @@ export class ChannelRouterService implements WorkspaceChannelRouter, OnModuleIni
     return { connection, platformBlocked };
   }
 
+  async hasActiveWorkspaceConnection(workspaceId: string, channel: 'EMAIL' | 'WHATSAPP'): Promise<boolean> {
+    const key: IntegrationProviderKey = channel === 'EMAIL' ? 'SMTP' : 'WHATSAPP_CLOUD';
+    try {
+      const available = await this.core.availability(key, workspaceId);
+      if (!available.available) return false;
+      const conn = await this.activeConnection(workspaceId, key);
+      return Boolean(conn);
+    } catch {
+      return false;
+    }
+  }
+
   async sendEmail(meta: RouteMeta, mail: RoutedEmail): Promise<RouteDecision> {
     try {
       const { connection, platformBlocked } = await this.decide('SMTP', meta.workspaceId);

@@ -1,8 +1,10 @@
+import { assertNotSimulated } from '../../../common/simulation/simulation-guard';
 import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { DomainEvent } from '../interfaces/domain-event.interface';
 import { v4 as uuidv4 } from 'uuid';
 import { Prisma } from '@prisma/client';
+import { currentAutomationOrigin, originData } from '../automation-origin.context';
 
 export type EventHandler = (event: DomainEvent) => Promise<void>;
 
@@ -60,7 +62,11 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
     },
     prismaTx?: Prisma.TransactionClient,
   ): Promise<DomainEvent> {
+    assertNotSimulated('outbox');
     const client = prismaTx || this.prisma;
+    // Events caused by an Automation Studio step carry its origin (loop prevention, chain depth)
+    const stamped = originData(currentAutomationOrigin(), event.data);
+    if (stamped) event = { ...event, data: stamped };
     const fullEvent: DomainEvent = {
       eventId: event.eventId || uuidv4(),
       eventType: event.eventType,

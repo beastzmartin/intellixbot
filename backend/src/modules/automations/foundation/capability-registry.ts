@@ -30,7 +30,8 @@ export const FIELD_TYPES = [
 export type FieldType = (typeof FIELD_TYPES)[number];
 
 /** Entities a picker can offer for an id field. The server still checks every id against the workspace. */
-export type FieldEntity = 'user' | 'department' | 'project' | 'task_status' | 'notification_event';
+export type FieldEntity =
+  'user' | 'department' | 'project' | 'task_status' | 'notification_event' | 'task_list' | 'report';
 
 export interface FieldSpec {
   name: string;
@@ -51,7 +52,9 @@ export type CapabilityBilling =
   /** Counted only through the workflow-level `automation_runs` meter (plan limit), never charged per step. */
   | { mode: 'RUN_METER'; meterKey: 'automation_runs' }
   /** Each use is chargeable. Needs a registered, verified chargeability policy before it can run. */
-  | { mode: 'PER_USE'; meterKey: string; chargeabilityPolicyRef: string | null };
+  | { mode: 'PER_USE'; meterKey: string; chargeabilityPolicyRef: string | null }
+  /** Charged by the owning service's own established ledger (e.g. AI credits), never by the wallet runtime. */
+  | { mode: 'SERVICE_METERED'; meterKey: string; owner: string };
 
 export type CapabilityImplementation =
   | { state: 'IMPLEMENTED'; executor: 'LEGACY_RULE_ENGINE' | 'STUDIO_WORKER' }
@@ -88,6 +91,10 @@ export interface CapabilityDescriptor {
   implementation: CapabilityImplementation;
   /** The type name the pre-Studio rule engine stores for the same behaviour. */
   legacyType?: string;
+  /** Exits besides `next` (e.g. `timeout`, `fallback`, `approved`). Conditions always use true/false. */
+  ports?: readonly string[];
+  /** Output names that are only known per rule (e.g. webhook `payload.<field>`): any name with these prefixes. */
+  dynamicOutputPrefixes?: readonly string[];
   /** Extra checks on configuration beyond field types. Never serialized to clients. */
   validateConfig?: (config: JsonObject) => Array<{ path: string; message: string; code?: string }>;
 }

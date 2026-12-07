@@ -1,8 +1,8 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Param, Patch, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiExcludeEndpoint, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import { Transform } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Max, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Max, MaxLength, Min } from 'class-validator';
 import type { User } from '@prisma/client';
 import type { Request, Response } from 'express';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -56,6 +56,11 @@ class ConsentDto {
   @IsIn(['EMAIL', 'WHATSAPP']) channel!: string;
   @IsIn(['ON', 'OFF']) state!: string;
 }
+class SpendControlDto {
+  @IsOptional() @IsBoolean() paused?: boolean;
+  @IsOptional() @IsString() @MaxLength(300) pausedReason?: string | null;
+  @IsOptional() @IsInt() @Min(0) monthlyBudgetMinor?: number | null;
+}
 
 @ApiTags('Billing & Subscription')
 @Controller('workspaces/:workspaceId/billing')
@@ -80,6 +85,16 @@ export class BillingController {
   @Patch('details') details(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Body() d: CustomerDto) { return this.portal.updateDetails(u, w, d); }
   @Get('payments/:paymentId') payment(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Param('paymentId') p: string) { return this.portal.payment(u, w, p); }
   @Get('wallet') wallet(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Query('page') page?: string) { return this.portal.ledger(u, w, Number(page) || 1); }
+  @Get('spend-controls') @ApiOperation({ summary: 'Central wallet spend controls & live summaries (AUTOMATION & NOTIFICATION)' })
+  spendControls(@CurrentUser('id') u: string, @Param('workspaceId') w: string) { return this.portal.spendControls(u, w); }
+  @Get('spend-controls/:scope') @ApiOperation({ summary: 'Get spend control & summary for a wallet scope' })
+  spendControl(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Param('scope') s: string) { return this.portal.getSpendControl(u, w, s); }
+  @Put('spend-controls/:scope') @ApiOperation({ summary: 'Pause or set monthly budget cap for a wallet scope' })
+  setSpendControl(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Param('scope') s: string, @Body() d: SpendControlDto) { return this.portal.updateSpendControl(u, w, s, d); }
+  @Get('notification-spend') @ApiOperation({ summary: 'Notification channel central wallet spending summary' })
+  notificationSpend(@CurrentUser('id') u: string, @Param('workspaceId') w: string) { return this.portal.getSpendControl(u, w, 'NOTIFICATION'); }
+  @Put('notification-spend') @ApiOperation({ summary: 'Pause or set monthly budget cap for platform notification channels' })
+  setNotificationSpend(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Body() d: SpendControlDto) { return this.portal.updateSpendControl(u, w, 'NOTIFICATION', d); }
   @Get('invoices/:invoiceId/pdf')
   async pdf(@CurrentUser('id') u: string, @Param('workspaceId') w: string, @Param('invoiceId') id: string, @Res() res: Response) {
     const f = await this.portal.invoicePdf(u, w, id);
