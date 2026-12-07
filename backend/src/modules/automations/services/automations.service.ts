@@ -396,6 +396,8 @@ export class AutomationsService implements OnModuleInit {
     actionType: string;
     config: Record<string, unknown>;
     chainDepth: number;
+    /** Studio step identity, stable across retries; makes notification sends idempotent. */
+    operationKey?: string;
   }): Promise<Record<string, unknown> | null> {
     const task = await this.prisma.task.findFirst({
       where: { id: input.taskId, workspaceId: input.workspaceId, deletedAt: null },
@@ -416,6 +418,7 @@ export class AutomationsService implements OnModuleInit {
       task,
       ruleLike,
       input.chainDepth,
+      { operationKey: input.operationKey },
     );
   }
 
@@ -817,7 +820,7 @@ export class AutomationsService implements OnModuleInit {
     task: any,
     rule: any,
     chainDepth: number,
-    options?: { isApprovalWorkflow?: boolean },
+    options?: { isApprovalWorkflow?: boolean; operationKey?: string },
   ): Promise<any> {
     const { actionType, config = {} } = action;
 
@@ -1145,6 +1148,8 @@ export class AutomationsService implements OnModuleInit {
         );
         const res = await this.notificationEngine.dispatch({
           eventKey: config.eventKey || 'task.updated',
+          // A Studio step re-sent after a lost acknowledgement maps to the same deliveries instead of new ones.
+          occurrenceKey: options?.operationKey ? `automation:${options.operationKey}` : undefined,
           workspaceId: task.workspaceId,
           actorId: principalId || null,
           resourceType: 'TASK',

@@ -20,6 +20,7 @@ import { NotificationPolicyService } from './notification-policy.service';
 import { NotificationAuditService } from './notification-audit.service';
 import { NotificationEscalationService } from './notification-escalation.service';
 import { NotificationRecipientService } from './notification-recipient.service';
+import { NotificationDispatchGuardService } from './notification-dispatch-guard.service';
 import { normalizeNotificationEventKey } from '../constants/notification-event-registry';
 import { NotificationChannelType, NotificationDispatchContext } from '../constants/notification.types';
 
@@ -68,6 +69,7 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
     private readonly escalation: NotificationEscalationService,
     @Optional() @Inject(PlatformSettingsService) private readonly platformSettings?: PlatformSettingsService,
     @Optional() private readonly recipients?: NotificationRecipientService,
+    @Optional() private readonly dispatchGuard?: NotificationDispatchGuardService,
   ) {}
 
   registerDeferredDispatcher(fn: (ctx: NotificationDispatchContext, scheduleMeta?: any) => Promise<any>) {
@@ -313,6 +315,22 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       }
     }
 
+    // Part 5A: consent withdrawn while queued, or a reminder whose task/approval was finished or decided meanwhile.
+    // Mandatory notices are not exempt: consent is a legal requirement and a stale reminder is never useful.
+    if (this.dispatchGuard) {
+      const verdict = await this.dispatchGuard.check(row, payload);
+      if (!verdict.ok) {
+        await this.markDeliveryTerminal(
+          row,
+          'SUPPRESSED',
+          verdict.category,
+          verdict.code,
+          verdict.message,
+        );
+        return;
+      }
+    }
+
     const sysSettings = await this.policy.getSystemSettings();
 
     // Check emergency kill switch before transmitting
@@ -493,6 +511,15 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
         attemptNum,
       );
 
+      if (!res.success && res.status === 'TIMEOUT') {
+        await this.markUnknownOutcome(
+          row,
+          res.providerKey || null,
+          res.errorMessage || 'The mail server did not answer after receiving the message.',
+        );
+        return;
+      }
+
       if (res.success) {
         // SMTP 250 OK means ACCEPTED by mail server — not confirmed inbox delivery
         await this.prisma.notificationDelivery.update({
@@ -562,6 +589,15 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
         res.providerId,
         attemptNum,
       );
+
+      if (!res.success && res.status === 'TIMEOUT') {
+        await this.markUnknownOutcome(
+          row,
+          res.providerKey || 'WHATSAPP_INTELLIX',
+          res.errorMessage || 'The WhatsApp provider did not answer in time.',
+        );
+        return;
+      }
 
       if (res.success) {
         await this.prisma.notificationDelivery.update({
@@ -831,6 +867,30 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
         errorCategory,
         errorMessage: errorMessage ? errorMessage.slice(0, 500) : null,
         durationMs,
+      },
+    });
+  }
+
+  /**
+   * The provider may or may not have accepted the message (a timeout after the request was sent). The delivery is
+   * neither retried nor failed over, because either could send the message twice; an operator can retry it from the
+   * delivery log after checking the recipient's inbox or the provider console.
+   */
+  private async markUnknownOutcome(
+    row: { id: string; providerKey: string | null },
+    providerKey: string | null,
+    errorMessage: string,
+  ) {
+    await this.prisma.notificationDelivery.update({
+      where: { id: row.id },
+      data: {
+        status: UNKNOWN_OUTCOME_STATUS,
+        providerKey: providerKey || row.providerKey || null,
+        errorCategory: 'AMBIGUOUS',
+        errorCode: 'PROVIDER_OUTCOME_UNKNOWN',
+        errorMessage: errorMessage.slice(0, 500),
+        lockedBy: null,
+        lockedAt: null,
       },
     });
   }
@@ -1488,6 +1548,9 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
 
 const PUSH_PRIORITY_HIGH = new Set(['HIGH', 'URGENT']);
 export const STALE_DEVICE_DAYS = 60;
+
+/** Delivery status for a send whose result the provider never reported (see markUnknownOutcome). */
+export const UNKNOWN_OUTCOME_STATUS = 'UNKNOWN_OUTCOME';
 
 /**
  * Builds the privacy-safe FCM message for one delivery row. Exported for tests.

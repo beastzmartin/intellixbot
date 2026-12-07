@@ -6,6 +6,18 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Security / Fixed (Part 5A notifications, increment 1 — 2026-12-06, branch `feat/notifications-5a`)
+- Customer SMTP now connects to the IP address that passed the private-network check (TLS still verified against the host name), closing a DNS-rebinding gap; hex IPv4-mapped IPv6 addresses (`::ffff:7f00:1`) are blocked; only SMTP ports 25, 465, 587 and 2525 are accepted.
+- An email or WhatsApp send that may already have been accepted (timeout after the message was handed over) is no longer retried or failed over; it ends as `UNKNOWN_OUTCOME` and can only be retried by an operator after a duplicate warning. SMTP timeouts before the message was sent stay retryable.
+- Queued deliveries are dropped right before sending when the recipient opted out of the channel meanwhile, or when the task, approval or project behind a reminder/overdue/pending notice was finished, decided or removed.
+- Automation Studio "Send notification" steps are idempotent: a re-sent step reuses the same deliveries.
+
+### Added (Part 5A notifications, increment 1)
+- `GET /notifications/provider-capabilities`: what each notification provider supports and what blocks the rest.
+- Workspace notification usage includes `billingOwnership` (messages per channel by who bears the external cost); usage is recorded only, nothing is charged.
+- Web: "Outcome unknown" status in workspace and Super Admin delivery logs.
+- Report: `docs/architecture/PART_05A_NOTIFICATION_IMPLEMENTATION_REPORT.md`.
+
 ### Added (Google Calendar → tasks — 2026-12-06)
 - Events added to the Intellix.Bot calendar in Google become tasks assigned to the connected person; editing an event's title, time or length in Google updates its task. Deleting an event keeps the task; repeating events are skipped. New settings `importFromGoogle` (default on) and `importWorkspaceId`, shown under "From Google Calendar" in the calendar panel. Migration `20270101000000_calendar_google_import`.
 - OpenAPI regenerated; also picks up the `channel` path parameter on two platform notification routes that the contract was missing.

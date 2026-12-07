@@ -17,6 +17,12 @@ export interface SmtpConnectionConfig {
   replyToEmail?: string;
   timeoutMs?: number;
   rejectUnauthorized?: boolean;
+  /**
+   * Address to open the TCP connection to, already checked by the outbound network guard. The TLS certificate is
+   * still verified against `host`. Set for customer-owned servers so a second DNS answer cannot redirect the
+   * connection to an internal address after the check (DNS rebinding).
+   */
+  connectAddress?: string;
 }
 
 export interface SmtpMailMessage {
@@ -32,6 +38,9 @@ export interface SmtpSendResult {
   /**
    * SMTP_ACCEPTED means the remote SMTP server returned 250 OK for DATA.
    * It explicitly does NOT assert end-recipient inbox delivery (RFC 5321).
+   * TIMEOUT means the outcome is unknown: the message body was handed to the server and the connection then timed
+   * out or dropped before a reply, so the server may have accepted it. Resending could duplicate the message.
+   * A timeout before the body was sent is reported as FAILED (errorCategory TIMEOUT), which is safe to retry.
    */
   status: 'ACCEPTED' | 'FAILED' | 'TIMEOUT' | 'CONFIGURATION_ERROR';
   providerMessageId?: string;
@@ -127,6 +136,7 @@ export class SmtpTransportService {
     }
 
     let client: SmtpSocketSession | null = null;
+    let bodySent = false;
     try {
       client = new SmtpSocketSession(cfg);
       await client.connectAndAuthenticate();
@@ -140,8 +150,10 @@ export class SmtpTransportService {
       const domain = envelopeFrom.split('@')[1] || 'localhost';
       const messageId = `<${crypto.randomUUID()}@${domain}>`;
       const rawMime = this.buildMimeMessage(cfg, mail, messageId);
+      bodySent = true;
       const reply = await client.sendDataBlock(rawMime);
-      await client.quit();
+      // The server has answered 250: accepted. A failure while saying goodbye must not turn this into an error.
+      await client.quit().catch(() => undefined);
 
       return {
         success: true,
@@ -152,11 +164,13 @@ export class SmtpTransportService {
       };
     } catch (err: any) {
       const safe = sanitizeIntegrationError(err, [cfg.password]);
-      const isTimeout = err?.errorCategory === 'TIMEOUT';
+      // An SMTP reply code after the body is a definite answer (for example 552 or 554). No reply at all means the
+      // server may have queued the message: the outcome is unknown and the caller must not resend blindly.
+      const ambiguous = bodySent && !err?.smtpCode;
       this.logger.warn(`SMTP send error to ${cfg.host}:${cfg.port} — ${safe}`);
       return {
         success: false,
-        status: isTimeout ? 'TIMEOUT' : 'FAILED',
+        status: ambiguous ? 'TIMEOUT' : 'FAILED',
         smtpResponseCode: err?.smtpCode ? String(err.smtpCode) : undefined,
         errorCategory: err?.errorCategory || 'NETWORK',
         errorMessage: safe,
@@ -322,6 +336,11 @@ class SmtpSocketSession {
     this.socket = null;
   }
 
+  /** The vetted address when one was supplied, otherwise the configured host name. */
+  private connectHost(): string {
+    return (this.cfg.connectAddress || this.cfg.host).trim();
+  }
+
   private openSocket(): Promise<net.Socket | tls.TLSSocket> {
     return new Promise((resolve, reject) => {
       const rejectUnauth = this.cfg.rejectUnauthorized !== false;
@@ -334,7 +353,7 @@ class SmtpSocketSession {
         this.cfg.encryptionMode === 'SSL_TLS'
           ? tls.connect(
               {
-                host: this.cfg.host.trim(),
+                host: this.connectHost(),
                 port: Number(this.cfg.port),
                 servername: this.cfg.host.trim(),
                 rejectUnauthorized: rejectUnauth,
@@ -346,7 +365,7 @@ class SmtpSocketSession {
             )
           : net.createConnection(
               {
-                host: this.cfg.host.trim(),
+                host: this.connectHost(),
                 port: Number(this.cfg.port),
               },
               () => {

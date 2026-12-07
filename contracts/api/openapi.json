@@ -15115,6 +15115,26 @@
         ]
       }
     },
+    "/api/v1/notifications/provider-capabilities": {
+      "get": {
+        "operationId": "NotificationsController_getProviderCapabilities",
+        "summary": "What each notification provider supports (channels, owner scopes, reported statuses, blocked capabilities). Static; no secrets or workspace state.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Notifications"
+        ],
+        "security": [
+          {
+            "access-token": []
+          }
+        ]
+      }
+    },
     "/api/v1/notifications/unread-by-workspace": {
       "get": {
         "operationId": "NotificationsController_getUnreadByWorkspace",
@@ -44513,16 +44533,7 @@
       "put": {
         "operationId": "PlatformNotificationsController_updateChannel",
         "summary": "Update global notification channel availability, limits & routing",
-        "parameters": [
-          {
-            "name": "channel",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
+        "parameters": [],
         "requestBody": {
           "required": true,
           "content": {
@@ -44552,16 +44563,7 @@
       "post": {
         "operationId": "PlatformNotificationsController_emergencyKillSwitch",
         "summary": "Toggle emergency channel disable switch across entire platform",
-        "parameters": [
-          {
-            "name": "channel",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
+        "parameters": [],
         "requestBody": {
           "required": true,
           "content": {

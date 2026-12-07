@@ -8,10 +8,16 @@ import { AutomationExecutorRegistry, StepContext, StepFailure, StepResult } from
 /**
  * Studio executors for the classic task actions: the same code path, permission and assignment checks as classic
  * rules (`AutomationsService.runStudioAction`). Setting a status, priority or department to a value is idempotent, so
- * a re-send after a lost acknowledgement is safe; assigning (round robin picks again), commenting and notifying are
- * not, so an unknown outcome is held for review.
+ * a re-send after a lost acknowledgement is safe. Notifying is idempotent too: the step's operation key becomes the
+ * notification occurrence key, and the engine keeps one delivery per occurrence, recipient and channel (Part 5A).
+ * Assigning (round robin picks again) and commenting are not, so an unknown outcome is held for review.
  */
-const IDEMPOTENT = new Set(['UPDATE_TASK_STATUS', 'UPDATE_TASK_PRIORITY', 'ASSIGN_DEPARTMENT']);
+const IDEMPOTENT = new Set([
+  'UPDATE_TASK_STATUS',
+  'UPDATE_TASK_PRIORITY',
+  'ASSIGN_DEPARTMENT',
+  'SEND_NOTIFICATION',
+]);
 
 @Injectable()
 export class TaskActionExecutorsRegistrar implements OnModuleInit {
@@ -37,6 +43,7 @@ export class TaskActionExecutorsRegistrar implements OnModuleInit {
             actionType,
             config: ctx.input,
             chainDepth: ctx.chainDepth,
+            operationKey: ctx.operationKey,
           });
           return { output: redact((result || {}) as JsonObject) };
         },

@@ -1,5 +1,10 @@
 # Active Task Specification
 
+## Partial (2026-12-06): Part 5A — Universal Notification Management, increment 1 (security + reliability)
+- **Status**: `PARTIAL`. Audit done; owner chose security/reliability gaps first. Branch `feat/notifications-5a` (worktree `/Users/muzammil/Documents/tms-notifications-5a`), not merged. Report: `docs/architecture/PART_05A_NOTIFICATION_IMPLEMENTATION_REPORT.md`; `DEC-246`–`DEC-250`; `.ai/KNOWN_ISSUES.md` §67.
+- **Deliverables**: SMTP vetted-IP connect + port allow-list + hex IPv6 block (`net-guard.ts`, `workspace-smtp.service.ts`, `smtp-transport.service.ts`); `NotificationDispatchGuardService` (consent + relevance at send time); `UNKNOWN_OUTCOME` delivery state (no retry/fallback); provider capability descriptors + `GET /notifications/provider-capabilities`; usage `billingOwnership`; idempotent Studio "Send notification" (`occurrenceKey = automation:<operationKey>`); web status label/filter + guarded retry; `test/unit/notification-part05a.spec.ts`.
+- **Verification**: see `.ai/PROGRESS.md` (same date).
+
 ## Completed (2026-12-06): Google Calendar → tasks (two-way sync on the Intellix.Bot calendar)
 - **Status**: `COMPLETED` in code; unit + PostgreSQL E2E (fake Google server) pass; deployed to the VPS. Not yet tried with a real Google account. `DEC-245`, `.ai/KNOWN_ISSUES.md` §66.
 - **Deliverables**: migration `20270101000000_calendar_google_import` (`sync_cursor`, link `origin`, index; `rollback.sql`); `listEvents` client; `readEvent`/`eventChanges`/`taskInputFromEvent` in `calendar-event.builder.ts`; `importEvents` + `CALENDAR_IMPORT` job in `GoogleCalendarService`; settings `importFromGoogle` / `importWorkspaceId` (DTO, OpenAPI, web `CalendarPanel`).

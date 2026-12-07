@@ -53,6 +53,13 @@ export function isBlockedAddress(ip: string): boolean {
     if (v === '::' || v === '::1') return true;
     const mapped = v.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
     if (mapped) return isBlockedAddress(mapped[1]);
+    // IPv4-mapped (::ffff:7f00:1) and IPv4-compatible (::7f00:1) addresses written in hex reach IPv4 hosts too.
+    const mappedHex = v.match(/^::(?:ffff:)?([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+    if (mappedHex) {
+      const hi = parseInt(mappedHex[1], 16);
+      const lo = parseInt(mappedHex[2], 16);
+      return isBlockedAddress(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+    }
     if (/^f[cd]/.test(v)) return true; // unique local fc00::/7
     if (/^fe[89ab]/.test(v)) return true; // link-local fe80::/10
     if (/^ff/.test(v)) return true; // multicast
@@ -62,6 +69,9 @@ export function isBlockedAddress(ip: string): boolean {
   }
   return true;
 }
+
+/** Ports a customer-owned SMTP server may use: submission (587), implicit TLS (465), relay (25) and the common alternative 2525. */
+export const ALLOWED_SMTP_PORTS: readonly number[] = [25, 465, 587, 2525];
 
 const BLOCKED_HOSTNAMES = new Set(['localhost', 'metadata.google.internal', 'metadata', 'instance-data']);
 

@@ -30,6 +30,7 @@ import {
   CreateNotificationMuteDto,
   PushReceiptDto,
 } from '../dto/notification.dto';
+import { NOTIFICATION_PROVIDER_CAPABILITIES } from '../constants/notification-provider-capabilities';
 
 @ApiTags('Notifications')
 @ApiBearerAuth('access-token')
@@ -59,6 +60,15 @@ export class NotificationsController {
     @Query('workspaceId') workspaceId?: string,
   ) {
     return this.notificationsService.getUnreadCount(userId, workspaceId);
+  }
+
+  @Get('notifications/provider-capabilities')
+  @ApiOperation({
+    summary:
+      'What each notification provider supports (channels, owner scopes, reported statuses, blocked capabilities). Static; no secrets or workspace state.',
+  })
+  getProviderCapabilities() {
+    return { contractVersion: 1, providers: NOTIFICATION_PROVIDER_CAPABILITIES };
   }
 
   @Get('notifications/unread-by-workspace')

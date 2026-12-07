@@ -1,5 +1,12 @@
 # Prioritized Next Steps Queue
 
+## Part 5A notifications — after increment 1 (2026-12-06)
+1. Review and merge `feat/notifications-5a` (worktree `/Users/muzammil/Documents/tms-notifications-5a`) into `feat/mobile-app`.
+2. Owner: IntellixAPI docs for template listing, sender numbers and status webhooks (N5A-001); a notification price policy if platform WhatsApp should be charged (DEC-250).
+3. Next Part 5A increment: personal WhatsApp/SMTP (USER scope) with entitlement checks and wizards; SMTP provider presets checked against each provider's docs.
+4. Studio notification conditions/actions (channel available, consent, quiet hours, integration healthy, schedule/cancel reminder, escalate) once Automation Studio Part 5 exists.
+5. Fix N5A-004 (`milestone.overdue` resourceType) and add circuit breakers / per-provider concurrency limits.
+
 ## Google Calendar import follow-ups (2026-12-06)
 1. **Live check**: add an event to the Intellix.Bot calendar in Google and confirm a task appears within ~2 minutes; edit its time in Google and confirm the task follows.
 2. **Optional**: import repeating events (one task per occurrence or a recurring task) if users ask for it.
