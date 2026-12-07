@@ -48,7 +48,7 @@ import {afterMemberChange, useAdminGrants} from '../hooks';
 import {actionVerb, impactLines, impactMatches, memberActions, needsHandover, peopleError, stateLabel, type MemberAction} from '../logic';
 import type {AdminPerson, MemberImpact} from '../schemas';
 
-export const WORKSPACE_MODULES = ['tasks', 'projects', 'ideas', 'employees', 'departments', 'clients', 'templates', 'checklists', 'attendance', 'leave', 'approvals', 'automation', 'reports', 'activity', 'time_tracking', 'calendar'] as const;
+export const WORKSPACE_MODULES = ['tasks', 'projects', 'ideas', 'employees', 'departments', 'clients', 'templates', 'checklists', 'attendance', 'leave', 'approvals', 'reports', 'activity', 'time_tracking', 'calendar'] as const;
 const LOGIN_METHOD_LABEL: Record<string, string> = {PASSWORD: 'Password', WHATSAPP_OTP: 'WhatsApp code', EMAIL_OTP: 'Email code', GOOGLE: 'Google'};
 
 type Sheet = MemberAction | null;

@@ -11,7 +11,6 @@ export type WorkspaceModuleKey =
   | 'leave'
   | 'hrms'
   | 'approvals'
-  | 'automation'
   | 'reports'
   | 'activity'
   | 'time_tracking'
@@ -40,7 +39,6 @@ export const WORKSPACE_MODULE_CATALOG: WorkspaceModuleMeta[] = [
   { key: 'employees', label: 'Employees Directory', description: 'Internal workforce roster shared across modules', organizationalOnly: true },
   { key: 'clients', label: 'Client Management', description: 'External clients and isolated Client Portal delivery', organizationalOnly: true },
   { key: 'approvals', label: 'Approvals & Workflows', description: 'Multi-stage sign-offs for tasks, projects, and HR', organizationalOnly: true },
-  { key: 'automation', label: 'Automations', description: 'Trigger-action workflow automation rules', organizationalOnly: true },
   { key: 'attendance', label: 'Attendance & Devices', description: 'Clock-in/out logs, punches, and biometric devices', organizationalOnly: true },
   { key: 'leave', label: 'Leave Management', description: 'Employee leave requests, balances, and policies', organizationalOnly: true },
   { key: 'hrms', label: 'HRMS', description: 'Centralized employee records, org structure, org chart, and employee documents', organizationalOnly: true },
@@ -72,7 +70,6 @@ export const ROUTE_TO_MODULE: Array<{ prefix: string; module: WorkspaceModuleKey
   { prefix: '/departments', module: 'departments' },
   { prefix: '/clients', module: 'clients' },
   { prefix: '/approvals', module: 'approvals' },
-  { prefix: '/automations', module: 'automation' },
   { prefix: '/reports', module: 'reports' },
   { prefix: '/analytics', module: 'reports' },
   { prefix: '/activity', module: 'activity' },

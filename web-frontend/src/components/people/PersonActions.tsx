@@ -338,7 +338,6 @@ export function PersonConfirm({
                 ['Departments led', impact.departmentsManaged],
                 ['Pending approvals', impact.pendingApprovals],
                 ['Recurring tasks', impact.recurringTasks],
-                ['Active automations', impact.activeAutomations],
               ] as const).map(([k, v]) => (
                 <div key={k} className="flex justify-between gap-2">
                   <dt className="text-muted-foreground">{k}</dt>

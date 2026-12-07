@@ -20,38 +20,12 @@ import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 
 const SIDEBAR_COLLAPSED_KEY = 'atmp_sidebar_collapsed';
 
-/** Full-screen editors hide the app navigation while editing (Automation Studio builder). */
-const FOCUS_ROUTES = /^\/automations\/(?!history$|templates$|settings$)[^/]+(\/advanced)?\/?$/;
-export const isFocusRoute = (pathname: string | null) => Boolean(pathname && FOCUS_ROUTES.test(pathname));
-
 /** The workspace shell is for signed-in people only, whichever layout mounts it. */
 export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <ProtectedRoute>
-      <AppShellFrame>{children}</AppShellFrame>
+      <NavFrame>{children}</NavFrame>
     </ProtectedRoute>
-  );
-}
-
-function AppShellFrame({ children }: { children: React.ReactNode }) {
-  const pathname = usePathname();
-  if (isFocusRoute(pathname)) return <FocusFrame>{children}</FocusFrame>;
-  return <NavFrame>{children}</NavFrame>;
-}
-
-function FocusFrame({ children }: { children: React.ReactNode }) {
-  const { activeWorkspaceId, isSwitching } = useWorkspace();
-  return (
-    <div id="main-content" className="min-h-screen bg-background text-foreground">
-      {isSwitching && (
-        <div className="fixed inset-0 z-40 bg-background/80">
-          <PageLoader variant="page" label="Switching workspace" immediate />
-        </div>
-      )}
-      <div key={activeWorkspaceId || 'no-ws'}>
-        <RouteAccessGate>{children}</RouteAccessGate>
-      </div>
-    </div>
   );
 }
 

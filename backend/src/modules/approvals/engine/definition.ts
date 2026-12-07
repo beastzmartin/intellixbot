@@ -64,7 +64,6 @@ export const ACTION_TYPES = [
   'CREATE_TASK',
   'ASSIGN_TASK',
   'ACTIVATE_DEPENDENTS',
-  'TRIGGER_AUTOMATION',
   'SEND_NOTIFICATION',
 ] as const;
 export type ActionType = (typeof ACTION_TYPES)[number];
@@ -171,7 +170,6 @@ export const NODE_TYPES = [
   'UPDATE_FIELD',
   'COMPLETE_TASK',
   'REOPEN_TASK',
-  'TRIGGER_AUTOMATION',
   'END',
 ] as const;
 export type NodeType = (typeof NODE_TYPES)[number];
@@ -400,7 +398,6 @@ function checkAction(type: string, config: any, path: string, out: Issue[]) {
   if (type === 'UPDATE_FIELD') need('customFieldId', 'Choose the custom field.');
   if (type === 'CREATE_TASK') need('title', 'Write the title of the follow-up task.');
   if (type === 'ASSIGN_TASK') need('userId', 'Choose who the next task is assigned to.');
-  if (type === 'TRIGGER_AUTOMATION') need('ruleId', 'Choose the automation.');
 }
 
 export const portsOf = (n: GraphNode): string[] => {
@@ -412,7 +409,7 @@ export const portsOf = (n: GraphNode): string[] => {
 /** Ports that may stay unconnected because the rule says what happens then. */
 const OPTIONAL_PORTS: Record<string, string[]> = { APPROVAL: ['rejected'], PARALLEL_APPROVAL: ['rejected'] };
 export const ACTION_NODES: NodeType[] = [
-  'NOTIFY', 'REMINDER', 'UPDATE_STATUS', 'ADD_COMMENT', 'ADD_TAG', 'UPDATE_FIELD', 'COMPLETE_TASK', 'REOPEN_TASK', 'TRIGGER_AUTOMATION', 'ESCALATION', 'REASSIGN',
+  'NOTIFY', 'REMINDER', 'UPDATE_STATUS', 'ADD_COMMENT', 'ADD_TAG', 'UPDATE_FIELD', 'COMPLETE_TASK', 'REOPEN_TASK', 'ESCALATION', 'REASSIGN',
 ];
 export const portOf = (e: GraphEdge, n?: GraphNode) =>
   e.port || (n?.type === 'APPROVAL' || n?.type === 'PARALLEL_APPROVAL' ? 'approved' : 'next');
@@ -473,7 +470,7 @@ export function validateGraph(g: Graph): Issue[] {
     if (n.type === 'WAIT' && !(n.config?.minutes >= 1 && n.config.minutes <= 525600)) out.push(err(p, 'Enter how long to wait.'));
     if (n.type === 'ESCALATION' || n.type === 'REASSIGN') checkApprovers(n.config?.approvers, p, out);
     if (n.type === 'REASSIGN' && !byId.has(n.config?.targetNodeId)) out.push(err(p, 'Choose the approval step to reassign.'));
-    if (['UPDATE_STATUS', 'ADD_COMMENT', 'ADD_TAG', 'UPDATE_FIELD', 'TRIGGER_AUTOMATION'].includes(n.type)) checkAction(n.type, n.config, p, out);
+    if (['UPDATE_STATUS', 'ADD_COMMENT', 'ADD_TAG', 'UPDATE_FIELD'].includes(n.type)) checkAction(n.type, n.config, p, out);
     if (n.type === 'MERGE' && g.edges.filter((e) => e.to === n.id).length < 2) out.push(warn(p, 'A merge usually joins two or more paths.'));
   }
 

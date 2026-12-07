@@ -47,9 +47,6 @@ export const PLATFORM_PERMISSIONS = {
   'notifications.providers.manage': 'Configure SMTP, WhatsApp IntellixAPI, and Push provider credentials and connection tests',
   'notifications.templates.manage': 'Create, edit, lock, and version global notification templates',
   'notifications.retry': 'Retry, bulk-retry, and cancel queued or failed notification deliveries',
-  'automations.read': 'View automation controls, queues, usage and global templates across workspaces',
-  'automations.manage': 'Change automation availability, limits, retention, global templates and emergency pauses',
-  'automations.finance': 'View automation customer charges, provider cost, margin and reconciliation',
 } as const;
 export type PlatformPermission = keyof typeof PLATFORM_PERMISSIONS;
 export const ALL_PLATFORM_PERMISSIONS = Object.keys(PLATFORM_PERMISSIONS) as PlatformPermission[];
@@ -94,7 +91,6 @@ export const SYSTEM_PLATFORM_ROLES: Array<{
       'plans.manage', 'subscriptions.read', 'subscriptions.manage', 'payments.read',
       'payments.manage', 'payments.refund', 'coupons.read', 'coupons.manage', 'wallets.read',
       'wallets.adjust', 'usage.read', 'affiliates.read', 'affiliates.manage', 'support.read',
-      'automations.read', 'automations.finance',
     ],
   },
   {
@@ -106,7 +102,6 @@ export const SYSTEM_PLATFORM_ROLES: Array<{
       'integrations.manage', 'usage.read', 'workspaces.read', 'settings.read', 'maintenance.manage', 'security.read',
       'ai.read', 'ai.manage',
       'notifications.read', 'notifications.manage', 'notifications.providers.manage', 'notifications.templates.manage', 'notifications.retry',
-      'automations.read', 'automations.manage',
       'support.read', 'support.access',
     ],
   },

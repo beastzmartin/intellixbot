@@ -686,7 +686,7 @@ export const hrApi = {
   },
 
   getAutomationOverview: async (workspaceId: string) => {
-    return apiClient<{ capabilities: any[]; rules: any[]; recentEvents: any[] }>(`/workspaces/${workspaceId}/attendance/automation/overview`);
+    return apiClient<{ recentEvents: any[] }>(`/workspaces/${workspaceId}/attendance/automation/overview`);
   },
 
   runAutomationSweep: async (workspaceId: string) => {

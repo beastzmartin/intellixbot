@@ -42,14 +42,6 @@ const PART8_BINDINGS: ReadonlyArray<[string, string]> = [
   ['get', apiPaths.taskApproval('{taskId}')],
   ['post', apiPaths.taskApprovalSubmit('{taskId}')],
 
-  // Module B: Automations
-  ['get', apiPaths.workspaceAutomations('{workspaceId}')],
-  ['get', apiPaths.automation('{automationId}')],
-  ['post', apiPaths.automationActivate('{automationId}')],
-  ['post', apiPaths.automationPause('{automationId}')],
-  ['post', apiPaths.automationArchive('{automationId}')],
-  ['post', apiPaths.automationSimulate()],
-  ['get', apiPaths.automationExecutions('{automationId}')],
 
   // Module C: Ideas & Idea AI
   ['get', apiPaths.workspaceIdeas('{workspaceId}')],
@@ -120,7 +112,7 @@ describe('Part 8 contract bindings', () => {
 
   it('uses only valid backend RBAC keys in Part 8 capabilities', () => {
     const part8Keys = Object.keys(CAPABILITIES).filter(
-      k => k.startsWith('approvals.') || k.startsWith('automations.') || k.startsWith('ideas.') || k.startsWith('ai.'),
+      k => k.startsWith('approvals.') || k.startsWith('ideas.') || k.startsWith('ai.'),
     ) as Array<keyof typeof CAPABILITIES>;
     expect(part8Keys.length).toBeGreaterThanOrEqual(20);
     for (const capKey of part8Keys) {

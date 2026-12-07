@@ -69,7 +69,7 @@ describe('member action gates', () => {
 });
 
 describe('impact preview', () => {
-  const impact: MemberImpact = {memberId: 'm1', userId: 'u1', user: {id: 'u1', displayName: 'Probe Member'}, employee: null, impact: {openTasks: 3, managedProjects: 1, departmentsManaged: 0, departmentMemberships: 1, pendingApprovals: 0, activeAutomations: 0, recurringTasks: 0}};
+  const impact: MemberImpact = {memberId: 'm1', userId: 'u1', user: {id: 'u1', displayName: 'Probe Member'}, employee: null, impact: {openTasks: 3, managedProjects: 1, departmentsManaged: 0, departmentMemberships: 1, pendingApprovals: 0, recurringTasks: 0}};
   it('must describe the member being acted on', () => {
     expect(impactMatches(impact, person({}))).toBe(true);
     expect(impactMatches({...impact, memberId: 'other'}, person({}))).toBe(false);

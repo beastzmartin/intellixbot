@@ -57,12 +57,6 @@ export type WorkspaceStackParamList = {
   WorkspaceHome: undefined;
   Invitations: {initialTab?: 'received' | 'sent'} | undefined;
   InviteCreate: undefined;
-  AutomationsHome: undefined;
-  AutomationDetail: {automationId: string; workspaceId: string};
-  AutomationSimulate: {automationId: string; workspaceId: string};
-  AutomationExecutions: {automationId: string; workspaceId: string};
-  AutomationEdit: {automationId?: string | undefined; workspaceId: string};
-  AutomationRun: {runId: string; workspaceId: string};
   AiAssistant: undefined;
   AiTaskCreator:
     | {

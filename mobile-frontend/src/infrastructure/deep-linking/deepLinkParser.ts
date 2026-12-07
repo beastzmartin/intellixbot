@@ -2,7 +2,7 @@
  * Deep-link parser for `atmp://` and `https://app.atmp.io` URLs.
  *
  * Supports both workspace-scoped URLs (`/workspaces/{wsId}/...`) and short
- * tenant-routed paths (`atmp://approvals/{id}`, `atmp://automations`, `atmp://ideas/{id}`,
+ * tenant-routed paths (`atmp://approvals/{id}`, `atmp://ideas/{id}`,
  * `atmp://ai/create-task`). Enforces strict scheme/host checks and workspace isolation:
  * cross-workspace targets are blocked by `isDeepLinkInScope`.
  */
@@ -16,14 +16,6 @@ export type DeepLinkTarget =
       readonly taskId: string;
       /** Repo unit 10: `/tasks/{id}/comments|files|activity` opens that tab. */
       readonly tab?: 'comments' | 'files' | 'activity' | undefined;
-    }
-  | {readonly kind: 'automations_home'; readonly workspaceId?: string | undefined}
-  | {readonly kind: 'automation_run'; readonly workspaceId?: string | undefined; readonly runId: string}
-  | {
-      readonly kind: 'automation';
-      readonly workspaceId?: string | undefined;
-      readonly automationId: string;
-      readonly tab?: 'executions' | undefined;
     }
   | {readonly kind: 'ideas_home'; readonly workspaceId?: string | undefined}
   | {readonly kind: 'idea'; readonly workspaceId?: string | undefined; readonly ideaId: string}
@@ -57,7 +49,6 @@ const ALLOWED_HOSTS = new Set([
   'app.atmp.io',
   'workspaces',
   'approvals',
-  'automations',
   'ideas',
   'tasks',
   'projects',
@@ -117,21 +108,6 @@ function parseSectionSegments(
       return null; // unknown task sub-route: refuse rather than guess
     }
     return {kind: 'task', workspaceId, taskId: entityId};
-  }
-  if (section === 'automations') {
-    // Part 8: `/automations/runs/{runId}` (the web history link) opens the run timeline
-    if (entityId === 'runs') {
-      return sub != null ? {kind: 'automation_run', workspaceId, runId: decodeURIComponent(sub)} : null;
-    }
-    if (entityId != null) {
-      return {
-        kind: 'automation',
-        workspaceId,
-        automationId: entityId,
-        ...(sub === 'executions' ? {tab: 'executions' as const} : {}),
-      };
-    }
-    return {kind: 'automations_home', workspaceId};
   }
   if (section === 'ideas') {
     if (entityId != null) {

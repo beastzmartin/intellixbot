@@ -1,3 +1,13 @@
+# AI Agent Handoff Brief — 2026-12-07 (Automations module removed)
+
+## State
+- Branch `feat/automation-studio-redesign` removes the whole Automations module (owner request, DEC-300): backend module + 13 tables (migration `20270110000000_remove_automations`), web `/automations`, Super Admin automations page, mobile automation screens, Studio docs, Workflow Builder SDK packages.
+- Attendance and HRMS sweeps, approvals and the central wallet (NOTIFICATION scope) stay. Approval rules can no longer run an automation.
+- Data is dropped on deploy; `deploy-backend.sh` backs up the database first. Do not restore the tables without the owner.
+- Other sessions have uncommitted work in the main checkout touching the same backend files (dashboards, HR, notifications, SaaS); expect merge conflicts there. Their newest migration is `20270108…`; this one is `20270110…`.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-07 (Studio canvas on Workflow Builder SDK)
 
 ## State

@@ -157,7 +157,7 @@ export class TicketReplyDto {
 export class SupportAccessDto extends ReasonDto {
   @IsUUID() workspaceId!: string;
   @IsOptional() @IsUUID() ticketId?: string;
-  @IsArray() @IsIn(['SETTINGS', 'MEMBERS', 'DELIVERY', 'AUTOMATION', 'TASK_METADATA'], { each: true }) scope!: string[];
+  @IsArray() @IsIn(['SETTINGS', 'MEMBERS', 'DELIVERY', 'TASK_METADATA'], { each: true }) scope!: string[];
   @IsInt() @Min(1) @Max(72) hours!: number;
 }
 export class AnnouncementDto {

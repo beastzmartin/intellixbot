@@ -59,7 +59,7 @@ export class OperationsService {
     const d30 = new Date(now.getTime() - 30 * DAY);
     const soon = new Date(now.getTime() + 14 * DAY);
     const business: Prisma.WorkspaceWhereInput = { type: { not: 'PERSONAL' }, deletedAt: null, status: { not: 'DELETED' } };
-    const [users, newUsers, active, suspendedUsers, ws, wsActive, personal, wsSuspended, byStatus, subs, payments, failed, openInvoices, tickets, outboxFailed, paymentFailed, autoFailed, whatsapp] = await Promise.all([
+    const [users, newUsers, active, suspendedUsers, ws, wsActive, personal, wsSuspended, byStatus, subs, payments, failed, openInvoices, tickets, outboxFailed, paymentFailed, whatsapp] = await Promise.all([
       p.user.count({ where: { deletedAt: null } }),
       p.user.count({ where: { createdAt: { gte: d30 }, status: { not: 'PENDING_ACTIVATION' }, deletedAt: null } }),
       p.session.findMany({ where: { lastActivityAt: { gte: d30 } }, distinct: ['userId'], select: { userId: true } }),
@@ -76,7 +76,6 @@ export class OperationsService {
       p.supportTicket.count({ where: { status: { in: ['OPEN', 'IN_PROGRESS', 'WAITING_CUSTOMER'] } } }),
       p.outboxEvent.count({ where: { status: { in: ['FAILED', 'DEAD_LETTER'] } } }),
       p.paymentEvent.count({ where: { status: 'FAILED' } }),
-      p.automationExecution.count({ where: { status: 'FAILED', createdAt: { gte: d30 } } }),
       p.messageDelivery.count({ where: { channel: 'WHATSAPP', createdAt: { gte: d30 } } }),
     ]);
 
@@ -124,7 +123,7 @@ export class OperationsService {
       },
       usage: { whatsapp30d: whatsapp, storageBytes: storage },
       support: { open: tickets },
-      jobs: { failed: outboxFailed + paymentFailed, automationFailed30d: autoFailed },
+      jobs: { failed: outboxFailed + paymentFailed },
     };
   }
 
@@ -186,14 +185,13 @@ export class OperationsService {
     const p = this.prisma;
     const d1 = new Date(Date.now() - DAY);
     const [db, redis] = await Promise.all([p.checkHealth(), this.redis.checkHealth().catch((e: Error) => ({ isHealthy: false, error: e.message, latencyMs: undefined }))]);
-    const [outbox, oldest, deliveries, webhooks, reminders, reports, autos, size, lastBackup] = await Promise.all([
+    const [outbox, oldest, deliveries, webhooks, reminders, reports, size, lastBackup] = await Promise.all([
       p.outboxEvent.groupBy({ by: ['status'], _count: true }),
       p.outboxEvent.findFirst({ where: { status: 'PENDING' }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } }),
       p.messageDelivery.groupBy({ by: ['channel', 'status'], where: { createdAt: { gte: d1 } }, _count: true }),
       p.paymentEvent.groupBy({ by: ['status'], where: { createdAt: { gte: d1 } }, _count: true }),
       p.taskReminder.groupBy({ by: ['status'], _count: true }),
       p.reportScheduleDelivery.groupBy({ by: ['status'], where: { deliveredAt: { gte: d1 } }, _count: true }),
-      p.automationExecution.groupBy({ by: ['status'], where: { createdAt: { gte: d1 } }, _count: true }),
       p.$queryRaw<Array<{ n: bigint }>>`SELECT pg_database_size(current_database()) n`,
       p.systemSetting.findUnique({ where: { key: 'ops.lastBackupAt' } }),
     ]);
@@ -216,7 +214,6 @@ export class OperationsService {
       payments: { providers: this.billing.providers(), webhooks24h: by(webhooks) },
       reminders: by(reminders),
       reports24h: by(reports),
-      automations24h: by(autos),
       storage: { attachmentBytes: await this.storage(), disk },
       backup: { lastRecordedAt: lastBackup?.value || null, note: lastBackup ? null : 'No backup has been reported to the platform. Configure database backups on your hosting.' },
     };
@@ -231,12 +228,6 @@ export class OperationsService {
       const where: Prisma.PaymentEventWhereInput = { status: q.status || 'FAILED' };
       const [rows, total] = await Promise.all([this.prisma.paymentEvent.findMany({ where, orderBy: { createdAt: 'desc' }, skip, take }), this.prisma.paymentEvent.count({ where })]);
       return pageOf(rows.map((r) => ({ id: r.id, kind, name: `${r.provider} ${r.type}`, status: r.status, attempts: r.attempts, error: r.error, workspaceId: null, createdAt: r.createdAt, retryable: r.status === 'FAILED' })), total, q);
-    }
-    if (kind === 'AUTOMATION') {
-      const where: Prisma.AutomationExecutionWhereInput = { status: q.status || 'FAILED' };
-      const [rows, total] = await Promise.all([this.prisma.automationExecution.findMany({ where, orderBy: { createdAt: 'desc' }, skip, take }), this.prisma.automationExecution.count({ where })]);
-      // Actions may already have run partly, so repeating one could duplicate its effects
-      return pageOf(rows.map((r) => ({ id: r.id, kind, name: r.triggerEvent, status: r.status, attempts: 1, error: r.failureCode, workspaceId: r.workspaceId, createdAt: r.createdAt, retryable: false })), total, q);
     }
     if (kind === 'REPORT') {
       const where: Prisma.ReportScheduleDeliveryWhereInput = { status: q.status || 'FAILED' };
@@ -725,8 +716,6 @@ export class OperationsService {
               'whatsapp_messages',
               'platform_email_messages',
               'platform_push_messages',
-              'automation_runs',
-              'attendance_automation_actions',
             ],
           },
         },

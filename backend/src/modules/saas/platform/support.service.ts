@@ -225,7 +225,6 @@ export class SupportService {
       settings: scope.includes('SETTINGS') ? await p.workspaceSettings.findUnique({ where: { workspaceId }, select: { enabledModules: true, workingDays: true, inAppNotifications: true, emailNotifications: true, whatsappNotifications: true, taskReminders: true, requireTaskApproval: true } }) : undefined,
       members: scope.includes('MEMBERS') ? await p.workspaceMembership.findMany({ where: { workspaceId }, take: 500, select: { status: true, memberType: true, joinedAt: true, user: { select: { displayName: true } }, role: { select: { name: true } } } }) : undefined,
       delivery: scope.includes('DELIVERY') ? await p.messageDelivery.findMany({ where: { workspaceId, createdAt: { gt: since } }, orderBy: { createdAt: 'desc' }, take: 100, select: { channel: true, category: true, status: true, errorCode: true, errorMessage: true, recipientMasked: true, createdAt: true } }) : undefined,
-      automation: scope.includes('AUTOMATION') ? await p.automationExecution.findMany({ where: { workspaceId, status: { in: ['FAILED', 'SKIPPED', 'PARTIALLY_SUCCEEDED'] }, createdAt: { gt: since } }, orderBy: { createdAt: 'desc' }, take: 100, select: { id: true, ruleId: true, status: true, failureCode: true, triggerEvent: true, createdAt: true } }) : undefined,
       tasks: scope.includes('TASK_METADATA') ? await p.task.groupBy({ by: ['priority'], where: { workspaceId, deletedAt: null }, _count: true }) : undefined,
     };
   }

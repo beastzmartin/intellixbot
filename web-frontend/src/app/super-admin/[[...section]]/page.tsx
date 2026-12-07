@@ -39,7 +39,6 @@ const NotificationManagementPage = dynamic(() => import('@/components/admin/page
 const IntegrationsPage = dynamic(() => import('@/components/admin/pages/integrations').then((m) => m.IntegrationsPage), { loading: () => <PageLoader variant="page" /> });
 const IntegrationsHubPage = dynamic(() => import('@/components/admin/pages/integrations-hub').then((m) => m.IntegrationsHubPage), { loading: () => <PageLoader variant="page" /> });
 const LocationIntelligenceAdminPage = dynamic(() => import('@/components/admin/pages/location-intelligence').then((m) => m.LocationIntelligenceAdminPage), { loading: () => <PageLoader variant="page" /> });
-const AutomationsAdminPage = dynamic(() => import('@/components/admin/pages/automations').then((m) => m.AutomationsAdminPage), { loading: () => <PageLoader variant="page" /> });
 const AttendanceAdminPage = dynamic(() => import('@/components/admin/pages/attendance').then((m) => m.AttendanceAdminPage), { loading: () => <PageLoader variant="page" /> });
 const AuthenticationPage = dynamic(() => import('@/components/admin/pages/authentication').then((m) => m.AuthenticationPage), { loading: () => <PageLoader variant="page" /> });
 const AnalyticsPage = dynamic(() => import('@/components/admin/pages/overview').then((m) => m.AnalyticsPage), { loading: () => <PageLoader variant="page" /> });
@@ -91,7 +90,6 @@ const PAGES: Record<string, React.ReactNode> = {
   'settings/integrations': <IntegrationsPage />,
   'integrations-hub': <IntegrationsHubPage />,
   'location-intelligence': <LocationIntelligenceAdminPage />,
-  automations: <AutomationsAdminPage />,
   attendance: <AttendanceAdminPage />,
   whatsapp: <MessagingPage channel="whatsapp" />,
   email: <MessagingPage channel="email" />,

@@ -40,12 +40,6 @@ import {AttendanceHistoryScreen} from '../features/attendance/screens/Attendance
 import {AttendanceHomeScreen} from '../features/attendance/screens/AttendanceHomeScreen';
 import {TeamAttendanceScreen} from '../features/attendance/screens/TeamAttendanceScreen';
 import {parseAccountLink} from '../features/auth/accountFlows/logic';
-import {AutomationDetailScreen} from '../features/automations/screens/AutomationDetailScreen';
-import {AutomationEditScreen} from '../features/automations/screens/AutomationEditScreen';
-import {AutomationExecutionsScreen} from '../features/automations/screens/AutomationExecutionsScreen';
-import {AutomationRunScreen} from '../features/automations/screens/AutomationRunScreen';
-import {AutomationSimulateScreen} from '../features/automations/screens/AutomationSimulateScreen';
-import {AutomationsListScreen} from '../features/automations/screens/AutomationsListScreen';
 import {BillingScreen} from '../features/billing/BillingScreen';
 import {ActivityFeedScreen} from '../features/daily/screens/ActivityFeedScreen';
 import {DashboardScreen} from '../features/daily/screens/DashboardScreen';
@@ -167,12 +161,6 @@ function WorkspaceTabStack(): React.JSX.Element {
         {({route}) => <InvitationsScreen initialTab={route.params?.initialTab ?? 'received'} />}
       </WorkspaceStack.Screen>
       <WorkspaceStack.Screen name="InviteCreate" component={InviteCreateScreen} options={{title: 'Invite someone'}} />
-      <WorkspaceStack.Screen name="AutomationsHome" component={AutomationsListScreen} options={{title: 'Automations'}} />
-      <WorkspaceStack.Screen name="AutomationDetail" component={AutomationDetailScreen} options={{title: 'Automation'}} />
-      <WorkspaceStack.Screen name="AutomationSimulate" component={AutomationSimulateScreen} options={{title: 'Simulate workflow'}} />
-      <WorkspaceStack.Screen name="AutomationExecutions" component={AutomationExecutionsScreen} options={{title: 'Execution history'}} />
-      <WorkspaceStack.Screen name="AutomationEdit" component={AutomationEditScreen} options={{title: 'Automation'}} />
-      <WorkspaceStack.Screen name="AutomationRun" component={AutomationRunScreen} options={{title: 'Run'}} />
       <WorkspaceStack.Screen name="AiAssistant" component={AiAssistantScreen} options={{title: 'AI Assistant'}} />
       <WorkspaceStack.Screen name="AiTaskCreator" component={AiTaskCreatorScreen} options={{title: 'AI Task Creator'}} />
       {/* Part 9 */}
@@ -451,9 +439,6 @@ export function TenantNavigator(): React.JSX.Element {
           return 'ai.use';
         case 'checklist_reviews':
           return 'checklist.reviewQueue';
-        case 'automations_home':
-        case 'automation':
-          return 'automations.read';
         case 'ideas_home':
         case 'idea':
           return 'ideas.read';
@@ -504,24 +489,6 @@ export function TenantNavigator(): React.JSX.Element {
           params: {
             screen: 'TaskDetail',
             params: {taskId: target.taskId, workspaceId: resolvedWorkspaceId, ...(target.tab != null ? {tab: target.tab} : {})},
-          },
-        });
-      } else if (target.kind === 'automations_home') {
-        rootNavigation.navigate('Tenant', {
-          screen: 'WorkspaceTab',
-          params: {screen: 'AutomationsHome'},
-        });
-      } else if (target.kind === 'automation_run') {
-        rootNavigation.navigate('Tenant', {
-          screen: 'WorkspaceTab',
-          params: {screen: 'AutomationRun', params: {runId: target.runId, workspaceId: resolvedWorkspaceId}},
-        });
-      } else if (target.kind === 'automation') {
-        rootNavigation.navigate('Tenant', {
-          screen: 'WorkspaceTab',
-          params: {
-            screen: target.tab === 'executions' ? 'AutomationExecutions' : 'AutomationDetail',
-            params: {automationId: target.automationId, workspaceId: resolvedWorkspaceId},
           },
         });
       } else if (target.kind === 'ideas_home') {

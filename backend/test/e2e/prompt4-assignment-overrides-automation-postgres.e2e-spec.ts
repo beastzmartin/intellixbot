@@ -5,17 +5,15 @@ import {
 } from '../fixtures/hierarchy-rbac.fixture';
 import { AiTaskCreatorService } from '../../src/modules/tasks/ai/ai-task-creator.service';
 import { McpServerService } from '../../src/modules/integrations-hub/mcp/mcp-server.service';
-import { AutomationsService } from '../../src/modules/automations/services/automations.service';
 import { PermissionKey } from '../../src/modules/rbac/constants/permissions.constant';
 import { ProjectAccessService } from '../../src/modules/projects/services/project-access.service';
 
 jest.setTimeout(60000);
 
-describe('Prompt 4 PostgreSQL E2E: Assignment Parity, 12 Project Ceilings, Bulk Ops & Automations', () => {
+describe('Prompt 4 PostgreSQL E2E: Assignment Parity, 12 Project Ceilings, Bulk Ops', () => {
   let fx: HierarchyRbacFixture;
   let aiCreator: AiTaskCreatorService;
   let mcpServer: McpServerService;
-  let automations: AutomationsService;
   let projectAccess: ProjectAccessService;
   let pubListId: string;
   let privListId: string;
@@ -26,7 +24,6 @@ describe('Prompt 4 PostgreSQL E2E: Assignment Parity, 12 Project Ceilings, Bulk 
     fx = await createHierarchyRbacFixture();
     aiCreator = fx.app.get(AiTaskCreatorService);
     mcpServer = fx.app.get(McpServerService);
-    automations = fx.app.get(AutomationsService);
     projectAccess = fx.app.get(ProjectAccessService);
 
     const { prisma, wsA1Id, projPublicId, projPrivateId, actors } = fx;
@@ -63,12 +60,12 @@ describe('Prompt 4 PostgreSQL E2E: Assignment Parity, 12 Project Ceilings, Bulk 
         })
       ).id;
 
-    // Enable AI + Automation modules for wsA1 in SaaS subscription overrides
+    // Enable AI modules for wsA1 in SaaS subscription overrides
     const { EntitlementsService } = await import('../../src/modules/saas/core/entitlements.service');
     const ent = fx.app.get(EntitlementsService);
     await prisma.workspaceSubscription.updateMany({
       where: { workspaceId: wsA1Id },
-      data: { overrides: JSON.stringify({ grant: ['automation', 'ai', 'tasks', 'projects'] }) },
+      data: { overrides: JSON.stringify({ grant: ['ai', 'tasks', 'projects'] }) },
     });
     ent.invalidate(wsA1Id);
   });
@@ -293,214 +290,4 @@ describe('Prompt 4 PostgreSQL E2E: Assignment Parity, 12 Project Ceilings, Bulk 
     expect(removeOutbox).toBe(1);
   });
 
-  it('rechecks automation creator grants on execution and scopes ROUND_ROBIN strictly to active workspace open tasks', async () => {
-    const { prisma, wsA1Id, wsA2Id, deptSalesId, projPublicId, actors } = fx;
-
-    // Seed active open tasks so level2Manager strictly exceeds level3Lead in wsA1 open tasks,
-    // while giving level3Lead CLOSED, ARCHIVED, DELETED, and FOREIGN wsA2 tasks that must be ignored!
-    const existingLeadOpenCount = await prisma.taskAssignment.count({
-      where: {
-        workspaceId: wsA1Id,
-        userId: actors.level3Lead.id,
-        task: { workspaceId: wsA1Id, deletedAt: null, isArchived: false, status: { category: { notIn: ['DONE', 'CANCELLED'] } } },
-      },
-    });
-    const existingMgrOpenCount = await prisma.taskAssignment.count({
-      where: {
-        workspaceId: wsA1Id,
-        userId: actors.level2Manager.id,
-        task: { workspaceId: wsA1Id, deletedAt: null, isArchived: false, status: { category: { notIn: ['DONE', 'CANCELLED'] } } },
-      },
-    });
-    const toCreateForMgr = Math.max(1, existingLeadOpenCount - existingMgrOpenCount + 1);
-    for (let i = 0; i < toCreateForMgr; i++) {
-      await prisma.task.create({
-        data: {
-          workspaceId: wsA1Id,
-          taskListId: pubListId,
-          taskNumber: 9805 + i,
-          taskKey: `RR-MGR-${i}`,
-          title: `Open Load Manager ${i}`,
-          statusId: statusTodoId,
-          createdBy: actors.orgAOwner.id,
-          ownerId: actors.orgAOwner.id,
-          assignments: {
-            create: [{ workspaceId: wsA1Id, userId: actors.level2Manager.id, assignedBy: actors.orgAOwner.id }],
-          },
-        },
-      });
-    }
-    await prisma.task.create({
-      data: {
-        workspaceId: wsA1Id,
-        taskListId: pubListId,
-        taskNumber: 9811,
-        taskKey: 'RR-DONE',
-        title: 'Closed Load for Lead',
-        statusId: statusDoneId,
-        completedAt: new Date(),
-        createdBy: actors.orgAOwner.id,
-        ownerId: actors.orgAOwner.id,
-        assignments: {
-          create: [{ workspaceId: wsA1Id, userId: actors.level3Lead.id, assignedBy: actors.orgAOwner.id }],
-        },
-      },
-    });
-    await prisma.task.create({
-      data: {
-        workspaceId: wsA1Id,
-        taskListId: pubListId,
-        taskNumber: 9815,
-        taskKey: 'RR-ARCH',
-        title: 'Archived Load for Lead',
-        statusId: statusTodoId,
-        isArchived: true,
-        archivedAt: new Date(),
-        createdBy: actors.orgAOwner.id,
-        ownerId: actors.orgAOwner.id,
-        assignments: {
-          create: [{ workspaceId: wsA1Id, userId: actors.level3Lead.id, assignedBy: actors.orgAOwner.id }],
-        },
-      },
-    });
-    await prisma.task.create({
-      data: {
-        workspaceId: wsA1Id,
-        taskListId: pubListId,
-        taskNumber: 9816,
-        taskKey: 'RR-DEL',
-        title: 'Deleted Load for Lead',
-        statusId: statusTodoId,
-        deletedAt: new Date(),
-        createdBy: actors.orgAOwner.id,
-        ownerId: actors.orgAOwner.id,
-        assignments: {
-          create: [{ workspaceId: wsA1Id, userId: actors.level3Lead.id, assignedBy: actors.orgAOwner.id }],
-        },
-      },
-    });
-    const wsA2Status = await prisma.taskStatus.create({
-      data: { workspaceId: wsA2Id, name: 'A2 Open', category: 'ACTIVE', color: '#3b82f6', sortOrder: 1 },
-    });
-    const wsA2List = await prisma.taskList.create({
-      data: { workspaceId: wsA2Id, name: 'A2 List', createdBy: actors.orgAOwner.id },
-    });
-    await prisma.task.create({
-      data: {
-        workspaceId: wsA2Id,
-        taskListId: wsA2List.id,
-        taskNumber: 9812,
-        taskKey: 'RR-A2',
-        title: 'Foreign WS Task for Lead',
-        statusId: wsA2Status.id,
-        createdBy: actors.orgAOwner.id,
-        ownerId: actors.orgAOwner.id,
-        assignments: {
-          create: [{ workspaceId: wsA2Id, userId: actors.level3Lead.id, assignedBy: actors.orgAOwner.id }],
-        },
-      },
-    });
-
-    // Create a clean dedicated department containing ONLY level2Manager & level3Lead so RR selection is deterministic
-    const rrDept = await fx.ok(actors.orgAOwner.token, 'post', `/workspaces/${wsA1Id}/departments`, {
-      name: 'Round Robin Team',
-      code: 'RRT',
-    });
-    await fx.ok(actors.orgAOwner.token, 'post', `/departments/${rrDept.id}/members`, {
-      userId: actors.level2Manager.id,
-      departmentRole: 'MANAGER',
-    });
-    await fx.ok(actors.orgAOwner.token, 'post', `/departments/${rrDept.id}/members`, {
-      userId: actors.level3Lead.id,
-      departmentRole: 'MEMBER',
-    });
-
-    await automations.createRule(actors.orgAOwner.id, wsA1Id, {
-      name: 'PG Round Robin Dedicated',
-      trigger: { triggerType: 'TASK_CREATED' },
-      actions: [{ actionType: 'ASSIGN_USER', config: { strategy: 'ROUND_ROBIN', departmentId: rrDept.id } }],
-    });
-
-    const newTask = await prisma.task.create({
-      data: {
-        workspaceId: wsA1Id,
-        taskListId: pubListId,
-        projectId: projPublicId,
-        taskNumber: 9813,
-        taskKey: 'RR-NEW',
-        title: 'Incoming Sales Lead',
-        statusId: statusTodoId,
-        createdBy: actors.orgAOwner.id,
-        ownerId: actors.orgAOwner.id,
-      },
-    });
-
-    await automations.handleDomainEvent({
-      eventId: 'pg_rr_evt_1',
-      eventType: 'task.created',
-      eventVersion: 1,
-      occurredAt: new Date().toISOString(),
-      workspaceId: wsA1Id,
-      resourceType: 'task',
-      resourceId: newTask.id,
-      resourceVersion: 1,
-      data: {},
-    });
-
-    // level3Lead has 0 active open non-archived tasks in wsA1 (DONE & wsA2 tasks ignored!), whereas level2Manager has 1 -> picks level3Lead!
-    const picked = await prisma.taskAssignment.findMany({ where: { taskId: newTask.id } });
-    expect(picked.map((a) => a.userId)).toEqual([actors.level3Lead.id]);
-
-    // Demote a rule creator between enqueue and delayed execution -> execution FAILS and emits automation.failed!
-    const wsAdminRule = await automations.createRule(actors.wsAdmin.id, wsA1Id, {
-      name: 'Delayed Admin Rule',
-      trigger: { triggerType: 'TASK_CREATED' },
-      actions: [{ actionType: 'UPDATE_TASK_PRIORITY', config: { priority: 'HIGH' } }],
-    });
-    const memberRole = await prisma.role.findFirst({ where: { key: 'MEMBER' } });
-    await prisma.workspaceMembership.update({
-      where: { workspaceId_userId: { workspaceId: wsA1Id, userId: actors.wsAdmin.id } },
-      data: { roleId: memberRole!.id },
-    });
-    const { AuthorizationService } = await import('../../src/modules/rbac/services/authorization.service');
-    fx.app.get(AuthorizationService).invalidatePermissionCache(wsA1Id, actors.wsAdmin.id, false);
-
-    const demotedTask = await prisma.task.create({
-      data: {
-        workspaceId: wsA1Id,
-        taskListId: pubListId,
-        projectId: projPublicId,
-        taskNumber: 9814,
-        taskKey: 'RR-DEM',
-        title: 'Delayed Trigger Task',
-        statusId: statusTodoId,
-        createdBy: actors.orgAOwner.id,
-        ownerId: actors.orgAOwner.id,
-      },
-    });
-
-    await automations.handleDomainEvent({
-      eventId: 'pg_demoted_evt_1',
-      eventType: 'task.created',
-      eventVersion: 1,
-      occurredAt: new Date().toISOString(),
-      workspaceId: wsA1Id,
-      resourceType: 'task',
-      resourceId: demotedTask.id,
-      resourceVersion: 1,
-      data: {},
-    });
-
-    const failedExec = await prisma.automationExecution.findFirst({
-      where: { ruleId: wsAdminRule.id, status: 'FAILED' },
-      orderBy: { createdAt: 'desc' },
-    });
-    expect(failedExec).toBeTruthy();
-
-    const failedOutbox = await prisma.outboxEvent.findFirst({
-      where: { workspaceId: wsA1Id, aggregateId: demotedTask.id, eventType: 'automation.failed' },
-      orderBy: { createdAt: 'desc' },
-    });
-    expect(failedOutbox).toBeTruthy();
-  });
 });

@@ -235,9 +235,6 @@ export const CAPABILITIES = {
   'approvals.bulk': {scope: 'workspace', all: ['approval.bulk'], source: 'approvals.service.ts bulkAction()'},
   'approvals.manage': {scope: 'workspace', all: ['approval.manage'], source: 'approval-actions.service.ts retryActions(), settings'},
 
-  // ---------------------------------------------------------------- Part 8: Automations
-  'automations.read': {scope: 'workspace', all: ['automation.read'], source: 'automations.service.ts listRules(), getRule(), simulateRule(), getExecutions()'},
-  'automations.manage': {scope: 'workspace', all: ['automation.manage'], source: 'automations.service.ts createRule(), updateRule(), activateRule(), pauseRule(), archiveRule()'},
 
   // ---------------------------------------------------------------- Part 8: Ideas
   'ideas.read': {scope: 'workspace', all: ['idea.read'], source: 'idea-core.service.ts actor()'},

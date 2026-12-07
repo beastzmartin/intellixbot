@@ -1,7 +1,6 @@
 import { Inject, Injectable, Logger, forwardRef } from '@nestjs/common';
 import { ApprovalActionExecution, ApprovalRequest } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
-import { AutomationsService } from '../../automations/services/automations.service';
 import { CustomFieldsService } from '../../custom-fields/services/custom-fields.service';
 import { OutboxService } from '../../events/services/outbox.service';
 import { LabelsService } from '../../labels/services/labels.service';
@@ -25,7 +24,6 @@ export class ApprovalActionsService {
     @Inject(forwardRef(() => LabelsService)) private readonly labels: LabelsService,
     @Inject(forwardRef(() => CustomFieldsService)) private readonly customFields: CustomFieldsService,
     @Inject(forwardRef(() => ProjectCollaborationService)) private readonly projects: ProjectCollaborationService,
-    @Inject(forwardRef(() => AutomationsService)) private readonly automations: AutomationsService,
   ) {}
 
   /** Runs the actions of a request in order. One failure holds back the ones behind it until it is retried. */
@@ -167,8 +165,6 @@ export class ApprovalActionsService {
         }
         return { started };
       }
-      case 'TRIGGER_AUTOMATION':
-        return this.automations.runForTask(String(c.ruleId), request.workspaceId, taskId!, `approval:${a.id}`);
       case 'SEND_NOTIFICATION': {
         const to = new Set<string>(c.userIds || []);
         if (c.to === 'SUBMITTER' || !c.to) to.add(request.requestedById);

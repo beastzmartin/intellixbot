@@ -71,7 +71,6 @@ export const MemberImpactSchema = z.object({
     departmentsManaged: z.number(),
     departmentMemberships: z.number(),
     pendingApprovals: z.number(),
-    activeAutomations: z.number(),
     recurringTasks: z.number(),
   }),
 });

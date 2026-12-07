@@ -225,7 +225,6 @@ export class NotificationEngineService implements OnModuleInit {
       'project.comment.created': 'project.comment.added',
       'client.invitation.accepted': 'client.invitation.accepted',
       'task.client_request.created': 'task.client_request.created',
-      'automation.failed': 'automation.failed',
       'workspace.ownership_transferred': 'workspace.ownership.transferred',
       'workspace.ownership.transferred': 'workspace.ownership.transferred',
       'client.approval.decided': 'approval.decided',

@@ -2792,7 +2792,6 @@ export class WorkspacesService {
       departmentsManaged,
       departmentMemberships,
       pendingApprovals,
-      activeAutomations,
       recurringTasks,
     ] = await Promise.all([
       this.prisma.taskAssignment
@@ -2822,9 +2821,6 @@ export class WorkspacesService {
           },
         })
         .catch(() => 0),
-      this.prisma.automationRule
-        .count({ where: { workspaceId, createdById: targetUid, status: 'ACTIVE' } })
-        .catch(() => 0),
       this.prisma.task
         .count({
           where: {
@@ -2848,7 +2844,6 @@ export class WorkspacesService {
         departmentsManaged,
         departmentMemberships,
         pendingApprovals,
-        activeAutomations,
         recurringTasks,
       },
     };

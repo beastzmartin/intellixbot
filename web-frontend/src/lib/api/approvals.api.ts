@@ -32,7 +32,7 @@ export interface ApprovalRule {
 export interface RuleIssue { severity: 'ERROR' | 'WARNING'; path: string; message: string }
 export interface FieldInfo { key: string; label: string; type: 'text' | 'number' | 'boolean' | 'date' | 'option' | 'options'; source?: string; options?: Array<{ value: string; label: string }> }
 export interface RuleOptions {
-  fields: FieldInfo[]; operators: Record<string, string[]>; approverTypes: Record<string, string>; roles: Array<{ key: string; name: string }>; automations: Named[]; teams: Named[]; recurring: Named[];
+  fields: FieldInfo[]; operators: Record<string, string[]>; approverTypes: Record<string, string>; roles: Array<{ key: string; name: string }>; teams: Named[]; recurring: Named[];
   members: Array<{ id: string; name: string; avatarUrl?: string | null; designation?: string | null; roleName?: string; departmentId?: string | null }>;
 }
 export interface RuleTemplate { key: string; name: string; description: string; needs?: string; definition: RuleDefinition }

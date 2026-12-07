@@ -24,7 +24,6 @@ const TASKS_PATH_PREFIXES = [
   '/checklists',
   '/projects',
   '/approvals',
-  '/automations',
   '/reports',
   '/analytics',
   '/activity',

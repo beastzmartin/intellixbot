@@ -50,7 +50,7 @@ export function DashboardPage() {
                   <Stat name="Open support tickets" value={num(d.support.open)} />
                   <Stat name="WhatsApp, 30 days" value={num(d.usage.whatsapp30d)} />
                   <Stat name="Storage used" value={bytes(d.usage.storageBytes)} />
-                  <Stat name="Failed jobs" value={num(d.jobs.failed)} note={`${num(d.jobs.automationFailed30d)} automation failures, 30 days`} />
+                  <Stat name="Failed jobs" value={num(d.jobs.failed)} />
                 </dl>
               </Panel>
             </div>
@@ -176,7 +176,6 @@ export function HealthPage() {
                   ['Oldest waiting event', h.outbox.oldestPendingAt ? when(h.outbox.oldestPendingAt) : 'None waiting'],
                   ['Reminders', counts(h.reminders)],
                   ['Scheduled reports, 24 h', counts(h.reports24h)],
-                  ['Automations, 24 h', counts(h.automations24h)],
                 ]}
               />
             </Panel>

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { canOpenRoute, getRoutePermission } from '../../src/lib/workspace/route-access.ts';
 import { filterFallbackNavigationGroups } from '../../src/lib/navigation/navigation-fallback.ts';
 
-const HIDDEN = ['/people', '/departments', '/workload', '/reports', '/automations', '/archive', '/trash', '/workspaces', '/activity'];
+const HIDDEN = ['/people', '/departments', '/workload', '/reports', '/archive', '/trash', '/workspaces', '/activity'];
 
 describe('Team access in the web app', () => {
   it('blocks every restricted page and its children without permission', () => {

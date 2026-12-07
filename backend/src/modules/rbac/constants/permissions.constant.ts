@@ -27,8 +27,6 @@ export const PERMISSION_SCOPE_RANK: Record<PermissionScope, number> = {
  */
 export enum PermissionKey {
   // Phase 8 Permissions
-  AUTOMATION_MANAGE = 'automation.manage',
-  AUTOMATION_READ = 'automation.read',
   APPROVAL_MANAGE = 'approval.manage',
   APPROVAL_READ = 'approval.read',
   APPROVAL_SUBMIT = 'approval.submit',
@@ -696,8 +694,6 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   def(PermissionKey.BILLING_AI_REQUEST, 'Request AI Credits', 'Ask for more AI credits or a higher AI limit', 'BILLING', 'Billing', 'Manage'),
 
   // Audit Logs & Settings
-  def(PermissionKey.AUTOMATION_READ, 'View Automations', 'Open automation rules and their run history', 'TASK', 'Automations', 'View'),
-  def(PermissionKey.AUTOMATION_MANAGE, 'Manage Automations', 'Create, change, pause and archive automation rules', 'TASK', 'Automations', 'Manage'),
   def(PermissionKey.WORKLOAD_READ, 'Read Workload', 'Read workload figures of people and projects', 'WORKLOAD', 'Workload', 'View'),
   def(PermissionKey.ANALYTICS_READ, 'View Analytics', 'Read project, department and workspace analytics', 'REPORTS', 'Analytics', 'View'),
   def(PermissionKey.REPORT_READ, 'Read Reports', 'Read workspace report data', 'REPORTS', 'Reports', 'Read'),
@@ -995,8 +991,6 @@ export const WORKSPACE_ROLE_PERMISSIONS: Record<SystemRoleKey, PermissionKey[]> 
     PermissionKey.ARCHIVE_VIEW,
     PermissionKey.TRASH_VIEW,
     PermissionKey.WORKSPACES_VIEW,
-    PermissionKey.AUTOMATION_READ,
-    PermissionKey.AUTOMATION_MANAGE,
     PermissionKey.DASHBOARD_VIEW,
     PermissionKey.WORKSPACE_READ,
     PermissionKey.WORKSPACE_UPDATE,
@@ -2143,7 +2137,6 @@ export type WorkspaceModuleKey =
   | 'leave'
   | 'hrms'
   | 'approvals'
-  | 'automation'
   | 'reports'
   | 'activity'
   | 'time_tracking'
@@ -2164,7 +2157,6 @@ export const ALL_WORKSPACE_MODULES: WorkspaceModuleKey[] = [
   'leave',
   'hrms',
   'approvals',
-  'automation',
   'reports',
   'activity',
   'time_tracking',
@@ -2194,7 +2186,6 @@ export const TEAM_DEFAULT_MODULES: WorkspaceModuleKey[] = [
   'templates',
   'checklists',
   'approvals',
-  'automation',
   'reports',
   'activity',
   'time_tracking',
@@ -2213,12 +2204,11 @@ export const ORGANIZATIONAL_ONLY_MODULES: WorkspaceModuleKey[] = [
   'leave',
   'hrms',
   'approvals',
-  'automation',
   'billing',
 ];
 
 export const MODULE_DEPENDENCY_WARNINGS: Record<string, string[]> = {
-  tasks: ['projects', 'checklists', 'time_tracking', 'reports', 'approvals', 'automation'],
+  tasks: ['projects', 'checklists', 'time_tracking', 'reports', 'approvals'],
   projects: ['clients', 'reports'],
   attendance: ['leave'],
   employees: ['attendance', 'leave', 'departments'],
@@ -2243,7 +2233,6 @@ export function getModuleForPermissionKey(permissionKey: string): WorkspaceModul
     return 'clients';
   }
   if (/^approval(_rule|_report|_audit)?\./.test(permissionKey)) return 'approvals';
-  if (permissionKey.startsWith('automation.')) return 'automation';
   if (permissionKey.startsWith('activity.')) return 'activity';
   if (permissionKey.startsWith('archive.') || permissionKey.startsWith('trash.')) return 'tasks';
   if (permissionKey.startsWith('reports.') || permissionKey.startsWith('analytics.')) return 'reports';

@@ -80,7 +80,6 @@ export const ADMIN_NAV: AdminNavGroup[] = [
       i('integrations', 'Integrations & API', 'Plug', 'integrations.read'),
       i('integrations-hub', 'Integrations Hub', 'Cable', 'integrations.read'),
       i('location-intelligence', 'Location Intelligence', 'MapPinned', 'flags.read'),
-      i('automations', 'Automations', 'Workflow', 'automations.read'),
       i('whatsapp', 'WhatsApp Management', 'MessageCircle', 'integrations.read'),
       i('email', 'Email Management', 'Mail', 'integrations.read'),
       i('announcements', 'Announcements', 'Megaphone', 'announcements.read'),

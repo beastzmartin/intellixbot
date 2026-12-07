@@ -34,7 +34,6 @@ export function WorkspaceHomeScreen({navigation}: Props): React.JSX.Element {
   const canSeeSent = useCapability('invitations.sent');
   const canInvite = useCapability('invitations.create');
   const canApprovals = useCapability('approvals.read');
-  const canAutomations = useCapability('automations.read');
   const canIdeas = useCapability('ideas.read');
   const canAiUse = useCapability('ai.use');
   const canAiRead = useCapability('ai.read');
@@ -118,13 +117,10 @@ export function WorkspaceHomeScreen({navigation}: Props): React.JSX.Element {
           <ListRow icon="filter" title="Notification settings" subtitle="What reaches you, quiet hours and push" showChevron onPress={() => navigation.navigate('NotificationSettings')} />
         </ListGroup>
 
-        {(canApprovals === 'allowed' || canAutomations === 'allowed' || canIdeas === 'allowed' || canAiUse === 'allowed' || canAiRead === 'allowed') && (
+        {(canApprovals === 'allowed' || canIdeas === 'allowed' || canAiUse === 'allowed' || canAiRead === 'allowed') && (
           <ListGroup title="More">
             {canApprovals === 'allowed' && (
               <ListRow icon="check" title="Approvals" subtitle="Review pending decisions and audit trail" showChevron onPress={() => rootNavigation.navigate('Tenant', {screen: 'ApprovalsTab'})} />
-            )}
-            {canAutomations === 'allowed' && (
-              <ListRow icon="list" title="Automations" subtitle="Rules, dry-run simulations and executions" showChevron onPress={() => navigation.navigate('AutomationsHome')} />
             )}
             {canIdeas === 'allowed' && (
               <ListRow icon="plus" title="Ideas" subtitle="Capture ideas and convert them into tasks" showChevron onPress={() => rootNavigation.navigate('Tenant', {screen: 'IdeasTab'})} />

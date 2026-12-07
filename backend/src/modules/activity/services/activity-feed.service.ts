@@ -394,7 +394,7 @@ export class ActivityFeedService {
       });
     }
 
-    const [taskCtx, canSettings, canClients, canAutomations, deptViewScope] = await Promise.all([
+    const [taskCtx, canSettings, canClients, deptViewScope] = await Promise.all([
       resolveTaskReadContext(
         { prisma: this.prisma, authz: this.authz, projectAccess: this.projectAccess, devStore: this.devStore },
         userId,
@@ -402,7 +402,6 @@ export class ActivityFeedService {
       ),
       this.authz.can(userId, PermissionKey.SETTINGS_READ, { workspaceId }).catch(() => false),
       this.authz.can(userId, PermissionKey.CLIENT_READ, { workspaceId }).catch(() => false),
-      this.authz.can(userId, PermissionKey.AUTOMATION_READ, { workspaceId }).catch(() => false),
       resolveEffectivePermissionScope(this.authz, userId, PermissionKey.DEPARTMENT_VIEW, workspaceId),
     ]);
 
@@ -459,7 +458,8 @@ export class ActivityFeedService {
 
       if (item.entityType === 'setting') return canSettings;
       if (item.entityType === 'client') return canClients;
-      if (item.entityType === 'automation') return canAutomations;
+      // Automations were removed (DEC-273); older entries stay hidden
+      if (item.entityType === 'automation') return false;
       if (item.entityType === 'department') {
         if (deptViewScope === PermissionScope.NO_ACCESS || deptViewScope === PermissionScope.OWN || deptViewScope === PermissionScope.ASSIGNED) {
           return false;
@@ -1191,28 +1191,6 @@ export class ActivityFeedService {
         activitySource: ActivitySource.WEB,
         visibility: 'INTERNAL_ONLY',
         createdAt: minutesAgo(18),
-      },
-      {
-        id: 'act_003',
-        workspaceId: ws,
-        actor: actors.system,
-        activityType: 'automation.executed',
-        category: ActivityCategory.AUTOMATIONS,
-        title: 'Automation Engine executed rule',
-        description: 'Executed workflow rule "Auto-assign Code Reviewer" upon milestone completion',
-        entityType: 'automation',
-        entityId: 'auto_001',
-        entityTitle: 'Auto-assign Code Reviewer',
-        projectId: 'proj_dev_001',
-        projectName: 'Platform Modernization',
-        activitySource: ActivitySource.AUTOMATION,
-        visibility: 'INTERNAL_ONLY',
-        metadata: {
-          ruleName: 'Auto-assign Code Reviewer',
-          trigger: 'MILESTONE_COMPLETED',
-          executionTimeMs: 142,
-        },
-        createdAt: minutesAgo(35),
       },
       {
         id: 'act_004',

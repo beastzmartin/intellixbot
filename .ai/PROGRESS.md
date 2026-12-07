@@ -1,5 +1,10 @@
 # Project Milestone Progress & Verification Record
 
+## Automations module removed (2026-12-07, DEC-300)
+- **Status**: **COMPLETED** in code; backend, web and mobile no longer contain the Automations feature. Production had 1 rule, 0 runs, 0 executions, 0 templates before the drop.
+- **Verification**: backend `tsc --noEmit` 0 (src + tests); backend unit 67/68 suites pass — the one failure (`multi-workspace-rbac-hr.spec.ts`, leave overlap check before scope check) is in `leave.service.ts`, untouched here (last changed `c3f9eba`); web `tsc` 0, `npm test` 206/206; mobile `tsc` 0, part8 + part16 162/162, permissions drift OK; contract pruned of 54 automation paths and mobile types regenerated.
+- **Not run**: PostgreSQL e2e suites and a local dry run of the drop migration (local Postgres not available after a machine restart).
+
 ## Automation Studio full-screen editor redesign (2026-12-07, branch `feat/automation-studio-redesign`)
 - **Status**: **COMPLETED (web) / PARTIAL (mobile)**, committed on its own branch, not deployed. Doc `docs/architecture/AUTOMATION_STUDIO_EDITOR.md`; `DEC-270`, `DEC-271`; gaps `.ai/KNOWN_ISSUES.md` §73.
 - **Web**: `tsc --noEmit` 0; `npm test` 55 suites / 256 tests pass (incl. new `tests/unit/automation-studio-canvas.test.ts`, 25 tests); `next build` 112/112 pages. Lint not runnable (no ESLint config, STUDIO-UI-002).

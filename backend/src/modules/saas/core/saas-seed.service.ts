@@ -82,7 +82,6 @@ export class SaasSeedService implements OnApplicationBootstrap {
                         'clients',
                         'leave',
                         'approvals',
-                        'automation',
                         'hr_reports',
                         'fingerprint_devices',
                       ].includes(key)),
@@ -113,8 +112,6 @@ export class SaasSeedService implements OnApplicationBootstrap {
       'whatsapp_messages',
       'platform_email_messages',
       'platform_push_messages',
-      'automation_runs',
-      'attendance_automation_actions',
     ]) {
       await this.prisma.usageRate.upsert({
         where: { metric },
@@ -134,8 +131,8 @@ export class SaasSeedService implements OnApplicationBootstrap {
       {
         code: 'TASK_MANAGEMENT',
         name: 'Task Management',
-        description: 'Tasks, projects, ideas, templates, checklists, approvals, automations, time tracking, calendar and reports.',
-        keys: ['tasks', 'projects', 'ideas', 'templates', 'checklists', 'approvals', 'automation', 'time_tracking', 'calendar', 'reports', 'custom_fields', 'location_verification', 'completion_proof', 'whatsapp_reminders', 'advanced_reports'],
+        description: 'Tasks, projects, ideas, templates, checklists, approvals, time tracking, calendar and reports.',
+        keys: ['tasks', 'projects', 'ideas', 'templates', 'checklists', 'approvals', 'time_tracking', 'calendar', 'reports', 'custom_fields', 'location_verification', 'completion_proof', 'whatsapp_reminders', 'advanced_reports'],
         sortOrder: 10,
       },
       {

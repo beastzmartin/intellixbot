@@ -6,6 +6,13 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Removed (Automations module — 2026-12-07, owner request, DEC-300)
+- **Backend**: `modules/automations` (rules, Studio runtime, governance, channel and domain packs), AI automation actions, Studio capability registration in Attendance and HRMS services, approval action `TRIGGER_AUTOMATION`, automation dashboard and report metrics, `automation` workspace module, `automation.read/manage` and platform `automations.*` permissions, `automations_max`, `automation_runs` and `attendance_automation_actions` billing keys, the `AUTOMATION` wallet spend scope, `automation.failed`/`automation.message` notification events.
+- **Database**: migration `20270110000000_remove_automations` drops 13 `automation_*` tables and their usage rates, counters and spend controls. The deploy backup is the only copy afterwards.
+- **Web**: `/automations` pages, Studio editor, Super Admin automations page, nav and route entries, dashboard tiles, `@workflowbuilder/sdk`, `@xyflow/react`, `zustand`.
+- **Mobile**: automation screens, deep links, API paths and capabilities.
+- **Docs**: `docs/architecture/AUTOMATION_STUDIO_*.md`, `docs/operations/AUTOMATION_STUDIO_RELEASE_REPORT.md`.
+
 ### Changed (Automation Studio canvas on Workflow Builder SDK — 2026-12-07, branch `feat/automation-studio-redesign`)
 - **Workflow Builder SDK** (`@workflowbuilder/sdk` 3.0.0, Apache-2.0) now provides the editor's palette and canvas, with Studio node cards rendered through its template slot; added `@xyflow/react` 12 and `zustand` 5 (peers). New `lib/automations/wb.ts` (definition ↔ SDK mapping, id normalisation), `studio/WorkflowCanvas.tsx`, `studio/workflow-builder.css`, `studio/fields.tsx` (schema inputs moved out of the old editor). `DEC-272`.
 - **Removed** the form-style editor: simple view (`SimpleFlow.tsx`), classic `AutomationBuilder.tsx`, the old in-house canvas (`StudioCanvas.tsx`) and `TestingStudio.tsx`. `/automations/{id}` and `/automations/new` open the canvas editor (`/advanced` kept as an alias). Classic rules open read-only with **Move to Studio**.

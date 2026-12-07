@@ -142,7 +142,6 @@ export function impactLines(impact: MemberImpact): string[] {
     [i.departmentsManaged, 'department they manage', 'departments they manage'],
     [i.departmentMemberships, 'department membership', 'department memberships'],
     [i.pendingApprovals, 'pending approval', 'pending approvals'],
-    [i.activeAutomations, 'active automation they created', 'active automations they created'],
     [i.recurringTasks, 'recurring task', 'recurring tasks'],
   ];
   return lines.filter(([n]) => n > 0).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);

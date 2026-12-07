@@ -68,13 +68,6 @@ export const TEAM_ACCESS_SECTIONS: TeamAccessSection[] = [
     grants: [PermissionKey.ACTIVITY_VIEW],
   },
   {
-    key: 'automations',
-    label: 'Automations',
-    description: 'Automation rules and their run history',
-    grants: [PermissionKey.AUTOMATION_READ],
-    controls: [PermissionKey.AUTOMATION_MANAGE],
-  },
-  {
     key: 'archive',
     label: 'Archive',
     description: 'Archived tasks',

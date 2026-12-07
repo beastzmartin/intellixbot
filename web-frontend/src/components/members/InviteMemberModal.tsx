@@ -161,7 +161,6 @@ function getDefaultModuleAccessForPreset(preset: InvitationTypePreset): Record<s
       attendance: false,
       leave: false,
       approvals: false,
-      automation: false,
       reports: false,
       integrations: false,
       billing: false,

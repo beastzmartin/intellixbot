@@ -262,3 +262,10 @@
 - `web-frontend/src/app/notifications/page.tsx` syntax errors (other session) break plain `tsc`; use the programmatic check excluding it.
 - `mobile-frontend/src/navigation/TenantNavigator.tsx` has 5 pre-existing ESLint import/order errors (location-intel imports).
 - Full backend Jest suite and web production build not re-run after final DTO alignment.
+
+## §75 Automations module removed (2026-12-07, DEC-300)
+- **STUDIO-UI-001..008 and STUDIO-WB-001..005 are closed**: the code they describe is gone.
+- **AUTO-REMOVED-001**: old activity entries of type `automation` stay in the database but are hidden from feeds; `ActivityCategory.AUTOMATIONS` stays in code for them.
+- **AUTO-REMOVED-002**: the `automation` feature flag row and plan terms that still list `automation` or `automations_max` stay in the database; nothing reads them. Clean them up in Super Admin if they show.
+- **AUTO-REMOVED-003**: `wallet_spend_controls` keeps its `rule_budgets`, `max_per_run_minor` columns (unused by the NOTIFICATION scope).
+- **AUTO-REMOVED-004**: merge conflicts expected with uncommitted work in the main checkout (dashboards, HR attendance automation, notifications registry, SaaS operations).

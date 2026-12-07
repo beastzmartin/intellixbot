@@ -119,7 +119,7 @@ export function AttendanceAdminPage() {
     <div className="space-y-6">
       <PageHeader
         title="Attendance 2.0 Platform Controls"
-        hint="Manage global Attendance availability, supported verification methods, privacy floors, subscription packaging, and metered automation/channel rates."
+        hint="Manage global Attendance availability, supported verification methods, privacy floors, subscription packaging, and metered channel rates."
         actions={
           <div className="flex flex-wrap gap-2">
             <Link href="/super-admin/billing/modules">
@@ -263,7 +263,7 @@ export function AttendanceAdminPage() {
 
                 <Panel
                   title="Central Wallet Metered Rates"
-                  hint="Platform-provided notification channels and chargeable automation action executions (workspace-owned SMTP/WhatsApp bypass Intellix.Bot fees)"
+                  hint="Platform-provided notification channels (workspace-owned SMTP/WhatsApp bypass Intellix.Bot fees)"
                   actions={<Link href="/super-admin/wallets"><Button size="sm" variant="ghost">Edit Rates</Button></Link>}
                 >
                   <PlainTable

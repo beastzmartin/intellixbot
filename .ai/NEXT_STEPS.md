@@ -1,5 +1,10 @@
 # Prioritized Next Steps Queue
 
+## After the Automations removal (DEC-300)
+1. Confirm on production that `/automations` is gone, dashboards load, approvals save, Attendance and HRMS sweeps run.
+2. Delete the leftover `automation` feature flag row in Super Admin flags if it still shows.
+3. The Automation Studio items below are void.
+
 ## Automation Studio editor redesign (branch `feat/automation-studio-redesign`)
 1. Owner review of the new editor on the branch preview; merge into `feat/mobile-app` when approved (web-only change, no migration). Deploying needs separate owner approval.
 2. Templates gallery upgrade (§8 of the brief: previews, required integrations, chargeability per template) — STUDIO-UI-005.

@@ -373,25 +373,12 @@ export function ExecutiveOverviewView({
         <DashboardSection
           widgetId="operations_health"
           title="Operations, Integrations & Governance"
-          description={isOwner ? 'Automations, messaging integrations, attendance & plan health' : 'Governance & system integration health'}
+          description={isOwner ? 'Messaging integrations, attendance & plan health' : 'Governance & system integration health'}
           icon={Zap}
           className="lg:col-span-6"
         >
           <div className="space-y-3 text-xs">
             <div className="grid grid-cols-2 gap-2.5">
-              <div className="p-3 rounded-lg border border-border bg-background/50">
-                <p className="text-[11px] text-muted-foreground font-medium">Automations</p>
-                {sec.operationsHealth?.automations?.available ? (
-                  <p className="font-medium font-mono tabular-nums text-foreground mt-1">
-                    {sec.operationsHealth.automations.activeRules} active ·{' '}
-                    <span className={sec.operationsHealth.automations.failedExecutionsRecent > 0 ? 'text-destructive' : 'text-success'}>
-                      {sec.operationsHealth.automations.failedExecutionsRecent} failed
-                    </span>
-                  </p>
-                ) : (
-                  <p className="text-muted-foreground mt-1">Disabled</p>
-                )}
-              </div>
               <div className="p-3 rounded-lg border border-border bg-background/50">
                 <p className="text-[11px] text-muted-foreground font-medium">WhatsApp / Email</p>
                 <p className="font-medium font-mono text-foreground mt-1">

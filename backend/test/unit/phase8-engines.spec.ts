@@ -1,6 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ForbiddenException, BadRequestException, NotFoundException } from '@nestjs/common';
-import { AutomationsService } from '../../src/modules/automations/services/automations.service';
 import { AnalyticsService } from '../../src/modules/analytics/services/analytics.service';
 import { ReportsService } from '../../src/modules/reports/services/reports.service';
 import { PrismaService } from '../../src/core/database/prisma.service';
@@ -10,28 +9,10 @@ import { AuditService } from '../../src/modules/audit/audit.service';
 import { ReportCategory } from '../../src/modules/reports/dto/report.dto';
 
 describe('Phase 8 Engines Unit & Security Suite', () => {
-  let automationsService: AutomationsService;
   let analyticsService: AnalyticsService;
   let reportsService: ReportsService;
 
   const mockPrisma = {
-    automationRule: {
-      create: jest.fn(),
-      findMany: jest.fn(),
-      findFirst: jest.fn(),
-      findUnique: jest.fn(),
-      update: jest.fn(),
-    },
-    automationRuleVersion: {
-      create: jest.fn(),
-    },
-    automationExecution: {
-      create: jest.fn(),
-      findMany: jest.fn(),
-    },
-    automationActionExecution: {
-      create: jest.fn(),
-    },
     approvalWorkflow: {
       create: jest.fn(),
       findMany: jest.fn(),
@@ -118,7 +99,6 @@ describe('Phase 8 Engines Unit & Security Suite', () => {
   beforeAll(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
-        AutomationsService,
         AnalyticsService,
         ReportsService,
         { provide: PrismaService, useValue: mockPrisma },
@@ -128,7 +108,6 @@ describe('Phase 8 Engines Unit & Security Suite', () => {
       ],
     }).compile();
 
-    automationsService = module.get<AutomationsService>(AutomationsService);
     analyticsService = module.get<AnalyticsService>(AnalyticsService);
     reportsService = module.get<ReportsService>(ReportsService);
   });
@@ -160,59 +139,6 @@ describe('Phase 8 Engines Unit & Security Suite', () => {
       expect(standards.length).toBeGreaterThanOrEqual(4);
       expect(standards.some((s) => s.id === 'std-task-summary')).toBe(true);
       expect(standards.some((s) => s.id === 'std-dept-progress')).toBe(true);
-    });
-  });
-
-  describe('AutomationsService - Simulation & Condition Evaluation', () => {
-    it('should simulate rule conditions against sample task without mutations', async () => {
-      mockPrisma.task.findUnique.mockResolvedValueOnce({
-        id: 'task-1',
-        title: 'Critical crash',
-        priority: 'URGENT',
-        workspaceId: 'ws-1',
-        status: { name: 'BACKLOG', category: 'NOT_STARTED' },
-        assignments: [],
-      });
-
-      const result = await automationsService.simulateRule('user-1', {
-        taskId: 'task-1',
-        triggerType: 'TASK_CREATED',
-        conditions: [
-          { field: 'priority', operator: 'EQUALS', value: 'URGENT' },
-        ],
-        actions: [
-          { actionType: 'UPDATE_TASK_STATUS', config: { status: 'IN_PROGRESS' } },
-        ],
-      });
-
-      expect(result.conditionsPassed).toBe(true);
-      expect(result.actionsPlanned.length).toBe(1);
-      expect(result.actionsPlanned[0].willExecute).toBe(true);
-    });
-
-    it('should report condition failure when task attributes do not match', async () => {
-      mockPrisma.task.findUnique.mockResolvedValueOnce({
-        id: 'task-2',
-        title: 'Minor typo',
-        priority: 'LOW',
-        workspaceId: 'ws-1',
-        status: { name: 'BACKLOG', category: 'NOT_STARTED' },
-        assignments: [],
-      });
-
-      const result = await automationsService.simulateRule('user-1', {
-        taskId: 'task-2',
-        triggerType: 'TASK_CREATED',
-        conditions: [
-          { field: 'priority', operator: 'EQUALS', value: 'URGENT' },
-        ],
-        actions: [
-          { actionType: 'UPDATE_TASK_STATUS', config: { status: 'IN_PROGRESS' } },
-        ],
-      });
-
-      expect(result.conditionsPassed).toBe(false);
-      expect(result.actionsPlanned.length).toBe(0);
     });
   });
 

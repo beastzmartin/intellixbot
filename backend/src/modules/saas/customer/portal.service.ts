@@ -155,12 +155,8 @@ export class PortalService {
 
   async spendControls(userId: string, workspaceId: string) {
     await this.view(userId, workspaceId);
-    if (!this.centralWallet) return { AUTOMATION: null, NOTIFICATION: null };
-    const [automation, notification] = await Promise.all([
-      this.centralWallet.getSpendSummary(workspaceId, 'AUTOMATION'),
-      this.centralWallet.getSpendSummary(workspaceId, 'NOTIFICATION'),
-    ]);
-    return { AUTOMATION: automation, NOTIFICATION: notification };
+    if (!this.centralWallet) return { NOTIFICATION: null };
+    return { NOTIFICATION: await this.centralWallet.getSpendSummary(workspaceId, 'NOTIFICATION') };
   }
 
   async getSpendControl(userId: string, workspaceId: string, rawScope: string) {

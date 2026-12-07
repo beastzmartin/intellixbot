@@ -831,7 +831,7 @@ export class SmartActionCenterService {
       }
     }
 
-    // 6. OWNER & ADMIN GOVERNANCE (Pending Invites & Automation Failures)
+    // 6. OWNER & ADMIN GOVERNANCE (Pending Invites)
     if (['OWNER_OVERVIEW', 'ADMIN_OVERVIEW'].includes(perspective)) {
       const gov = await this.loadGovernanceSignals(wsId, boundaries);
       if (gov.pendingInvites > 0) {
@@ -852,26 +852,6 @@ export class SmartActionCenterService {
           workspaceId: wsId,
           resourceScope: 'WORKSPACE',
           canDismiss: true,
-        });
-      }
-      if (gov.failedAutomations > 0) {
-        items.push({
-          actionKey: `automations:failed:${wsId}`,
-          sourceModule: 'AUTOMATIONS',
-          sourceResourceId: wsId,
-          title: `${gov.failedAutomations} Recent Automation Failure${gov.failedAutomations === 1 ? '' : 's'}`,
-          description: 'Workflow rules encountered execution errors this week.',
-          category: 'CRITICAL',
-          priorityScore: 155,
-          reason: 'Failed workflow automation runs',
-          reasons: ['Automation failure'],
-          deadline: null,
-          status: 'FAILED',
-          destinationHref: '/automations',
-          availableActions: ['OPEN', 'SNOOZE'],
-          workspaceId: wsId,
-          resourceScope: 'WORKSPACE',
-          canDismiss: false,
         });
       }
     }
@@ -1133,24 +1113,15 @@ export class SmartActionCenterService {
     boundaries: ReturnType<typeof resolveWorkspaceTimeBoundaries>,
   ) {
     try {
-      const [pendingInvites, failedAutomations] = await Promise.all([
-        this.prisma.invitation.count({ where: { workspaceId: wsId, status: 'PENDING' } }),
-        this.prisma.automationExecution.count({
-          where: {
-            workspaceId: wsId,
-            status: 'FAILED',
-            createdAt: { gte: boundaries.startOfWeekUtc },
-          },
-        }),
-      ]);
-      return { pendingInvites, failedAutomations };
+      const pendingInvites = await this.prisma.invitation.count({ where: { workspaceId: wsId, status: 'PENDING' } });
+      return { pendingInvites };
     } catch {
       const pendingInvites = this.devStore
         ? Array.from(this.devStore.invitations.values()).filter(
             (i) => i.workspaceId === wsId && i.status === 'PENDING',
           ).length
         : 0;
-      return { pendingInvites, failedAutomations: 0 };
+      return { pendingInvites };
     }
   }
 

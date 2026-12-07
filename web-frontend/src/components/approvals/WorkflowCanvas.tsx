@@ -283,8 +283,6 @@ function NodeForm({ node, graph, onChange, options, allowClient }: { node: Graph
       return <div className="space-y-4">{name}<Label text="Comment" hint="{{task_title}}, {{task_key}} and {{attempt}} are filled in"><textarea rows={4} className={area} value={c.content || ''} onChange={(e) => set({ content: e.target.value })} maxLength={2000} /></Label></div>;
     case 'UPDATE_FIELD':
       return <div className="space-y-4">{name}<Label text="Custom field"><Picker label="Custom field" multiple={false} options={options.fields.filter((f) => f.key.startsWith('cf:')).map((f) => ({ id: f.key.slice(3), name: f.label }))} value={c.customFieldId ? [c.customFieldId] : []} onChange={([customFieldId]) => set({ customFieldId })} /></Label><Label text="Value"><input className={field} value={c.value || ''} onChange={(e) => set({ value: e.target.value })} /></Label></div>;
-    case 'TRIGGER_AUTOMATION':
-      return <div className="space-y-4">{name}<Label text="Automation"><Picker label="Automation" multiple={false} options={options.automations} value={c.ruleId ? [c.ruleId] : []} onChange={([ruleId]) => set({ ruleId })} placeholder={options.automations.length ? 'Choose' : 'There is no active automation'} /></Label></div>;
     default:
       return <div className="space-y-4">{name}{node.type === 'COMPLETE_TASK' && <p className="text-sm text-muted-foreground">The task is completed after the final approval, wherever this step stands.</p>}</div>;
   }

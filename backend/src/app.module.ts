@@ -43,8 +43,6 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { ClientsModule } from './modules/clients/clients.module';
 import { ApprovalsModule } from './modules/approvals/approvals.module';
 import { WorkloadModule } from './modules/workload/workload.module';
-import { AutomationsModule } from './modules/automations/automations.module';
-import { AutomationRegistryModule } from './modules/automations/foundation/automation-foundation.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { DashboardsModule } from './modules/dashboards/dashboards.module';
 import { ReportsModule } from './modules/reports/reports.module';
@@ -113,8 +111,6 @@ import { AiModule } from './modules/ai/ai.module';
     ClientsModule,
     ApprovalsModule,
     WorkloadModule,
-    AutomationRegistryModule,
-    AutomationsModule,
     AnalyticsModule,
     DashboardsModule,
     ReportsModule,

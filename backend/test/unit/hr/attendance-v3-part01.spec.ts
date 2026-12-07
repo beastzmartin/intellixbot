@@ -1,5 +1,5 @@
 import { ForbiddenException } from '@nestjs/common';
-import { AttendanceAutomationService, ATTENDANCE_CENTRAL_WALLET_POLICY_REF } from '../../../src/modules/hr/services/attendance-automation.service';
+import { AttendanceAutomationService } from '../../../src/modules/hr/services/attendance-automation.service';
 import { AttendanceChannelsService } from '../../../src/modules/hr/services/attendance-channels.service';
 import { AttendanceReconciliationService } from '../../../src/modules/hr/services/attendance-reconciliation.service';
 import { AttendanceService } from '../../../src/modules/hr/services/attendance.service';
@@ -11,7 +11,6 @@ import { SaasSeedService } from '../../../src/modules/saas/core/saas-seed.servic
 import { computeAttendanceSummary } from '../../../src/modules/dashboards/helpers/dashboard-metrics.helper';
 import { DashboardStatisticsService } from '../../../src/modules/dashboards/services/dashboard-statistics.service';
 import { PermissionKey, PermissionScope } from '../../../src/modules/rbac/constants/permissions.constant';
-import { AutomationCapabilityRegistry } from '../../../src/modules/automations/foundation/capability-registry';
 
 describe('Attendance 3.0 Part 01 Core Stabilization, Security & Data Integrity (Unit)', () => {
   describe('1. Secure Attendance Capture Engine & LocationOperationsService', () => {
@@ -828,13 +827,6 @@ describe('Attendance 3.0 Part 01 Core Stabilization, Security & Data Integrity (
         response: expect.objectContaining({ code: 'FEATURE_NOT_AVAILABLE' }),
       });
 
-      // DEC-215: verified stays false
-      const capReg = new AutomationCapabilityRegistry();
-      const auto = new AttendanceAutomationService({} as any, {} as any, {} as any, {} as any, undefined, undefined, capReg);
-      auto.onModuleInit();
-      const sendCap = capReg.get('attendance.action.send_notification', 1)!;
-      expect(capReg.staticUnavailability(sendCap)).toContain('BILLING_CONTRACT_MISSING');
-      expect(ATTENDANCE_CENTRAL_WALLET_POLICY_REF).toContain('attendance');
     });
   });
 });

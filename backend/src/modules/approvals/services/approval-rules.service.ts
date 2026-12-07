@@ -115,9 +115,8 @@ export class ApprovalRulesService {
     await this.needView(userId, workspaceId);
     const fields = await this.context.fields(workspaceId, true);
     const ws = await this.prisma.workspace.findUnique({ where: { id: workspaceId }, select: { organizationId: true } });
-    const [roles, automations, teams, templates] = await Promise.all([
+    const [roles, teams, templates] = await Promise.all([
       this.prisma.role.findMany({ where: { OR: [{ workspaceId }, { workspaceId: null, isSystemRole: true, scope: 'WORKSPACE' }] }, select: { key: true, name: true }, orderBy: { name: 'asc' } }),
-      this.prisma.automationRule.findMany({ where: { workspaceId, status: 'ACTIVE' }, select: { id: true, name: true } }),
       ws?.organizationId
         ? this.prisma.team.findMany({
             where: {
@@ -137,7 +136,6 @@ export class ApprovalRulesService {
       operators: OPERATORS,
       approverTypes: TYPE_LABEL,
       roles: [...new Map(roles.map((r) => [r.key, r])).values()],
-      automations,
       teams,
       recurring: templates.map((t) => ({ id: t.id, name: `${t.taskKey} ${t.title}` })),
       members: await this.context.members(workspaceId),
@@ -289,7 +287,7 @@ export class ApprovalRulesService {
     for (const side of ['include', 'exclude'] as const)
       def.scope[side].forEach((f, i) => f.condition?.field && check({ op: 'AND', items: [f.condition] }, `scope.${side}[${i}]`));
 
-    const need = { users: new Set<string>(), departments: new Set<string>(), statuses: new Set<string>(), projects: new Set<string>(), labels: new Set<string>(), fields: new Set<string>(), roles: new Set<string>(), automations: new Set<string>() };
+    const need = { users: new Set<string>(), departments: new Set<string>(), statuses: new Set<string>(), projects: new Set<string>(), labels: new Set<string>(), fields: new Set<string>(), roles: new Set<string>() };
     const refs = (list: any[] | undefined) => (list || []).forEach((r) => {
       (r.userIds || []).forEach((x: string) => need.users.add(x));
       (r.departmentIds || []).forEach((x: string) => need.departments.add(x));
@@ -300,7 +298,6 @@ export class ApprovalRulesService {
       if (['ADD_TAG', 'REMOVE_TAG'].includes(type) && c?.labelId) need.labels.add(c.labelId);
       if (type === 'UPDATE_FIELD' && c?.customFieldId) need.fields.add(c.customFieldId);
       if (type === 'ASSIGN_TASK' && c?.userId) need.users.add(c.userId);
-      if (type === 'TRIGGER_AUTOMATION' && c?.ruleId) need.automations.add(c.ruleId);
     };
     for (const n of graph.nodes) {
       refs(n.config?.approvers);
@@ -329,7 +326,6 @@ export class ApprovalRulesService {
       missing(need.labels, async (ids) => (await this.prisma.label.findMany({ where: { workspaceId, id: { in: ids } }, select: { id: true } })).map((x) => x.id), 'tags', 'A chosen tag does not exist.'),
       missing(need.fields, async (ids) => (await this.prisma.customField.findMany({ where: { workspaceId, id: { in: ids }, isArchived: false }, select: { id: true } })).map((x) => x.id), 'customFields', 'A chosen custom field is archived or does not exist.'),
       missing(need.roles, async (keys) => (await this.prisma.role.findMany({ where: { key: { in: keys }, OR: [{ workspaceId }, { workspaceId: null, isSystemRole: true }] }, select: { key: true } })).map((x) => x.key), 'roles', 'A chosen role does not exist.'),
-      missing(need.automations, async (ids) => (await this.prisma.automationRule.findMany({ where: { workspaceId, id: { in: ids }, archivedAt: null }, select: { id: true } })).map((x) => x.id), 'automations', 'A chosen automation does not exist.'),
     ]);
     // Steps before the final approval must not finish the task by the back door
     const done = new Set((await this.prisma.taskStatus.findMany({ where: { workspaceId, category: 'DONE' }, select: { id: true } })).map((x) => x.id));

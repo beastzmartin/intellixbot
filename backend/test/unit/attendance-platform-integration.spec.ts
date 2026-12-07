@@ -1,8 +1,6 @@
 import { Prisma } from '@prisma/client';
-import { AttendanceAutomationService, ATTENDANCE_AUTOMATION_CAPABILITIES, ATTENDANCE_CENTRAL_WALLET_POLICY_REF } from '../../src/modules/hr/services/attendance-automation.service';
+import { AttendanceAutomationService } from '../../src/modules/hr/services/attendance-automation.service';
 import { AttendanceService } from '../../src/modules/hr/services/attendance.service';
-import { AutomationCapabilityRegistry } from '../../src/modules/automations/foundation/capability-registry';
-import { AutomationExecutorRegistry } from '../../src/modules/automations/runtime/runtime.types';
 import { channelRouterRegistry } from '../../src/modules/integrations-hub/core/channel-router.registry';
 import { NotificationDeliveryService } from '../../src/modules/notifications/services/notification-delivery.service';
 import { EntitlementsService, WorkspaceEntitlements } from '../../src/modules/saas/core/entitlements.service';
@@ -394,43 +392,7 @@ describe('Attendance 2.0 Platform Ecosystem Integration (Unit)', () => {
     });
   });
 
-  describe('AttendanceAutomationService capability registration & sweep dedupe', () => {
-    it('registers Central Wallet policy, all 10 Attendance triggers, and 2 actions on module init', () => {
-      const capReg = new AutomationCapabilityRegistry();
-      const execReg = new AutomationExecutorRegistry();
-      const svc = new AttendanceAutomationService(
-        {} as any,
-        {} as any,
-        {} as any,
-        {} as any,
-        undefined,
-        undefined,
-        capReg,
-        execReg,
-        undefined,
-      );
-
-      svc.onModuleInit();
-
-      const triggers = ATTENDANCE_AUTOMATION_CAPABILITIES.filter((c) => c.kind === 'TRIGGER');
-      expect(triggers).toHaveLength(10);
-      for (const t of triggers) {
-        expect(capReg.get(t.key, 1)).toBeDefined();
-      }
-      const sendCap = capReg.get('attendance.action.send_notification', 1)!;
-      expect(sendCap).toMatchObject({
-        billing: expect.objectContaining({
-          mode: 'PER_USE',
-          meterKey: 'attendance_automation_actions',
-          chargeabilityPolicyRef: ATTENDANCE_CENTRAL_WALLET_POLICY_REF,
-        }),
-      });
-      expect(capReg.staticUnavailability(sendCap)).toEqual(['BILLING_CONTRACT_MISSING']);
-      const flagCap = capReg.get('attendance.action.flag_exception', 1)!;
-      expect(capReg.staticUnavailability(flagCap)).toEqual([]);
-      expect(execReg.get('attendance.action.send_notification', 1)).toBeDefined();
-      expect(execReg.get('attendance.action.flag_exception', 1)).toBeDefined();
-    });
+  describe('AttendanceAutomationService sweep dedupe', () => {
 
     it('deduplicates repeated-exception sweep emissions via OutboxEvent existence check', async () => {
       const seen = new Set<string>();

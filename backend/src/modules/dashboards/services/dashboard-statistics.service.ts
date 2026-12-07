@@ -645,7 +645,7 @@ export class DashboardStatisticsService implements OnModuleInit {
       query.endDate,
     );
 
-    const { tasks: rawTasks, projects, departments, members, employees, clientCount, pendingInvites, approvals, clientApprovals, activeAutomations, failedAutomations, recentActivity, todayAttendance, todayLeaves, unconfiguredAlerts } =
+    const { tasks: rawTasks, projects, departments, members, employees, clientCount, pendingInvites, approvals, clientApprovals, recentActivity, todayAttendance, todayLeaves, unconfiguredAlerts } =
       await this.fetchWorkspaceOperationalDataset(secCtx, boundaries, query, isOwnerView);
 
     const tasks = applyGlobalFiltersToTasks(rawTasks, query, boundaries);
@@ -667,7 +667,6 @@ export class DashboardStatisticsService implements OnModuleInit {
     const unavailableModules: Array<{ module: string; reason: string }> = [];
     if (!hasMod('attendance')) unavailableModules.push({ module: 'attendance', reason: 'MODULE_DISABLED' });
     if (!hasMod('clients')) unavailableModules.push({ module: 'clients', reason: 'MODULE_DISABLED' });
-    if (!hasMod('automation')) unavailableModules.push({ module: 'automation', reason: 'MODULE_DISABLED' });
 
     const canViewBilling =
       isOwnerView && (secCtx.isOwner || hasPerm('workspace.billing.view') || hasPerm('billing.manage'));
@@ -713,15 +712,6 @@ export class DashboardStatisticsService implements OnModuleInit {
         title: `${taskMetrics.unassignedTasks} unassigned task${taskMetrics.unassignedTasks === 1 ? '' : 's'}`,
         detail: 'Unassigned items need owner or member allocation.',
         href: '/my-tasks?filter=unassigned',
-      });
-    }
-    if (failedAutomations > 0) {
-      alerts.push({
-        id: 'failed_automations',
-        severity: 'ERROR',
-        title: `${failedAutomations} automation execution failure${failedAutomations === 1 ? '' : 's'}`,
-        detail: 'Check workflow automation logs for failed triggers.',
-        href: '/automations',
       });
     }
     alerts.push(...unconfiguredAlerts);
@@ -779,9 +769,6 @@ export class DashboardStatisticsService implements OnModuleInit {
         recentActivity: (await maskFieldActivity(this.prisma, secCtx.userId, secCtx.workspaceId, recentActivity as any[])).slice(0, 12),
         attendanceSummary,
         operationsHealth: {
-          automations: hasMod('automation')
-            ? { available: true, activeRules: activeAutomations, failedExecutionsRecent: failedAutomations }
-            : { available: false, reason: 'MODULE_DISABLED' },
           integrations: workspace.integrationHealth,
         },
         billingSummary,
@@ -1825,8 +1812,6 @@ export class DashboardStatisticsService implements OnModuleInit {
         pendingInvites,
         approvals,
         clientApprovals,
-        activeAutomations,
-        failedAutomations,
         recentActivity,
         todayAttendance,
         todayLeaves,
@@ -1883,18 +1868,6 @@ export class DashboardStatisticsService implements OnModuleInit {
             where: { workspaceId: wsId, status: 'AWAITING_CLIENT_APPROVAL' },
           })
           : Promise.resolve(0),
-        hasMod('automation')
-          ? this.prisma.automationRule.count({ where: { workspaceId: wsId, status: 'ACTIVE' } })
-          : Promise.resolve(0),
-        hasMod('automation')
-          ? this.prisma.automationExecution.count({
-            where: {
-              workspaceId: wsId,
-              status: 'FAILED',
-              createdAt: { gte: boundaries.startOfWeekUtc },
-            },
-          })
-          : Promise.resolve(0),
         this.prisma.taskActivity.findMany({
           where: { workspaceId: wsId },
           include: { actor: { select: { id: true, displayName: true, avatarUrl: true } } },
@@ -1931,8 +1904,6 @@ export class DashboardStatisticsService implements OnModuleInit {
         pendingInvites,
         approvals,
         clientApprovals,
-        activeAutomations,
-        failedAutomations,
         recentActivity,
         todayAttendance,
         todayLeaves,
@@ -1990,8 +1961,6 @@ export class DashboardStatisticsService implements OnModuleInit {
           pendingInvites,
           approvals: [],
           clientApprovals: 0,
-          activeAutomations: 0,
-          failedAutomations: 0,
           recentActivity: [],
           todayAttendance,
           todayLeaves,

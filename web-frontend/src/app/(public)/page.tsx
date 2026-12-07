@@ -31,7 +31,7 @@ export default function HomePage() {
           ['Tasks and projects', 'Lists, boards, calendars, checklists, dependencies, approvals, and proof of completion.'],
           ['Attendance and leave', 'Check-in and check-out, leave requests, and attendance records for each employee.'],
           ['People and roles', 'Invite employees and clients, and decide exactly what each person can see and do.'],
-          ['Reports and automations', 'Build reports on real records and let routine steps run by themselves.'],
+          ['Reports', 'Build reports on real records and share them on a schedule.'],
         ]}
       />
       <section className="border-t border-border bg-surface">

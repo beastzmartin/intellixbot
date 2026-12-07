@@ -1,5 +1,4 @@
 import { Global, Module, forwardRef } from '@nestjs/common';
-import { AutomationsModule } from '../automations/automations.module';
 import { CustomFieldsModule } from '../custom-fields/custom-fields.module';
 import { EventsModule } from '../events/events.module';
 import { LabelsModule } from '../labels/labels.module';
@@ -24,7 +23,7 @@ import { ApproverResolverService } from './services/approver-resolver.service';
 /** Global, because every module that can move a task forward asks the gate. */
 @Global()
 @Module({
-  imports: [RbacModule, EventsModule, forwardRef(() => TasksModule), forwardRef(() => ProjectsModule), forwardRef(() => AutomationsModule), LabelsModule, CustomFieldsModule],
+  imports: [RbacModule, EventsModule, forwardRef(() => TasksModule), forwardRef(() => ProjectsModule), LabelsModule, CustomFieldsModule],
   controllers: [ApprovalsController, ApprovalRulesController, HierarchyController],
   providers: [
     ApprovalsService,
