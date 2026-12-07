@@ -1,3 +1,13 @@
+# AI Agent Handoff Brief — 2026-12-07 (Automation Studio Part 1: Quick Rules)
+
+## State
+- Branch `feat/automation-studio-redesign` adds Quick Rules (DEC-301). Read `docs/architecture/AUTOMATION_STUDIO_PART_01_HANDOFF.md` first. Not deployed (brief says not to).
+- Migration `20270111000000_automation_quick_rules` is additive (4 new tables). Applied only to the local disposable test DB.
+- The worktree now has its own `backend/node_modules` (it was a symlink to the main checkout's, so `prisma generate` here overwrote the main checkout's client; never symlink it again).
+- Part 2 (messaging, webhooks, integrations, analytics, billing limits, admin controls) has not started.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-07 (Automations module removed)
 
 ## State

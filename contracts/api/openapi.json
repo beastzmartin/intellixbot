@@ -59966,6 +59966,720 @@
           }
         ]
       }
+    },
+    "/api/v1/workspaces/{workspaceId}/automations/catalog": {
+      "get": {
+        "operationId": "AutomationsController_catalog",
+        "summary": "Triggers, actions, fields and operators (with availability)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/automations/examples": {
+      "get": {
+        "operationId": "AutomationsController_examples",
+        "summary": "Starter rules",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/automations/options": {
+      "get": {
+        "operationId": "AutomationsController_options",
+        "summary": "Members, statuses, task lists and departments for the editor",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/automations/runs": {
+      "get": {
+        "operationId": "AutomationsController_runs",
+        "summary": "Run history",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ruleId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "triggerKey",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "runId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/automations/runs/{runId}": {
+      "get": {
+        "operationId": "AutomationsController_run",
+        "summary": "One run with conditions and action timeline",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "runId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/automations": {
+      "get": {
+        "operationId": "AutomationsController_list",
+        "summary": "Rules with counts",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "module",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "AutomationsController_create",
+        "summary": "Create a switched-off draft (optionally from an example)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAutomationRuleDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/automations/{ruleId}": {
+      "get": {
+        "operationId": "AutomationsController_get",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ruleId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "AutomationsController_update",
+        "summary": "Save the draft (the live version is unchanged until published)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ruleId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAutomationRuleDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "AutomationsController_remove",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ruleId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/automations/{ruleId}/versions": {
+      "get": {
+        "operationId": "AutomationsController_versions",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ruleId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/automations/{ruleId}/publish": {
+      "post": {
+        "operationId": "AutomationsController_publish",
+        "summary": "Validate and publish the draft as a new version",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ruleId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishAutomationRuleDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/automations/{ruleId}/activate": {
+      "post": {
+        "operationId": "AutomationsController_activate",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ruleId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/automations/{ruleId}/pause": {
+      "post": {
+        "operationId": "AutomationsController_pause",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ruleId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/automations/{ruleId}/duplicate": {
+      "post": {
+        "operationId": "AutomationsController_duplicate",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ruleId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/automations/{ruleId}/test": {
+      "post": {
+        "operationId": "AutomationsController_test",
+        "summary": "Dry run without side effects",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ruleId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestAutomationRuleDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/automations/{ruleId}/archive": {
+      "post": {
+        "operationId": "AutomationsController_archive",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ruleId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/automations/{ruleId}/restore": {
+      "post": {
+        "operationId": "AutomationsController_restore",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ruleId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
     }
   },
   "info": {
@@ -78394,6 +79108,73 @@
         "required": [
           "service"
         ]
+      },
+      "CreateAutomationRuleDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "object"
+          },
+          "definition": {
+            "type": "object"
+          },
+          "exampleId": {
+            "type": "string"
+          }
+        }
+      },
+      "PublishAutomationRuleDto": {
+        "type": "object",
+        "properties": {
+          "activate": {
+            "type": "boolean",
+            "description": "Turn the rule on after publishing"
+          }
+        }
+      },
+      "UpdateAutomationRuleDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "object"
+          },
+          "definition": {
+            "type": "object"
+          },
+          "expectedRevision": {
+            "type": "number"
+          }
+        }
+      },
+      "TestAutomationRuleDto": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "description": "Real task, idea or approval to test against (read only)"
+          },
+          "sample": {
+            "type": "object",
+            "description": "Sample values for trigger fields"
+          },
+          "changed": {
+            "description": "Fields to treat as changed",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "definition": {
+            "type": "object",
+            "description": "Unsaved definition to test instead of the saved draft"
+          }
+        }
       }
     }
   }

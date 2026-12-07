@@ -578,6 +578,7 @@ model Workspace {
   hrmsPolicyExceptions         HrmsPolicyException[]
   hrmsTeamTransferRequests     HrmsTeamTransferRequest[]
   hrmsAutomationRunLogs        HrmsAutomationRunLog[]
+  automationRules              AutomationRule[]
   attendanceRecords            AttendanceRecord[]
   attendancePunchEvents        AttendancePunchEvent[]
   attendanceQrTerminals        AttendanceQrTerminal[]
@@ -10289,4 +10290,129 @@ model HrmsEmployeeAvailability {
   @@unique([workspaceId, employeeId])
   @@index([workspaceId, employeeId])
   @@map("hrms_employee_availability")
+}
+
+
+// ---------------------------------------------------------------- Automation Studio: Quick Rules (DEC-301)
+
+/// One When → If → Then rule. `draft` is what the editor shows; runs always use a published version.
+model AutomationRule {
+  id                 String    @id @default(uuid())
+  workspaceId        String    @map("workspace_id")
+  name               String
+  description        String?
+  /// DRAFT (never published), ACTIVE, PAUSED, ERROR, ARCHIVED
+  status             String    @default("DRAFT")
+  /// Editor copy of the definition; may differ from the published version
+  draft              Json
+  draftRevision      Int       @default(1) @map("draft_revision")
+  /// Trigger of the published version, for fast event matching
+  triggerKey         String?   @map("trigger_key")
+  publishedVersionId String?   @map("published_version_id")
+  publishedVersion   Int?      @map("published_version")
+  /// Rule acts with the permissions of this person (re-checked at every action)
+  ownerId            String    @map("owner_id")
+  createdById        String    @map("created_by_id")
+  updatedById        String?   @map("updated_by_id")
+  /// Why the rule is in ERROR, in plain words
+  errorReason        String?   @map("error_reason")
+  /// Schedule triggers: next time the rule fires
+  nextFireAt         DateTime? @map("next_fire_at")
+  totalRuns          Int       @default(0) @map("total_runs")
+  lastRunAt          DateTime? @map("last_run_at")
+  lastRunStatus      String?   @map("last_run_status")
+  archivedAt         DateTime? @map("archived_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  versions  AutomationRuleVersion[]
+  runs      AutomationRun[]
+
+  @@index([workspaceId, status])
+  @@index([status, triggerKey])
+  @@index([status, nextFireAt])
+  @@map("automation_rules")
+}
+
+/// Immutable published definition. Runs record the version they used.
+model AutomationRuleVersion {
+  id            String   @id @default(uuid())
+  ruleId        String   @map("rule_id")
+  version       Int
+  definition    Json
+  publishedById String   @map("published_by_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  rule AutomationRule  @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  runs AutomationRun[]
+
+  @@unique([ruleId, version])
+  @@map("automation_rule_versions")
+}
+
+/// One execution of a rule version for one trigger occurrence.
+model AutomationRun {
+  id               String    @id @default(uuid())
+  workspaceId      String    @map("workspace_id")
+  ruleId           String    @map("rule_id")
+  versionId        String    @map("version_id")
+  /// LIVE or TEST (tests never have side effects and are not queued)
+  mode             String    @default("LIVE")
+  /// QUEUED, RUNNING, WAITING, SUCCEEDED, SKIPPED, PARTIAL, FAILED, CANCELLED
+  status           String    @default("QUEUED")
+  /// Same occurrence twice → one run (event id, schedule slot or task+day)
+  dedupeKey        String    @map("dedupe_key")
+  triggerKey       String    @map("trigger_key")
+  triggerEventId   String?   @map("trigger_event_id")
+  resourceType     String?   @map("resource_type")
+  resourceId       String?   @map("resource_id")
+  correlationId    String    @map("correlation_id")
+  causationEventId String?   @map("causation_event_id")
+  chainDepth       Int       @default(0) @map("chain_depth")
+  /// Trigger variables at the time of the event (sensitive values redacted)
+  context          Json      @default("{}")
+  /// Each condition with its result and the reason
+  conditionResults Json      @default("[]") @map("condition_results")
+  /// Index of the next action to run
+  cursor           Int       @default(0)
+  wakeAt           DateTime? @map("wake_at")
+  leaseOwner       String?   @map("lease_owner")
+  leaseUntil       DateTime? @map("lease_until")
+  error            String?
+  startedAt        DateTime? @map("started_at")
+  finishedAt       DateTime? @map("finished_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  rule    AutomationRule        @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  version AutomationRuleVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  steps   AutomationRunStep[]
+
+  @@unique([ruleId, dedupeKey])
+  @@index([workspaceId, createdAt])
+  @@index([status, wakeAt])
+  @@index([ruleId, createdAt])
+  @@map("automation_runs")
+}
+
+/// One action of a run. SUCCEEDED steps are never repeated by a retry.
+model AutomationRunStep {
+  id         String    @id @default(uuid())
+  runId      String    @map("run_id")
+  index      Int
+  actionId   String    @map("action_id")
+  actionKey  String    @map("action_key")
+  /// PENDING, RUNNING, SUCCEEDED, FAILED, SKIPPED, WAITING, UNKNOWN (outcome not known: reconcile before retry)
+  status     String    @default("PENDING")
+  attempts   Int       @default(0)
+  output     Json?
+  error      String?
+  startedAt  DateTime? @map("started_at")
+  finishedAt DateTime? @map("finished_at")
+
+  run AutomationRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, index])
+  @@map("automation_run_steps")
 }

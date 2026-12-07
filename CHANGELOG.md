@@ -6,6 +6,10 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Added (Automation Studio Part 1: Quick Rules — 2026-12-07, DEC-301, not deployed)
+- **Backend**: `modules/automations` with a trigger/action catalog (15 available triggers, 14 actions; CRM, WhatsApp, commerce and Part 2 items listed as unavailable), condition evaluation with plain explanations, draft and published versions, publish/activate/pause/duplicate/archive/restore/delete, dry-run testing (`runSimulated`), run history, a polling worker with leases, retries, waits, cooldowns, run limits, loop protection, schedule and due-date sweeps. Migration `20270111000000_automation_quick_rules` (4 new tables). Permissions `automation.read/create/edit/test/activate/history/delete/messaging`; notification event `automation.message`; idea events now carry the action.
+- **Web**: `/automations` (My rules, Examples, Run history), `/automations/new` and `/automations/{id}` rule editor (When / If / Then, live summary, variable picker, timing and safety settings, test panel, unsaved-change protection).
+
 ### Removed (Automations module — 2026-12-07, owner request, DEC-300)
 - **Backend**: `modules/automations` (rules, Studio runtime, governance, channel and domain packs), AI automation actions, Studio capability registration in Attendance and HRMS services, approval action `TRIGGER_AUTOMATION`, automation dashboard and report metrics, `automation` workspace module, `automation.read/manage` and platform `automations.*` permissions, `automations_max`, `automation_runs` and `attendance_automation_actions` billing keys, the `AUTOMATION` wallet spend scope, `automation.failed`/`automation.message` notification events.
 - **Database**: migration `20270110000000_remove_automations` drops 13 `automation_*` tables and their usage rates, counters and spend controls. The deploy backup is the only copy afterwards.

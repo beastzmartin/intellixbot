@@ -65,7 +65,7 @@ describe('Prompt 3: Notification Event Aliases, Privacy Intersections, & Outbox 
 
       expect(workload?.isImplemented).toBe(false);
       expect(permChanged?.isImplemented).toBe(false);
-      expect(CORE_NOTIFICATION_EVENTS.some((e) => e.eventKey.startsWith('automation.'))).toBe(false);
+      expect(CORE_NOTIFICATION_EVENTS.find((e) => e.eventKey === 'automation.message')?.isImplemented).toBe(true);
       expect(clientAccepted?.isImplemented).toBe(true);
       expect(clientTaskReq?.isImplemented).toBe(true);
       expect(aiWarn?.isImplemented).not.toBe(false);

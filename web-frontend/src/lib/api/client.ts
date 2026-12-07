@@ -49,6 +49,7 @@ function isWorkspaceScopedEndpoint(endpoint: string): boolean {
     path.startsWith('/labels') ||
     path.startsWith('/views') ||
     path.startsWith('/approvals') ||
+    path.startsWith('/automations') ||
     path.startsWith('/clients') ||
     path.startsWith('/invitations') ||
     path.startsWith('/notifications') ||

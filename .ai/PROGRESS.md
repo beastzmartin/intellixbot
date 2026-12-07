@@ -1,5 +1,10 @@
 # Project Milestone Progress & Verification Record
 
+## Automation Studio Part 1 — Quick Rules (2026-12-07, DEC-301)
+- **Status**: **COMPLETED locally, not deployed** (brief: do not deploy). Handoff `docs/architecture/AUTOMATION_STUDIO_PART_01_HANDOFF.md` §8 has every check.
+- **Verification**: backend tsc 0; backend unit 68/69 suites (685/686; only pre-existing QR-005 fails); web tsc 0, tests 211/211, next build ok; mobile tsc 0, part8 77/77, permissions 306 match; API scenarios 20/20 on the local stack; browser Tests A, B, F on the built web app (desktop, 768, 375).
+- **Not run**: PostgreSQL e2e suites; WhatsApp, email, webhooks (Part 2).
+
 ## Automations module removed (2026-12-07, DEC-300)
 - **Status**: **COMPLETED** in code; backend, web and mobile no longer contain the Automations feature. Production had 1 rule, 0 runs, 0 executions, 0 templates before the drop.
 - **Verification**: backend `tsc --noEmit` 0 (src + tests); backend unit 67/68 suites pass — the one failure (`multi-workspace-rbac-hr.spec.ts`, leave overlap check before scope check) is in `leave.service.ts`, untouched here (last changed `c3f9eba`); web `tsc` 0, `npm test` 206/206; mobile `tsc` 0, part8 + part16 162/162, permissions drift OK; contract pruned of 54 automation paths and mobile types regenerated.

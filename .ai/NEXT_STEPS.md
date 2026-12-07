@@ -1,5 +1,9 @@
 # Prioritized Next Steps Queue
 
+## Automation Studio
+1. Owner review of Part 1 (Quick Rules) on the branch; deploying needs owner approval (backend migration + web).
+2. Part 2: messaging actions (email, WhatsApp via IntellixAPI bridge contract), webhooks, Integration Hub registry, gallery, analytics, plan limits, admin controls, manual step retry, run retention.
+
 ## After the Automations removal (DEC-300)
 1. Confirm on production that `/automations` is gone, dashboards load, approvals save, Attendance and HRMS sweeps run.
 2. Delete the leftover `automation` feature flag row in Super Admin flags if it still shows.

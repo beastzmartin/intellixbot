@@ -23,6 +23,6 @@ import { IdeasService } from './services/ideas.service';
     IdeaConversionService,
     IdeaAiService,
   ],
-  exports: [IdeaConversionService],
+  exports: [IdeaConversionService, IdeasService],
 })
 export class IdeasModule {}

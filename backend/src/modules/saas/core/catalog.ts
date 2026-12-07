@@ -40,6 +40,7 @@ export const ENTITLEMENT_CATALOG: EntitlementDefinition[] = [
   m('templates', 'Templates', 'Tasks'),
   m('checklists', 'Checklists', 'Tasks'),
   m('approvals', 'Approvals', 'Tasks'),
+  m('automation', 'Automations', 'Tasks'),
   m('time_tracking', 'Time Tracking', 'Tasks'),
   m('calendar', 'Calendar', 'Tasks'),
   m('reports', 'Reports', 'Tasks'),

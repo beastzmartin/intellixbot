@@ -1,5 +1,8 @@
 # Active Task Specification
 
+## Completed (2026-12-07): Automation Studio Part 1 — Quick Rules (`backend/` + `web-frontend/`)
+- **Status**: `COMPLETED` locally on `feat/automation-studio-redesign`, not deployed. Handoff `docs/architecture/AUTOMATION_STUDIO_PART_01_HANDOFF.md`; DEC-301.
+
 ## Completed (2026-12-07): Remove the Automations module (`backend/` + `web-frontend/` + `mobile-frontend/` + docs)
 - **Status**: `COMPLETED` on branch `feat/automation-studio-redesign`; see `.ai/PROGRESS.md` for verification and DEC-300 for scope.
 

@@ -269,3 +269,10 @@
 - **AUTO-REMOVED-002**: the `automation` feature flag row and plan terms that still list `automation` or `automations_max` stay in the database; nothing reads them. Clean them up in Super Admin if they show.
 - **AUTO-REMOVED-003**: `wallet_spend_controls` keeps its `rule_budgets`, `max_per_run_minor` columns (unused by the NOTIFICATION scope).
 - **AUTO-REMOVED-004**: merge conflicts expected with uncommitted work in the main checkout (dashboards, HR attendance automation, notifications registry, SaaS operations).
+
+## §76 Automation Studio Part 1 (2026-12-07, DEC-301)
+- **QR-001**: Skipped runs are stored for every event that does not match a rule's conditions; no retention or pruning yet (Part 2).
+- **QR-002**: FAILED and UNKNOWN steps cannot be retried by hand yet (Part 2); the run shows the reason.
+- **QR-003**: No plan limits on rules or runs; only the `automation` module gates access.
+- **QR-004**: Mobile has no Automations screens.
+- **QR-005**: `backend/test/unit/multi-workspace-rbac-hr.spec.ts` fails (leave overlap check runs before the scope check); pre-existing, unrelated.

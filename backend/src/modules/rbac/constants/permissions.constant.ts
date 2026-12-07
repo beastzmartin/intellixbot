@@ -27,6 +27,15 @@ export const PERMISSION_SCOPE_RANK: Record<PermissionScope, number> = {
  */
 export enum PermissionKey {
   // Phase 8 Permissions
+  // Automation Studio (DEC-301): one key per step a person can take with a rule
+  AUTOMATION_READ = 'automation.read',
+  AUTOMATION_CREATE = 'automation.create',
+  AUTOMATION_EDIT = 'automation.edit',
+  AUTOMATION_TEST = 'automation.test',
+  AUTOMATION_ACTIVATE = 'automation.activate',
+  AUTOMATION_HISTORY = 'automation.history',
+  AUTOMATION_DELETE = 'automation.delete',
+  AUTOMATION_MESSAGING = 'automation.messaging',
   APPROVAL_MANAGE = 'approval.manage',
   APPROVAL_READ = 'approval.read',
   APPROVAL_SUBMIT = 'approval.submit',
@@ -693,6 +702,16 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   def(PermissionKey.BILLING_DETAILS_UPDATE, 'Update Billing Details', 'Change legal name, tax ID, billing address and billing email', 'BILLING', 'Billing', 'Manage'),
   def(PermissionKey.BILLING_AI_REQUEST, 'Request AI Credits', 'Ask for more AI credits or a higher AI limit', 'BILLING', 'Billing', 'Manage'),
 
+  // Automation Studio
+  def(PermissionKey.AUTOMATION_READ, 'View Automations', 'Open automation rules and their summaries', 'TASK', 'Automations', 'View'),
+  def(PermissionKey.AUTOMATION_CREATE, 'Create Automations', 'Create new automation rules as drafts', 'TASK', 'Automations', 'Create'),
+  def(PermissionKey.AUTOMATION_EDIT, 'Edit Automations', 'Change, rename and duplicate automation rules', 'TASK', 'Automations', 'Edit'),
+  def(PermissionKey.AUTOMATION_TEST, 'Test Automations', 'Run a rule against sample data without side effects', 'TASK', 'Automations', 'Test'),
+  def(PermissionKey.AUTOMATION_ACTIVATE, 'Activate Automations', 'Publish, turn on and pause automation rules', 'TASK', 'Automations', 'Activate'),
+  def(PermissionKey.AUTOMATION_HISTORY, 'View Automation Runs', 'Open the run history of automation rules', 'TASK', 'Automations', 'History'),
+  def(PermissionKey.AUTOMATION_DELETE, 'Archive Automations', 'Archive and delete automation rules', 'TASK', 'Automations', 'Delete'),
+  def(PermissionKey.AUTOMATION_MESSAGING, 'Automation Messaging', 'Use actions that message people outside the rule owner', 'TASK', 'Automations', 'Messaging'),
+
   // Audit Logs & Settings
   def(PermissionKey.WORKLOAD_READ, 'Read Workload', 'Read workload figures of people and projects', 'WORKLOAD', 'Workload', 'View'),
   def(PermissionKey.ANALYTICS_READ, 'View Analytics', 'Read project, department and workspace analytics', 'REPORTS', 'Analytics', 'View'),
@@ -991,6 +1010,14 @@ export const WORKSPACE_ROLE_PERMISSIONS: Record<SystemRoleKey, PermissionKey[]> 
     PermissionKey.ARCHIVE_VIEW,
     PermissionKey.TRASH_VIEW,
     PermissionKey.WORKSPACES_VIEW,
+    PermissionKey.AUTOMATION_READ,
+    PermissionKey.AUTOMATION_CREATE,
+    PermissionKey.AUTOMATION_EDIT,
+    PermissionKey.AUTOMATION_TEST,
+    PermissionKey.AUTOMATION_ACTIVATE,
+    PermissionKey.AUTOMATION_HISTORY,
+    PermissionKey.AUTOMATION_DELETE,
+    PermissionKey.AUTOMATION_MESSAGING,
     PermissionKey.DASHBOARD_VIEW,
     PermissionKey.WORKSPACE_READ,
     PermissionKey.WORKSPACE_UPDATE,
@@ -2137,6 +2164,7 @@ export type WorkspaceModuleKey =
   | 'leave'
   | 'hrms'
   | 'approvals'
+  | 'automation'
   | 'reports'
   | 'activity'
   | 'time_tracking'
@@ -2157,6 +2185,7 @@ export const ALL_WORKSPACE_MODULES: WorkspaceModuleKey[] = [
   'leave',
   'hrms',
   'approvals',
+  'automation',
   'reports',
   'activity',
   'time_tracking',
@@ -2186,6 +2215,7 @@ export const TEAM_DEFAULT_MODULES: WorkspaceModuleKey[] = [
   'templates',
   'checklists',
   'approvals',
+  'automation',
   'reports',
   'activity',
   'time_tracking',
@@ -2204,11 +2234,12 @@ export const ORGANIZATIONAL_ONLY_MODULES: WorkspaceModuleKey[] = [
   'leave',
   'hrms',
   'approvals',
+  'automation',
   'billing',
 ];
 
 export const MODULE_DEPENDENCY_WARNINGS: Record<string, string[]> = {
-  tasks: ['projects', 'checklists', 'time_tracking', 'reports', 'approvals'],
+  tasks: ['projects', 'checklists', 'time_tracking', 'reports', 'approvals', 'automation'],
   projects: ['clients', 'reports'],
   attendance: ['leave'],
   employees: ['attendance', 'leave', 'departments'],
@@ -2233,6 +2264,7 @@ export function getModuleForPermissionKey(permissionKey: string): WorkspaceModul
     return 'clients';
   }
   if (/^approval(_rule|_report|_audit)?\./.test(permissionKey)) return 'approvals';
+  if (permissionKey.startsWith('automation.')) return 'automation';
   if (permissionKey.startsWith('activity.')) return 'activity';
   if (permissionKey.startsWith('archive.') || permissionKey.startsWith('trash.')) return 'tasks';
   if (permissionKey.startsWith('reports.') || permissionKey.startsWith('analytics.')) return 'reports';
