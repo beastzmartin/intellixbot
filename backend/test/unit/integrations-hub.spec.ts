@@ -8,8 +8,12 @@ import {
   SyncTask,
   buildEvent,
   decide,
+  eventChanges,
   eventIdFor,
+  instantForApi,
   normalizeSettings,
+  readEvent,
+  taskInputFromEvent,
 } from '../../src/modules/integrations-hub/google/calendar-event.builder';
 import { SseParser, summarizeToolResult } from '../../src/modules/integrations-hub/mcp/mcp-client';
 import { McpConnectionsService } from '../../src/modules/integrations-hub/mcp/mcp-connections.service';
@@ -204,5 +208,110 @@ describe('Integrations hub — reliability helpers', () => {
     const body = Buffer.from('{"entry":[]}');
     const sig = crypto.createHmac('sha256', 'secret').update(body).digest('hex');
     expect(sig).toHaveLength(64);
+  });
+});
+
+describe('Integrations hub — Google Calendar to tasks', () => {
+  const s = normalizeSettings({});
+  const ws = new Set(['w1']);
+  const now = new Date('2030-03-01T00:00:00Z');
+  const ctx = { settings: s, userTimeZone: 'Asia/Kolkata' };
+  const timed = (over: Record<string, unknown> = {}) => ({
+    id: 'ev1',
+    status: 'confirmed',
+    summary: '  Call the bank  ',
+    description: '<p>Ask about <b>fees</b></p>',
+    start: { dateTime: '2030-03-10T15:00:00+05:30', timeZone: 'Asia/Kolkata' },
+    end: { dateTime: '2030-03-10T16:00:00+05:30', timeZone: 'Asia/Kolkata' },
+    ...over,
+  });
+  const asEvent = (r: ReturnType<typeof readEvent>) => {
+    if (r.kind !== 'event') throw new Error(`expected an event, got ${r.kind}`);
+    return r;
+  };
+
+  it('imports and lets the person edit by default; filters never remove a task that came from Google', () => {
+    expect(s.importFromGoogle).toBe(true);
+    expect(s.importWorkspaceId).toBeNull();
+    expect(normalizeSettings({ importFromGoogle: false, importWorkspaceId: ' w1 ' })).toMatchObject({ importFromGoogle: false, importWorkspaceId: 'w1' });
+    const filtered = normalizeSettings({ projectIds: ['p9'], priorities: ['LOW'], includeOverdue: false });
+    expect(decide(task(), 'u1', filtered, ws, now, { importedFromGoogle: true })).toEqual({ sync: true });
+    // ...but completing, unassigning or leaving the workspace still takes it off the calendar
+    expect(decide(task({ statusCategory: 'DONE' }), 'u1', filtered, ws, now, { importedFromGoogle: true })).toMatchObject({ sync: false });
+    expect(decide(task({ assigneeIds: ['u2'] }), 'u1', filtered, ws, now, { importedFromGoogle: true })).toMatchObject({ sync: false });
+    expect(decide(task({ workspaceId: 'w9' }), 'u1', filtered, ws, now, { importedFromGoogle: true })).toMatchObject({ sync: false });
+  });
+
+  it('reads a timed event: the end is the deadline, the length becomes the estimate', () => {
+    const e = asEvent(readEvent(timed(), 'UTC'));
+    expect(e).toMatchObject({ id: 'ev1', title: 'Call the bank', allDay: false, minutes: 60, timeZone: 'Asia/Kolkata', managedTaskId: null });
+    expect(e.due?.toISOString()).toBe('2030-03-10T10:30:00.000Z');
+    expect(e.description).toBe('Ask about fees');
+    expect(taskInputFromEvent(e)).toEqual({
+      title: 'Call the bank',
+      description: 'Ask about fees',
+      dueDate: '2030-03-10T10:30:00.000+00:00',
+      isAllDay: false,
+      dueTimezone: 'Asia/Kolkata',
+      estimatedMinutes: 60,
+    });
+  });
+
+  it('reads all-day, cancelled, repeating and untitled events', () => {
+    const allDay = asEvent(readEvent({ id: 'ev2', summary: 'Holiday', start: { date: '2030-03-12' }, end: { date: '2030-03-13' } }, 'Asia/Kolkata'));
+    expect(taskInputFromEvent(allDay)).toEqual({ title: 'Holiday', description: undefined, dueDate: '2030-03-12', isAllDay: true, dueTimezone: 'Asia/Kolkata' });
+    expect(readEvent({ id: 'ev3', status: 'cancelled', extendedProperties: { private: { intellixTaskId: 't1' } } }, 'UTC')).toEqual({ kind: 'cancelled', id: 'ev3', managedTaskId: 't1' });
+    expect(readEvent(timed({ recurrence: ['RRULE:FREQ=WEEKLY'] }), 'UTC')).toMatchObject({ kind: 'skip' });
+    expect(readEvent(timed({ recurringEventId: 'base' }), 'UTC')).toMatchObject({ kind: 'skip' });
+    expect(readEvent({ summary: 'no id' }, 'UTC')).toMatchObject({ kind: 'skip', id: null });
+    expect(readEvent(timed({ start: {}, end: {} }), 'UTC')).toMatchObject({ kind: 'skip' });
+    expect(asEvent(readEvent(timed({ summary: '' }), 'UTC')).title).toBe('(No title)');
+  });
+
+  it('never sends a midnight-UTC deadline in the date-only form the task parser would move to the default time', () => {
+    expect(instantForApi(new Date('2030-03-10T00:00:00Z'))).toBe('2030-03-10T00:00:00.000+00:00');
+  });
+
+  it('finds no change when the event was written from the task (the loop guard)', () => {
+    const t = task({ dueDate: new Date('2030-03-10T12:00:00Z') });
+    const built = buildEvent(t, { settings: s, userTimeZone: 'Asia/Kolkata', webUrl: 'https://app.test', connectionId: 'c1', now });
+    const back = asEvent(readEvent({ id: 'x', ...built.body }, 'UTC'));
+    expect(back.managedTaskId).toBe('t1');
+    expect(eventChanges(t, back, ctx)).toBeNull();
+
+    // Overdue prefix and all-day events round-trip too
+    const late = new Date('2030-04-01T00:00:00Z');
+    const overdue = buildEvent(t, { settings: s, userTimeZone: 'Asia/Kolkata', webUrl: 'https://app.test', connectionId: 'c1', now: late });
+    expect(eventChanges(t, asEvent(readEvent({ id: 'x', ...overdue.body }, 'UTC')), ctx)).toBeNull();
+    const day = task({ isAllDay: true, dueDate: new Date('2030-03-10T18:29:00Z') });
+    const dayEvent = buildEvent(day, { settings: s, userTimeZone: 'Asia/Kolkata', webUrl: 'https://app.test', connectionId: 'c1', now });
+    expect(eventChanges(day, asEvent(readEvent({ id: 'x', ...dayEvent.body }, 'UTC')), ctx)).toBeNull();
+
+    // A long title cut to fit Google is not an edit
+    const long = task({ title: 'x'.repeat(300) });
+    const cut = buildEvent(long, { settings: s, userTimeZone: 'UTC', webUrl: 'https://app.test', connectionId: 'c1', now });
+    expect(eventChanges(long, asEvent(readEvent({ id: 'x', ...cut.body }, 'UTC')), ctx)).toBeNull();
+  });
+
+  it('copies title, time, length and all-day edits made in Google', () => {
+    const t = task({ dueDate: new Date('2030-03-10T12:00:00Z') });
+    const built = buildEvent(t, { settings: s, userTimeZone: 'Asia/Kolkata', webUrl: 'https://app.test', connectionId: 'c1', now }).body;
+    expect(eventChanges(t, asEvent(readEvent({ id: 'x', ...built, summary: 'Prepare Q1 report' }, 'UTC')), ctx)).toEqual({ title: 'Prepare Q1 report' });
+    const moved = { ...built, start: { dateTime: '2030-03-11T09:00:00Z' }, end: { dateTime: '2030-03-11T10:00:00Z', timeZone: 'Asia/Kolkata' } };
+    expect(eventChanges(t, asEvent(readEvent({ id: 'x', ...moved }, 'UTC')), ctx)).toEqual({
+      dueDate: '2030-03-11T10:00:00.000+00:00',
+      isAllDay: false,
+      dueTimezone: 'Asia/Kolkata',
+      estimatedMinutes: 60,
+    });
+    const allDay = { ...built, start: { date: '2030-03-15' }, end: { date: '2030-03-16' } };
+    expect(eventChanges(t, asEvent(readEvent({ id: 'x', ...allDay }, 'UTC')), ctx)).toEqual({ dueDate: '2030-03-15', isAllDay: true, dueTimezone: 'Asia/Kolkata' });
+  });
+
+  it('tells the person in the event that edits flow back, unless import is off', () => {
+    const on = buildEvent(task(), { settings: s, userTimeZone: 'UTC', webUrl: 'https://app.test', connectionId: 'c1', now });
+    const off = buildEvent(task(), { settings: normalizeSettings({ importFromGoogle: false }), userTimeZone: 'UTC', webUrl: 'https://app.test', connectionId: 'c1', now });
+    expect(on.body.description).toContain('copied to the task');
+    expect(off.body.description).toContain('replaced at the next sync');
   });
 });

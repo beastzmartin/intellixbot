@@ -61,6 +61,10 @@ export class CalendarSettingsDto {
   @IsOptional() @IsBoolean() autoSync?: boolean;
   @IsOptional() @IsBoolean() removeCalendarOnDisconnect?: boolean;
   @IsOptional() @IsInt() @Min(5) @Max(480) defaultDurationMinutes?: number;
+  @ApiPropertyOptional({ description: 'Events added to the Intellix.Bot calendar in Google become tasks; title and time edits there update the task.', default: true })
+  @IsOptional() @IsBoolean() importFromGoogle?: boolean;
+  @ApiPropertyOptional({ type: String, nullable: true, description: 'Workspace for tasks made from Google events. Null: the only workspace in the sync filter, otherwise the workspace you used most recently.' })
+  @IsOptional() @IsString() @MaxLength(64) importWorkspaceId?: string | null;
 }
 
 export class SmtpSettingsDto {

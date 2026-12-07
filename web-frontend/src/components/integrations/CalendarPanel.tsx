@@ -134,7 +134,7 @@ export function CalendarPanel({ onChanged }: { onChanged?: () => void }) {
     return (
       <div className="space-y-5">
         <InlineNotice>
-          Intellix.Bot creates its own calendar called Intellix.Bot in your Google account and only writes there. It cannot see your other calendars or events.
+          Intellix.Bot creates its own calendar called Intellix.Bot in your Google account and works only there: your tasks appear on it, and events you add to it become tasks. It cannot see your other calendars or events.
         </InlineNotice>
         {!data.setup.configured && (
           <InlineNotice tone="warning">Google Calendar is not set up on this platform yet. A platform administrator adds its Google OAuth client under Super Admin, Integrations Hub, Policies.</InlineNotice>
@@ -233,6 +233,38 @@ export function CalendarPanel({ onChanged }: { onChanged?: () => void }) {
         </div>
       </Section>
 
+      <Section
+        title="From Google Calendar"
+        hint="Events you add to the Intellix.Bot calendar in Google become tasks assigned to you. Changing an event's title or time there updates its task. Deleting an event never deletes a task, and repeating events are not imported. Changes arrive within about two minutes."
+      >
+        <div className="divide-y divide-border">
+          <Toggle label="Create tasks from Google events" hint="Also copies title and time edits made in Google to the task" checked={form.importFromGoogle !== false} onChange={(v) => set('importFromGoogle', v)} />
+        </div>
+        {form.importFromGoogle !== false && (
+          <div className="mt-3">
+            <div className="mb-1.5 text-xs text-muted-foreground">Workspace for new tasks</div>
+            <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Workspace for new tasks">
+              {([[null, 'Automatic'] as [string | null, string], ...workspaces.map((w) => [w.id, w.name] as [string | null, string])]).map(([id, name]) => {
+                const on = (form.importWorkspaceId || null) === id;
+                return (
+                  <button
+                    key={id || 'auto'}
+                    type="button"
+                    role="radio"
+                    aria-checked={on}
+                    onClick={() => set('importWorkspaceId', id)}
+                    className={cn('h-7 rounded-md border px-2.5 text-xs transition-colors', on ? 'border-primary bg-primary/10 text-foreground' : 'border-border text-muted-foreground hover:bg-surface-hover')}
+                  >
+                    {name}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-1.5 text-xs text-muted-foreground">Automatic uses the workspace selected above when there is only one, otherwise the one you used last.</p>
+          </div>
+        )}
+      </Section>
+
       <Section title="Time and overdue tasks">
         <div className="grid gap-3 sm:grid-cols-2">
           <HubField label="Time zone" value={form.timezone || ''} onChange={(v) => set('timezone', v || null)} placeholder="Uses your profile time zone" hint="For example Asia/Kolkata" mono />
@@ -268,6 +300,8 @@ export function CalendarPanel({ onChanged }: { onChanged?: () => void }) {
                   markOverdue: form.markOverdue,
                   autoSync: form.autoSync,
                   removeCalendarOnDisconnect: form.removeCalendarOnDisconnect,
+                  importFromGoogle: form.importFromGoogle !== false,
+                  importWorkspaceId: form.importWorkspaceId || null,
                 }),
               'Saved. The calendar is being updated.',
             )
@@ -287,12 +321,15 @@ export function CalendarPanel({ onChanged }: { onChanged?: () => void }) {
             {history.slice(0, 10).map((j) => (
               <li key={j.id} className="flex items-start justify-between gap-3 px-3 py-2 text-xs">
                 <div className="min-w-0">
-                  <div className="text-foreground">{j.kind === 'CALENDAR_FULL_RESYNC' ? 'Full sync' : 'Task update'}</div>
+                  <div className="text-foreground">{j.kind === 'CALENDAR_FULL_RESYNC' ? 'Full sync' : j.kind === 'CALENDAR_IMPORT' ? 'From Google' : 'Task update'}</div>
                   {j.result && typeof j.result === 'object' && 'created' in j.result && (
                     <div className="text-muted-foreground">
-                      {j.result.created} added, {j.result.updated} updated, {j.result.removed} removed
+                      {j.kind === 'CALENDAR_IMPORT'
+                        ? `${j.result.created} tasks added, ${j.result.updated} tasks updated`
+                        : `${j.result.created} added, ${j.result.updated} updated, ${j.result.removed} removed`}
                     </div>
                   )}
+                  {j.result && typeof j.result === 'object' && typeof j.result.note === 'string' && <div className="text-muted-foreground">{j.result.note}</div>}
                   {j.lastError && <div className="truncate text-destructive">{j.lastError}</div>}
                 </div>
                 <div className="shrink-0 text-right text-muted-foreground">

@@ -2438,18 +2438,18 @@ model AutomationRule {
 
 /// Immutable version history for automation rules
 model AutomationRuleVersion {
-  id              String   @id @default(uuid())
-  ruleId          String   @map("rule_id")
-  version         Int
-  triggerConfig   String   @map("trigger_config") // JSON string: triggerType, options
-  conditionConfig String?  @map("condition_config") // JSON string: nested conditions
-  actionConfig    String   @map("action_config") // JSON string: ordered actions
-  createdById     String   @map("created_by_id")
-  createdAt       DateTime @default(now()) @map("created_at")
-  publishedAt     DateTime @default(now()) @map("published_at")
+  id                  String   @id @default(uuid())
+  ruleId              String   @map("rule_id")
+  version             Int
+  triggerConfig       String   @map("trigger_config") // JSON string: triggerType, options
+  conditionConfig     String?  @map("condition_config") // JSON string: nested conditions
+  actionConfig        String   @map("action_config") // JSON string: ordered actions
+  createdById         String   @map("created_by_id")
+  createdAt           DateTime @default(now()) @map("created_at")
+  publishedAt         DateTime @default(now()) @map("published_at")
   /// Automation Studio schema v1 document for this version (null until backfilled for pre-Studio versions).
-  definition      Json?
-  schemaVersion   Int?     @map("schema_version")
+  definition          Json?
+  schemaVersion       Int?     @map("schema_version")
   /// sha256 of the definition without presentation metadata.
   definitionHash  String?  @map("definition_hash")
   /// Version a rollback re-published (Automation Studio Part 4); null for ordinary publishes.
@@ -6888,6 +6888,7 @@ model IntegrationConnection {
   lastCheckedAt        DateTime? @map("last_checked_at")
   lastSuccessAt        DateTime? @map("last_success_at")
   lastSyncAt           DateTime? @map("last_sync_at")
+  syncCursor           String?   @map("sync_cursor") // Google Calendar: {calendarId, syncToken} for importing events
   lastError            String?   @map("last_error")
   lastErrorAt          DateTime? @map("last_error_at")
   consecutiveFailures  Int       @default(0) @map("consecutive_failures")
@@ -7010,6 +7011,7 @@ model CalendarEventLink {
   lastSyncedAt DateTime? @map("last_synced_at")
   lastError    String?   @map("last_error")
   failureCount Int       @default(0) @map("failure_count")
+  origin       String    @default("APP") // APP: task pushed to Google; GOOGLE: task created from a Google event
   createdAt    DateTime  @default(now()) @map("created_at")
   updatedAt    DateTime  @updatedAt @map("updated_at")
 
@@ -7018,6 +7020,7 @@ model CalendarEventLink {
   @@unique([connectionId, taskId])
   @@index([taskId])
   @@index([connectionId, status])
+  @@index([connectionId, externalId])
   @@map("calendar_event_links")
 }
 
@@ -8683,13 +8686,13 @@ model HrmsPayrollInput {
 }
 
 model HrmsPayrollRun {
-  id                     String    @id @default(uuid())
-  workspaceId            String    @map("workspace_id")
-  runNumber              String    @map("run_number")
-  runType                String    @default("REGULAR") @map("run_type") // REGULAR, OFF_CYCLE, FULL_AND_FINAL, CORRECTION, REVERSAL
-  periodKey              String    @map("period_key") // YYYY-MM
-  periodStart            DateTime  @map("period_start")
-  periodEnd              DateTime  @map("period_end")
+  id                         String    @id @default(uuid())
+  workspaceId                String    @map("workspace_id")
+  runNumber                  String    @map("run_number")
+  runType                    String    @default("REGULAR") @map("run_type") // REGULAR, OFF_CYCLE, FULL_AND_FINAL, CORRECTION, REVERSAL
+  periodKey                  String    @map("period_key") // YYYY-MM
+  periodStart                DateTime  @map("period_start")
+  periodEnd                  DateTime  @map("period_end")
   cutoffDate                 DateTime? @map("cutoff_date")
   attendanceCutoffAt         DateTime? @map("attendance_cutoff_at")
   attendanceReconciledAt     DateTime? @map("attendance_reconciled_at")
@@ -8699,44 +8702,44 @@ model HrmsPayrollRun {
   attendanceSnapshotHash     String?   @map("attendance_snapshot_hash")
   unresolvedDiscrepancyCount Int       @default(0) @map("unresolved_discrepancy_count")
   payDate                    DateTime? @map("pay_date")
-  legalEntityId          String?   @map("legal_entity_id")
-  branchId               String?   @map("branch_id")
-  departmentId           String?   @map("department_id")
-  currency               String    @default("INR")
-  status                 String    @default("DRAFT") // DRAFT, VALIDATING, CALCULATED, PENDING_APPROVAL, APPROVED, LOCKED, FINALIZED, REVERSED, CANCELLED
-  employeeCount          Int       @default(0) @map("employee_count")
-  exceptionCount         Int       @default(0) @map("exception_count")
-  totalGross             Decimal   @default(0) @map("total_gross") @db.Decimal(16, 2)
-  totalEarnings          Decimal   @default(0) @map("total_earnings") @db.Decimal(16, 2)
-  totalDeductions        Decimal   @default(0) @map("total_deductions") @db.Decimal(16, 2)
-  totalStatutoryEmployee Decimal   @default(0) @map("total_statutory_employee") @db.Decimal(16, 2)
-  totalStatutoryEmployer Decimal   @default(0) @map("total_statutory_employer") @db.Decimal(16, 2)
-  totalReimbursements    Decimal   @default(0) @map("total_reimbursements") @db.Decimal(16, 2)
-  totalLoanRecovery      Decimal   @default(0) @map("total_loan_recovery") @db.Decimal(16, 2)
-  totalArrears           Decimal   @default(0) @map("total_arrears") @db.Decimal(16, 2)
-  totalNetPay            Decimal   @default(0) @map("total_net_pay") @db.Decimal(16, 2)
-  totalCtcCost           Decimal   @default(0) @map("total_ctc_cost") @db.Decimal(16, 2)
-  statutorySnapshot      Json?     @map("statutory_snapshot")
-  exceptionsSummary      Json?     @map("exceptions_summary")
-  varianceSummary        Json?     @map("variance_summary")
-  snapshotHash           String?   @map("snapshot_hash")
-  idempotencyKey         String?   @map("idempotency_key")
-  approvalRequestId      String?   @map("approval_request_id")
-  reversesRunId          String?   @map("reverses_run_id")
-  correctsRunId          String?   @map("corrects_run_id")
-  reversedByRunId        String?   @map("reversed_by_run_id")
-  preparedById           String    @map("prepared_by_id")
-  calculatedAt           DateTime? @map("calculated_at")
-  submittedAt            DateTime? @map("submitted_at")
-  approvedById           String?   @map("approved_by_id")
-  approvedAt             DateTime? @map("approved_at")
-  lockedById             String?   @map("locked_by_id")
-  lockedAt               DateTime? @map("locked_at")
-  finalizedById          String?   @map("finalized_by_id")
-  finalizedAt            DateTime? @map("finalized_at")
-  notes                  String?
-  createdAt              DateTime  @default(now()) @map("created_at")
-  updatedAt              DateTime  @updatedAt @map("updated_at")
+  legalEntityId              String?   @map("legal_entity_id")
+  branchId                   String?   @map("branch_id")
+  departmentId               String?   @map("department_id")
+  currency                   String    @default("INR")
+  status                     String    @default("DRAFT") // DRAFT, VALIDATING, CALCULATED, PENDING_APPROVAL, APPROVED, LOCKED, FINALIZED, REVERSED, CANCELLED
+  employeeCount              Int       @default(0) @map("employee_count")
+  exceptionCount             Int       @default(0) @map("exception_count")
+  totalGross                 Decimal   @default(0) @map("total_gross") @db.Decimal(16, 2)
+  totalEarnings              Decimal   @default(0) @map("total_earnings") @db.Decimal(16, 2)
+  totalDeductions            Decimal   @default(0) @map("total_deductions") @db.Decimal(16, 2)
+  totalStatutoryEmployee     Decimal   @default(0) @map("total_statutory_employee") @db.Decimal(16, 2)
+  totalStatutoryEmployer     Decimal   @default(0) @map("total_statutory_employer") @db.Decimal(16, 2)
+  totalReimbursements        Decimal   @default(0) @map("total_reimbursements") @db.Decimal(16, 2)
+  totalLoanRecovery          Decimal   @default(0) @map("total_loan_recovery") @db.Decimal(16, 2)
+  totalArrears               Decimal   @default(0) @map("total_arrears") @db.Decimal(16, 2)
+  totalNetPay                Decimal   @default(0) @map("total_net_pay") @db.Decimal(16, 2)
+  totalCtcCost               Decimal   @default(0) @map("total_ctc_cost") @db.Decimal(16, 2)
+  statutorySnapshot          Json?     @map("statutory_snapshot")
+  exceptionsSummary          Json?     @map("exceptions_summary")
+  varianceSummary            Json?     @map("variance_summary")
+  snapshotHash               String?   @map("snapshot_hash")
+  idempotencyKey             String?   @map("idempotency_key")
+  approvalRequestId          String?   @map("approval_request_id")
+  reversesRunId              String?   @map("reverses_run_id")
+  correctsRunId              String?   @map("corrects_run_id")
+  reversedByRunId            String?   @map("reversed_by_run_id")
+  preparedById               String    @map("prepared_by_id")
+  calculatedAt               DateTime? @map("calculated_at")
+  submittedAt                DateTime? @map("submitted_at")
+  approvedById               String?   @map("approved_by_id")
+  approvedAt                 DateTime? @map("approved_at")
+  lockedById                 String?   @map("locked_by_id")
+  lockedAt                   DateTime? @map("locked_at")
+  finalizedById              String?   @map("finalized_by_id")
+  finalizedAt                DateTime? @map("finalized_at")
+  notes                      String?
+  createdAt                  DateTime  @default(now()) @map("created_at")
+  updatedAt                  DateTime  @updatedAt @map("updated_at")
 
   workspace               Workspace                    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   attendancePeriod        HrmsAttendancePeriod?        @relation(fields: [attendancePeriodId], references: [id], onDelete: SetNull)
@@ -9971,8 +9974,8 @@ model HrmsTaxDeclaration {
   fiscalYear          String    @map("fiscal_year")
   taxRegime           String    @default("NEW_REGIME") @map("tax_regime") // NEW_REGIME, OLD_REGIME
   declarationsJson    Json      @default("{}") @map("declarations_json")
-  totalDeclaredAmount Decimal   @default(0) @db.Decimal(14, 2) @map("total_declared_amount")
-  verifiedAmount      Decimal?  @db.Decimal(14, 2) @map("verified_amount")
+  totalDeclaredAmount Decimal   @default(0) @map("total_declared_amount") @db.Decimal(14, 2)
+  verifiedAmount      Decimal?  @map("verified_amount") @db.Decimal(14, 2)
   proofAssetIds       Json?     @map("proof_asset_ids")
   status              String    @default("DRAFT") // DRAFT, SUBMITTED, VERIFIED, REJECTED
   verifiedById        String?   @map("verified_by_id")
@@ -10087,17 +10090,17 @@ model HrmsTeamTransferRequest {
 }
 
 model HrmsAutomationRunLog {
-  id                    String   @id @default(uuid())
-  workspaceId           String   @map("workspace_id")
-  triggerMode           String   @default("SCHEDULED") @map("trigger_mode") // SCHEDULED, MANUAL
-  triggeredById         String?  @map("triggered_by_id")
-  eventsEvaluated       Int      @default(0) @map("events_evaluated")
-  notificationsDispatched Int    @default(0) @map("notifications_dispatched")
-  deduplicatedSkips     Int      @default(0) @map("deduplicated_skips")
-  errorsCount           Int      @default(0) @map("errors_count")
-  summaryJson           Json?    @map("summary_json")
-  durationMs            Int      @default(0) @map("duration_ms")
-  createdAt             DateTime @default(now()) @map("created_at")
+  id                      String   @id @default(uuid())
+  workspaceId             String   @map("workspace_id")
+  triggerMode             String   @default("SCHEDULED") @map("trigger_mode") // SCHEDULED, MANUAL
+  triggeredById           String?  @map("triggered_by_id")
+  eventsEvaluated         Int      @default(0) @map("events_evaluated")
+  notificationsDispatched Int      @default(0) @map("notifications_dispatched")
+  deduplicatedSkips       Int      @default(0) @map("deduplicated_skips")
+  errorsCount             Int      @default(0) @map("errors_count")
+  summaryJson             Json?    @map("summary_json")
+  durationMs              Int      @default(0) @map("duration_ms")
+  createdAt               DateTime @default(now()) @map("created_at")
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 

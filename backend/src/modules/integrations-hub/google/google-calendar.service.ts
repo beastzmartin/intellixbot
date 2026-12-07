@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, Logger, OnModuleDestroy, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { ModuleRef } from '@nestjs/core';
 import type { IntegrationConnection, IntegrationJob } from '@prisma/client';
 import { OutboxService } from '../../events/services/outbox.service';
 import { PlatformIntegrationsService } from '../../integrations/platform-integrations.service';
@@ -9,17 +10,33 @@ import { HubJobsService, PermanentJobError } from '../core/hub-jobs.service';
 import { API_PUBLIC_URL, HubActor, WEB_URL, parseJson, pkcePair, randomToken, sanitizeIntegrationError, sha256 } from '../core/hub-util';
 import {
   CalendarSyncSettings,
+  ReadEvent,
   SyncTask,
   buildEvent,
   decide,
+  eventChanges,
   eventIdFor,
   normalizeSettings,
+  readEvent,
+  taskInputFromEvent,
   validTimeZone,
 } from './calendar-event.builder';
 import * as google from './google-calendar.client';
 
 const KIND_TASK = 'CALENDAR_SYNC_TASK';
 const KIND_FULL = 'CALENDAR_FULL_RESYNC';
+const KIND_IMPORT = 'CALENDAR_IMPORT';
+const MAX_IMPORT_PAGES = 20;
+
+type ImportOutcome = 'created' | 'updated' | 'unchanged' | 'skipped';
+interface ImportResult {
+  created: number;
+  updated: number;
+  unchanged: number;
+  skipped: number;
+  failed: number;
+  note?: string;
+}
 const MAX_FULL_RESYNC_TASKS = 1000;
 
 interface OAuthClient {
@@ -30,13 +47,16 @@ interface OAuthClient {
 
 /**
  * Personal Google Calendar sync. One connection per person; events go to a calendar the app creates
- * ("Intellix.Bot") and nothing else in the person's Google account is read or changed.
+ * ("Intellix.Bot") and nothing else in the person's Google account is read or changed. It runs both ways on that
+ * calendar: tasks are written as events, and events the person adds there become tasks assigned to them (title
+ * and time edits in Google are copied back to the task).
  */
 @Injectable()
 export class GoogleCalendarService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(GoogleCalendarService.name);
   private sweepTimer: NodeJS.Timeout | null = null;
   private sweeping = false;
+  private importing = new Set<string>();
 
   constructor(
     private readonly core: HubCoreService,
@@ -45,11 +65,13 @@ export class GoogleCalendarService implements OnModuleInit, OnModuleDestroy {
     private readonly outbox: OutboxService,
     private readonly platformIntegrations: PlatformIntegrationsService,
     private readonly config: ConfigService,
+    private readonly moduleRef: ModuleRef,
   ) {}
 
   onModuleInit() {
     this.jobs.register(KIND_TASK, (job, payload) => this.runTaskJob(job, payload));
     this.jobs.register(KIND_FULL, (job) => this.runFullJob(job));
+    this.jobs.register(KIND_IMPORT, (job) => this.runImportJob(job));
     this.connections.registerHooks('GOOGLE_CALENDAR', {
       test: (c) => this.testConnection(c),
       disconnect: (c) => this.cleanupOnDisconnect(c),
@@ -241,6 +263,7 @@ export class GoogleCalendarService implements OnModuleInit, OnModuleDestroy {
         detail: { calendarCreated: !settings.calendarId || settings.calendarId !== calendarId },
       });
       await this.enqueueFull(connection.id, row.userId, 'Connected');
+      await this.enqueueImport(connection.id, row.userId, 5_000);
       return back(path, { provider: 'google-calendar', result: 'connected' });
     } catch (err: any) {
       const message = sanitizeIntegrationError(err);
@@ -324,6 +347,12 @@ export class GoogleCalendarService implements OnModuleInit, OnModuleDestroy {
       const foreign = input.workspaceIds.filter((w) => !memberOf.has(w));
       if (foreign.length) throw new BadRequestException({ code: 'INVALID_WORKSPACE', message: 'You can only sync workspaces you belong to.' });
     }
+    if (input.importWorkspaceId) {
+      const memberOf = await this.activeWorkspaceIds(actor.userId);
+      if (!memberOf.has(input.importWorkspaceId)) {
+        throw new BadRequestException({ code: 'INVALID_WORKSPACE', message: 'New tasks from Google can only go to a workspace you belong to.' });
+      }
+    }
     const next = normalizeSettings({ ...current, ...input, calendarId: current.calendarId, calendarName: current.calendarName });
     const updated = await this.prisma.integrationConnection.update({
       where: { id: c.id },
@@ -335,7 +364,10 @@ export class GoogleCalendarService implements OnModuleInit, OnModuleDestroy {
       if (token && tz) await google.patchCalendar(token, current.calendarId, { timeZone: tz }).catch(() => undefined);
     }
     await this.core.log({ connection: c, actor, action: 'CONFIG_UPDATED', summary: 'Calendar sync settings changed', detail: next });
-    if (c.isEnabled && c.status === 'CONNECTED') await this.enqueueFull(c.id, actor.userId, 'Settings changed');
+    if (c.isEnabled && c.status === 'CONNECTED') {
+      await this.enqueueFull(c.id, actor.userId, 'Settings changed');
+      if (next.importFromGoogle) await this.enqueueImport(c.id, actor.userId, 3_000);
+    }
     return this.connections.toSafe(updated);
   }
 
@@ -345,6 +377,7 @@ export class GoogleCalendarService implements OnModuleInit, OnModuleDestroy {
       throw new ConflictException({ code: 'CONNECTION_NOT_ACTIVE', message: 'Reconnect or resume Google Calendar before syncing.' });
     }
     const job = await this.enqueueFull(c.id, actor.userId, 'Manual resync');
+    if (normalizeSettings(parseJson(c.configJson, {})).importFromGoogle) await this.enqueueImport(c.id, actor.userId, 3_000);
     await this.core.log({ connection: c, actor, action: 'RESYNC_REQUESTED', status: 'INFO', summary: 'Manual resync requested' });
     return { jobId: job.id, status: job.status };
   }
@@ -384,6 +417,10 @@ export class GoogleCalendarService implements OnModuleInit, OnModuleDestroy {
 
   private async enqueueFull(connectionId: string, userId: string, reason: string) {
     return this.jobs.enqueue({ kind: KIND_FULL, connectionId, dedupeKey: `gcal-full:${connectionId}`, payload: { reason }, createdBy: userId });
+  }
+
+  private async enqueueImport(connectionId: string, userId: string | null, delayMs = 0) {
+    return this.jobs.enqueue({ kind: KIND_IMPORT, connectionId, dedupeKey: `gcal-import:${connectionId}`, payload: {}, delayMs, maxAttempts: 3, createdBy: userId });
   }
 
   private async enqueueTask(connectionId: string, taskId: string, workspaceId: string | null, delayMs = 1500) {
@@ -457,6 +494,12 @@ export class GoogleCalendarService implements OnModuleInit, OnModuleDestroy {
           await this.enqueueTask(c.id, t.task_id, t.workspace_id, 0);
           queued++;
         }
+      }
+      // Events added or edited in Google: polled here rather than queued, so idle checks leave no job rows
+      for (const c of conns) {
+        if (!normalizeSettings(parseJson(c.configJson, {})).importFromGoogle) continue;
+        const live = await this.liveConnection(c.id);
+        if (live) await this.importEvents(live).catch((err) => this.logger.warn(`Calendar import for ${c.id}: ${err.message}`));
       }
     } catch (err: any) {
       this.logger.warn(`Calendar sweep: ${err.message}`);
@@ -634,7 +677,7 @@ export class GoogleCalendarService implements OnModuleInit, OnModuleDestroy {
     if (!calendarId) throw new PermanentJobError('The Intellix.Bot calendar is missing; reconnect Google Calendar.');
     const task = await this.loadTask(taskId);
     const link = await this.prisma.calendarEventLink.findUnique({ where: { connectionId_taskId: { connectionId: c.id, taskId } } });
-    const decision = decide(task, c.userId!, settings, allowedWorkspaces);
+    const decision = decide(task, c.userId!, settings, allowedWorkspaces, new Date(), { importedFromGoogle: link?.origin === 'GOOGLE' });
 
     if (!decision.sync) {
       if (!link || link.status === 'REMOVED' || !link.externalId) {
@@ -690,6 +733,198 @@ export class GoogleCalendarService implements OnModuleInit, OnModuleDestroy {
     }
     await this.upsertLink(c, task!, calendarId, eventId, built.hash, 'SYNCED', null);
     return outcome;
+  }
+
+  // ---- Google -> Intellix.Bot ----------------------------------------------------------------------------------
+
+  private async runImportJob(job: IntegrationJob): Promise<Record<string, unknown>> {
+    const c = await this.liveConnection(job.connectionId || '');
+    if (!c) return { skipped: 'Connection is not active' };
+    return { ...(await this.importEvents(c)) };
+  }
+
+  /**
+   * Reads what changed on the Intellix.Bot calendar since the last look (Google's incremental sync token) and
+   * applies it: new events become tasks assigned to the person, edits to an event change its task's title and
+   * time. Deleting an event in Google never deletes a task. Repeating events are left alone.
+   */
+  async importEvents(c: IntegrationConnection): Promise<ImportResult> {
+    const counts: ImportResult = { created: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0 };
+    const settings = normalizeSettings(parseJson(c.configJson, {}));
+    if (!settings.importFromGoogle || !settings.calendarId || !c.userId) return { ...counts, note: 'Import is off' };
+    if (this.importing.has(c.id)) return { ...counts, note: 'Already running' };
+    this.importing.add(c.id);
+    try {
+      const calendarId = settings.calendarId;
+      const token = await this.accessToken(c);
+      const cursor = parseJson<{ calendarId?: string; syncToken?: string }>(c.syncCursor || '', {});
+      let syncToken = cursor.calendarId === calendarId ? cursor.syncToken : undefined;
+      const events: any[] = [];
+      let pageToken: string | undefined;
+      let nextSyncToken: string | undefined;
+      for (let pages = 0; ; ) {
+        let page: google.GoogleEventPage;
+        try {
+          page = await google.listEvents(token, calendarId, { syncToken, pageToken });
+        } catch (err) {
+          if (err instanceof google.GoogleApiError && err.status === 410 && syncToken) {
+            // Token expired: list everything again; already-linked events are matched, not duplicated
+            syncToken = undefined;
+            pageToken = undefined;
+            events.length = 0;
+            pages = 0;
+            continue;
+          }
+          if (err instanceof google.GoogleApiError && err.needsReauth) {
+            await this.markNeedsReauth(c, 'Google access was revoked or expired. Reconnect Google Calendar.');
+            throw new PermanentJobError('Google access was revoked or expired.');
+          }
+          // Deleted in Google: the next full sync creates it again, then there is something to read
+          if (err instanceof google.GoogleApiError && err.status === 404) return { ...counts, note: 'The Intellix.Bot calendar is missing in Google.' };
+          throw err;
+        }
+        await this.core.countUsage(c, 'API_CALL');
+        events.push(...page.items);
+        pages++;
+        if (page.nextPageToken && pages < MAX_IMPORT_PAGES) {
+          pageToken = page.nextPageToken;
+          continue;
+        }
+        nextSyncToken = page.nextPageToken ? undefined : page.nextSyncToken;
+        break;
+      }
+      if (!events.length) {
+        if (nextSyncToken && nextSyncToken !== syncToken) await this.saveCursor(c.id, calendarId, nextSyncToken);
+        return counts;
+      }
+
+      const allowed = await this.allowedWorkspaces(c.userId);
+      const user = await this.prisma.user.findUnique({ where: { id: c.userId }, select: { timezone: true } });
+      const userTimeZone = user?.timezone || 'UTC';
+      const fallbackTz = validTimeZone(settings.timezone) || validTimeZone(userTimeZone) || 'UTC';
+      const target = await this.importWorkspace(c.userId, settings, allowed);
+      let lastError: string | null = null;
+      let retryLater = false;
+      for (const ev of events) {
+        const read = readEvent(ev, fallbackTz);
+        try {
+          const outcome = await this.importOne(c, token, read, { settings, userTimeZone, allowed, target });
+          counts[outcome]++;
+        } catch (err: any) {
+          counts.failed++;
+          lastError = sanitizeIntegrationError(err);
+          // Refused by the task rules (permission, validation): retrying the same event will not help
+          const status = typeof err?.getStatus === 'function' ? err.getStatus() : 0;
+          if (!(status >= 400 && status < 500)) retryLater = true;
+        }
+      }
+      if (!target && counts.skipped && events.some((e) => !e?.extendedProperties?.private?.intellixTaskId && e?.status !== 'cancelled')) {
+        counts.note = 'Events from Google could not be added: choose a workspace for them in the calendar settings.';
+      }
+      // A passing failure keeps the old token so the same changes are read again next time
+      if (nextSyncToken && !retryLater) await this.saveCursor(c.id, calendarId, nextSyncToken);
+      if (counts.created || counts.updated || counts.failed || counts.note) {
+        await this.core.log({
+          connection: c,
+          action: 'SYNC',
+          status: counts.failed ? 'FAILED' : 'SUCCESS',
+          summary: `From Google: ${counts.created} added, ${counts.updated} updated${counts.failed ? `, ${counts.failed} failed` : ''}${counts.note ? `. ${counts.note}` : ''}`,
+          detail: { direction: 'INBOUND', ...counts, lastError },
+        });
+      }
+      if (counts.failed) await this.core.markHealth(c.id, false, lastError);
+      return counts;
+    } finally {
+      this.importing.delete(c.id);
+    }
+  }
+
+  private async saveCursor(connectionId: string, calendarId: string, syncToken: string) {
+    await this.prisma.integrationConnection.update({ where: { id: connectionId }, data: { syncCursor: JSON.stringify({ calendarId, syncToken }) } });
+  }
+
+  /**
+   * Where new tasks from Google go: the chosen workspace; else the only workspace in the sync filter; else the
+   * workspace the person used most recently.
+   */
+  private async importWorkspace(userId: string, settings: CalendarSyncSettings, allowed: Set<string>): Promise<string | null> {
+    if (settings.importWorkspaceId) return allowed.has(settings.importWorkspaceId) ? settings.importWorkspaceId : null;
+    const inFilter = settings.workspaceIds.filter((w) => allowed.has(w));
+    if (inFilter.length === 1) return inFilter[0];
+    const pool = inFilter.length ? inFilter : [...allowed];
+    if (pool.length <= 1) return pool[0] || null;
+    const recent = await this.prisma.workspaceMembership.findFirst({
+      where: { userId, status: 'ACTIVE', workspaceId: { in: pool } },
+      orderBy: [{ lastActiveAt: { sort: 'desc', nulls: 'last' } }, { joinedAt: 'asc' }],
+      select: { workspaceId: true },
+    });
+    return recent?.workspaceId || null;
+  }
+
+  private async importOne(
+    c: IntegrationConnection,
+    token: string,
+    read: ReadEvent,
+    ctx: { settings: CalendarSyncSettings; userTimeZone: string; allowed: Set<string>; target: string | null },
+  ): Promise<ImportOutcome> {
+    if (read.kind === 'skip') return 'skipped';
+    const userId = c.userId!;
+    const link = await this.prisma.calendarEventLink.findFirst({ where: { connectionId: c.id, externalId: read.id }, orderBy: { updatedAt: 'desc' } });
+    // Deleting an event in Google never deletes work in Intellix.Bot
+    if (read.kind === 'cancelled') return 'skipped';
+    const taskId = link?.taskId || read.managedTaskId;
+
+    if (taskId) {
+      const task = await this.loadTask(taskId);
+      if (!task || task.deletedAt || task.isArchived || !task.assigneeIds.includes(userId) || !ctx.allowed.has(task.workspaceId)) return 'skipped';
+      const patch = eventChanges(task, read, { settings: ctx.settings, userTimeZone: ctx.userTimeZone });
+      if (!patch) return 'unchanged';
+      // As the person, so the task rules (permissions, locked fields) apply; the change then flows back to Google
+      await this.taskService<any>('../../tasks/services/tasks.service', 'TasksService').updateTask(userId, task.id, patch);
+      return 'updated';
+    }
+
+    if (!ctx.target) return 'skipped';
+    const created = await this.taskService<any>('../../tasks/services/task-unified.service', 'TaskUnifiedService').createUnifiedTasks(userId, ctx.target, {
+      ...taskInputFromEvent(read),
+      descriptionFormat: 'PLAIN_TEXT',
+      assigneeIds: [userId],
+      sourceModule: 'GOOGLE_CALENDAR',
+      idempotencyKey: `gcal-${sha256(`${c.id}:${read.id}`).slice(0, 40)}`,
+    });
+    const task = created?.primaryTask || created?.tasks?.[0] || created;
+    const newTaskId: string | undefined = task?.id;
+    if (!newTaskId) throw new Error('The task was not created.');
+    const calendarId = ctx.settings.calendarId!;
+    const existing = await this.prisma.calendarEventLink.findUnique({ where: { connectionId_taskId: { connectionId: c.id, taskId: newTaskId } } });
+    if (existing?.externalId && existing.externalId !== read.id) {
+      // The new task reached Google first as an event of its own: keep the person's event, drop the copy
+      await google.deleteEvent(token, existing.calendarId, existing.externalId).catch(() => undefined);
+    }
+    await this.prisma.calendarEventLink.upsert({
+      where: { connectionId_taskId: { connectionId: c.id, taskId: newTaskId } },
+      create: {
+        connectionId: c.id,
+        taskId: newTaskId,
+        workspaceId: ctx.target,
+        calendarId,
+        externalId: read.id,
+        status: 'SYNCED',
+        origin: 'GOOGLE',
+        lastSyncedAt: new Date(),
+      },
+      update: { calendarId, externalId: read.id, contentHash: null, status: 'SYNCED', origin: 'GOOGLE', lastError: null, failureCount: 0 },
+    });
+    // Rewrites the event as a task event (link back, reminders, color) without changing its title or time
+    await this.enqueueTask(c.id, newTaskId, ctx.target, 0);
+    return created?.deduplicated ? 'unchanged' : 'created';
+  }
+
+  /** Task services, resolved lazily so this module adds no import cycle with the tasks module. */
+  private taskService<T>(path: string, name: string): T {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const cls = require(path)[name];
+    return this.moduleRef.get(cls, { strict: false }) as T;
   }
 
   /** Inserts with a deterministic id; when Google already has that id (a retried insert) the event is updated. */

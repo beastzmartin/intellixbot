@@ -61,6 +61,9 @@
 - **Status**: `COMPLETED`. Project `intellixbot-web`, production `https://intellixbot-web-beast-tech-solutions.vercel.app`, from `feat/mobile-app` @ `40b38e2`.
 - **Deliverables**: Vercel project + env vars; fix for broken `notifications/page.tsx` JSX (commit `40b38e2`).
 - **Verification**: local `tsc --noEmit` and `next build` pass; Vercel build state checked via the Vercel API. See `.ai/KNOWN_ISSUES.md` §62.
+## Completed (2026-12-06): Google Calendar → tasks (two-way sync on the Intellix.Bot calendar)
+- **Status**: `COMPLETED` in code; unit + PostgreSQL E2E (fake Google server) pass; deployed to the VPS. Not yet tried with a real Google account. `DEC-245`, `.ai/KNOWN_ISSUES.md` §66.
+- **Deliverables**: migration `20270101000000_calendar_google_import` (`sync_cursor`, link `origin`, index; `rollback.sql`); `listEvents` client; `readEvent`/`eventChanges`/`taskInputFromEvent` in `calendar-event.builder.ts`; `importEvents` + `CALENDAR_IMPORT` job in `GoogleCalendarService`; settings `importFromGoogle` / `importWorkspaceId` (DTO, OpenAPI, web `CalendarPanel`).
 
 ## Completed (2026-12-05): Deep Integration — Existing Attendance Module with HRMS (`backend/` + `web-frontend/` + `mobile-frontend/`)
 - **Status**: `COMPLETED` in code & verified via PG16 E2E + unit suites + Web/Mobile typecheck & tests (signed-in browser/device visual walkthrough deferred, §61). Report: `docs/product/HRMS_ATTENDANCE_DEEP_INTEGRATION_REPORT.md`; `DEC-232`–`DEC-234`.
@@ -89,6 +92,31 @@
 - **Status**: `COMPLETED` in code, `PARTIALLY VERIFIED` (ALW-004). Uncommitted on `feat/mobile-app`; commit only these paths.
 - **Deliverables**: backend `prisma/schema.prisma` (`PlatformAllowanceGrant` only), migrations `20261230000000_platform_allowances` and `20261230010000_platform_allowance_periods`, `saas/platform/saas-scheduler.service.ts`, `saas/core/allowances.service.ts` (new), `saas/core/saas-core.module.ts`, `saas/core/platform-settings.service.ts`, `saas/core/entitlements.service.ts`, `saas/billing/billing.service.ts`, `saas/modular/{modular-billing,modular-portal,modular-admin}.service.ts`, `saas/modular/modular.controllers.ts`, `workspaces/services/workspaces.service.ts`, seat-limit messages in `invitations/services/invitations.service.ts` and `people/services/account-provisioning.service.ts`, `user-context/constants/navigation-registry.constant.ts`, `test/unit/platform-allowances.spec.ts`; `contracts/api/openapi.json`; web `app/settings/page.tsx`, `app/billing/page.tsx`, `components/billing/ModularBilling.tsx`, `components/admin/pages/billing.tsx`, `lib/api/billing.api.ts`, `lib/navigation/navigation-fallback.ts`, `lib/navigation/navigation-registry.ts`; mobile `src/api/generated/openapi.ts`.
 - **Verification**: see `.ai/PROGRESS.md` (same date).
+
+
+## Completed (2026-12-05): Automation Studio Part 4 — advanced builder and workflow lifecycle
+
+- **Status**: `COMPLETED`, same branch/worktree as Parts 2–3, uncommitted.
+- **Deliverables**: see `.ai/HANDOFF.md` (Part 4 entry) and `docs/architecture/AUTOMATION_STUDIO_ADVANCED.md`.
+- **Verification**: `.ai/PROGRESS.md` (Part 4 entry).
+
+---
+
+## Completed (2026-12-05): Automation Studio Part 3 — dashboard, simple builder and publishing
+
+- **Status**: `COMPLETED`, same branch/worktree as Part 2, uncommitted.
+- **Deliverables**: `backend/src/modules/automations/runtime/automation-catalog.service.ts`, edits in `automation-runtime.controller.ts`, `automation-runtime.dto.ts`, `automation-studio.service.ts`, `condition-evaluator.ts`, `automations.module.ts`, `foundation/automation-foundation.service.ts`, `services/automations.service.ts`; test `backend/test/e2e/automation-studio-builder-api-postgres.e2e-spec.ts`; web `src/app/automations/page.tsx`, `src/app/automations/new/page.tsx`, `src/app/automations/[ruleId]/page.tsx`, `src/components/automations/AutomationBuilder.tsx`, `src/components/automations/RunsChart.tsx`, `src/lib/automations/studio.ts`, `src/lib/api/automation-studio.api.ts`, `tests/unit/automation-studio-simple.test.ts`; `contracts/api/openapi.json`; mobile `src/api/generated/openapi.ts`; `docs/architecture/AUTOMATION_STUDIO_BUILDER.md`.
+- **Verification**: `.ai/PROGRESS.md` and the doc §7.
+
+---
+
+## Completed (2026-12-05): Automation Studio Part 2 — durable runtime and financially safe execution
+
+- **Status**: `COMPLETED`, branch `feat/automation-studio-runtime` (worktree `/Users/muzammil/Documents/tms-automation-runtime`), not merged. Central Wallet contract `PROPOSED` pending owner review (DEC-230).
+- **Deliverables**: `backend/prisma/migrations/20261230000000_automation_runtime_wallet_holds/`, `backend/prisma/rollbacks/20261230000000_automation_runtime_wallet_holds.down.sql`, `backend/prisma/schema.prisma` (9 models + 2 back-relations), `backend/src/modules/saas/core/central-wallet.service.ts`, `wallets.service.ts`, `saas-core.module.ts`, `backend/src/modules/automations/runtime/*` (runtime, studio, controller, DTOs, capabilities, registrar, executors, conditions, schedule, retry, redact, types), foundation edits (ports, node runtime policy, executor registry), `automations.service.ts` (`runStudioAction`), `automations.module.ts`, tests `test/unit/automation-runtime-units.spec.ts`, `test/e2e/automation-runtime-postgres.e2e-spec.ts`, `contracts/api/openapi.json`, `mobile-frontend/src/api/generated/openapi.ts`, `docs/architecture/AUTOMATION_STUDIO_RUNTIME.md`.
+- **Verification**: see `.ai/PROGRESS.md` and the doc §7.
+
+---
 
 ## Completed (2026-12-05): Automation Studio Part 1 — audit, wallet compatibility and foundation
 

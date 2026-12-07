@@ -3,7 +3,8 @@
  * them at a local server with GOOGLE_CALENDAR_API_BASE / GOOGLE_OAUTH_TOKEN_URL (never set in production).
  *
  * Scope: calendar.app.created lets the app create its own secondary calendar and manage events on calendars it
- * created. It grants no access to the person's other calendars or events.
+ * created. It grants no access to the person's other calendars or events. Events the person adds to that
+ * calendar are read back and become tasks (see GoogleCalendarService.runImportJob).
  */
 export const GOOGLE_CALENDAR_SCOPES = ['openid', 'email', 'https://www.googleapis.com/auth/calendar.app.created'];
 export const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar.app.created';
@@ -177,6 +178,29 @@ export async function updateEvent(accessToken: string, calendarId: string, event
     body: JSON.stringify(event),
   });
   return String(body.id);
+}
+
+export interface GoogleEventPage {
+  items: any[];
+  nextPageToken?: string;
+  nextSyncToken?: string;
+}
+
+/**
+ * One page of events on a calendar the app created. Without a sync token it lists everything (and the last page
+ * carries a sync token); with one it lists only what changed since, deletions included. A 410 means the token
+ * expired and a full listing is needed.
+ */
+export async function listEvents(accessToken: string, calendarId: string, p: { syncToken?: string; pageToken?: string }): Promise<GoogleEventPage> {
+  const q = new URLSearchParams({ maxResults: '250', showDeleted: 'true' });
+  if (p.syncToken) q.set('syncToken', p.syncToken);
+  if (p.pageToken) q.set('pageToken', p.pageToken);
+  const { body } = await call(cal(`/calendars/${encodeURIComponent(calendarId)}/events?${q.toString()}`), { headers: auth(accessToken) });
+  return {
+    items: Array.isArray(body?.items) ? body.items : [],
+    nextPageToken: body?.nextPageToken ? String(body.nextPageToken) : undefined,
+    nextSyncToken: body?.nextSyncToken ? String(body.nextSyncToken) : undefined,
+  };
 }
 
 export async function deleteEvent(accessToken: string, calendarId: string, eventId: string) {

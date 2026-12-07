@@ -82,6 +82,12 @@ All notable changes, architectural decisions, and project milestones are recorde
 ### Added & Fixed (Web frontend on Vercel — 2026-12-06)
 - **Deployment**: `web-frontend/` hosted on Vercel (project `intellixbot-web`), API URL configured through `NEXT_PUBLIC_API_BASE_URL` / `NEXT_PUBLIC_API_URL`.
 - **Fixed**: `web-frontend/src/app/notifications/page.tsx` restored the mark read/unread and snooze actions lost in `fc896fd`, which had broken `next build`.
+### Added (Google Calendar → tasks — 2026-12-06)
+- Events added to the Intellix.Bot calendar in Google become tasks assigned to the connected person; editing an event's title, time or length in Google updates its task. Deleting an event keeps the task; repeating events are skipped. New settings `importFromGoogle` (default on) and `importWorkspaceId`, shown under "From Google Calendar" in the calendar panel. Migration `20270101000000_calendar_google_import`.
+- OpenAPI regenerated; also picks up the `channel` path parameter on two platform notification routes that the contract was missing.
+
+### Merged (Automation Studio into feat/mobile-app — 2026-12-06)
+- Merged `feat/automation-studio-runtime` (Automation Studio runtime, wallet holds, simple and advanced canvas builder, workflow lifecycle) into `feat/mobile-app`; resolved additive conflicts in `schema.prisma` and `saas-core.module.ts`; fixed web type errors in `lib/automations/graph.ts` and `AdvancedBuilder.tsx`.
 
 ### Added & Changed (Deep Integration: Existing Attendance Module with HRMS — 2026-12-05)
 - **Schema & Migration (`backend/prisma/migrations/20261231010000_hrms_attendance_deep_integration/`)**: Separated immutable raw punch evidence (`raw_check_in_at`, `raw_check_out_at`, `raw_source`, `raw_evidence`) from calculated attendance outcomes (`payable_units`, `break_minutes`, `paid_leave_minutes`, `unpaid_leave_minutes`, `discrepancy_code`, `discrepancy_status`, `payroll_run_id`, `payroll_locked_at`); added `AttendanceSession` and `HrmsPayrollRetroAdjustment`; added shift allowance rules on `HrmsShiftDefinition` and attendance reconciliation cutoff fields on `HrmsPayrollRun` (with companion `rollback.sql`).
@@ -113,6 +119,33 @@ All notable changes, architectural decisions, and project milestones are recorde
 - Creating a workspace beyond the allowance returns `WORKSPACE_PAYMENT_REQUIRED`; member-limit messages point to Billing & Plan.
 - Workspace Settings → Integrations shows only the customer's own WhatsApp API and SMTP (Integrations hub). WhatsApp (IntellixAPI), outbound email, Google Calendar and webhooks are platform-managed; `integrationConfigs` updates are refused with `PLATFORM_MANAGED_INTEGRATIONS`.
 - A new manual order cancels only open orders of the same purpose.
+
+
+### Added (Automation Studio Part 4: advanced builder and workflow lifecycle — 2026-12-05)
+- **Web**: canvas builder at `/automations/[ruleId]/advanced` and `/automations/new/advanced`: palette, drag-and-drop steps and connections, port chips, nested condition editor, value picker limited to outputs guaranteed on the path, step policies (attempts, timeout, join ANY/ALL, funds policy), sub-workflow picker with pinned version, zoom/fit/minimap/auto-arrange, undo/redo, full keyboard alternatives, server checks placed on the step and field, local recovery of unsaved edits, version history with compare and rollback, per-run cost range. Simple builder links to it and keeps advanced graphs read-only.
+- **API**: `POST /automations/{id}/publish-check`, `GET /automations/{id}/versions`, `GET /automations/{id}/versions/{version}`, `GET /automations/{id}/versions/compare`, `POST /automations/{id}/rollback`; estimate returns step reach and a min–max range.
+- **Validation**: explicit join policy, branch-only outputs, unsatisfiable joins, missing timeout paths, sub-workflow recursion/depth/input checks across pinned versions, worst-case cost vs monthly budget at publish and rollback.
+- **Database**: migration `20261231000000_automation_version_lineage` (`restored_from_version`, `change_note`; additive, rollback script included).
+- **Mobile**: `basicEditBlockers` and `outlineDefinition` helpers; regenerated API types.
+
+### Fixed (Automation Studio Part 4)
+- A run whose only active step is a wait (later steps pending) is now `WAITING`, not `RUNNING`.
+- Semantic definition hash ignores edge ids and list order and includes step policies.
+
+### Added (Automation Studio Part 3: dashboard and simple builder — 2026-12-05)
+- **Web**: `/automations` dashboard (window selector, active/total rules, runs, success rate with its denominator, failed, in progress, runs-per-day chart, latest runs) and rule list (search, status/module/owner filters, paging, edit, activate/pause, duplicate, archive, delete for never-run drafts); guided builder at `/automations/new` and `/automations/[ruleId]` (trigger incl. schedules and scope, typed conditions incl. "due date before now", ordered actions with typed fields, pickers and previous-step variables, plain-language preview, cost panel, draft save with conflict handling, publish with field-level errors, read-only view of advanced graphs, move classic rules to Studio).
+- **API**: automation catalog, dashboard, executions, cost estimate, duplicate, delete, status (compare-and-set); publish and activation re-check plan, permissions, active-rule limit and schedules on fresh data; audit entries for publish, status, duplicate and delete.
+
+### Fixed (Automation Studio Part 3 — 2026-12-05)
+- The old web automations page sent payloads the API rejected and called routes that do not exist; it is replaced by the dashboard and builder.
+
+### Added (Automation Studio Part 2: durable runtime — 2026-12-05)
+- **Runtime** (`backend/src/modules/automations/runtime/`): PostgreSQL-backed runs, step instances, attempts, waits, schedules and an event inbox; atomic claims with leases and recovery; dataflow graph execution (branches, parallel joins, skips); event, manual, schedule (DST-aware), webhook (HMAC, freshness, replay, schema) and pinned sub-workflow triggers; delays (incl. business hours), event and approval waits with timeouts; declarative conditions (AND/OR/NOT, previous values, custom fields, business time); bounded retries with jitter, dead letter and recovery; cancellation, resume, review of unknown outcomes; redacted outputs.
+- **Central Wallet contract (PROPOSED, DEC-230)**: `CentralWalletService` with quotes, included allowances, holds (reserve/commit/release/expire/extend), refunds, spend pause and monthly budget, reconciliation; migration `20261230000000_automation_runtime_wallet_holds`.
+- **API**: Studio drafts/publish/cutover/manual runs/webhook endpoints, run list/detail/cancel/resume/retry/resolve, automation spend controls, signed webhook intake.
+
+### Fixed (Automation Studio Part 2 — 2026-12-05)
+- Raw SQL timestamps are passed as UTC (the database session zone shifted JS Date parameters by 5.5 h).
 
 ### Added (Automation Studio Part 1: foundation — 2026-12-05)
 - **Workflow definition schema v1** (`backend/src/modules/automations/foundation/workflow-definition.ts`): one versioned document for web, mobile and the worker, extending the approval engine graph; stable node ids, typed capability references, variable references, scope, policy references, presentation; semantic `definitionHash` and `executionKey`.

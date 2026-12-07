@@ -96,6 +96,9 @@
 
 ## Web frontend deployed on Vercel (2026-12-06)
 - **Status**: **COMPLETED** — `intellixbot-web` on Vercel, built from `feat/mobile-app`; `notifications/page.tsx` build break fixed; web `tsc` 0 errors, `next build` OK. DEC-236, KNOWN_ISSUES §62.
+## Google Calendar → tasks (2026-12-06)
+- **Status**: **COMPLETED** in code. Events added to the Intellix.Bot Google calendar become tasks; title/time edits there update the task; no loops or duplicates.
+- **Verified**: backend `tsc` clean (except the known `multi-workspace-rbac-hr.spec.ts:437` arity error already on `feat/mobile-app`); `test/unit/integrations-hub.spec.ts` 43/43; `test/e2e/integrations-hub.e2e-spec.ts` Google Calendar block 7/7 on `task_management_integrations_test`; web `tsc` + `next build` OK.
 
 ## Deep Integration — Attendance Module with HRMS (`backend/` + `web-frontend/` + `mobile-frontend/`) (2026-12-05)
 - **Status**: **COMPLETED** in code & verified on PostgreSQL 16 (interactive signed-in browser/device walkthrough deferred; `DEC-232`–`DEC-234`, `.ai/KNOWN_ISSUES.md` §61).
@@ -136,6 +139,44 @@
 - **Monthly billing (follow-up, same day)**: prorated adds, renewal invoices from the scheduler, renew/change from Billing & Plan, read-only hold after grace (DEC-224); migration `20261230010000_platform_allowance_periods`; `platform-allowances.spec.ts` 11/11; web `node --test` billing/navigation/route-access 12/12.
 - **Delivered**: free 5 workspaces per owner / 3 members per workspace with admin-set prices and admin grants (DEC-221); purchase via existing checkout (DEC-222); Billing & Plan in the sidebar with a new "Workspaces & members" tab; Super Admin billing settings + per-workspace adjust panel; workspace Settings → Integrations now only points customers to their own WhatsApp API / SMTP (DEC-223).
 - **Verification**: backend `tsc -p tsconfig.build.json` 0 errors outside other sessions' `modules/hrms/`; web `tsc` 0 errors outside `app/hrms`, `components/hrms`, `app/notifications/page.tsx`; Jest `platform-allowances` (6) + `modular-pricing` + `billing-rights` + `part1-role-dashboard-navigation` **4 suites, 35/35 PASS**; `openapi:export` OK; mobile `generate:api` + `check:api-drift` OK; migration `20261230000000_platform_allowances` deployed on fresh `task_management_allowances_test` (no drift) and on `task_management_dev`.
+
+
+## Automation Studio Part 4 — advanced builder and workflow lifecycle (2026-12-05)
+- **Status**: `COMPLETED` on branch `feat/automation-studio-runtime` (worktree `/Users/muzammil/Documents/tms-automation-runtime`), uncommitted with Parts 1–3. Doc: `docs/architecture/AUTOMATION_STUDIO_ADVANCED.md`; DEC-237–240; known issues §62.
+- **Delivered**: web canvas builder (palette, drag/keyboard editing, nested conditions, step policies incl. join ANY/ALL, sub-workflow pinning, zoom/fit/minimap/arrange, undo/redo, issue placement, local recovery, history/compare/rollback, cost range); API publish-check, versions, version, compare, rollback; graph analysis (reach, guaranteed outputs, exclusive inputs), new validation codes, sub-workflow chain checks, worst-case cost vs budget at publish and rollback; migration `20261231000000_automation_version_lineage`; mobile `basicEditBlockers` / `outlineDefinition`.
+- **Verification** (all from the worktree):
+  | Command | Exit | Result |
+  | :--- | :--- | :--- |
+  | backend `NODE_OPTIONS=--max-old-space-size=6144 npx tsc --noEmit -p tsconfig.json` | 0 | 0 errors |
+  | backend `npx eslint` on the 12 changed/new files | 0 | 0 problems |
+  | backend `npx jest --testPathPattern='test/(unit|integration)' -w 2` | 0 | **70/70 suites, 650/650** (new `automation-advanced-graph.spec.ts` 7/7) |
+  | `npx prisma migrate deploy` on `task_management_automation_rt_test` | 0 | lineage migration applied |
+  | PG `automation-advanced-builder-postgres` (new) | 0 | **7/7** (publish v1 → run waits → v2 → rollback while v1 waits → release twice → one continuation on v1; validation contract; recursion/depth/inputs/foreign pins; RBAC + permission loss; stale draft and unpublished-draft guard; parallel cost bounds and budget vs publish/rollback; join under failure) |
+  | PG regression run 1 (9 suites, `--runInBand`) | 1 | 122/124: runtime "worker stopped before the provider call" (attempt marked ABANDONED) and saas-platform suspension (5 s test timeout under load) |
+  | fix: atomic lease recovery (`recoverExpiredClaims` single CTE statement) | — | pre-existing Part 2 race |
+  | PG rerun runtime + saas-platform | 0 | **15/15, 56/56** |
+  | PG rerun runtime + advanced | 0 | **15/15, 7/7** |
+  | PG regression passing in run 1 | 0 | builder 7/7, foundation 8/8, rehearsal 3/3, prompt4 3/3, team-access 14/14, cross-tenant 11/11 |
+  | `npm run openapi:export` | 0 | +5 paths, additions only (225 lines) |
+  | web `node --test tests/unit/automation-advanced-graph.test.ts` (new) | 0 | **9/9** |
+  | web `npm test` | 0 | **218/218** |
+  | web `tsc --noEmit` | 2 | 11 errors, all pre-existing in `src/app/notifications/page.tsx`; 0 in automation files |
+  | mobile `generate:api`, `check:api-drift`, `tsc --noEmit`, eslint (new files) | 0 | OK, OK, 0, 0 |
+  | mobile `npx jest -w 2` | 0 | 61 suites passed / 12 skipped (live); **1052 passed**, 72 skipped (new test 3/3) |
+  | browser walk (API :4106, web :3106, test DB, test OTP) | — | passed; see doc §9 (4 UI defects found and fixed) |
+- **Found and fixed**: run reported RUNNING while only waiting; lease-recovery race marking a new attempt ABANDONED; semantic hash ignored step policies and depended on edge ids/order; canvas port alignment, stale keyboard moves, click activation, ambiguous connect targets.
+- **BLOCKED / not run**: `next build` (BLOCKED by pre-existing `src/app/notifications/page.tsx`, AUTO-UI-003); real paid providers (Part 6, DEC-230 owner review); two OS-process workers and Redis (as Part 2); native mobile screens (none in this part).
+
+## Automation Studio Part 3 — dashboard, simple builder and publishing (2026-12-05)
+- **Status**: `COMPLETED` on branch `feat/automation-studio-runtime` (worktree `/Users/muzammil/Documents/tms-automation-runtime`), uncommitted with Parts 1–2. Doc: `docs/architecture/AUTOMATION_STUDIO_BUILDER.md`; DEC-234–236; known issues §61.
+- **Delivered**: backend `AutomationCatalogService` (catalog, dashboard, executions, estimate, duplicate, delete) and status CAS endpoint, publish/activation rechecks (fresh entitlements, active-rule limit, schedule future run, spend warnings, audit), relative-time condition values, draft name/description; web `/automations` dashboard + rule list, `/automations/new` and `/automations/[ruleId]` guided builder (`components/automations/AutomationBuilder.tsx`, `RunsChart.tsx`, `lib/automations/studio.ts`, `lib/api/automation-studio.api.ts`); OpenAPI +6 Part 3 paths; mobile types regenerated.
+- **Verification**: backend tsc 0, lint 0 on new code, unit+integration 69/69 (643), PG builder 7/7 + regression 15/8/3/3/14/11/56; web 209/209 (new 5/5), automation files type-check clean; mobile drift OK, tsc 0; signed-in browser journey passed end to end (doc §7). `next build` BLOCKED by pre-existing HRMS payroll/notifications type errors (AUTO-UI-003).
+
+## Automation Studio Part 2 — durable runtime and financially safe execution (2026-12-05)
+- **Status**: `COMPLETED` on branch `feat/automation-studio-runtime` (worktree `/Users/muzammil/Documents/tms-automation-runtime`, from `fc896fd`); not merged; Central Wallet contract `PROPOSED` (DEC-230). Doc: `docs/architecture/AUTOMATION_STUDIO_RUNTIME.md`; DEC-230–233; known issues §60.
+- **Delivered**: migration `20261230000000_automation_runtime_wallet_holds` (+ rollback script); `CentralWalletService` (quote, included allowance, reserve/commit/release/expire/extend/refund, spend controls, reconcile) and `WalletsService.lockAll` + hold-aware `available`; runtime (`automations/runtime/`: runs, steps, attempts, inbox, waits, schedules, webhooks, conditions, DST-aware schedules, backoff, redaction, executors for classic task actions); Studio authoring (drafts with CAS, publish, cutover, manual runs, webhook endpoints); run commands and projections; schema v1 additions (node `runtime` policy, capability ports); OpenAPI +14 paths; mobile generated types.
+- **Verification**: `tsc` 0; build OK; ESLint 0 on changed lines; unit+integration **69/69 suites, 643/643**; PG E2E runtime **15/15**; regression Part 1 8/8, rehearsal 3/3, prompt4 3/3, team-access 14/14, cross-tenant 11/11, saas-platform 56/56; mobile drift OK, tsc 0. Details in the doc §7.
+- **Fixed during this part**: raw SQL timestamps shifted by the DB session time zone (Asia/Kolkata) — all raw queries now pass UTC; attempt numbers reused after lease recovery / funds pause; paused-run expiry mixed DB and runtime clocks (new `paused_at`); review holds could expire and drop an owed charge (now extended).
 
 ## Automation Studio Part 1 — audit, wallet compatibility and foundation (2026-12-05)
 - **Status**: `COMPLETED` (foundation) with recorded blockers AUTO-BLK-001 (no approved Central Wallet Architecture) and AUTO-BLK-002 (pack Part 5 list absent). Reviewed `feat/mobile-app` @ `e396d35` + uncommitted tree. Not committed. Doc: `docs/architecture/AUTOMATION_STUDIO_FOUNDATION.md`; DEC-213–216; known issues §56.

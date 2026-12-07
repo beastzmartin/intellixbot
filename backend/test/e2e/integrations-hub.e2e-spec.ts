@@ -41,7 +41,24 @@ const platformSent: Array<{ to: string; template: string; text: string }> = [];
 const waSent: Array<{ to: string; template: string; params: string[] }> = [];
 let calendarSeq = 0;
 const CAL_CLIENT = 'calendar-app.apps.googleusercontent.com';
-const google = { calendars: new Map<string, any>(), events: new Map<string, any>(), calls: [] as string[], revoked: [] as string[], tokenClients: [] as string[] };
+const google = {
+  calendars: new Map<string, any>(),
+  events: new Map<string, any>(),
+  calls: [] as string[],
+  revoked: [] as string[],
+  tokenClients: [] as string[],
+  // Change sequence per event key and deleted events, for incremental listing with sync tokens
+  seq: 0,
+  changedAt: new Map<string, number>(),
+  deleted: new Map<string, any>(),
+};
+const touch = (key: string) => google.changedAt.set(key, ++google.seq);
+/** What a person does in Google Calendar: add or edit an event on a calendar. */
+const putGoogleEvent = (calendarId: string, ev: any) => {
+  google.events.set(`${calendarId}/${ev.id}`, ev);
+  google.deleted.delete(`${calendarId}/${ev.id}`);
+  touch(`${calendarId}/${ev.id}`);
+};
 const stub = http.createServer((req, res) => {
   let b = '';
   req.on('data', (c) => (b += c));
@@ -88,20 +105,34 @@ const stub = http.createServer((req, res) => {
         return send(200, cal);
       }
       const key = (id: string) => `${parts[1]}/${id}`;
+      if (parts[2] === 'events' && parts.length === 3 && req.method === 'GET') {
+        const token = u.searchParams.get('syncToken');
+        if (token === 'st-expired') return send(410, { error: { message: 'Sync token is no longer valid', errors: [{ reason: 'fullSyncRequired' }] } });
+        const since = token ? Number(token.replace('st-', '')) : 0;
+        const mine = (m: Map<string, any>) => [...m.entries()].filter(([k]) => k.startsWith(`${parts[1]}/`) && (google.changedAt.get(k) || 0) > since);
+        const items = [...mine(google.events).map(([, v]) => v), ...(token ? mine(google.deleted).map(([, v]) => ({ id: v.id, status: 'cancelled', extendedProperties: v.extendedProperties })) : [])];
+        return send(200, { items, nextSyncToken: `st-${google.seq}` });
+      }
       if (parts[2] === 'events' && parts.length === 3 && req.method === 'POST') {
         const ev = JSON.parse(b);
         if (google.events.has(key(ev.id))) return send(409, { error: { message: 'duplicate', errors: [{ reason: 'duplicate' }] } });
         google.events.set(key(ev.id), ev);
+        google.deleted.delete(key(ev.id));
+        touch(key(ev.id));
         return send(200, ev);
       }
       const evId = parts[3];
       if (req.method === 'PUT') {
         if (!google.events.has(key(evId))) return send(404, { error: { message: 'Not Found' } });
         google.events.set(key(evId), { ...JSON.parse(b), id: evId });
+        touch(key(evId));
         return send(200, { id: evId });
       }
       if (req.method === 'DELETE') {
+        const gone = google.events.get(key(evId));
         if (!google.events.delete(key(evId))) return send(410, { error: { message: 'Gone' } });
+        google.deleted.set(key(evId), gone);
+        touch(key(evId));
         return send(204);
       }
       return send(404, {});
@@ -726,6 +757,87 @@ describe('Integrations hub (PostgreSQL)', () => {
       expect(events().some((e) => e.extendedProperties.private.intellixTaskId === t2)).toBe(true);
       const history = await ok(call('get', `/me/integrations/google-calendar/${connId}/history`, a.token));
       expect(history.jobs.some((j: any) => j.kind === 'CALENDAR_FULL_RESYNC' && j.status === 'SUCCEEDED')).toBe(true);
+    });
+
+    it('turns events added in Google into tasks, copies edits back, and never loops or duplicates', async () => {
+      const conn = () => prisma.integrationConnection.findUniqueOrThrow({ where: { id: connId } });
+      const settle = async () => {
+        await new Promise((r) => setTimeout(r, 300)); // the outbox event queues the sync
+        await prisma.integrationJob.updateMany({ where: { status: 'PENDING' }, data: { runAfter: new Date() } });
+        await jobs.drain();
+      };
+      await settle();
+      const calId = (await ok(call('get', '/me/integrations/google-calendar', a.token))).connection.config.calendarId;
+      expect((await ok(call('get', '/me/integrations/google-calendar', a.token))).connection.config).toMatchObject({ importFromGoogle: true, importWorkspaceId: null });
+      // First look lists everything: the app's own events are matched to their tasks, nothing new is made
+      expect(await calendar.importEvents(await conn())).toMatchObject({ created: 0, failed: 0 });
+
+      // The person adds an event to the Intellix.Bot calendar in Google
+      const start = new Date(Date.now() + 2 * 86_400_000);
+      start.setUTCMinutes(0, 0, 0);
+      const end = new Date(start.getTime() + 60 * 60_000);
+      putGoogleEvent(calId, { id: 'gev1', status: 'confirmed', summary: 'Dentist', description: 'Bring <b>reports</b>', start: { dateTime: start.toISOString(), timeZone: 'UTC' }, end: { dateTime: end.toISOString(), timeZone: 'UTC' } });
+      putGoogleEvent(calId, { id: 'gev-weekly', status: 'confirmed', summary: 'Standup', recurrence: ['RRULE:FREQ=WEEKLY'], start: { dateTime: start.toISOString() }, end: { dateTime: end.toISOString() } });
+      expect(await calendar.importEvents(await conn())).toMatchObject({ created: 1, skipped: 1, failed: 0 });
+      const link = await prisma.calendarEventLink.findFirstOrThrow({ where: { connectionId: connId, externalId: 'gev1' } });
+      expect(link).toMatchObject({ origin: 'GOOGLE', status: 'SYNCED', workspaceId: a.ws });
+      const made = await prisma.task.findUniqueOrThrow({ where: { id: link.taskId }, include: { assignments: true } });
+      expect(made).toMatchObject({ title: 'Dentist', description: 'Bring reports', workspaceId: a.ws, estimatedMinutes: 60, isAllDay: false });
+      expect(made.dueDate?.toISOString()).toBe(end.toISOString());
+      expect(made.assignments.map((x) => x.userId)).toEqual([a.userId]);
+      expect(await prisma.task.count({ where: { title: 'Standup' } })).toBe(0);
+
+      // The app then writes the event as a task event, in place: same id, same title and time, no copy
+      await settle();
+      const ev = google.events.get(`${calId}/gev1`);
+      expect(ev).toMatchObject({ summary: 'Dentist', extendedProperties: { private: { intellixTaskId: made.id } } });
+      expect(ev.end.dateTime).toBe(end.toISOString());
+      expect(ev.start.dateTime).toBe(start.toISOString());
+      expect(events().filter((e) => e.extendedProperties?.private?.intellixTaskId === made.id)).toHaveLength(1);
+      // Reading that rewrite back changes nothing (no loop)
+      expect(await calendar.importEvents(await conn())).toMatchObject({ created: 0, updated: 0, failed: 0 });
+
+      // The person renames and moves the event in Google: the task follows, and the event is not bounced back
+      const later = new Date(end.getTime() + 86_400_000);
+      putGoogleEvent(calId, { ...ev, summary: 'Dentist (moved)', start: { dateTime: new Date(later.getTime() - 30 * 60_000).toISOString(), timeZone: 'UTC' }, end: { dateTime: later.toISOString(), timeZone: 'UTC' } });
+      expect(await calendar.importEvents(await conn())).toMatchObject({ updated: 1, failed: 0 });
+      const moved = await prisma.task.findUniqueOrThrow({ where: { id: made.id } });
+      expect([moved.title, moved.dueDate?.toISOString(), moved.estimatedMinutes]).toEqual(['Dentist (moved)', later.toISOString(), 30]);
+      await settle();
+      expect(google.events.get(`${calId}/gev1`)).toMatchObject({ summary: 'Dentist (moved)', end: { dateTime: later.toISOString() } });
+      expect(await calendar.importEvents(await conn())).toMatchObject({ updated: 0, created: 0 });
+
+      // A task made in the app and then edited in Google follows too
+      const res = await unified.createUnifiedTasks(a.userId, a.ws, { title: 'Pay rent', dueDate: new Date(Date.now() + 4 * 86_400_000).toISOString(), assigneeIds: [a.userId] });
+      const rent = (Array.isArray(res) ? res : res.tasks || [res])[0].id;
+      await settle();
+      const rentLink = await prisma.calendarEventLink.findFirstOrThrow({ where: { taskId: rent } });
+      putGoogleEvent(calId, { ...google.events.get(`${calId}/${rentLink.externalId}`), summary: 'Pay rent and bills' });
+      expect(await calendar.importEvents(await conn())).toMatchObject({ updated: 1 });
+      expect((await prisma.task.findUniqueOrThrow({ where: { id: rent } })).title).toBe('Pay rent and bills');
+
+      // Deleting the event in Google keeps the task
+      google.deleted.set(`${calId}/gev1`, google.events.get(`${calId}/gev1`));
+      google.events.delete(`${calId}/gev1`);
+      touch(`${calId}/gev1`);
+      await calendar.importEvents(await conn());
+      expect((await prisma.task.findUniqueOrThrow({ where: { id: made.id } })).deletedAt).toBeNull();
+
+      // An expired sync token falls back to a full listing without duplicating anything
+      await prisma.integrationConnection.update({ where: { id: connId }, data: { syncCursor: JSON.stringify({ calendarId: calId, syncToken: 'st-expired' }) } });
+      expect(await calendar.importEvents(await conn())).toMatchObject({ created: 0, failed: 0 });
+      expect(await prisma.task.count({ where: { title: { startsWith: 'Dentist' } } })).toBe(1);
+
+      // Switching import off stops it; the target workspace must be one of the person's
+      expect(await err(call('patch', `/me/integrations/google-calendar/${connId}/settings`, a.token, { importWorkspaceId: b.ws }))).toEqual([400, 'INVALID_WORKSPACE']);
+      await ok(call('patch', `/me/integrations/google-calendar/${connId}/settings`, a.token, { importFromGoogle: false }));
+      putGoogleEvent(calId, { id: 'gev2', status: 'confirmed', summary: 'Gym', start: { date: '2031-01-05' }, end: { date: '2031-01-06' } });
+      expect(await calendar.importEvents(await conn())).toMatchObject({ created: 0, note: 'Import is off' });
+      await ok(call('patch', `/me/integrations/google-calendar/${connId}/settings`, a.token, { importFromGoogle: true, importWorkspaceId: a.ws }));
+      expect(await calendar.importEvents(await conn())).toMatchObject({ created: 1 });
+      const gym = await prisma.task.findFirstOrThrow({ where: { title: 'Gym' } });
+      expect(gym.isAllDay).toBe(true);
+      await settle();
     });
 
     it('disconnects securely: deletes the calendar, revokes the token and erases credentials', async () => {
