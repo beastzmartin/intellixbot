@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import dynamic from 'next/dynamic';
 import {
   AlertCircle,
   ArrowLeft,
@@ -13,21 +14,14 @@ import {
   CloudOff,
   Copy,
   FlaskConical,
-  Grid3x3,
   History as HistoryIcon,
   Keyboard,
   LayoutTemplate,
-  Library,
-  Magnet,
-  Maximize2,
-  Minus,
   MoreHorizontal,
-  Network,
   Pause,
   Play,
   Plus,
   Redo2,
-  SlidersHorizontal,
   Trash2,
   Undo2,
   X,
@@ -50,7 +44,6 @@ import {
   disconnect,
   emptyAdvancedDefinition,
   emptyHistory,
-  fitViewport,
   moveNode,
   parseRecovery,
   placeIssues,
@@ -61,7 +54,6 @@ import {
   sameDefinition,
   undo as undoHistory,
   updateNode,
-  zoomAt,
   type History,
   type PlacedIssue,
   type Recovery,
@@ -72,7 +64,6 @@ import {
   copySelection,
   duplicateNodes,
   libraryStorageKey,
-  moveNodesFrom,
   parseClipboard,
   parseIdList,
   pasteClipboard,
@@ -87,16 +78,23 @@ import {
 } from '@/lib/automations/canvas';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { cn } from '@/lib/utils';
-import type { Pickers } from '../AutomationBuilder';
-import { StudioCanvas, type CanvasSelection, type MenuTarget } from './StudioCanvas';
-import { NodeLibrary } from './NodeLibrary';
+import type { Pickers } from './fields';
+import type { WorkflowCanvasHandle } from './WorkflowCanvas';
 import { NodePicker, type PickerContext } from './NodePicker';
 import { EdgeInspector, NodeInspector, WorkflowSettings, type Change } from './Inspector';
 import { CostBox, VersionsPanel } from './Panels';
 import { ExecutionConsole, type ConsoleTab } from './ExecutionConsole';
-import { SimpleFlow } from './SimpleFlow';
 import { PublishReview } from './PublishReview';
 import { runStateText } from './StudioNode';
+
+// Workflow Builder SDK holds module singletons and browser-only APIs: client-side only
+const WorkflowCanvas = dynamic(() => import('./WorkflowCanvas'), {
+  ssr: false,
+  loading: () => <div className="flex h-full items-center justify-center bg-canvas text-xs text-muted-foreground">Loading the canvas…</div>,
+});
+
+type CanvasSelection = { nodes: string[]; edge: string | null };
+type MenuTarget = { kind: 'node'; id: string } | { kind: 'edge'; id: string } | { kind: 'canvas' };
 
 const capId = (r: { key: string; version: number }) => `${r.key}@${r.version}`;
 const humanize = (s: string) => s.charAt(0) + s.slice(1).toLowerCase().replace(/_/g, ' ');
@@ -104,7 +102,6 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 const NO_SELECTION: CanvasSelection = { nodes: [], edge: null };
 const AUTOSAVE_MS = 1800;
 
-type Mode = 'simple' | 'canvas';
 type Banner = { tone: 'error' | 'info' | 'success' | 'conflict'; text: string; link?: { href: string; label: string } } | null;
 
 const ICON_BTN = 'inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40';
@@ -134,12 +131,11 @@ const SHORTCUTS: Array<[string, string]> = [
  * Full-screen Automation Studio editor. One definition, two views (simple and canvas); the server validates, prices,
  * publishes and runs it. Layout (positions, names, viewport) is saved with the draft but never changes what runs.
  */
-export function StudioBuilder({ ruleId, initialMode, legacyFallback }: { ruleId: string | null; initialMode: Mode; legacyFallback?: React.ReactNode }) {
+export function StudioBuilder({ ruleId }: { ruleId: string | null }) {
   const router = useRouter();
   const { activeWorkspaceId, activeWorkspace, hasPermission } = useWorkspace();
   const canManage = hasPermission('automation.manage');
 
-  const [mode, setModeState] = useState<Mode>(initialMode);
   const [caps, setCaps] = useState<Map<string, Capability>>(new Map());
   const [pickers, setPickers] = useState<Pickers>({ task_status: [], user: [], department: [], project: [], task_list: [], report: [] });
   const [callable, setCallable] = useState<CatalogItem[]>([]);
@@ -152,7 +148,6 @@ export function StudioBuilder({ ruleId, initialMode, legacyFallback }: { ruleId:
   const [saveError, setSaveError] = useState<string | null>(null);
   const [history, setHistory] = useState<History>(emptyHistory());
   const [selection, setSelection] = useState<CanvasSelection>(NO_SELECTION);
-  const [viewport, setViewport] = useState<Viewport>({ x: 40, y: 40, zoom: 1 });
   const [issues, setIssues] = useState<PlacedIssue[]>([]);
   const [banner, setBanner] = useState<Banner>(null);
   const [loading, setLoading] = useState(true);
@@ -166,12 +161,8 @@ export function StudioBuilder({ ruleId, initialMode, legacyFallback }: { ruleId:
   const [menu, setMenu] = useState<{ target: MenuTarget; at: { x: number; y: number } } | null>(null);
   const [runStates, setRunStates] = useState<Map<string, RunState>>(new Map());
   const [runLabel, setRunLabel] = useState<string | null>(null);
-  const [showGrid, setShowGrid] = useState(true);
-  const [snapOn, setSnapOn] = useState(true);
   const [favourites, setFavourites] = useState<string[]>([]);
   const [recents, setRecents] = useState<string[]>([]);
-  const [libraryCollapsed, setLibraryCollapsed] = useState(false);
-  const [libraryWidth, setLibraryWidth] = useState(272);
   const [rightTab, setRightTab] = useState<'inspect' | 'cost'>('inspect');
   const [consoleOpen, setConsoleOpen] = useState(false);
   const [consoleTab, setConsoleTab] = useState<ConsoleTab>('problems');
@@ -181,9 +172,9 @@ export function StudioBuilder({ ruleId, initialMode, legacyFallback }: { ruleId:
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [review, setReview] = useState<{ checking: boolean; check: PublishCheck | null; placed: PlacedIssue[]; error: string | null; publishing: boolean; publishError: { text: string; link?: { href: string; label: string } } | null } | null>(null);
   const [statusBusy, setStatusBusy] = useState(false);
+  const [loadKey, setLoadKey] = useState(0);
 
-  const canvasRef = useRef<HTMLDivElement | null>(null);
-  const searchRef = useRef<HTMLInputElement | null>(null);
+  const canvasApi = useRef<WorkflowCanvasHandle | null>(null);
   const loadedFor = useRef<string | null>(null);
   const lastKeyMove = useRef<{ id: string; t: number } | null>(null);
   const editSeq = useRef(0);
@@ -192,15 +183,6 @@ export function StudioBuilder({ ruleId, initialMode, legacyFallback }: { ruleId:
   const dragging = useRef(false);
 
   const readOnly = !canManage || view?.engine === 'LEGACY';
-  // Phones get a fitted preview of the graph (editing happens in simple mode); tablets and up edit the canvas
-  const [isPhone, setIsPhone] = useState(false);
-  useEffect(() => {
-    const mq = window.matchMedia('(max-width: 639px)');
-    const set = () => setIsPhone(mq.matches);
-    set();
-    mq.addEventListener('change', set);
-    return () => mq.removeEventListener('change', set);
-  }, []);
   const capList = useMemo(() => Array.from(caps.values()), [caps]);
 
   // ----- load
@@ -244,12 +226,10 @@ export function StudioBuilder({ ruleId, initialMode, legacyFallback }: { ruleId:
       setIssues(placeIssues(placed, (d?.draft?.issues || []) as Issue[]));
       setRunStates(new Map());
       setRunLabel(null);
+      setLoadKey((k) => k + 1);
       setDirty(false);
       setSaveState(d ? 'saved' : 'idle');
       setSavedAt(d?.draft?.updatedAt ? new Date(d.draft.updatedAt) : null);
-      const vp = isObj(source.presentation?.viewport) ? (source.presentation?.viewport as unknown as Viewport) : null;
-      const el = canvasRef.current;
-      setViewport(vp && typeof vp.zoom === 'number' && window.innerWidth >= 1024 ? vp : fitViewport(placed, el?.clientWidth || window.innerWidth, el?.clientHeight || window.innerHeight - 120, window.innerWidth < 640 ? 64 : 96));
       loadedFor.current = activeWorkspaceId;
       try {
         const r = parseRecovery(window.localStorage.getItem(recoveryKey(ruleId, activeWorkspaceId)));
@@ -367,9 +347,11 @@ export function StudioBuilder({ ruleId, initialMode, legacyFallback }: { ruleId:
   const titleOf = useCallback((n: DefinitionNode) => n.name || caps.get(capId(n.capability))?.title || n.capability.key, [caps]);
   const nodeById = (id: string) => def?.nodes.find((n) => n.id === id);
 
+  /** Where a step with no anchor goes: under the lowest step, so it is never hidden behind another. */
   const centerWorld = () => {
-    const el = canvasRef.current;
-    return { x: ((el?.clientWidth || 800) / 2 - viewport.x) / viewport.zoom - NODE_W / 2, y: ((el?.clientHeight || 500) / 2 - viewport.y) / viewport.zoom - NODE_H / 2 };
+    const ys = def?.nodes.map((n) => n.y ?? 0) ?? [0];
+    const xs = def?.nodes.map((n) => n.x ?? 0) ?? [0];
+    return { x: Math.round(Math.min(...xs)), y: Math.round(Math.max(...ys) + NODE_H + 72) };
   };
   const firstFreePort = (d: WorkflowDefinition, nodeId: string) => {
     const n = d.nodes.find((x) => x.id === nodeId);
@@ -378,8 +360,11 @@ export function StudioBuilder({ ruleId, initialMode, legacyFallback }: { ruleId:
     const free = ports.find((p) => !d.edges.some((e) => e.from === nodeId && (e.port ?? 'next') === p)) ?? ports[0];
     return { nodeId, port: free };
   };
+  /** Mirrors a selection made outside the canvas onto it (after the store has the new nodes). */
+  const selectOnCanvas = (nodeIds: string[], edgeIds: string[] = []) => setTimeout(() => canvasApi.current?.select(nodeIds, edgeIds), 30);
   const selectNode = (id: string, openPanel = true) => {
     setSelection({ nodes: [id], edge: null });
+    selectOnCanvas([id]);
     setRightTab('inspect');
     if (openPanel) setSmallPanel((p) => (p === 'library' ? null : p));
     if (openPanel && typeof window !== 'undefined' && window.innerWidth < 1024) setSmallPanel('inspector');
@@ -390,17 +375,6 @@ export function StudioBuilder({ ruleId, initialMode, legacyFallback }: { ruleId:
       const next = pushRecent(r, id);
       try {
         if (activeWorkspaceId) window.localStorage.setItem(libraryStorageKey(activeWorkspaceId, 'recent'), JSON.stringify(next));
-      } catch {
-        /* ignore */
-      }
-      return next;
-    });
-  };
-  const flipFavourite = (id: string) => {
-    setFavourites((f) => {
-      const next = toggleFavourite(f, id);
-      try {
-        if (activeWorkspaceId) window.localStorage.setItem(libraryStorageKey(activeWorkspaceId, 'favourite'), JSON.stringify(next));
       } catch {
         /* ignore */
       }
@@ -436,7 +410,7 @@ export function StudioBuilder({ ruleId, initialMode, legacyFallback }: { ruleId:
     } else {
       const anchor = context.mode === 'after' ? { nodeId: context.nodeId, port: context.port } : context.mode === 'free' && selection.nodes.length === 1 ? firstFreePort(def, selection.nodes[0]) : null;
       const r = addNode(def, c, anchor ? { after: anchor, timezone: tz } : { at: context.mode === 'at' ? context.world : centerWorld(), timezone: tz });
-      next = mode === 'simple' ? autoLayout(r.def) : r.def;
+      next = r.def;
       created = r.id;
     }
     change(() => next, `Added ${c.title}${context.mode === 'after' ? ` after ${PORT_LABEL[context.port] ?? context.port}` : ''}`);
@@ -448,10 +422,6 @@ export function StudioBuilder({ ruleId, initialMode, legacyFallback }: { ruleId:
     if (readOnly) return;
     setMenu(null);
     setPicker({ context, at });
-  };
-  const pickFromLibrary = (c: Capability) => {
-    insert(c, { mode: 'free', label: '' });
-    setSmallPanel(null);
   };
 
   const doConnect = (from: string, port: string, to: string) => {
@@ -483,6 +453,7 @@ export function StudioBuilder({ ruleId, initialMode, legacyFallback }: { ruleId:
     if (!r.ids.length) return;
     change(() => r.def, 'Duplicated');
     setSelection({ nodes: r.ids, edge: null });
+    selectOnCanvas(r.ids);
   };
   const copy = () => {
     if (!def) return;
@@ -504,40 +475,13 @@ export function StudioBuilder({ ruleId, initialMode, legacyFallback }: { ruleId:
     const r = pasteClipboard(def, c);
     change(() => r.def, `Pasted ${c.nodes.length} step${c.nodes.length === 1 ? '' : 's'}`);
     setSelection({ nodes: r.ids, edge: null });
+    selectOnCanvas(r.ids);
   };
 
-  const fit = useCallback(() => {
-    if (!def) return;
-    const el = canvasRef.current;
-    setViewport(fitViewport(def, el?.clientWidth || 900, el?.clientHeight || 560, 96));
-  }, [def]);
-  // Refit when the canvas changes size a lot (rotation, panels opening, window resize)
-  const lastWidth = useRef(0);
-  useEffect(() => {
-    const el = canvasRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => {
-      const w = el.clientWidth;
-      if (lastWidth.current && Math.abs(w - lastWidth.current) > 120) fit();
-      lastWidth.current = w;
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [fit, mode, loading]);
-  const zoomBy = (factor: number) => {
-    const el = canvasRef.current;
-    setViewport((v) => zoomAt(v, factor, (el?.clientWidth || 800) / 2, (el?.clientHeight || 500) / 2));
-  };
+  const fit = useCallback(() => canvasApi.current?.fit(), []);
   const layout = () => {
     change((d) => autoLayout(d), 'Arranged. Only positions changed.');
     setTimeout(fit, 0);
-  };
-
-  const setMode = (m: Mode) => {
-    setModeState(m);
-    setSelection(NO_SELECTION);
-    if (ruleId) window.history.replaceState(window.history.state, '', m === 'canvas' ? `/automations/${ruleId}/advanced` : `/automations/${ruleId}`);
-    if (m === 'canvas') setTimeout(fit, 0);
   };
 
   // ----- save, check, publish
@@ -546,7 +490,7 @@ export function StudioBuilder({ ruleId, initialMode, legacyFallback }: { ruleId:
     const e = err.errors as { fieldIssues?: Issue[] } | undefined;
     return Array.isArray(e?.fieldIssues) ? e.fieldIssues : [];
   };
-  const withViewport = (d: WorkflowDefinition): WorkflowDefinition => ({ ...d, presentation: { ...(d.presentation || {}), builder: (d.presentation?.builder as JsonValue) ?? 'WEB', viewport: { x: viewport.x, y: viewport.y, zoom: viewport.zoom } } });
+  const withViewport = (d: WorkflowDefinition): WorkflowDefinition => ({ ...d, presentation: { ...(d.presentation || {}), builder: (d.presentation?.builder as JsonValue) ?? 'WEB', editor: 'WORKFLOW_BUILDER' } });
 
   const save = async (kind: 'manual' | 'auto'): Promise<{ id: string; revision: number } | null> => {
     if (!activeWorkspaceId || !def) return null;
@@ -566,7 +510,7 @@ export function StudioBuilder({ ruleId, initialMode, legacyFallback }: { ruleId:
         const created = await automationStudioApi.create(activeWorkspaceId, { name: name.trim(), definition: withViewport(snapshot) });
         setDirty(false);
         clearRecovery();
-        router.replace(mode === 'canvas' ? `/automations/${created.ruleId}/advanced` : `/automations/${created.ruleId}`);
+        router.replace(`/automations/${created.ruleId}`);
         return { id: created.ruleId, revision: created.draft?.revision ?? 1 };
       }
       const r = await automationStudioApi.saveDraft(ruleId, withViewport(snapshot), revisionRef.current, { name: name.trim() });
@@ -690,6 +634,19 @@ export function StudioBuilder({ ruleId, initialMode, legacyFallback }: { ruleId:
       setOverflowOpen(false);
     }
   };
+  const cutover = async () => {
+    if (!ruleId || !view) return;
+    setStatusBusy(true);
+    try {
+      await automationStudioApi.cutover(ruleId, view.activeVersion);
+      await load();
+      setBanner({ tone: 'success', text: 'Moved to Studio. Edit it here and publish when ready.' });
+    } catch (err) {
+      setBanner({ tone: 'error', text: err instanceof Error ? err.message : 'The rule was not moved' });
+    } finally {
+      setStatusBusy(false);
+    }
+  };
   const duplicateRule = async () => {
     if (!ruleId) return;
     setOverflowOpen(false);
@@ -702,14 +659,8 @@ export function StudioBuilder({ ruleId, initialMode, legacyFallback }: { ruleId:
   };
 
   // ----- focus a problem
-  const centerOn = (id: string) => {
-    const n = nodeById(id);
-    const el = canvasRef.current;
-    if (n && el) setViewport((v) => ({ ...v, x: Math.round(el.clientWidth / 2 - ((n.x ?? 0) + NODE_W / 2) * v.zoom), y: Math.round(el.clientHeight / 2 - ((n.y ?? 0) + NODE_H / 2) * v.zoom) }));
-  };
   const focusNode = (id: string) => {
     selectNode(id);
-    if (mode === 'canvas') centerOn(id);
   };
   const focusIssue = (i: PlacedIssue) => {
     setReview(null);
@@ -720,8 +671,8 @@ export function StudioBuilder({ ruleId, initialMode, legacyFallback }: { ruleId:
         target?.focus();
       }, 60);
     } else if (i.edgeId) {
-      if (mode !== 'canvas') setMode('canvas');
       setSelection({ nodes: [], edge: i.edgeId });
+      canvasApi.current?.select([], [i.edgeId]);
     } else {
       setSelection(NO_SELECTION);
       setRightTab('inspect');
@@ -766,21 +717,18 @@ export function StudioBuilder({ ruleId, initialMode, legacyFallback }: { ruleId:
       } else if (mod && k === 'd' && selection.nodes.length && !readOnly) {
         e.preventDefault();
         duplicate();
-      } else if (mod && k === 'a' && def && mode === 'canvas') {
+      } else if (mod && k === 'a' && def) {
         e.preventDefault();
         setSelection({ nodes: def.nodes.map((n) => n.id), edge: null });
+        canvasApi.current?.select(def.nodes.map((n) => n.id));
       } else if (!mod) {
         if (e.key === '/' || (k === 'a' && !e.shiftKey)) {
           e.preventDefault();
           const one = selection.nodes.length === 1 && def ? firstFreePort(def, selection.nodes[0]) : null;
           openPicker(one ? { mode: 'after', nodeId: one.nodeId, port: one.port, label: `After ${titleOf(nodeById(one.nodeId) as DefinitionNode)} · ${PORT_LABEL[one.port] ?? one.port}` } : { mode: 'free', label: 'Add a step' }, null);
         } else if (e.key === '?') setShortcutsOpen(true);
-        else if (mode !== 'canvas') return;
         else if (k === 'f') fit();
         else if (k === 'l' && !readOnly) layout();
-        else if (k === 'g') setShowGrid((g) => !g);
-        else if (e.key === '+' || e.key === '=') zoomBy(1.2);
-        else if (e.key === '-') zoomBy(1 / 1.2);
         else if ((e.key === 'Delete' || e.key === 'Backspace') && !readOnly && (selection.nodes.length > 1 || selection.edge)) {
           e.preventDefault();
           deleteSelection();
@@ -830,7 +778,6 @@ export function StudioBuilder({ ruleId, initialMode, legacyFallback }: { ruleId:
       </div>
     );
   }
-  if (view?.engine === 'LEGACY' && legacyFallback) return <>{legacyFallback}</>;
   if (!def) {
     return (
       <div className="mx-auto max-w-xl px-6 py-16">
@@ -949,14 +896,6 @@ export function StudioBuilder({ ruleId, initialMode, legacyFallback }: { ruleId:
           </span>
         </div>
 
-        <div role="radiogroup" aria-label="Editor view" className="hidden rounded-lg border border-border bg-canvas p-0.5 sm:flex">
-          {(['simple', 'canvas'] as const).map((m) => (
-            <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => setMode(m)} className={cn('h-7 rounded-md px-2.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', mode === m ? 'bg-surface text-foreground shadow-card' : 'text-muted-foreground hover:text-foreground')}>
-              {m === 'simple' ? 'Simple' : 'Canvas'}
-            </button>
-          ))}
-        </div>
-
         <div className="hidden items-center gap-0.5 sm:flex">
           <button type="button" className={ICON_BTN} onClick={undo} disabled={readOnly || !history.past.length} aria-label="Undo" title="Undo (Ctrl+Z)"><Undo2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" /></button>
           <button type="button" className={ICON_BTN} onClick={redo} disabled={readOnly || !history.future.length} aria-label="Redo" title="Redo (Ctrl+Shift+Z)"><Redo2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" /></button>
@@ -974,7 +913,6 @@ export function StudioBuilder({ ruleId, initialMode, legacyFallback }: { ruleId:
           {overflowOpen && (
             <Menu onClose={() => setOverflowOpen(false)} className="right-0 top-9">
               <div className="sm:hidden">
-                <MenuItem onClick={() => { setMode(mode === 'simple' ? 'canvas' : 'simple'); setOverflowOpen(false); }}>{mode === 'simple' ? 'Open the canvas' : 'Open simple mode'}</MenuItem>
                 <MenuItem disabled={readOnly || !history.past.length} onClick={() => { undo(); setOverflowOpen(false); }}><Undo2 className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />Undo</MenuItem>
                 <MenuItem disabled={readOnly || !history.future.length} onClick={() => { redo(); setOverflowOpen(false); }}><Redo2 className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />Redo</MenuItem>
               </div>
@@ -992,7 +930,7 @@ export function StudioBuilder({ ruleId, initialMode, legacyFallback }: { ruleId:
         </div>
       </header>
 
-      {(recovery || banner || !canManage) && (
+      {(recovery || banner || !canManage || view?.engine === 'LEGACY') && (
         <div className="shrink-0 space-y-2 border-b border-border bg-surface px-3 py-2">
           {recovery && (
             <div role="status" className="flex flex-wrap items-center justify-between gap-3 text-sm">
@@ -1005,143 +943,89 @@ export function StudioBuilder({ ruleId, initialMode, legacyFallback }: { ruleId:
           )}
           {banner && <BannerBox banner={banner} onDismiss={() => setBanner(null)} onReload={() => { if (!dirty || window.confirm('Load the saved version? Your changes here will be replaced.')) void load(); }} onKeepMine={keepMine} />}
           {!canManage && <p className="text-sm text-muted-foreground">You can look at this automation. Changing it needs the Manage automations permission.</p>}
+          {view?.engine === 'LEGACY' && (
+            <div role="note" className="flex flex-wrap items-center justify-between gap-3 text-sm">
+              <span className="text-foreground">This is a classic rule, shown read-only. Move it to Studio to edit it on the canvas; its live version keeps running until you publish.</span>
+              {canManage && ruleId && (
+                <Button size="sm" variant="outline" loading={statusBusy} onClick={() => void cutover()}>Move to Studio</Button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
       <div className="relative flex min-h-0 flex-1">
-        {/* Library: column on large screens, drawer below that */}
-        {mode === 'canvas' && (
-          <div className={cn('lg:static lg:flex', smallPanel === 'library' ? 'fixed inset-y-0 left-0 z-40 flex shadow-popover' : 'hidden')}>
-            <NodeLibrary
-              caps={capList}
-              readOnly={readOnly}
-              collapsed={libraryCollapsed && smallPanel !== 'library'}
-              onToggleCollapsed={() => (smallPanel === 'library' ? setSmallPanel(null) : setLibraryCollapsed((c) => !c))}
-              width={libraryWidth}
-              onResize={setLibraryWidth}
-              favourites={favourites}
-              recents={recents}
-              onToggleFavourite={flipFavourite}
-              onPick={pickFromLibrary}
-              searchRef={searchRef}
-              hasTrigger={Boolean(triggerNode)}
-            />
-          </div>
-        )}
-
         <main className="flex min-w-0 flex-1 flex-col">
           <div className="relative min-h-0 flex-1">
-            {mode === 'canvas' ? (
-              <>
-                <StudioCanvas
-                  canvasRef={canvasRef}
-                  def={def}
-                  caps={caps}
-                  viewport={viewport}
-                  setViewport={setViewport}
-                  selection={selection}
-                  setSelection={(s) => {
-                    setSelection(s);
-                    if (s.nodes.length || s.edge) setRightTab('inspect');
-                  }}
-                  issues={issues}
-                  readOnly={readOnly || isPhone}
-                  showGrid={showGrid}
-                  snapOn={snapOn}
-                  runStates={runStates}
-                  titleOf={titleOf}
-                  onMoveMany={(origin, dx, dy, phase) => {
-                    if (phase === 'start') {
-                      dragging.current = true;
-                      setHistory((h) => record(h, def));
-                      return;
-                    }
-                    if (phase === 'end') {
-                      dragging.current = false;
-                      markEdited();
-                      return;
-                    }
-                    setDef((d) => (d ? moveNodesFrom(d, origin, dx, dy) : d));
-                  }}
-                  onConnect={doConnect}
-                  onNodeKey={nodeKeys}
-                  onDropCapability={(id, world) => {
-                    const c = caps.get(id);
-                    if (c) insert(c, { mode: 'at', world: { x: world.x - NODE_W / 2, y: world.y - NODE_H / 2 }, label: '' });
-                  }}
-                  onPortActivate={(nodeId, port, at) => openPicker({ mode: 'after', nodeId, port, label: `After ${titleOf(nodeById(nodeId) as DefinitionNode)} · ${PORT_LABEL[port] ?? port}` }, at)}
-                  onEdgeInsert={(edgeId, at) => openPicker({ mode: 'edge', edgeId, label: 'Insert on this connection' }, at)}
-                  onContextMenu={(target, at) => setMenu({ target, at })}
-                  onDuplicate={(id) => duplicate([id])}
-                  onDelete={(id) => deleteSelection([id])}
-                  emptyState={
-                    isEmpty && !readOnly ? (
-                      <div className="pointer-events-none absolute inset-x-0 top-1/2 flex justify-center px-4">
-                        <div data-canvas-ui className="pointer-events-auto mt-16 w-full max-w-md rounded-xl border border-border bg-surface p-4 shadow-card">
+            <div
+              className="h-full"
+              onContextMenu={(e) => {
+                const el = e.target as HTMLElement;
+                const nodeEl = el.closest('.react-flow__node') as HTMLElement | null;
+                const edgeEl = el.closest('.react-flow__edge') as HTMLElement | null;
+                const pane = el.closest('.react-flow__pane');
+                if (!nodeEl && !edgeEl && !pane) return;
+                e.preventDefault();
+                const at = { x: e.clientX, y: e.clientY };
+                if (nodeEl?.dataset.id) setMenu({ target: { kind: 'node', id: nodeEl.dataset.id }, at });
+                else if (edgeEl) {
+                  const id = edgeEl.dataset.id || (edgeEl.getAttribute('data-testid') || '').replace(/^rf__edge-/, '');
+                  if (id) setMenu({ target: { kind: 'edge', id }, at });
+                } else setMenu({ target: { kind: 'canvas' }, at });
+              }}
+            >
+              <WorkflowCanvas
+                key={loadKey}
+                def={def}
+                caps={caps}
+                issues={issues}
+                runStates={runStates}
+                readOnly={readOnly}
+                timezone={activeWorkspace?.timezone || undefined}
+                titleOf={titleOf}
+                primary={selection.nodes.length === 1 ? selection.nodes[0] : null}
+                apiRef={canvasApi}
+                onChange={(next) => change(() => next, undefined, 'canvas-sync')}
+                onSelection={(nodeIds, edgeIds) => {
+                  setSelection({ nodes: nodeIds, edge: nodeIds.length ? null : edgeIds[0] ?? null });
+                  if (nodeIds.length || edgeIds.length) setRightTab('inspect');
+                }}
+                onPortActivate={(nodeId, port, at) => openPicker({ mode: 'after', nodeId, port, label: `After ${titleOf(nodeById(nodeId) as DefinitionNode)} · ${PORT_LABEL[port] ?? port}` }, at)}
+                onNodeKey={nodeKeys}
+                onDuplicate={(id) => duplicate([id])}
+                onDelete={(id) => deleteSelection([id])}
+                onSaveRequest={async () => Boolean(await save('manual'))}
+                overlay={
+                  <>
+                    {isEmpty && !readOnly && (
+                      <div className="pointer-events-none absolute inset-x-0 bottom-20 flex justify-center px-4">
+                        <div className="pointer-events-auto w-full max-w-md rounded-2xl border border-border bg-surface p-4 shadow-popover">
                           <h2 className="text-sm font-medium text-foreground">Build from the trigger down</h2>
-                          <p className="mt-1 text-xs text-muted-foreground">Choose what happens when the trigger fires, or start from something that already works.</p>
-                          <div className="mt-3 grid gap-2 sm:grid-cols-3">
-                            <button type="button" onClick={() => triggerNode && openPicker({ mode: 'after', nodeId: triggerNode.id, port: 'next', label: 'First step' }, null)} className="flex flex-col items-start gap-1 rounded-lg border border-border p-2.5 text-left transition-colors hover:border-border-strong hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                          <p className="mt-1 text-xs text-muted-foreground">Drag a step from the left onto the canvas, press the + under the trigger, or start from a template.</p>
+                          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                            <button type="button" onClick={() => triggerNode && openPicker({ mode: 'after', nodeId: triggerNode.id, port: 'next', label: 'First step' }, null)} className="flex items-center gap-2 rounded-xl border border-border p-2.5 text-left transition-colors hover:border-border-strong hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                               <Plus className="h-4 w-4 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
-                              <span className="text-xs font-medium text-foreground">Add a step</span>
+                              <span className="text-xs font-medium text-foreground">Add the first step</span>
                             </button>
-                            <Link href="/automations/templates" className="flex flex-col items-start gap-1 rounded-lg border border-border p-2.5 text-left transition-colors hover:border-border-strong hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                            <Link href="/automations/templates" className="flex items-center gap-2 rounded-xl border border-border p-2.5 text-left transition-colors hover:border-border-strong hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                               <LayoutTemplate className="h-4 w-4 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
                               <span className="text-xs font-medium text-foreground">Use a template</span>
                             </Link>
-                            <button type="button" onClick={() => setMode('simple')} className="flex flex-col items-start gap-1 rounded-lg border border-border p-2.5 text-left transition-colors hover:border-border-strong hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                              <SlidersHorizontal className="h-4 w-4 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
-                              <span className="text-xs font-medium text-foreground">Simple mode</span>
-                            </button>
                           </div>
                         </div>
                       </div>
-                    ) : null
-                  }
-                />
-                {/* Canvas controls */}
-                <div data-canvas-ui role="toolbar" aria-label="Canvas controls" className="absolute bottom-3 left-3 flex items-center gap-0.5 rounded-lg border border-border bg-surface/95 p-0.5 shadow-card">
-                  <button type="button" className={cn(ICON_BTN, 'hidden sm:inline-flex lg:hidden')} onClick={() => setSmallPanel((p) => (p === 'library' ? null : 'library'))} aria-label="Steps library"><Library className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" /></button>
-                  <button type="button" className={ICON_BTN} onClick={() => zoomBy(1 / 1.2)} aria-label="Zoom out"><Minus className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" /></button>
-                  <span className="w-11 text-center font-mono text-[11px] tabular-nums text-muted-foreground" aria-live="off">{Math.round(viewport.zoom * 100)}%</span>
-                  <button type="button" className={ICON_BTN} onClick={() => zoomBy(1.2)} aria-label="Zoom in"><Plus className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" /></button>
-                  <button type="button" className={ICON_BTN} onClick={fit} aria-label="Fit to screen" title="Fit (F)"><Maximize2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" /></button>
-                  {!readOnly && !isPhone && <button type="button" className={ICON_BTN} onClick={layout} aria-label="Arrange automatically" title="Arrange (L)"><Network className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" /></button>}
-                  <span className="mx-0.5 hidden h-5 border-l border-border sm:block" aria-hidden="true" />
-                  <button type="button" className={cn(ICON_BTN, 'hidden sm:inline-flex', showGrid && 'text-foreground')} onClick={() => setShowGrid((g) => !g)} aria-pressed={showGrid} aria-label="Grid" title="Grid (G)"><Grid3x3 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" /></button>
-                  <button type="button" className={cn(ICON_BTN, 'hidden sm:inline-flex', snapOn && 'text-foreground')} onClick={() => setSnapOn((s) => !s)} aria-pressed={snapOn} aria-label="Snap and align" title="Snap and align (hold Alt to move freely)"><Magnet className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" /></button>
-                </div>
-                {isPhone && !runLabel && (
-                  <div data-canvas-ui className="absolute inset-x-3 top-3 flex items-center justify-between gap-2 rounded-lg border border-border bg-surface/95 px-3 py-2 text-xs shadow-card" role="note">
-                    <span className="text-muted-foreground">Preview. Tap a step to edit it, or edit in order</span>
-                    <Button size="sm" variant="outline" onClick={() => setMode('simple')}>Simple mode</Button>
-                  </div>
-                )}
-                {runLabel && (
-                  <div data-canvas-ui className="absolute left-3 top-3 flex items-center gap-2 rounded-lg border border-border bg-surface/95 px-2.5 py-1.5 text-xs shadow-card" role="status">
-                    <span className="text-foreground">Showing {runLabel.toLowerCase()}</span>
-                    <span className="text-muted-foreground">{Array.from(new Set(runStates.values())).map(runStateText).join(' · ')}</span>
-                    <button type="button" onClick={() => onRunStates(new Map(), null)} aria-label="Clear run overlay" className="text-muted-foreground hover:text-foreground"><X className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" /></button>
-                  </div>
-                )}
-              </>
-            ) : (
-              <div className="h-full overflow-y-auto bg-canvas">
-                <SimpleFlow
-                  def={def}
-                  caps={caps}
-                  issues={issues}
-                  readOnly={readOnly}
-                  selectedId={selectedNode?.id ?? null}
-                  titleOf={titleOf}
-                  onSelect={(id) => selectNode(id)}
-                  change={change}
-                  onAddAfter={(anchor, at) => openPicker({ mode: 'after', nodeId: anchor.nodeId, port: anchor.port, label: 'Add an action' }, at)}
-                  onChangeTrigger={(at) => openPicker({ mode: 'trigger', label: 'Change the trigger' }, at)}
-                  onOpenCanvas={() => setMode('canvas')}
-                />
-              </div>
-            )}
+                    )}
+                    {runLabel && (
+                      <div className="absolute left-3 top-3 z-10 flex items-center gap-2 rounded-lg border border-border bg-surface/95 px-2.5 py-1.5 text-xs shadow-card" role="status">
+                        <span className="text-foreground">Showing {runLabel.toLowerCase()}</span>
+                        <span className="text-muted-foreground">{Array.from(new Set(runStates.values())).map(runStateText).join(' · ')}</span>
+                        <button type="button" onClick={() => onRunStates(new Map(), null)} aria-label="Clear run overlay" className="text-muted-foreground hover:text-foreground"><X className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" /></button>
+                      </div>
+                    )}
+                  </>
+                }
+              />
+            </div>
           </div>
           {activeWorkspaceId && (
             <ExecutionConsole
@@ -1193,10 +1077,7 @@ export function StudioBuilder({ ruleId, initialMode, legacyFallback }: { ruleId:
           </div>
         </aside>
         {smallPanel && <button type="button" aria-label="Close panel" className="fixed inset-0 z-30 bg-black/30 lg:hidden" onClick={() => setSmallPanel(null)} />}
-        {mode === 'canvas' && !smallPanel && (selection.nodes.length > 0 || selection.edge) && (
-          <Button size="sm" className="fixed bottom-16 left-1/2 z-20 -translate-x-1/2 shadow-popover lg:hidden" onClick={() => setSmallPanel('inspector')}>Edit step</Button>
-        )}
-        {mode === 'simple' && !smallPanel && selectedNode && (
+        {!smallPanel && (selection.nodes.length > 0 || selection.edge) && (
           <Button size="sm" className="fixed bottom-16 left-1/2 z-20 -translate-x-1/2 shadow-popover lg:hidden" onClick={() => setSmallPanel('inspector')}>Edit step</Button>
         )}
       </div>
@@ -1226,7 +1107,7 @@ export function StudioBuilder({ ruleId, initialMode, legacyFallback }: { ruleId:
                     ...(!readOnly ? [{ label: 'Delete connection', danger: true, onClick: () => { change((d) => disconnect(d, (menu.target as { id: string }).id), 'Connection removed'); setSelection(NO_SELECTION); } }] : []),
                   ]
                 : [
-                    ...(!readOnly ? [{ label: 'Add a step here', onClick: () => openPicker({ mode: 'at', world: (menu.target as { world: { x: number; y: number } }).world, label: 'Add a step here' }, menu.at) }] : []),
+                    ...(!readOnly ? [{ label: 'Add a step', onClick: () => openPicker({ mode: 'free', label: 'Add a step' }, menu.at) }] : []),
                     ...(!readOnly ? [{ label: 'Paste', hint: '⌘V', onClick: () => void paste() }] : []),
                     { label: 'Fit to screen', hint: 'F', onClick: fit },
                     ...(!readOnly ? [{ label: 'Arrange automatically', hint: 'L', onClick: layout }] : []),

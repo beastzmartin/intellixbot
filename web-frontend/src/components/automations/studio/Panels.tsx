@@ -12,7 +12,7 @@ import { automationStudioApi, type AdapterMatrix, type Estimate, type Issue, typ
 import { formatMinor, type DefinitionNode, type WorkflowDefinition } from '@/lib/automations/studio';
 import { PORT_LABEL, type PlacedIssue } from '@/lib/automations/graph';
 import { cn } from '@/lib/utils';
-import { INPUT, classText, costText } from '../AutomationBuilder';
+import { INPUT, classText, costText } from './fields';
 
 const SMALL = 'h-8 rounded-md border border-input-border bg-input px-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-60';
 

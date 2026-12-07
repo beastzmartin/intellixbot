@@ -6,6 +6,11 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Changed (Automation Studio canvas on Workflow Builder SDK — 2026-12-07, branch `feat/automation-studio-redesign`)
+- **Workflow Builder SDK** (`@workflowbuilder/sdk` 3.0.0, Apache-2.0) now provides the editor's palette and canvas, with Studio node cards rendered through its template slot; added `@xyflow/react` 12 and `zustand` 5 (peers). New `lib/automations/wb.ts` (definition ↔ SDK mapping, id normalisation), `studio/WorkflowCanvas.tsx`, `studio/workflow-builder.css`, `studio/fields.tsx` (schema inputs moved out of the old editor). `DEC-272`.
+- **Removed** the form-style editor: simple view (`SimpleFlow.tsx`), classic `AutomationBuilder.tsx`, the old in-house canvas (`StudioCanvas.tsx`) and `TestingStudio.tsx`. `/automations/{id}` and `/automations/new` open the canvas editor (`/advanced` kept as an alias). Classic rules open read-only with **Move to Studio**.
+- **Verification**: web `tsc` 0; `npm test` 266/266 (new `automation-studio-wb.test.ts`, 10 tests); `next build` 112/112; production-build walkthrough against the local backend: palette drag-and-drop, connect, `+` insert of a condition with yes/no exits, `{{` variables, save → create → reload persistence, recovery restore with UUID → engine id rename, dark mode.
+
 ### Released to branch (2026-12-07)
 - `3ba0340` Automation Studio full-screen editor pushed to `feat/mobile-app`; Vercel branch build succeeded. Production web alias not yet promoted (DEPLOY-WEB-001, needs owner Vercel login). No backend deploy needed (web-only change).
 

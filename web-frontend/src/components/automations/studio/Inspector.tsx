@@ -20,7 +20,7 @@ import {
 } from '@/lib/automations/studio';
 import { PORT_LABEL, conditionFieldsAt, disconnect, portsFor, setEdgePort, setRuntime, updateNode, variablesAt, type PlacedIssue } from '@/lib/automations/graph';
 import { availabilityLink, availabilityText, chargeabilityOf, variantOf } from '@/lib/automations/canvas';
-import { ConditionRow, FieldError, FieldInput, INPUT, ScheduleEditor, costText, setOrDrop, type Pickers } from '../AutomationBuilder';
+import { ConditionRow, FieldError, FieldInput, INPUT, ScheduleEditor, costText, setOrDrop, type Pickers } from './fields';
 import { VariantChip } from './StudioNode';
 import { CHARGE_TEXT_CLASS } from './NodeLibrary';
 

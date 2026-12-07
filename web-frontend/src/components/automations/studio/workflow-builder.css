@@ -1,0 +1,62 @@
+/*
+ * Workflow Builder SDK inside Intellix.Bot: app fonts and palette, and undo the SDK's global body reset
+ * (it hides page scrolling app-wide once the editor has been opened). Unlayered rules beat the SDK's @layer ui.base.
+ */
+:root {
+  --wb-public-font-family: var(--font-sans), -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --wb-public-font-family-mono: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  --wb-public-background-color: rgb(var(--canvas-rgb));
+  --wb-public-transition: 0.15s cubic-bezier(0.2, 0, 0, 1);
+}
+
+body {
+  overflow: visible;
+  background-color: rgb(var(--background-rgb));
+}
+
+.studio-wb .react-flow__background,
+.studio-wb .react-flow {
+  background-color: rgb(var(--canvas-rgb));
+}
+
+.studio-wb .studio-handle {
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+  border: 2px solid rgb(var(--surface-rgb));
+  background: rgb(var(--border-strong-rgb));
+  transition: transform 0.15s, background-color 0.15s;
+}
+.studio-wb .studio-handle-main {
+  background: rgb(var(--primary-rgb));
+}
+.studio-wb .studio-handle-side {
+  background: rgb(var(--muted-foreground-rgb));
+}
+.studio-wb .studio-handle:hover {
+  transform: translate(-50%, 50%) scale(1.3);
+}
+.studio-wb .studio-handle-target:hover {
+  transform: translate(-50%, -50%) scale(1.3);
+}
+
+/* The SDK sizes its canvas to the viewport; inside the editor it must fill its own column only */
+.studio-wb main {
+  overflow: hidden;
+}
+.studio-wb main > div,
+.studio-wb .react-flow {
+  position: relative !important;
+  inset: auto !important;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+/* The SDK palette footer opens diagram templates; Studio templates live on /automations/templates instead.
+   SDK 3.x class names are CSS-module hashes, so match on the stable "_footer_" prefix inside our palette only. */
+.studio-wb-palette [class*='_footer_'] {
+  display: none;
+}
+.studio-wb-palette [draggable='true'] {
+  cursor: grab;
+}

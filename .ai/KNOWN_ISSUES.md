@@ -1,3 +1,11 @@
+## 74. Workflow Builder SDK canvas (2026-12-07, `feat/automation-studio-redesign`)
+- **STUDIO-WB-001**: the SDK shows its own "Saved data has been restored" toast when the editor opens (props strategy). Harmless; no SDK option to silence it found.
+- **STUDIO-WB-002**: the diagram-templates footer is hidden by matching the SDK's CSS-module class prefix (`_footer_`); re-check after SDK upgrades.
+- **STUDIO-WB-003**: `next dev` compiles the editor route very slowly on 8 GB (14,872 modules, mostly SDK icons); use a production build to check it locally.
+- **STUDIO-WB-004**: the SDK's own undo/redo, copy/paste and auto-layout plugins are not enabled; Studio's undo/redo, clipboard and Arrange (L) act on the definition and push into the canvas.
+- **STUDIO-WB-005**: fixed during integration (not shipped): the first bridge version let the initially empty SDK store overwrite the loaded definition, which autosaved an empty draft on the local test DB. Guarded by seeding + a no-trigger check; covered by the walkthrough, not by an automated UI test (none exists, REL-BLK-002).
+- Web simple mode no longer exists (owner decision); the mobile app keeps its form editor (STUDIO-UI-001 unchanged).
+
 ## 73. Automation Studio full-screen editor (2026-12-07, `feat/automation-studio-redesign`)
 - **STUDIO-UI-001 (deferred)**: native mobile has no canvas editor on tablets; the React Native editor stays form-based (reorder + cost added) with the read-only outline/graph for advanced workflows. Web tablets (≥ 640 px) get full canvas editing.
 - **STUDIO-UI-002 (pre-existing)**: `web-frontend` has no ESLint config (`next lint` asks to set one up), so web lint was not run.

@@ -1,3 +1,12 @@
+# AI Agent Handoff Brief — 2026-12-07 (Studio canvas on Workflow Builder SDK)
+
+## State
+- Branch `feat/automation-studio-redesign` adds the Workflow Builder SDK canvas and removes the web form editor (owner request, DEC-272). Not yet on `feat/mobile-app`, not deployed. Read `docs/architecture/AUTOMATION_STUDIO_EDITOR.md` §7 and `.ai/KNOWN_ISSUES.md` §74.
+- The worktree now has its own `web-frontend/node_modules` (new dependencies); the main checkout's `node_modules` was not touched. Run `npm ci` in any checkout that takes this branch.
+- Check the editor with `next build` + `next start` (dev mode is too slow on this machine).
+
+---
+
 # AI Agent Handoff Brief — 2026-12-07 (Automation Studio editor pushed to `feat/mobile-app`)
 
 ## State

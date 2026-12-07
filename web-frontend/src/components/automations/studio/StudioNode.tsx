@@ -69,12 +69,24 @@ export const TONE_DOT: Record<VariantMeta['tone'], string> = {
   slate: 'bg-muted-foreground/70',
 };
 
+/** Restrained tinted tile per group: the only colour on a node besides state. */
+export const TONE_TILE: Record<VariantMeta['tone'], string> = {
+  neutral: 'bg-foreground/[0.06] text-foreground/80',
+  blue: 'bg-info/10 text-info',
+  violet: 'bg-primary/10 text-primary',
+  amber: 'bg-warning/10 text-warning',
+  emerald: 'bg-success/10 text-success',
+  teal: 'bg-success/10 text-success',
+  sky: 'bg-info/10 text-info',
+  rose: 'bg-destructive/10 text-destructive',
+  slate: 'bg-muted-foreground/10 text-muted-foreground',
+};
+
 export function VariantChip({ variant, size = 'md' }: { variant: NodeVariant; size?: 'sm' | 'md' }) {
   const Icon = variantIcon(variant);
   return (
-    <span className={cn('relative inline-flex shrink-0 items-center justify-center rounded-md border border-border bg-surface-hover text-muted-foreground', size === 'sm' ? 'h-6 w-6' : 'h-8 w-8')}>
-      <Icon className={size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4'} strokeWidth={1.5} aria-hidden="true" />
-      <span className={cn('absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full ring-2 ring-surface', TONE_DOT[VARIANT_META[variant].tone])} aria-hidden="true" />
+    <span className={cn('inline-flex shrink-0 items-center justify-center rounded-lg', TONE_TILE[VARIANT_META[variant].tone], size === 'sm' ? 'h-7 w-7' : 'h-9 w-9')}>
+      <Icon className={size === 'sm' ? 'h-3.5 w-3.5' : 'h-[18px] w-[18px]'} strokeWidth={1.75} aria-hidden="true" />
     </span>
   );
 }
@@ -126,7 +138,7 @@ export function StudioNode(p: StudioNodeProps) {
   const RunIcon = run?.icon;
   const unavailable = p.health === 'unavailable';
   return (
-    <div className="group absolute" style={{ width: NODE_W, height: NODE_H }}>
+    <div className="group relative" style={{ width: NODE_W, height: NODE_H }}>
       <button
         type="button"
         id={`adv-node-${p.id}`}
@@ -137,9 +149,9 @@ export function StudioNode(p: StudioNodeProps) {
         onKeyDown={p.onKeyDown}
         onContextMenu={p.onContextMenu}
         className={cn(
-          'flex h-full w-full items-center gap-2.5 rounded-xl border bg-surface px-3 text-left shadow-card outline-none',
+          'flex h-full w-full items-center gap-3 rounded-2xl border bg-surface px-3 text-left shadow-card outline-none',
           'transition-[border-color,box-shadow,background-color] duration-150 ease-unslop focus-visible:ring-2 focus-visible:ring-ring',
-          p.selected ? 'border-primary ring-1 ring-primary' : p.health === 'invalid' ? 'border-destructive/70' : p.runState === 'failed' ? 'border-destructive/60' : 'border-border hover:border-border-strong',
+          p.selected ? 'border-primary ring-4 ring-primary/15' : p.health === 'invalid' ? 'border-destructive/70' : p.runState === 'failed' ? 'border-destructive/60' : 'border-border hover:border-border-strong',
           p.runState === 'skipped' && 'opacity-60',
         )}
       >
@@ -169,7 +181,7 @@ export function StudioNode(p: StudioNodeProps) {
         </span>
       </button>
       {!p.readOnly && p.primary && (p.onDuplicate || p.onDelete) && (
-        <div className="absolute -top-9 right-0 flex items-center gap-0.5 rounded-lg border border-border bg-surface-elevated p-0.5 shadow-popover" role="toolbar" aria-label={`Actions for ${p.title}`}>
+        <div className="nodrag nopan absolute -top-10 right-0 z-10 flex items-center gap-0.5 rounded-lg border border-border bg-surface-elevated p-0.5 shadow-popover" role="toolbar" aria-label={`Actions for ${p.title}`}>
           {p.onDuplicate && (
             <button type="button" onClick={p.onDuplicate} aria-label="Duplicate step" title="Duplicate (Ctrl+D)" className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <Copy className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />

@@ -1,5 +1,10 @@
 # Automation Studio — Full-screen Editor (web) and mobile editor upgrades
 
+> **Update 2026-12-07 (DEC-272):** the canvas now runs on the **Workflow Builder SDK** (`@workflowbuilder/sdk` 3.x,
+> Apache-2.0, built on `@xyflow/react` 12 + `zustand` 5), chosen by the owner. The form-style editor (simple view and
+> the classic `AutomationBuilder`) is removed: every automation opens in the one canvas editor. Classic (legacy-engine)
+> rules open read-only with a **Move to Studio** action (`POST /automations/{id}/cutover`). See §7.
+
 Status: implemented on `feat/automation-studio-redesign` (2026-12-07). Not deployed. Decisions `DEC-270`, `DEC-271`.
 Known issues: `.ai/KNOWN_ISSUES.md` §73.
 
@@ -82,3 +87,25 @@ for automations (DEC-215, DEC-249). Dry runs never charge; publishing approves n
 `/` add step · Enter inspect · arrows move · `C` connect · Ctrl/⌘ C V D copy paste duplicate · Ctrl/⌘ A select all ·
 Delete · Ctrl/⌘ Z / Shift Z · Ctrl/⌘ S · F fit · L arrange · G grid · + − zoom · Shift-drag box select ·
 Alt-drag no snap · `?` list. Steps, ports, menus and the picker are keyboard reachable; connections themselves are not focusable, so by keyboard a step is added from a port or the picker and rewired with the inspector's "Connect to…" controls.
+
+## 7. Workflow Builder SDK integration (DEC-272)
+
+- `components/automations/studio/WorkflowCanvas.tsx` mounts `<WorkflowBuilder.Root>` with a custom layout: the SDK
+  **Palette** (left, our capabilities grouped by module) and **Canvas** (centre). Our toolbar, inspector, console,
+  cost panel and publish review stay around it. Loaded with `next/dynamic` (`ssr: false`): the SDK keeps module
+  singletons and browser-only APIs, and only one Root may be mounted per page.
+- `lib/automations/wb.ts` maps the engine definition to SDK nodes/edges and back. Each node's Studio fields
+  (`kind`, `capability`, `config`, `runtime`, `name`) travel in `data.properties.studio`; ports are handle ids;
+  branch edges carry their port as the label. The React Flow node `type` is the capability id, so the SDK renders
+  every step with our template (`StepTemplate`: state, cost and run indicators, one handle per exit, add buttons).
+- Sync: the SDK store mirrors the definition both ways (`Bridge`). Nothing flows from canvas to definition until
+  the store holds the loaded definition, and a canvas state without the trigger is ignored, so an empty canvas can
+  never overwrite a real draft. New SDK nodes get UUID ids; `normalizeIds` renames them to engine-valid ids
+  (`^[A-Za-z][A-Za-z0-9_-]{0,63}$`) before they reach the definition.
+- Palette lists only steps the server marks available; locked steps are listed under it with the server's reasons.
+- `workflow-builder.css` maps SDK tokens to the app fonts/colours, undoes the SDK's global `body` reset, keeps the
+  SDK canvas inside its column and hides the SDK diagram-templates footer (Studio templates live on
+  `/automations/templates`).
+- Performance: the SDK ships ~8 MB (mostly Phosphor icon chunks). Production first-load for the editor route is
+  ~188 kB (the SDK loads lazily); `next dev` on an 8 GB machine compiles the route very slowly, so verify with
+  `next build` + `next start`.

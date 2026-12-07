@@ -518,6 +518,13 @@ export function semanticKey(def: WorkflowDefinition | null | undefined): string 
   return canon({ schemaVersion: def.schemaVersion, scope: def.scope, policy: def.policy, nodes, edges });
 }
 
+/** Same behaviour and same layout (positions, labels): used to stop store ↔ definition sync loops. */
+export function sameLayoutAndSemantics(a: WorkflowDefinition, b: WorkflowDefinition): boolean {
+  if (semanticKey(a) !== semanticKey(b)) return false;
+  const layout = (d: WorkflowDefinition) => d.nodes.map((n) => `${n.id}:${Math.round(n.x ?? 0)},${Math.round(n.y ?? 0)}:${n.name ?? ''}`).sort().join('|');
+  return layout(a) === layout(b);
+}
+
 // ---------------------------------------------------------------- autosave
 
 export type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error' | 'conflict' | 'offline-copy';
