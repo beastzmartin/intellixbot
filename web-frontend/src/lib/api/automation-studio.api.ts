@@ -173,6 +173,54 @@ export interface Option {
   hint?: string;
 }
 
+
+/** One run as `GET /automation-runs/{id}` returns it. Financial fields are null unless the viewer has billing.view. */
+export interface RunDetail {
+  id: string;
+  ruleId: string;
+  versionId: string | null;
+  triggerKind: string;
+  ranAs: { userId: string; name: string | null };
+  resource: { type: string; id: string } | null;
+  execution: { status: string; pausedReason: string | null; failureCode: string | null; startedAt: string | null; finishedAt: string | null };
+  billing: { status: string };
+  correlationId: string | null;
+  steps: Array<{
+    id: string;
+    nodeId: string;
+    capability: string;
+    status: string;
+    takenPort: string | null;
+    heldReason: string | null;
+    failureCode: string | null;
+    startedAt: string | null;
+    finishedAt: string | null;
+    durationMs: number | null;
+    retries: number;
+    transactions: Array<{ id: string; direction: string; amountMinor: number; at: string; link: string }>;
+    attempts: Array<{ no: number; startedAt: string | null; finishedAt: string | null; outcome: string | null; errorCode: string | null; financialReference: string | null }>;
+    billing: { state: string | null; holdReference: string | null; receipt: unknown };
+    output: unknown;
+  }>;
+}
+export interface RunListItem {
+  id: string;
+  ruleId: string;
+  versionId: string | null;
+  triggerKind: string;
+  status: string;
+  billingStatus: string;
+  pausedReason: string | null;
+  failureCode: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+export interface AdapterMatrix {
+  packVersion: string;
+  costVisible: boolean;
+  rows: Array<{ adapter: string; capabilityKey: string | null; classification: 'FREE' | 'EXTERNAL' | 'SERVICE_METERED' | 'WALLET_METERED_BLOCKED' | 'DEFERRED'; dependency: string | null; billingAuthority?: string; pricingUnit?: string }>;
+}
+
 type Loose = Record<string, unknown>;
 type ModuleMatrixT = import('@/lib/automations/module-matrix').ModuleMatrix;
 type RunViewT = import('@/lib/automations/deliveries').RunView;
@@ -273,6 +321,13 @@ export const automationStudioApi = {
   controls: (ws: string, signal?: AbortSignal) => apiClient<WorkspaceControls>(`/workspaces/${ws}/automations/controls`, { signal }),
   updateControls: (ws: string, body: Record<string, unknown>) =>
     apiClient<WorkspaceControls>(`/workspaces/${ws}/automations/controls`, { method: 'PUT', body: JSON.stringify(body) }),
+  /** Editor console: runs of one automation, one run in full, and starting an on-demand run (published version, real). */
+  runs: (ws: string, ruleId: string, limit = 20, signal?: AbortSignal) =>
+    apiClient<RunListItem[]>(`/workspaces/${ws}/automation-runs${qs({ ruleId, limit })}`, { signal }),
+  runDetail: (runId: string, signal?: AbortSignal) => apiClient<RunDetail>(`/automation-runs/${runId}`, { signal }),
+  startRun: (ruleId: string, body: { taskId?: string; idempotencyKey: string; note?: string }) =>
+    apiClient<{ runId: string; created: boolean; status: string }>(`/automations/${ruleId}/runs`, { method: 'POST', body: JSON.stringify(body) }),
+  adapterMatrix: (ws: string, signal?: AbortSignal) => apiClient<AdapterMatrix>(`/workspaces/${ws}/automations/adapter-matrix`, { signal }),
 };
 
 export type { JsonObject };

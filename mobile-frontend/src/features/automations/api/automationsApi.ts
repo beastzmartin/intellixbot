@@ -4,6 +4,7 @@ import type {ApiResult} from '../../../api/client';
 import {scopedRead, scopedWrite, type ScopedWriteResult} from '../../../api/scoped';
 import {apiPaths} from '../../../config/api';
 import type {ConfirmedScope} from '../../workspaces/types';
+import {EstimateSchema, type Estimate} from '../studio/mobileCost';
 import {
   AutomationDetailSchema,
   AutomationExecutionsSchema,
@@ -290,5 +291,16 @@ export function startStudioRun(
     method: 'POST',
     body,
     idempotencyKey: body.idempotencyKey,
+  });
+}
+
+/** Server cost estimate for a definition (preview only; never authorises spending). */
+export function estimateStudioDefinition(
+  scope: ConfirmedScope,
+  definition: StudioDefinition,
+): Promise<ScopedWriteResult<Estimate>> {
+  return scopedWrite(scope, apiPaths.workspaceAutomationEstimate(scope.workspaceId), EstimateSchema, {
+    method: 'POST',
+    body: {definition},
   });
 }

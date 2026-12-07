@@ -1,7 +1,7 @@
 'use client';
 
-import { AutomationBuilder } from '@/components/automations/AutomationBuilder';
+import { StudioBuilder } from '@/components/automations/studio/StudioBuilder';
 
 export default function NewAutomationPage() {
-  return <AutomationBuilder ruleId={null} />;
+  return <StudioBuilder ruleId={null} initialMode="simple" />;
 }

@@ -1,3 +1,12 @@
+# AI Agent Handoff Brief — 2026-12-07 (Automation Studio full-screen editor, own branch)
+
+## State
+- Branch `feat/automation-studio-redesign` (worktree `/Users/muzammil/Documents/tms-studio-redesign`, from `e16267c`) holds the redesigned web editor and small mobile editor upgrades. Not merged, not deployed. No backend or contract change.
+- Read `docs/architecture/AUTOMATION_STUDIO_EDITOR.md` first (routes, files, saving, money, responsive rules, keyboard). Decisions `DEC-270`, `DEC-271`; gaps `.ai/KNOWN_ISSUES.md` §73.
+- Local verification recipe: build `backend/` in the worktree, run `node dist/main.js` with `APP_PORT=4105`, `DATABASE_URL` → a disposable `*_test` DB (`prisma migrate deploy` creates it), `DEFAULT_TEST_OTP=123456`, `CORS_ALLOWED_ORIGINS=http://localhost:3105`; web `next dev -p 3105` from `web-frontend/` with `NEXT_PUBLIC_API_BASE_URL=http://localhost:4105/api/v1` (use `localhost`, not `127.0.0.1`, or the refresh cookie is cross-site and sessions drop on reload) and `NEXT_DIST_DIR=.next-studio`.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-07 (Release: Automation Studio 2–8 + Attendance 3.0 01–03 deployed to VPS)
 
 ## State

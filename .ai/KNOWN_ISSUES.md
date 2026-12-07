@@ -1,3 +1,13 @@
+## 73. Automation Studio full-screen editor (2026-12-07, `feat/automation-studio-redesign`)
+- **STUDIO-UI-001 (deferred)**: native mobile has no canvas editor on tablets; the React Native editor stays form-based (reorder + cost added) with the read-only outline/graph for advanced workflows. Web tablets (≥ 640 px) get full canvas editing.
+- **STUDIO-UI-002 (pre-existing)**: `web-frontend` has no ESLint config (`next lint` asks to set one up), so web lint was not run.
+- **STUDIO-UI-003 (pre-existing)**: mobile `check:api-drift` fails at base `e16267c` (Google Calendar `CalendarSettingsDto` fields not regenerated into `src/api/generated/openapi.ts`). Not touched here.
+- **STUDIO-UI-004**: no automated web/mobile UI E2E runner (REL-BLK-002); the editor was verified by a manual signed-in browser walkthrough against a locally built backend on a disposable DB (`task_management_studio_redesign_test`).
+- **STUDIO-UI-005**: templates page (§8 of the brief) keeps its existing category grouping; per-template previews, required integrations and chargeability were not added. Version history panel reused as before.
+- **STUDIO-UI-006**: capabilities the person lacks permission for are not listed at all (the server omits them), so the library cannot show a "needs permission" lock; locks show plan, integration, wallet-contract, implementation and read-only reasons.
+- **STUDIO-UI-007**: copying steps also writes the step JSON (its configuration text) to the OS clipboard, so paste works across tabs.
+- **STUDIO-UI-008**: creating an automation requires the first definition to pass the server's configure check (missing required fields are shown on the step); there is no server-side empty draft.
+
 ## 72. Release 2026-12-07 (VPS deploy of 20151ae)
 - **DEPLOY-WEB-001** (`DEPLOYMENT`): Public web alias `intellixbot-web.vercel.app` still serves a build from ~2026-12-06 (response `age` ≈ 20 h); the new build exists only on the SSO-protected branch alias. Promote in Vercel (needs owner login).
 - **DEPLOY-5A-001** (`MERGE`): `feat/notifications-5a` (`a44c063`) is not in the release; it edits automation files rewritten by Parts 5–8 and reuses `DEC-246`–`DEC-250`.

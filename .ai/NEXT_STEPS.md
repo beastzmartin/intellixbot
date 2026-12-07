@@ -1,5 +1,11 @@
 # Prioritized Next Steps Queue
 
+## Automation Studio editor redesign (branch `feat/automation-studio-redesign`)
+1. Owner review of the new editor on the branch preview; merge into `feat/mobile-app` when approved (web-only change, no migration). Deploying needs separate owner approval.
+2. Templates gallery upgrade (§8 of the brief: previews, required integrations, chargeability per template) — STUDIO-UI-005.
+3. Native tablet canvas editing in the React Native app — STUDIO-UI-001.
+4. Add an ESLint config to `web-frontend` (STUDIO-UI-002) and regenerate the mobile OpenAPI types (STUDIO-UI-003).
+
 ## After the 2026-12-07 release
 1. **Promote web to production (DEPLOY-WEB-001)**: in Vercel, promote the `20151ae` deployment (or `vercel --prod` from `web-frontend/` on `feat/mobile-app`) so `intellixbot-web.vercel.app` serves the new pages.
 2. **Live QA on the deployed stack**: Automation Studio templates/history/settings, Attendance policies, `/hrms/shifts` Scheduling Studio (`ATT-V3-P3-001`).

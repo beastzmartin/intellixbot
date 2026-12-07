@@ -1,5 +1,9 @@
 # Active Task Specification
 
+## Completed (2026-12-07): Automation Studio full-screen editor redesign (`web-frontend/` + `mobile-frontend/`)
+- **Status**: `COMPLETED` on branch `feat/automation-studio-redesign` (worktree `/Users/muzammil/Documents/tms-studio-redesign`), not deployed. Verification in `.ai/PROGRESS.md`; gaps §73.
+- **Deliverables**: web `src/lib/automations/canvas.ts`, `src/components/automations/studio/{StudioBuilder,StudioCanvas,StudioNode,NodeLibrary,NodePicker,Inspector,SimpleFlow,ExecutionConsole,PublishReview,Panels}.tsx`, `src/components/layout/AppShell.tsx` (focus mode), `src/lib/api/automation-studio.api.ts` (runs, run detail, start run, adapter matrix), `src/app/automations/{new,[ruleId]}/{page,advanced/page}.tsx`, removed `src/components/automations/AdvancedBuilder.tsx`, `tests/unit/automation-studio-canvas.test.ts`; mobile `src/features/automations/{studio/mobileEditor.ts,studio/mobileCost.ts,api/automationsApi.ts,screens/AutomationEditScreen.tsx}`, `src/config/api.ts`, `tests/unit/automation-mobile-cost.test.ts`; docs `docs/architecture/AUTOMATION_STUDIO_EDITOR.md`, `.ai/*`, `CHANGELOG.md`.
+
 ## Completed (2026-12-07): Commit and deploy pending work
 - Committed Attendance 3.0 Parts 01–03 (`c3f9eba`), merged `origin/feat/mobile-app` (`20151ae`), pushed, deployed backend to VPS (6 migrations, health 200). Vercel branch build `success`; production alias pending promotion (DEPLOY-WEB-001). Part 5A committed on its own branch only (`a44c063`).
 

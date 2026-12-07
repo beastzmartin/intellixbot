@@ -232,6 +232,8 @@ export const apiPaths = {
   workspaceAutomationDashboard: (workspaceId: string): string =>
     `/workspaces/${enc(workspaceId)}/automations/dashboard`,
   automationDraft: (automationId: string): string => `/automations/${enc(automationId)}/draft`,
+  workspaceAutomationEstimate: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/automations/estimate`,
   automationPublish: (automationId: string): string => `/automations/${enc(automationId)}/publish`,
   automationStatus: (automationId: string): string => `/automations/${enc(automationId)}/status`,
   automationRuns: (automationId: string): string => `/automations/${enc(automationId)}/runs`,

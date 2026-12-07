@@ -1,7 +1,7 @@
 'use client';
 
-import { AdvancedBuilder } from '@/components/automations/AdvancedBuilder';
+import { StudioBuilder } from '@/components/automations/studio/StudioBuilder';
 
 export default function NewAdvancedAutomationPage() {
-  return <AdvancedBuilder ruleId={null} />;
+  return <StudioBuilder ruleId={null} initialMode="canvas" />;
 }

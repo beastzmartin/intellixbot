@@ -24,12 +24,14 @@ import type {WorkspaceStackParamList} from '../../../navigation/types';
 import {useScope} from '../../workspaces';
 import {
   createStudioAutomation,
+  estimateStudioDefinition,
   fetchAutomationDefinition,
   intentKey,
   publishStudioAutomation,
   saveStudioDraft,
 } from '../api/automationsApi';
 import {StudioWorkflowOutline} from '../components/StudioWorkflowOutline';
+import {costSummary, type Estimate} from '../studio/mobileCost';
 import {
   definitionForSave,
   emptyForm,
@@ -37,6 +39,7 @@ import {
   formProblems,
   MAX_MOBILE_STEPS,
   MOBILE_TRIGGERS,
+  moveStep,
   PRIORITIES,
   TRIGGER_TEXT,
   type MobileForm,
@@ -182,6 +185,39 @@ export function AutomationEditScreen({route, navigation}: Props): React.JSX.Elem
     }
   };
 
+  // Server cost estimate of what would be saved, refreshed shortly after edits (preview only)
+  const [estimate, setEstimate] = useState<Estimate | null>(null);
+  const [estimateError, setEstimateError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!canManage || (!advanced && formProblems(name || 'x', form).length)) {
+      return;
+    }
+    let live = true;
+    const t = setTimeout(() => {
+      let definition;
+      try {
+        definition = definitionForSave(stored, advanced ? null : form);
+      } catch {
+        return;
+      }
+      void estimateStudioDefinition(scope, definition).then(r => {
+        if (!live || !r.stillCurrent) {
+          return;
+        }
+        if (r.result.ok) {
+          setEstimate(r.result.data);
+          setEstimateError(null);
+        } else {
+          setEstimateError('Cost estimate unavailable right now.');
+        }
+      });
+    }, 700);
+    return (): void => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [canManage, advanced, stored, form, name, scope]);
+
   const updateStep = (i: number, s: MobileStep): void =>
     setForm(f => ({...f, steps: f.steps.map((x, j) => (j === i ? s : x))}));
 
@@ -280,13 +316,31 @@ export function AutomationEditScreen({route, navigation}: Props): React.JSX.Elem
                 </>
               )}
               {form.steps.length > 1 && (
-                <Button
-                  label="Remove step"
-                  variant="ghost"
-                  size="sm"
-                  accessibilityLabel={`Remove step ${i + 1}`}
-                  onPress={() => setForm(f => ({...f, steps: f.steps.filter((_, j) => j !== i)}))}
-                />
+                <View style={styles.chips}>
+                  <Button
+                    label="Move up"
+                    variant="ghost"
+                    size="sm"
+                    disabled={i === 0}
+                    accessibilityLabel={`Move step ${i + 1} up`}
+                    onPress={() => setForm(f => moveStep(f, i, -1))}
+                  />
+                  <Button
+                    label="Move down"
+                    variant="ghost"
+                    size="sm"
+                    disabled={i === form.steps.length - 1}
+                    accessibilityLabel={`Move step ${i + 1} down`}
+                    onPress={() => setForm(f => moveStep(f, i, 1))}
+                  />
+                  <Button
+                    label="Remove step"
+                    variant="ghost"
+                    size="sm"
+                    accessibilityLabel={`Remove step ${i + 1}`}
+                    onPress={() => setForm(f => ({...f, steps: f.steps.filter((_, j) => j !== i)}))}
+                  />
+                </View>
               )}
             </View>
           ))}
@@ -301,6 +355,27 @@ export function AutomationEditScreen({route, navigation}: Props): React.JSX.Elem
         </>
       )}
 
+      {(estimate != null || estimateError != null) && (
+        <View style={[styles.box, {borderColor: tokens.hairline, backgroundColor: tokens.surface}]} accessibilityLabel="Cost per run">
+          <Text variant="labelMd" accessibilityRole="header">
+            Cost
+          </Text>
+          {estimate != null ? (
+            <>
+              <Text variant="bodyMd">{costSummary(estimate).headline}</Text>
+              {costSummary(estimate).notes.map(n => (
+                <Text key={n} variant="bodySm" style={{color: tokens.textSecondary}}>
+                  {n}
+                </Text>
+              ))}
+            </>
+          ) : (
+            <Text variant="bodySm" style={{color: tokens.textSecondary}}>
+              {estimateError}
+            </Text>
+          )}
+        </View>
+      )}
       {error != null && (
         <Text variant="bodySm" style={{color: tokens.semanticDanger}} accessibilityLiveRegion="assertive" accessibilityRole="alert">
           {error}

@@ -215,6 +215,17 @@ export function definitionForSave(
   return definitionFromForm(form, stored);
 }
 
+/** Moves a step up or down; out-of-range moves leave the form unchanged. */
+export function moveStep(form: MobileForm, index: number, delta: -1 | 1): MobileForm {
+  const to = index + delta;
+  if (index < 0 || index >= form.steps.length || to < 0 || to >= form.steps.length) {
+    return form;
+  }
+  const steps = form.steps.slice();
+  [steps[index], steps[to]] = [steps[to] as MobileStep, steps[index] as MobileStep];
+  return {...form, steps};
+}
+
 export const emptyForm = (): MobileForm => ({
   triggerKey: 'tasks.trigger.task_created',
   priorityIs: null,

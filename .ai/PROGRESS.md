@@ -1,5 +1,11 @@
 # Project Milestone Progress & Verification Record
 
+## Automation Studio full-screen editor redesign (2026-12-07, branch `feat/automation-studio-redesign`)
+- **Status**: **COMPLETED (web) / PARTIAL (mobile)**, committed on its own branch, not deployed. Doc `docs/architecture/AUTOMATION_STUDIO_EDITOR.md`; `DEC-270`, `DEC-271`; gaps `.ai/KNOWN_ISSUES.md` §73.
+- **Web**: `tsc --noEmit` 0; `npm test` 55 suites / 256 tests pass (incl. new `tests/unit/automation-studio-canvas.test.ts`, 25 tests); `next build` 112/112 pages. Lint not runnable (no ESLint config, STUDIO-UI-002).
+- **Mobile**: `tsc --noEmit` 0; ESLint 0 problems on touched files; `jest tests/unit/automation-mobile-cost.test.ts tests/unit/automation-mobile-editor.test.ts` 2 suites / 10 tests pass; `check:permissions-drift` 300/300; `check:api-drift` fails at the base commit (STUDIO-UI-003, pre-existing).
+- **Browser walkthrough** (built backend :4105 on disposable `task_management_studio_redesign_test`, web :3105, signed in with the local test OTP): create via picker, server rejection mapped to fields, `{{` autocomplete, create + redirect, autosave `PUT …/draft 200`, refresh persistence (snapped position kept), simple ↔ canvas sync, add condition/action and reorder in simple view, server dry run with canvas overlay, publish review → v1, live run (Succeeded, condition took `no`), runs timeline, copy/paste/undo/redo, context-menu delete, splice on a connection, cost tab with channel billing, dark mode, 768 px tablet, 375 px phone (preview + bottom sheet). Bugs found and fixed during it: triggers group flooding the library, paste/duplicate not selecting new steps, simple-mode inserts overlapping, redundant edge labels, layout-only "draft differs" badge, phone viewport/header, runs list not refreshing, deliveries offered on skipped steps.
+
 ## Release to VPS — Automation Studio Parts 2–8 + Attendance 3.0 Parts 01–03 (2026-12-07)
 - **Status**: **DEPLOYED** backend `feat/mobile-app@20151ae` via `infrastructure/deploy/deploy-backend.sh`; 6 migrations applied (60 total), pre-deploy DB backup taken, health 200.
 - **Verified before deploy (merged tree)**: backend `tsc --noEmit` 0, `nest build` 0; web `tsc` 0; mobile `tsc` 0; `prisma validate`; migrate diff (scratch DB) — no missing tables/columns. Vercel commit status `success` for `20151ae`.
