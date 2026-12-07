@@ -1,3 +1,12 @@
+# AI Agent Handoff Brief — 2026-12-07 (Automation Studio editor pushed to `feat/mobile-app`)
+
+## State
+- `3ba0340` (full-screen Automation Studio editor) fast-forwarded onto `origin/feat/mobile-app` (`e16267c..3ba0340`) and pushed as `feat/automation-studio-redesign`. Web-only: no backend, migration or contract change, so no VPS deploy was needed.
+- Vercel built `3ba0340` (commit status `success`, deployment `43wW5182dJ4aSnobCiqNvwBS7kLJ`). The public alias `intellixbot-web.vercel.app` still serves an older build (DEPLOY-WEB-001): promotion needs the owner's Vercel login (dashboard "Promote to Production", or `npx vercel login` + `npx vercel --prod` from `web-frontend/`).
+- The local checkout `Task Management System /` on `feat/mobile-app` is one commit behind origin (other sessions had uncommitted work there, so it was not touched): `git pull --ff-only` when convenient.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-07 (Automation Studio full-screen editor, own branch)
 
 ## State

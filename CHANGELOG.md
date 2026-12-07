@@ -6,6 +6,9 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Released to branch (2026-12-07)
+- `3ba0340` Automation Studio full-screen editor pushed to `feat/mobile-app`; Vercel branch build succeeded. Production web alias not yet promoted (DEPLOY-WEB-001, needs owner Vercel login). No backend deploy needed (web-only change).
+
 ### Added & Changed (Automation Studio full-screen editor redesign — 2026-12-07, branch `feat/automation-studio-redesign`, not deployed)
 - **Web editor**: full-screen builder on `/automations/{new,id}` and `/automations/{new,id}/advanced` (app navigation hidden while editing) with a toolbar (breadcrumb, editable name, live/draft badge, autosave status, Simple/Canvas switch, undo/redo, version history, Test, Publish, overflow with pause/resume, duplicate, shortcuts); searchable, collapsible, resizable step library grouped by module with favourites, recents and server lock reasons; infinite canvas with multi/box select, group drag with grid snap and alignment guides, copy/paste/duplicate/delete, context menus, inline insert on connections, labelled branch edges, minimap, run overlay; semantic node component; quick picker; inspector with `{{` variable autocomplete and per-step chargeability; WHEN → IF → THEN → NEXT simple view on the same definition; execution console (problems, server dry run, permission-gated live run, run timeline with output/billing/deliveries); publish review grouped by area. New `lib/automations/canvas.ts`, `components/automations/studio/*`; removed `AdvancedBuilder.tsx`. Doc: `docs/architecture/AUTOMATION_STUDIO_EDITOR.md`; `DEC-270`, `DEC-271`.
 - **Cost UX**: cost tab and publish review show only server figures (estimate range, wallet balance where billing.view, budget, paused spending) plus channel billing from the adapter matrix: own SMTP/WhatsApp carry no Intellix.Bot charge, platform senders blocked pending Central Wallet approval (AUTO-BLK-001).
