@@ -61,6 +61,9 @@ export enum SecurityEventType {
   ALL_SESSIONS_REVOKED = 'ALL_SESSIONS_REVOKED',
   REFRESH_TOKEN_REUSE = 'REFRESH_TOKEN_REUSE',
   INVITATION_ACCEPTED = 'INVITATION_ACCEPTED',
+  /** A platform administrator signed in as this user ("log in as"). */
+  SUPPORT_SIGN_IN = 'SUPPORT_SIGN_IN',
+  SUPPORT_SIGN_IN_ENDED = 'SUPPORT_SIGN_IN_ENDED',
 }
 
 /** Sensitive account operations require a credential proven within this window. */

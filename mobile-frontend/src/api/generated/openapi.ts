@@ -18981,6 +18981,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/platform/users/{id}/impersonate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start "log in as" for a user; returns a one-time code the admin browser redeems within 60 seconds */
+        post: operations["PlatformAdminController_impersonate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/impersonations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["PlatformAdminController_impersonations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/platform/users/{id}/suspend": {
         parameters: {
             query?: never;
@@ -21490,6 +21523,57 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["AnnouncementsController_dismiss"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/refresh/impersonation/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Redeem a "log in as" code from the admin console and switch this browser to the user */
+        post: operations["ImpersonationSessionController_start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/refresh/impersonation/exit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End "log in as" and give this browser back to the administrator */
+        post: operations["ImpersonationSessionController_exit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/impersonation/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether this browser is signed in as another user by an administrator */
+        get: operations["ImpersonationSessionController_status"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -31790,6 +31874,12 @@ export interface components {
             reason: string;
         };
         ReasonDto: Record<string, never>;
+        ImpersonateDto: {
+            /** @description Recorded in the audit log */
+            reason: string;
+            /** @description How long the sign-in lasts, 5-120 minutes (default 30) */
+            minutes?: number;
+        };
         CreateCustomerWorkspaceDto: {
             /** @description Recorded in the audit log */
             reason: string;
@@ -32059,6 +32149,7 @@ export interface components {
         OpenTicketDto: Record<string, never>;
         DecisionDto: Record<string, never>;
         ReferralDto: Record<string, never>;
+        RedeemImpersonationDto: Record<string, never>;
         ModularChoiceDto: Record<string, never>;
         ModularCheckoutDto: Record<string, never>;
         RenewDto: Record<string, never>;
@@ -62209,6 +62300,50 @@ export interface operations {
             };
         };
     };
+    PlatformAdminController_impersonate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImpersonateDto"];
+            };
+        };
+        responses: {
+            /** @description REAUTH_REQUIRED: step-up verification needed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAdminController_impersonations: {
+        parameters: {
+            query: {
+                userId: string;
+                limit: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     PlatformAdminController_suspendUser: {
         parameters: {
             query?: never;
@@ -66057,6 +66192,61 @@ export interface operations {
             path: {
                 id: string;
             };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ImpersonationSessionController_start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RedeemImpersonationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ImpersonationSessionController_exit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ImpersonationSessionController_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;

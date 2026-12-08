@@ -175,10 +175,14 @@ model Session {
   mfaVerifiedAt            DateTime? @map("mfa_verified_at")
   previousRefreshTokenHash String?   @map("previous_refresh_token_hash") // Rotated-out token, used for reuse detection
   refreshRotatedAt         DateTime? @map("refresh_rotated_at")
+  /// Set when a platform administrator opened this session to act as the user ("log in as").
+  impersonatorId           String?   @map("impersonator_id")
+  impersonationId          String?   @map("impersonation_id")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([impersonationId])
   @@index([tokenFamilyId])
   @@index([expiresAt])
   @@map("sessions")
@@ -11025,4 +11029,30 @@ model DatabaseHealthSample {
   @@index([serverId, checkedAt])
   @@index([checkedAt])
   @@map("database_health_samples")
+}
+
+/// Audit record of a platform administrator signing in as a user. The one-time code is stored hashed.
+model PlatformImpersonation {
+  id            String    @id @default(uuid())
+  adminUserId   String    @map("admin_user_id")
+  targetUserId  String    @map("target_user_id")
+  reason        String
+  minutes       Int       @default(30)
+  codeHash      String    @unique @map("code_hash")
+  codeExpiresAt DateTime  @map("code_expires_at")
+  status        String    @default("ISSUED") // ISSUED, ACTIVE, ENDED, EXPIRED
+  sessionId     String?   @map("session_id")
+  startedAt     DateTime? @map("started_at")
+  expiresAt     DateTime? @map("expires_at")
+  endedAt       DateTime? @map("ended_at")
+  endReason     String?   @map("end_reason")
+  actionCount   Int       @default(0) @map("action_count")
+  ipAddress     String?   @map("ip_address")
+  userAgent     String?   @map("user_agent")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  @@index([adminUserId, createdAt])
+  @@index([targetUserId, createdAt])
+  @@index([status])
+  @@map("platform_impersonations")
 }

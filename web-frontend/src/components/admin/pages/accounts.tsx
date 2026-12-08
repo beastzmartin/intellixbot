@@ -7,6 +7,7 @@ import { bytes, day, label, limitText, money, moneyMap, num, when } from '@/lib/
 import { useAdminAccess, useOpenParam } from '../AdminShell';
 import { ActionDialog, Check, Choice, Column, DataTable, Drawer, Facts, Field, LoadState, PageHeader, Panel, PlainTable, Row, Status, Tabs, adminSend, useAdmin } from '../kit';
 import { WorkspaceDrawer } from './workspace-drawer';
+import { impersonationApi } from '@/lib/api/impersonation.api';
 
 const delivery = (d: Array<{ channel: string; status: string }>): string =>
   d.length ? d.map((x) => `${label(x.channel)}: ${label(x.status)}`).join(', ') : 'No verified contact to send to.';
@@ -111,6 +112,8 @@ function UserDrawer({ id, onClose }: { id: string; onClose: () => void }) {
   const [tab, setTab] = useState<'account' | 'workspaces' | 'security'>('account');
   const [act, setAct] = useState<null | { title: string; path: string; confirm: string; danger?: boolean; text: string }>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [loginAs, setLoginAs] = useState(false);
+  const [minutes, setMinutes] = useState('30');
   return (
     <Drawer title={u?.name || 'Account'} subtitle={u && <><Status value={u.status} />{u.isPlatformAdmin && <span>Platform administrator</span>}</>} onClose={onClose}>
       <LoadState error={error} loading={loading} has={Boolean(u)} onRetry={reload}>
@@ -135,6 +138,7 @@ function UserDrawer({ id, onClose }: { id: string; onClose: () => void }) {
                   ]}
                 />
                 <div className="flex flex-wrap gap-2">
+                  {me.can('users.impersonate') && u.status === 'ACTIVE' && !u.isPlatformAdmin && <Button onClick={() => setLoginAs(true)}>Log in as user</Button>}
                   {me.can('users.manage') && u.status === 'PENDING_ACTIVATION' && <Button variant="secondary" onClick={() => setAct({ title: 'Resend verification', path: 'resend-verification', confirm: 'Send', text: 'Sends the setup link to the contact again.' })}>Resend verification</Button>}
                   {me.can('users.security') && u.status === 'ACTIVE' && <Button variant="secondary" onClick={() => setAct({ title: 'Ask for a password reset', path: 'request-recovery', confirm: 'Send request', text: 'The owner verifies their own contact and chooses a new password. You never see or set it.' })}>Password recovery</Button>}
                   {me.can('users.security') && u.activeSessions > 0 && <Button variant="secondary" onClick={() => setAct({ title: 'Sign out everywhere', path: 'revoke-sessions', confirm: 'Sign out', text: 'Ends every active session of this account.' })}>Revoke sessions</Button>}
@@ -161,6 +165,20 @@ function UserDrawer({ id, onClose }: { id: string; onClose: () => void }) {
           </>
         )}
       </LoadState>
+      {loginAs && u && (
+        <ActionDialog
+          title={`Log in as ${u.name || 'this user'}`}
+          description="Opens this account in your browser for a limited time. The user is emailed, every change is counted and audited, and passwords, sign-in methods, payments and the admin console stay locked. Your admin session comes back when you exit."
+          confirm="Log in as user"
+          onClose={() => setLoginAs(false)}
+          onConfirm={async (reason) => {
+            const r = await adminSend<{ code: string }>('POST', `/users/${id}/impersonate`, { reason, minutes: Number(minutes) });
+            await impersonationApi.start(r.code);
+          }}
+        >
+          <Choice name="Duration" value={minutes} onChange={setMinutes} options={[['15', '15 minutes'], ['30', '30 minutes'], ['60', '1 hour'], ['120', '2 hours']]} />
+        </ActionDialog>
+      )}
       {act && (
         <ActionDialog
           title={act.title}

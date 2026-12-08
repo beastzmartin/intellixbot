@@ -13,6 +13,8 @@ import { AnnouncementsService } from './platform/announcements.service';
 import { AttendanceGovernanceService } from './platform/attendance-governance.service';
 import { CommerceService } from './platform/commerce.service';
 import { PlatformDirectoryService } from './platform/directory.service';
+import { ImpersonationService } from './platform/impersonation.service';
+import { ImpersonationSessionController } from './platform/impersonation-session.controller';
 import { OperationsService } from './platform/operations.service';
 import { PlatformAdminController } from './platform/platform.controller';
 import { PlatformNotificationsController } from './platform/platform-notifications.controller';
@@ -32,11 +34,11 @@ import { PlatformTeamService } from './platform/team.service';
   imports: [WorkspacesModule],
   controllers: [
     PlatformAdminController, PlatformNotificationsController, BillingController, SupportController, SupportAccessController, AffiliateController,
-    AnnouncementsController, PublicController, PaymentWebhookController, ModularBillingController, PlatformBillingController,
+    AnnouncementsController, ImpersonationSessionController, PublicController, PaymentWebhookController, ModularBillingController, PlatformBillingController,
   ],
   providers: [
     AffiliatesService, AnnouncementsService, AttendanceGovernanceService, BillingService, CommerceService, CouponsService, OperationsService,
-    PlatformAdminGuard, PlatformDirectoryService, PlatformTeamService, PortalService, RazorpayGateway,
+    ImpersonationService, PlatformAdminGuard, PlatformDirectoryService, PlatformTeamService, PortalService, RazorpayGateway,
     SaasSchedulerService, StripeGateway, SupportService, BillingAnalyticsService, ManualPaymentsService, ModularAdminService,
     ModularBillingService, ModularPortalService, ModularSubscriptionService,
   ],

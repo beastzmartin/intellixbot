@@ -25,6 +25,10 @@ export class ListQuery {
 export class ReasonDto {
   @ApiProperty({ description: 'Recorded in the audit log' }) @IsString() @trim() @Length(5, 500) reason!: string;
 }
+export class ImpersonateDto extends ReasonDto {
+  @ApiPropertyOptional({ description: 'How long the sign-in lasts, 5-120 minutes (default 30)' })
+  @IsOptional() @Type(() => Number) @IsInt() @Min(5) @Max(120) minutes?: number;
+}
 export class CreateUserDto extends ReasonDto {
   @IsString() @trim() @Length(2, 50) fullName!: string;
   @IsOptional() @IsEmail() email?: string;

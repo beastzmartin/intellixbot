@@ -81,6 +81,10 @@ export class ChallengeService {
         ? this.email.isConfiguredAsync()
         : this.email.isConfigured();
     }
+    // The platform switch turns WhatsApp off for every flow (sign-in, registration, recovery, re-auth,
+    // contact verification), not only the sign-in screen.
+    const enabled = await this.settings?.get('auth.methods.whatsappOtpEnabled').catch(() => true);
+    if (enabled === false) return false;
     return (await this.isLiveWhatsAppConfigured()) || this.otpCrypto.isDevTestOtpEnabled();
   }
 

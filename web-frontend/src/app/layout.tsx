@@ -10,6 +10,7 @@ import { RealtimeProvider } from '@/lib/realtime/RealtimeProvider';
 import { Suspense } from 'react';
 import { LoaderProvider } from '@/components/loading/LoaderProvider';
 import { RouteProgress } from '@/components/loading/RouteProgress';
+import { ImpersonationBanner } from '@/components/impersonation/ImpersonationBanner';
 
 const ibmPlexSans = localFont({
   src: [
@@ -68,6 +69,7 @@ export default function RootLayout({
             <RouteProgress />
           </Suspense>
           <AuthProvider>
+            <ImpersonationBanner />
             <WorkspaceProvider>
               <ModuleProvider>
                 <RealtimeProvider>{children}</RealtimeProvider>

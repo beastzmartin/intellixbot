@@ -40,6 +40,8 @@ const LABELS: Record<SecurityEventType, string> = {
   ALL_SESSIONS_REVOKED: 'All other sessions signed out',
   REFRESH_TOKEN_REUSE: 'Suspicious session activity blocked',
   INVITATION_ACCEPTED: 'Invitation accepted',
+  SUPPORT_SIGN_IN: 'Support signed in to your account',
+  SUPPORT_SIGN_IN_ENDED: 'Support sign-in ended',
 };
 
 const NOTIFY = new Set<SecurityEventType>([

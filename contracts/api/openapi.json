@@ -56176,6 +56176,81 @@
         ]
       }
     },
+    "/api/v1/platform/users/{id}/impersonate": {
+      "post": {
+        "operationId": "PlatformAdminController_impersonate",
+        "summary": "Start \"log in as\" for a user; returns a one-time code the admin browser redeems within 60 seconds",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImpersonateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "REAUTH_REQUIRED: step-up verification needed."
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/impersonations": {
+      "get": {
+        "operationId": "PlatformAdminController_impersonations",
+        "parameters": [
+          {
+            "name": "userId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/platform/users/{id}/suspend": {
       "post": {
         "operationId": "PlatformAdminController_suspendUser",
@@ -63816,6 +63891,61 @@
           {
             "JWT-Auth": []
           }
+        ]
+      }
+    },
+    "/api/v1/auth/refresh/impersonation/start": {
+      "post": {
+        "operationId": "ImpersonationSessionController_start",
+        "summary": "Redeem a \"log in as\" code from the admin console and switch this browser to the user",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RedeemImpersonationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/refresh/impersonation/exit": {
+      "post": {
+        "operationId": "ImpersonationSessionController_exit",
+        "summary": "End \"log in as\" and give this browser back to the administrator",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/impersonation/status": {
+      "get": {
+        "operationId": "ImpersonationSessionController_status",
+        "summary": "Whether this browser is signed in as another user by an administrator",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Authentication"
         ]
       }
     },
@@ -90187,6 +90317,22 @@
         "type": "object",
         "properties": {}
       },
+      "ImpersonateDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Recorded in the audit log"
+          },
+          "minutes": {
+            "type": "number",
+            "description": "How long the sign-in lasts, 5-120 minutes (default 30)"
+          }
+        },
+        "required": [
+          "reason"
+        ]
+      },
       "CreateCustomerWorkspaceDto": {
         "type": "object",
         "properties": {
@@ -91068,6 +91214,10 @@
         "properties": {}
       },
       "ReferralDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "RedeemImpersonationDto": {
         "type": "object",
         "properties": {}
       },

@@ -83,6 +83,7 @@ export class JwtAuthGuard implements CanActivate {
     }
 
     await this.assertPhoneVerifiedForRoute(request, session.user);
+    this.assertImpersonationAllowed(request, session);
 
     // Attach verified user and session to request
     request.user = session.user;
@@ -123,6 +124,43 @@ export class JwtAuthGuard implements CanActivate {
     }
 
     return true;
+  }
+
+  /**
+   * A platform administrator signed in as a user ("log in as") can see and work in the user's account,
+   * but cannot touch the user's credentials, payments, account deletion, or the admin console. Every
+   * change they make is counted on the impersonation record; the audit trail lives in that record,
+   * the platform audit log, and the user's security events.
+   */
+  private assertImpersonationAllowed(
+    request: { path?: string; method?: string },
+    session: SessionWithUser,
+  ): void {
+    if (!session.impersonatorId) return;
+    const path = request.path || '';
+    const method = (request.method || 'GET').toUpperCase();
+    const write = !['GET', 'HEAD', 'OPTIONS'].includes(method);
+    const blockedAlways = /\/platform(\/|$)/.test(path);
+    const blockedWrites =
+      /\/account(\/|$)/.test(path) ||
+      /\/auth\/(password|mfa|sessions|logout-all|identifiers|reauthenticate|google)(\/|$)/.test(path) ||
+      /\/(billing|payments?|checkout|wallets?|subscriptions?|invoices?|coupons?)(\/|$)/.test(path) ||
+      (method === 'DELETE' && /\/(workspaces\/[^/]+|users\/me)$/.test(path));
+    if (blockedAlways || (write && blockedWrites)) {
+      throw new ForbiddenException({
+        code: 'IMPERSONATION_RESTRICTED',
+        message: 'This is not available while signed in as another user. Exit "log in as" first.',
+      });
+    }
+    if (write && session.impersonationId) {
+      try {
+        void this.prisma.platformImpersonation
+          ?.update({ where: { id: session.impersonationId }, data: { actionCount: { increment: 1 } } })
+          ?.catch?.(() => undefined);
+      } catch {
+        // Counting is best effort; the request itself is still audited by the module that handles it.
+      }
+    }
   }
 
   private isPlatformRoute(request: { path?: string }): boolean {

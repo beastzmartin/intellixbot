@@ -12,13 +12,14 @@ import {
   AdminCustomerDto, AdminDto, AdminUpdateDto, AffiliateUpdateDto, AnnouncementDto, AssignPlanDto, AttendanceAuditQueryDto,
   AttendanceWorkspaceMaintenanceDto, AttendanceWorkspacesQueryDto, AuthLogQueryDto, CouponDto,
   CreateCustomerWorkspaceDto, CreateUserDto, ExtendTrialDto, FlagDto, ListQuery, NoteDto, OfflinePaymentDto,
-  OverridesDto, PayoutUpdateDto, PlanDto, PlanStatusDto, PlatformRoleDto, ReasonDto, RefundDto, RollbackDto,
+  OverridesDto, PayoutUpdateDto, PlanDto, PlanStatusDto, PlatformRoleDto, ReasonDto, ImpersonateDto, RefundDto, RollbackDto,
   SettingsDto, SupportAccessDto, TicketReplyDto, TicketUpdateDto, TogglePlatformIntegrationDto,
   UpdateAttendancePlatformDto, UpdatePlanDto, UpdatePlatformIntegrationDto, UpdateWorkspaceAttendanceGovernanceDto,
   IntegrationAuditQueryDto, UsageRateDto, WalletAdjustDto, WalletAlertDto,
 } from './platform.dto';
 import { PlatformIntegrationsService } from '../../integrations/platform-integrations.service';
 import { SupportService } from './support.service';
+import { ImpersonationService } from './impersonation.service';
 import { PlatformTeamService } from './team.service';
 
 @ApiTags('Platform Administration')
@@ -35,6 +36,7 @@ export class PlatformAdminController {
     private readonly billing: BillingService,
     private readonly integrationsService: PlatformIntegrationsService,
     private readonly attendanceGov: AttendanceGovernanceService,
+    private readonly impersonation: ImpersonationService,
   ) { }
 
   @Get('me') @ApiOperation({ summary: 'Current administrator and permissions' })
@@ -58,6 +60,12 @@ export class PlatformAdminController {
   @Post('users/:id/resend-verification') @Can('users.manage') resend(@Admin() a: AdminContext, @Param('id') id: string, @Body() d: ReasonDto) { return this.directory.resendInvite(a, id, d.reason); }
   @Post('users/:id/request-recovery') @Can('users.security') @Throttle({ default: { ttl: 60000, limit: 10 } }) recovery(@Admin() a: AdminContext, @Param('id') id: string, @Body() d: ReasonDto) { return this.directory.requestRecovery(a, id, d.reason); }
   @Post('users/:id/revoke-sessions') @Can('users.security') @Sensitive() revoke(@Admin() a: AdminContext, @Param('id') id: string, @Body() d: ReasonDto) { return this.directory.revokeSessions(a, id, d.reason); }
+  @Post('users/:id/impersonate') @Can('users.impersonate') @Sensitive() @Throttle({ default: { ttl: 60000, limit: 10 } })
+  @ApiOperation({ summary: 'Start "log in as" for a user; returns a one-time code the admin browser redeems within 60 seconds' })
+  impersonate(@Admin() a: AdminContext, @Param('id') id: string, @Body() d: ImpersonateDto) { return this.impersonation.issue(a, id, d); }
+  @Get('impersonations') @Can('users.impersonate') impersonations(@Query('userId') userId?: string, @Query('limit') limit?: string) {
+    return this.impersonation.list({ userId, limit: limit ? Number(limit) : undefined });
+  }
   @Post('users/:id/suspend') @Can('users.manage') @Sensitive() suspendUser(@Admin() a: AdminContext, @Param('id') id: string, @Body() d: ReasonDto) { return this.directory.suspendUser(a, id, d.reason); }
   @Post('users/:id/reactivate') @Can('users.manage') @Sensitive() reactivateUser(@Admin() a: AdminContext, @Param('id') id: string, @Body() d: ReasonDto) { return this.directory.reactivateUser(a, id, d.reason); }
 

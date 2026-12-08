@@ -124,11 +124,14 @@ export class SessionService {
       method?: LoginMethod;
       rememberMe?: boolean;
       mfaVerified?: boolean;
+      /** A platform administrator acting as the user: fixed end time, never extended, no device cap. */
+      impersonation?: { impersonatorId: string; impersonationId: string; expiresAt: Date };
     },
   ): Promise<{ session: Session; tokens: TokenPair }> {
     const rt = await this.runtimeTtls();
     const rawRefreshToken = crypto.randomBytes(32).toString('hex');
-    const rememberMe = params.rememberMe !== false;
+    const imp = params.impersonation;
+    const rememberMe = imp ? false : params.rememberMe !== false;
     const now = new Date();
     const ttl = rememberMe ? rt.refreshTtlSeconds : rt.shortTtlSeconds;
     const data = {
@@ -139,14 +142,17 @@ export class SessionService {
       clientPlatform: params.clientPlatform || 'WEB',
       userAgent: params.userAgent || null,
       ipAddress: params.ipAddress || null,
-      expiresAt: new Date(now.getTime() + ttl * 1000),
-      authMethods: params.method ? JSON.stringify([params.method]) : null,
+      expiresAt: imp ? imp.expiresAt : new Date(now.getTime() + ttl * 1000),
+      authMethods: imp ? JSON.stringify(['IMPERSONATION']) : params.method ? JSON.stringify([params.method]) : null,
       rememberMe,
-      lastAuthenticatedAt: now,
-      mfaVerifiedAt: params.mfaVerified ? now : null,
+      // An administrator never inherits the user's recent-auth or MFA proof, so sensitive steps stay closed.
+      lastAuthenticatedAt: imp ? null : now,
+      mfaVerifiedAt: !imp && params.mfaVerified ? now : null,
+      impersonatorId: imp?.impersonatorId ?? null,
+      impersonationId: imp?.impersonationId ?? null,
     };
 
-    if (rt.maxConcurrentSessions && rt.maxConcurrentSessions > 0) {
+    if (!imp && rt.maxConcurrentSessions && rt.maxConcurrentSessions > 0) {
       await this.enforceConcurrentCap(user.id, rt.maxConcurrentSessions - 1);
     }
 
@@ -373,7 +379,8 @@ export class SessionService {
       previousRefreshTokenHash: session.refreshTokenHash,
       refreshRotatedAt: new Date(now),
       lastActivityAt: new Date(now),
-      expiresAt: new Date(now + refreshTtl * 1000),
+      // A "log in as" session keeps the end time the administrator chose.
+      expiresAt: session.impersonationId ? session.expiresAt : new Date(now + refreshTtl * 1000),
     };
     const won = await this.run(
       async () => {

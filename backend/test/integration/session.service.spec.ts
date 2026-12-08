@@ -96,6 +96,8 @@ describe('SessionService Integration Tests', () => {
       mfaVerifiedAt: null,
       previousRefreshTokenHash: null,
       refreshRotatedAt: null,
+      impersonatorId: null,
+      impersonationId: null,
     };
 
     jest.spyOn(prisma.session, 'create').mockResolvedValue(mockSession);

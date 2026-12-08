@@ -182,7 +182,11 @@ export class WorkspaceAuthPolicyService {
 
   /** Resolves privilege itself; used where membership has not already been loaded. */
   async assertSatisfied(actorId: string, workspaceId: string): Promise<void> {
-    if (!requestAuthContext.forActor(actorId)) return;
+    const authCtx = requestAuthContext.forActor(actorId);
+    if (!authCtx) return;
+    // A platform administrator signed in as the user proved MFA on their own admin account; the
+    // workspace's sign-in requirements are about the member's own credentials.
+    if ((authCtx as { session?: { impersonatorId?: string | null } }).session?.impersonatorId) return;
     const ws = await this.prisma?.workspace
       ?.findUnique({
         where: { id: workspaceId },

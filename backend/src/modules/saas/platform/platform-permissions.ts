@@ -4,6 +4,7 @@ export const PLATFORM_PERMISSIONS = {
   'users.read': 'View users',
   'users.manage': 'Create, suspend, and reactivate users',
   'users.security': 'Revoke sessions and view security events',
+  'users.impersonate': 'Sign in as a user ("log in as"): time-boxed, audited, the user is notified',
   'workspaces.read': 'View workspaces',
   'workspaces.manage': 'Create, suspend, archive, and configure workspaces',
   'customers.read': 'View the customer directory',
