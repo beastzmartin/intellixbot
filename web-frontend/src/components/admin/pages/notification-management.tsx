@@ -174,6 +174,7 @@ function OverviewSection({ flash }: { flash: (t: 'ok' | 'err' | 'info', m: strin
                 ['FAILED', 'Failed'],
                 ['RETRYING', 'Retrying'],
                 ['SUPPRESSED', 'Suppressed'],
+                ['UNKNOWN_OUTCOME', 'Outcome unknown'],
               ]}
             />
             <Field name="From Date" type="date" value={filters.from} onChange={(v) => setFilters({ ...filters, from: v })} />
@@ -1339,7 +1340,7 @@ function DeliveriesSection({ flash, failedOnly }: { flash: (t: 'ok' | 'err' | 'i
             name="Status"
             value={filters.status}
             onChange={(v) => setFilters({ ...filters, status: v })}
-            options={[['', 'All'], ['ACCEPTED', 'Accepted (SMTP/API)'], ['SENT', 'Sent'], ['DELIVERED', 'Delivered'], ['READ', 'Read'], ['FAILED', 'Failed'], ['RETRYING', 'Retrying'], ['SUPPRESSED', 'Suppressed']]}
+            options={[['', 'All'], ['ACCEPTED', 'Accepted (SMTP/API)'], ['SENT', 'Sent'], ['DELIVERED', 'Delivered'], ['READ', 'Read'], ['FAILED', 'Failed'], ['RETRYING', 'Retrying'], ['SUPPRESSED', 'Suppressed'], ['UNKNOWN_OUTCOME', 'Outcome unknown']]}
           />
         )}
       </div>

@@ -241,6 +241,11 @@
 
 ## Web frontend deployed on Vercel (2026-12-06)
 - **Status**: **COMPLETED** — `intellixbot-web` on Vercel, built from `feat/mobile-app`; `notifications/page.tsx` build break fixed; web `tsc` 0 errors, `next build` OK. DEC-236, KNOWN_ISSUES §62.
+## Part 5A notifications — increment 1: security + reliability (2026-12-06)
+- **Status**: `PARTIAL` (increment 1 of Part 5A). Branch `feat/notifications-5a`, uncommitted. Report: `docs/architecture/PART_05A_NOTIFICATION_IMPLEMENTATION_REPORT.md`.
+- **Verified**: backend `tsc` clean except the known `multi-workspace-rbac-hr.spec.ts:437`; unit `notification-part05a.spec.ts` 21/21 and 10 related suites 164/164; PG16 E2E on `task_management_notif5a_test`: integrations-hub 26/26, notification-management 5/5, prompt3-notifications 3/3, cross-tenant-security 11/11, automation-runtime 15/15, notification-engine-v2 11/12 (the failing team-audience case fails the same on the base commit); web `tsc` 0 errors, `npm test` 220/220; OpenAPI re-exported.
+- **Not run**: live providers, signed-in browser walkthrough, mobile checks (mobile `generate:api` pending).
+
 ## Google Calendar → tasks (2026-12-06)
 - **Status**: **COMPLETED** in code. Events added to the Intellix.Bot Google calendar become tasks; title/time edits there update the task; no loops or duplicates.
 - **Verified**: backend `tsc` clean (except the known `multi-workspace-rbac-hr.spec.ts:437` arity error already on `feat/mobile-app`); `test/unit/integrations-hub.spec.ts` 43/43; `test/e2e/integrations-hub.e2e-spec.ts` Google Calendar block 7/7 on `task_management_integrations_test`; web `tsc` + `next build` OK.

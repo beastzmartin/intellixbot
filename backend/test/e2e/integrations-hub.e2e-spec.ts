@@ -452,8 +452,33 @@ describe('Integrations hub (PostgreSQL)', () => {
 
     it('blocks private addresses when not explicitly allowed', async () => {
       process.env.INTEGRATIONS_ALLOW_PRIVATE_NETWORK = 'false';
-      expect(await err(call('put', `${hub(a.ws)}/smtp/${smtpId}`, a.token, { host: '10.0.0.5' }))).toEqual([400, 'BLOCKED_HOST']);
-      process.env.INTEGRATIONS_ALLOW_PRIVATE_NETWORK = 'true';
+      try {
+        // The stand-in runs on a random port; production rules only allow SMTP ports, so send one with the host.
+        expect(
+          await err(
+            call('put', `${hub(a.ws)}/smtp/${smtpId}`, a.token, { host: '10.0.0.5', port: 587 }),
+          ),
+        ).toEqual([400, 'BLOCKED_HOST']);
+        expect(
+          await err(
+            call('put', `${hub(a.ws)}/smtp/${smtpId}`, a.token, {
+              host: '169.254.169.254',
+              port: 587,
+            }),
+          ),
+        ).toEqual([400, 'BLOCKED_HOST']);
+        // Part 5A: non-SMTP ports are refused even on a public address
+        expect(
+          await err(
+            call('put', `${hub(a.ws)}/smtp/${smtpId}`, a.token, {
+              host: '93.184.216.34',
+              port: 6379,
+            }),
+          ),
+        ).toEqual([400, 'VALIDATION_FAILED']);
+      } finally {
+        process.env.INTEGRATIONS_ALLOW_PRIVATE_NETWORK = 'true';
+      }
     });
   });
 

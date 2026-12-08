@@ -15,6 +15,7 @@ import { NotificationRecipientService } from './services/notification-recipient.
 import { NotificationRuleService } from './services/notification-rule.service';
 import { NotificationEscalationService } from './services/notification-escalation.service';
 import { NotificationDeliveryService } from './services/notification-delivery.service';
+import { NotificationDispatchGuardService } from './services/notification-dispatch-guard.service';
 import { NotificationWebhookService } from './services/notification-webhook.service';
 import { NotificationDeviceService } from './services/notification-device.service';
 import { NotificationEngineService } from './services/notification-engine.service';
@@ -49,6 +50,7 @@ import { NotificationWebhooksController } from './controllers/notification-webho
     NotificationRuleService,
     NotificationEscalationService,
     NotificationDeliveryService,
+    NotificationDispatchGuardService,
     NotificationWebhookService,
     NotificationDeviceService,
     NotificationEngineService,

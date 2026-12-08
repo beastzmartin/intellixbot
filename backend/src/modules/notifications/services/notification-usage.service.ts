@@ -1,6 +1,13 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { RedisService } from '../../../core/cache/redis.service';
+import {
+  BillingOwner,
+  billingOwnerForDelivery,
+} from '../constants/notification-provider-capabilities';
+
+/** Statuses in which a provider took the message (or may have): the ones that can carry an external cost. */
+export const HANDED_OVER_STATUSES = ['ACCEPTED', 'SENT', 'DELIVERED', 'READ', 'UNKNOWN_OUTCOME'];
 
 export interface QuotaCheckResult {
   allowed: boolean;
@@ -362,6 +369,30 @@ export class NotificationUsageService {
     }
   }
 
+  /**
+   * Messages handed to a provider this calendar month (UTC), split by who bears the external cost. Usage is
+   * recorded only: no wallet is charged for notifications until a price policy is approved (Part 5A decision).
+   * Customer-owned senders are paid by the customer to their own provider.
+   */
+  async getBillingOwnership(params: { workspaceId?: string; now?: Date } = {}) {
+    const now = params.now ?? new Date();
+    const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    const groups = await this.prisma.notificationDelivery.groupBy({
+      by: ['channel', 'providerKey', 'status'],
+      where: {
+        ...(params.workspaceId ? { workspaceId: params.workspaceId } : {}),
+        createdAt: { gte: monthStart },
+        status: { in: HANDED_OVER_STATUSES },
+      },
+      _count: { _all: true },
+    });
+    return {
+      monthStart: monthStart.toISOString(),
+      chargingPolicy: 'USAGE_RECORDED_ONLY' as const,
+      rows: summarizeBillingOwnership(groups),
+    };
+  }
+
   async getWorkspaceUsageSummary(workspaceId: string) {
     const { dayKey, monthKey } = this.periodKeys();
     const [daily, monthly, channelConfigs] = await Promise.all([
@@ -426,4 +457,39 @@ export class NotificationUsageService {
       })),
     };
   }
+}
+
+/** Pure: folds delivery counts into one row per channel and billing owner. */
+export interface BillingOwnershipRow {
+  channel: string;
+  billingOwner: BillingOwner;
+  handedOver: number;
+  unknownOutcome: number;
+}
+
+export function summarizeBillingOwnership(
+  groups: Array<{
+    channel: string;
+    providerKey: string | null;
+    status: string;
+    _count: { _all: number };
+  }>,
+): BillingOwnershipRow[] {
+  const rows = new Map<string, BillingOwnershipRow>();
+  for (const g of groups) {
+    const billingOwner = billingOwnerForDelivery(g.channel, g.providerKey);
+    const key = `${g.channel}|${billingOwner}`;
+    const row = rows.get(key) ?? {
+      channel: g.channel,
+      billingOwner,
+      handedOver: 0,
+      unknownOutcome: 0,
+    };
+    row.handedOver += g._count._all;
+    if (g.status === 'UNKNOWN_OUTCOME') row.unknownOutcome += g._count._all;
+    rows.set(key, row);
+  }
+  return [...rows.values()].sort(
+    (a, b) => a.channel.localeCompare(b.channel) || a.billingOwner.localeCompare(b.billingOwner),
+  );
 }

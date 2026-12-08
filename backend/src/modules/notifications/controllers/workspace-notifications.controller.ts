@@ -423,11 +423,17 @@ export class WorkspaceNotificationsController {
     @Param('workspaceId') workspaceId: string,
   ) {
     await this.authz.assertPermission(userId, PermissionKey.NOTIFICATIONS_LOGS_VIEW, { workspaceId });
-    const [usageSummary, overview] = await Promise.all([
+    const [usageSummary, overview, billingOwnership] = await Promise.all([
       this.usage.getWorkspaceUsageSummary(workspaceId),
       this.delivery.getOverviewAnalytics({ workspaceId }),
+      this.usage.getBillingOwnership({ workspaceId }),
     ]);
-    return { ...usageSummary, analytics: overview.summary, channelBreakdown: overview.channelBreakdown };
+    return {
+      ...usageSummary,
+      analytics: overview.summary,
+      channelBreakdown: overview.channelBreakdown,
+      billingOwnership,
+    };
   }
 
   @Get('audit-logs')

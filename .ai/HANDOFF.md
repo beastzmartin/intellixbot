@@ -317,6 +317,12 @@
 
 # AI Agent Handoff Brief — 2026-12-05 (Deep Integration: Attendance Module with HRMS)
 
+## Part 5A notifications, increment 1 — 2026-12-06
+- Branch `feat/notifications-5a` in worktree `/Users/muzammil/Documents/tms-notifications-5a` (cut from `feat/gcal-import` @ `90beb25`), **uncommitted**, not merged. Report: `docs/architecture/PART_05A_NOTIFICATION_IMPLEMENTATION_REPORT.md`; `DEC-246`–`DEC-250`; known issues §67.
+- Most of Part 5A already existed (notification engine V2 + integrations hub); this increment closed security/reliability gaps only: SMTP vetted-IP connect + port allow-list, consent/relevance recheck at send time (`NotificationDispatchGuardService`), `UNKNOWN_OUTCOME` (no retry/fallback), provider capability descriptors, usage by billing owner (no charging), idempotent Studio "Send notification".
+- Disposable DB: `task_management_notif5a_test` (E2E truncates it).
+- **Next**: personal (USER-scope) WhatsApp/SMTP; owner supplies IntellixAPI docs (N5A-001) and, if wanted, a notification price policy.
+
 ## Google Calendar import — 2026-12-06
 - Branch `feat/gcal-import` (merged into `feat/mobile-app`): Google → app import for the Intellix.Bot calendar. Entry point `GoogleCalendarService.importEvents` (sweep every 2 min, `CALENDAR_IMPORT` job on connect / settings save / Sync now). `DEC-269`, §66.
 - VPS: `APP_WEB_URL` now set in `backend.env` (OAuth callbacks used to fall back to `http://localhost:3000`).

@@ -1051,12 +1051,19 @@ export function WorkspaceNotificationSettings({ workspaceId }: { workspaceId: st
                     <td className="py-2">{d.eventKey}</td>
                     <td className="py-2">{d.channel}</td>
                     <td className="py-2 font-mono text-[11px]">{d.recipientMasked}</td>
-                    <td className="py-2"><span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium">{d.status}</span></td>
+                    <td className="py-2"><span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium">{d.status === 'UNKNOWN_OUTCOME' ? 'Outcome unknown' : d.status}</span></td>
                     <td className="py-2 text-slate-500">{d.errorMessage || d.providerMessageId || '—'}</td>
                     <td className="py-2">
-                      {d.status === 'FAILED' && (
+                      {(d.status === 'FAILED' || d.status === 'UNKNOWN_OUTCOME') && (
                         <button
                           onClick={async () => {
+                            // The provider may already have this message: retrying an unknown outcome can send it twice.
+                            if (
+                              d.status === 'UNKNOWN_OUTCOME' &&
+                              !window.confirm('The provider did not say whether it sent this message. Retrying may deliver it twice. Retry anyway?')
+                            ) {
+                              return;
+                            }
                             await workspaceNotificationsApi.retryDelivery(workspaceId, d.id);
                             setDeliveries((await workspaceNotificationsApi.listDeliveries(workspaceId)).items || []);
                             flash('ok', 'Retried delivery.');

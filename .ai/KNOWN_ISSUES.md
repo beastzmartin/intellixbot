@@ -146,6 +146,16 @@
 - **VERCEL-001** (`DEPLOYMENT`): The backend is reached through a Cloudflare quick tunnel; its URL changes whenever the tunnel restarts. Update `NEXT_PUBLIC_API_BASE_URL` / `NEXT_PUBLIC_API_URL` in Vercel and redeploy each time, or host the backend on a stable domain.
 - **VERCEL-002** (`DEPLOYMENT`): Backend `CORS_ALLOWED_ORIGINS` must list `https://intellixbot-web-beast-tech-solutions.vercel.app`, or the browser blocks every API call.
 - **VERCEL-003** (`INFO`): Vercel production branch is `main` (behind `feat/mobile-app`); the current production deployment was triggered manually from `feat/mobile-app`.
+## 67. Part 5A notifications — increment 1 (2026-12-06)
+- **N5A-001** (`BLOCKED`): IntellixAPI template discovery, sender listing and status webhooks/retrieval are undocumented; the IntellixAPI provider is `PARTIAL` and claims no delivered/read status.
+- **N5A-002** (`BLOCKED`): Automation Studio Part 5 (domain events, capability matrix) does not exist; Part 5A integrates with the Part 3/4 runtime only (AUTO-BLK-002).
+- **N5A-003** (`OPEN`): personal (USER-scope) WhatsApp/SMTP not built; SMTP OAuth and provider presets not built.
+- **N5A-004** (`OPEN`): the `milestone.overdue` sweep files notices under the project id (`resourceType: 'PROJECT'`), so the send-time relevance check skips them.
+- **N5A-005** (`OPEN`, low): `notification-provider.service.ts` seeds IntellixAPI phone-number/WABA/business IDs as config defaults.
+- **N5A-006** (behaviour change): existing customer SMTP connections on ports other than 25/465/587/2525 now fail their next send/test and must be edited.
+- **N5A-007**: `UNKNOWN_OUTCOME` deliveries are not reconciled automatically (the provider gave no message id); they wait for an operator.
+- **N5A-008** (`OPEN`, pre-existing): `notification-engine-v2-postgres` "resolves selected teams and team leaders…" fails on the base commit `90beb25` as well.
+- **N5A-009**: mobile `src/api/generated/openapi.ts` not regenerated for the new endpoint; run `npm run generate:api` before merging.
 
 ## 61. Deep Integration: Attendance Module with HRMS (2026-12-05)
 

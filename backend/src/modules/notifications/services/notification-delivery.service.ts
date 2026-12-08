@@ -22,6 +22,7 @@ import { NotificationPolicyService } from './notification-policy.service';
 import { NotificationAuditService } from './notification-audit.service';
 import { NotificationEscalationService } from './notification-escalation.service';
 import { NotificationRecipientService } from './notification-recipient.service';
+import { NotificationDispatchGuardService } from './notification-dispatch-guard.service';
 import { normalizeNotificationEventKey } from '../constants/notification-event-registry';
 import { NotificationChannelType, NotificationDispatchContext } from '../constants/notification.types';
 
@@ -71,6 +72,7 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
     @Optional() @Inject(PlatformSettingsService) private readonly platformSettings?: PlatformSettingsService,
     @Optional() private readonly recipients?: NotificationRecipientService,
     @Optional() private readonly centralWallet?: CentralWalletService,
+    @Optional() private readonly dispatchGuard?: NotificationDispatchGuardService,
   ) {}
 
   private meterKeyForChannel(channel: string): string | null {
@@ -667,6 +669,22 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       }
     }
 
+    // Part 5A: consent withdrawn while queued, or a reminder whose task/approval was finished or decided meanwhile.
+    // Mandatory notices are not exempt: consent is a legal requirement and a stale reminder is never useful.
+    if (this.dispatchGuard) {
+      const verdict = await this.dispatchGuard.check(row, payload);
+      if (!verdict.ok) {
+        await this.markDeliveryTerminal(
+          row,
+          'SUPPRESSED',
+          verdict.category,
+          verdict.code,
+          verdict.message,
+        );
+        return;
+      }
+    }
+
     const sysSettings = await this.policy.getSystemSettings();
 
     // Check emergency kill switch before transmitting
@@ -856,6 +874,7 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
         attemptNum,
       );
 
+
       if (res.success) {
         const settled = await this.settleChannelBilling(row, billing, 'SUCCESS', res.usedWorkspaceChannel);
         // SMTP 250 OK means ACCEPTED by mail server — not confirmed inbox delivery
@@ -942,6 +961,7 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
         res.providerId,
         attemptNum,
       );
+
 
       if (res.success) {
         const settled = await this.settleChannelBilling(row, billing, 'SUCCESS', res.usedWorkspaceChannel);
@@ -1999,6 +2019,9 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
 
 const PUSH_PRIORITY_HIGH = new Set(['HIGH', 'URGENT']);
 export const STALE_DEVICE_DAYS = 60;
+
+/** Delivery status for a send whose result the provider never reported (see markUnknownOutcome). */
+export const UNKNOWN_OUTCOME_STATUS = 'UNKNOWN_OUTCOME';
 
 /**
  * Builds the privacy-safe FCM message for one delivery row. Exported for tests.

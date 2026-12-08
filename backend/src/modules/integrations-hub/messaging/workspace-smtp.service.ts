@@ -3,7 +3,12 @@ import type { IntegrationConnection } from '@prisma/client';
 import { SmtpConnectionConfig, SmtpEncryptionMode, SmtpTransportService } from '../../notifications/services/smtp-transport.service';
 import { ConnectionsService } from '../core/connections.service';
 import { HubCoreService } from '../core/hub-core.service';
-import { NetGuardError, assertPublicHost } from '../core/net-guard';
+import {
+  ALLOWED_SMTP_PORTS,
+  NetGuardError,
+  assertPublicHost,
+  privateNetworkAllowed,
+} from '../core/net-guard';
 import { HubActor, parseJson, sanitizeIntegrationError } from '../core/hub-util';
 import { fieldIssues } from '../core/hub-util';
 
@@ -57,7 +62,14 @@ export class WorkspaceSmtpService implements OnModuleInit {
     const host = String(cfg.host || '').trim();
     if (!host || !/^[a-zA-Z0-9.-]+$/.test(host)) errors.host = 'Enter the SMTP server name, for example smtp.example.com.';
     const port = Number(cfg.port);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) errors.port = 'Enter a port between 1 and 65535 (usually 465 or 587).';
+    if (
+      !Number.isInteger(port) ||
+      port < 1 ||
+      port > 65535 ||
+      (!privateNetworkAllowed() && !ALLOWED_SMTP_PORTS.includes(port))
+    ) {
+      errors.port = `Use one of the SMTP ports ${ALLOWED_SMTP_PORTS.join(', ')} (usually 465 or 587).`;
+    }
     if (!['SSL_TLS', 'STARTTLS'].includes(cfg.encryption)) errors.encryption = 'Choose SSL/TLS or STARTTLS. Unencrypted SMTP is not allowed.';
     if (!EMAIL_RE.test(String(cfg.senderEmail || ''))) errors.senderEmail = 'Enter a valid sender email address.';
     if (cfg.replyTo && !EMAIL_RE.test(String(cfg.replyTo))) errors.replyTo = 'Enter a valid reply-to address or leave it empty.';
@@ -157,7 +169,7 @@ export class WorkspaceSmtpService implements OnModuleInit {
   async testConnection(c: IntegrationConnection) {
     const cfg = this.runtimeConfig(c);
     try {
-      await assertPublicHost(cfg.host);
+      cfg.connectAddress = await vettedAddress(cfg);
     } catch (err: any) {
       return { ok: false, message: err.message };
     }
@@ -201,7 +213,7 @@ export class WorkspaceSmtpService implements OnModuleInit {
     const cfg = this.runtimeConfig(c);
     let res;
     try {
-      await assertPublicHost(cfg.host);
+      cfg.connectAddress = await vettedAddress(cfg);
       res = await this.smtp.sendEmail(cfg, mail);
     } catch (err: any) {
       res = { success: false, status: 'CONFIGURATION_ERROR' as const, errorCategory: 'CONFIG' as const, errorMessage: sanitizeIntegrationError(err) };
@@ -229,6 +241,26 @@ export class WorkspaceSmtpService implements OnModuleInit {
     else await this.core.markHealth(c.id, true);
     return res;
   }
+}
+
+/**
+ * Checks the port and resolves the host once, refusing internal addresses, and returns the address the socket must
+ * use. Connecting by name after the check would let a second DNS answer point at an internal host (DNS rebinding).
+ */
+export async function vettedAddress(
+  cfg: Pick<SmtpConnectionConfig, 'host' | 'port'>,
+): Promise<string | undefined> {
+  // Local stand-in servers on random ports are allowed only with the development opt-in (never in production).
+  if (!privateNetworkAllowed() && !ALLOWED_SMTP_PORTS.includes(Number(cfg.port))) {
+    throw new NetGuardError(
+      'PORT_NOT_ALLOWED',
+      `SMTP port ${cfg.port} is not allowed. Use ${ALLOWED_SMTP_PORTS.join(', ')}.`,
+    );
+  }
+  const addresses = await assertPublicHost(cfg.host);
+  // Local development opt-in: the guard did not resolve the name, so connect by name.
+  if (privateNetworkAllowed()) return undefined;
+  return addresses[0];
 }
 
 function maskTo(email: string) {
