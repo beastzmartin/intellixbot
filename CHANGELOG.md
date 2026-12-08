@@ -6,6 +6,12 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Added — Admin "log in as user", billing catalog (2026-12-09)
+
+- Super Admin can sign in as a user for 5–120 minutes with a reason; the user is emailed, everything is audited, credentials/payments/admin console stay locked, and a red banner offers Exit back to the admin session.
+- Published billing catalog: 4 paid plans, priced Task/HRMS/Attendance modules, 2 bundles, 3 coupons, 14-day trial, GST 18%.
+- Turning WhatsApp OTP off in platform settings now applies to every OTP flow.
+
 ### Changed — Release: all branches merged into `main`, backend + web deployed (2026-12-08)
 
 - Merged Attendance 3.0 Parts 04–07, 09, 10, 13, 14, HRMS payroll integration, Quick Rules / Automation Part 2, Multi-PostgreSQL Phase 1, AI feature switches (`feat/ai-phase`) and Notifications Part 5A into `main` (`8e79f16`).

@@ -1,5 +1,11 @@
 # Prioritized Next Steps Queue
 
+## Owner inputs pending (2026-12-09)
+
+1. **SMTP** in Super Admin → Integrations → Transactional Email → then email OTP on, WhatsApp off, phone-verification requirement off; later production mode.
+2. **Voroa** URL in `.private/VOROA.env` → move live DB (pg_dump → restore → verify → switch).
+3. Seller details + a payment method in Super Admin → Billing.
+
 ## After the 2026-12-08 release (`8e79f16`)
 
 1. **P0 — Owner**: set `DB_REGISTRY_ENCRYPTION_KEYS` in `/opt/intellixbot/backend.env` and recreate the backend (Databases page credential storage is disabled until then).

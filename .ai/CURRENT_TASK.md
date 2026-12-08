@@ -1,5 +1,9 @@
 # Active Task Specification
 
+## In progress (2026-12-09): Production readiness — login-as ✅, billing catalog ✅, email OTP ⏳ (SMTP), Voroa ⏳ (URL)
+
+- See `.ai/HANDOFF.md` top entry.
+
 ## Completed (2026-12-08): Merge all branches, push, deploy backend + web
 
 - **Status**: `COMPLETE` — `main` = `feat/mobile-app` = `8e79f16`; VPS backend and Vercel production both on `8e79f16`. See `.ai/HANDOFF.md` top entry for merge decisions and verification.
