@@ -549,7 +549,6 @@ export const workspacesApi = {
         departmentsManaged: number;
         departmentMemberships: number;
         pendingApprovals: number;
-        activeAutomations: number;
         recurringTasks: number;
       };
     }>(`/workspaces/${workspaceId}/members/${memberId}/impact`);

@@ -1,9 +1,15 @@
 'use client';
 
+import React, { Suspense } from 'react';
 import { useParams } from 'next/navigation';
-import { AutomationBuilder } from '@/components/automations/AutomationBuilder';
+import { Skeleton } from '@/components/ui/Skeleton';
+import { RuleEditor } from '@/components/automations/RuleEditor';
 
-export default function EditAutomationPage() {
+export default function AutomationRulePage() {
   const { ruleId } = useParams<{ ruleId: string }>();
-  return <AutomationBuilder key={ruleId} ruleId={ruleId} />;
+  return (
+    <Suspense fallback={<Skeleton className="h-64" />}>
+      <RuleEditor key={ruleId} ruleId={ruleId} />
+    </Suspense>
+  );
 }

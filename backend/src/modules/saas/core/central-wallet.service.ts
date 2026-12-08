@@ -19,7 +19,7 @@ import { WalletKind, WalletsService } from './wallets.service';
  * Rounding: integer minor units; price = ceil(quantity * unitPriceMinor / unitSize). A charge is never above what was
  * held; usage above the held quantity is recorded as `uncollectedMinor` and not charged.
  */
-export const SPEND_SCOPES = ['AUTOMATION', 'NOTIFICATION'] as const;
+export const SPEND_SCOPES = ['NOTIFICATION'] as const;
 export type SpendScope = (typeof SPEND_SCOPES)[number];
 type Tx = Prisma.TransactionClient;
 
@@ -306,7 +306,7 @@ export class CentralWalletService {
 
   /** Read-only live limits and balances supported by the wallet for a workspace and spending scope. */
   async getSpendSummary(workspaceId: string, scope: SpendScope, now = new Date()) {
-    const [control, wallets, heldAll, monthlyUsedMinor, ent, runCounter] = await Promise.all([
+    const [control, wallets, heldAll, monthlyUsedMinor] = await Promise.all([
       this.getControl(workspaceId, scope),
       this.prisma.wallet.findMany({
         where: { workspaceId },
@@ -317,18 +317,6 @@ export class CentralWalletService {
         _sum: { amountMinor: true },
       }),
       this.scopeSpend(this.prisma, workspaceId, scope, now),
-      this.entitlements.forWorkspace(workspaceId),
-      scope === 'AUTOMATION'
-        ? this.prisma.usageCounter.findUnique({
-            where: {
-              workspaceId_metric_period: {
-                workspaceId,
-                metric: 'automation_runs',
-                period: period(now),
-              },
-            },
-          })
-        : Promise.resolve(null),
     ]);
     const walletBalanceMinor = wallets.reduce((n, w) => n + w.balanceMinor, 0);
     const walletHeldMinor = heldAll._sum.amountMinor || 0;
@@ -338,8 +326,6 @@ export class CentralWalletService {
       control.monthlyBudgetMinor !== null && control.monthlyBudgetMinor !== undefined
         ? Math.max(0, control.monthlyBudgetMinor - monthlyUsedMinor)
         : null;
-    const runLimit = scope === 'AUTOMATION' ? (ent?.limits?.automation_runs ?? null) : null;
-    const runUsed = scope === 'AUTOMATION' ? (runCounter?.value ?? 0) : 0;
     return {
       paused: control.paused,
       pausedReason: control.pausedReason,
@@ -350,10 +336,6 @@ export class CentralWalletService {
       walletHeldMinor,
       walletAvailableMinor,
       walletCurrency,
-      runAllowance:
-        runLimit !== null && runLimit !== undefined
-          ? { limit: runLimit, used: runUsed, remaining: Math.max(0, runLimit - runUsed) }
-          : null,
     };
   }
 
@@ -414,7 +396,7 @@ export class CentralWalletService {
       if (used + amount > budgets[ruleId])
         return {
           status: 'RULE_BUDGET_EXCEEDED',
-          detail: `This automation has used ${used} of its ${budgets[ruleId]} monthly budget.`,
+          detail: `This workflow has used ${used} of its ${budgets[ruleId]} monthly budget.`,
         };
     }
     return null;

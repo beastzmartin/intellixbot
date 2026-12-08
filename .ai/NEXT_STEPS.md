@@ -58,6 +58,20 @@
 1. **Sync Dev Database Migration (`ATT-V3-P4-002`)**: Run `cd backend && npx prisma migrate deploy` against `task_management_dev` (preserving existing data per `AGENTS.md` §4) so `20270104000000_attendance_verification_trust_risk` and `20270105000000_attendance_v3_part04_trust_expiry_history` (`62` migrations) are applied locally before booting dev servers.
 2. **Interactive Web & Mobile Hardware QA (`ATT-V3-P4-001`, `ATT-V3-P4-003`)**: Verify signed-in webcam `LiveSelfieCapturePanel`, kiosk `QrSvgRenderer` rotation + `QrScannerDialog` / mobile scan fallback, trusted device self-registration & admin approval, and verification review queue/appeals on live Web (light/dark) and real Mobile hardware once native camera bridges (`AtmpCamera`/`AtmpQrScanner`) are attached.
 3. **Commit & Deploy (Owner-Authorized)**: Commit Attendance 3.0 Part 04 changes across `backend/`, `contracts/api/openapi.json`, `web-frontend/`, `mobile-frontend/`, `.ai/`, `CHANGELOG.md`, and `ATTENDANCE_V3_PART_04_REPORT.md` in clean explicit path slices, push to `origin`, deploy backend via `infrastructure/deploy/deploy-backend.sh`, and promote Vercel web build when ready (`DEPLOY-WEB-001`).
+## Automation Studio
+1. Owner review of Part 1 (Quick Rules) on the branch; deploying needs owner approval (backend migration + web).
+2. Part 2 is done (DEC-302). Next: owner review; deploy (backend migrations 20270111/20270112 + web) needs owner approval; IntellixAPI bridge contract for CRM, WhatsApp inbox and commerce; first live registry contributor; WhatsApp session messages and media.
+
+## After the Automations removal (DEC-300)
+1. Confirm on production that `/automations` is gone, dashboards load, approvals save, Attendance and HRMS sweeps run.
+2. Delete the leftover `automation` feature flag row in Super Admin flags if it still shows.
+3. The Automation Studio items below are void.
+
+## Automation Studio editor redesign (branch `feat/automation-studio-redesign`)
+1. Owner review of the new editor on the branch preview; merge into `feat/mobile-app` when approved (web-only change, no migration). Deploying needs separate owner approval.
+2. Templates gallery upgrade (§8 of the brief: previews, required integrations, chargeability per template) — STUDIO-UI-005.
+3. Native tablet canvas editing in the React Native app — STUDIO-UI-001.
+4. Add an ESLint config to `web-frontend` (STUDIO-UI-002) and regenerate the mobile OpenAPI types (STUDIO-UI-003).
 
 ## After the 2026-12-07 release
 1. **Promote web to production (DEPLOY-WEB-001)**: in Vercel, promote the `20151ae` deployment (or `vercel --prod` from `web-frontend/` on `feat/mobile-app`) so `intellixbot-web.vercel.app` serves the new pages.

@@ -475,13 +475,12 @@ export class WhatsAppCloudService implements OnModuleInit {
     const id = s?.id ? String(s.id) : null;
     const st = String(s?.status || '').toLowerCase();
     if (!id || !['sent', 'delivered', 'read', 'failed'].includes(st)) return 0;
-    const rank: Record<string, number> = { ACCEPTED: 0, SENT: 1, DELIVERED: 2, READ: 3, FAILED: 4 };
     const status = st.toUpperCase();
     const err = s.errors?.[0];
     const logs = await this.prisma.integrationMessageLog.findMany({ where: { connectionId: c.id, providerMessageId: id } });
     for (const log of logs) {
-      // Statuses may arrive out of order; never step back from read to delivered
-      if (status !== 'FAILED' && (rank[log.status] ?? 0) >= rank[status]) continue;
+      // Statuses may arrive out of order or twice; a receipt never moves a message backwards
+      if (!receiptAdvances(log.status, status)) continue;
       await this.prisma.integrationMessageLog.update({
         where: { id: log.id },
         data: { status, errorCode: err?.code ? `META_${err.code}` : log.errorCode, errorMessage: err?.title || err?.message || log.errorMessage },
@@ -491,7 +490,7 @@ export class WhatsAppCloudService implements OnModuleInit {
     const data: any =
       status === 'DELIVERED' ? { status: 'DELIVERED', deliveredAt: ts } : status === 'READ' ? { status: 'READ', readAt: ts } : status === 'SENT' ? { status: 'SENT' } : { status: 'FAILED', errorCode: err?.code ? `META_${err.code}` : 'WA_FAILED', errorMessage: (err?.title || 'WhatsApp reported the message as failed').slice(0, 500) };
     await this.prisma.notificationDelivery
-      .updateMany({ where: { providerMessageId: id, providerKey: `WORKSPACE_WHATSAPP:${c.id}`, status: { notIn: ['READ'] } }, data })
+      .updateMany({ where: { providerMessageId: id, providerKey: `WORKSPACE_WHATSAPP:${c.id}`, status: { notIn: receiptBlockedFrom(status) } }, data })
       .catch(() => undefined);
     return logs.length ? 1 : 0;
   }
@@ -526,4 +525,17 @@ export class WhatsAppCloudService implements OnModuleInit {
     }
     return members.length;
   }
+}
+
+/** Delivery receipt order: a later receipt may only move a message forward. FAILED only replaces ACCEPTED or SENT. */
+const RECEIPT_RANK: Record<string, number> = { PENDING: -1, PROCESSING: -1, ACCEPTED: 0, SENT: 1, DELIVERED: 2, READ: 3 };
+export function receiptAdvances(from: string, to: string): boolean {
+  if (from === to) return false;
+  if (to === 'FAILED') return (RECEIPT_RANK[from] ?? -1) <= 1;
+  if (from === 'FAILED') return false;
+  return (RECEIPT_RANK[from] ?? -1) < (RECEIPT_RANK[to] ?? -1);
+}
+/** Current statuses that a receipt of `to` must not overwrite. */
+export function receiptBlockedFrom(to: string): string[] {
+  return ['ACCEPTED', 'SENT', 'DELIVERED', 'READ', 'FAILED'].filter((from) => !receiptAdvances(from, to));
 }

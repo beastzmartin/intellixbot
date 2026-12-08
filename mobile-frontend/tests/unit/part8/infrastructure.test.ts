@@ -88,24 +88,16 @@ describe('Part 8 Infrastructure — Realtime, Deep Linking & Audio', () => {
     expect(a).toEqual({kind: 'approval', workspaceId: 'ws-1', approvalId: 'apr-9'});
     expect(a != null && isDeepLinkInScope(a, scope.workspaceId)).toBe(true);
 
-    const auto = parseDeepLink('https://app.atmp.io/workspaces/ws-2/automations/auto-1/executions');
-    expect(auto).toEqual({
-      kind: 'automation',
-      workspaceId: 'ws-2',
-      automationId: 'auto-1',
-      tab: 'executions',
-    });
-    expect(auto != null && isDeepLinkInScope(auto, scope.workspaceId)).toBe(false);
+    const other = parseDeepLink('https://app.atmp.io/workspaces/ws-2/approvals/apr-1');
+    expect(other != null && isDeepLinkInScope(other, scope.workspaceId)).toBe(false);
+    // Automations were removed (DEC-273): their links open nothing
+    expect(parseDeepLink('atmp://automations')).toBeNull();
 
     expect(parseDeepLink('atmp://approvals')).toEqual({kind: 'approvals_home', workspaceId: undefined});
     expect(parseDeepLink('atmp://approvals/apr-5')).toEqual({
       kind: 'approval',
       workspaceId: undefined,
       approvalId: 'apr-5',
-    });
-    expect(parseDeepLink('atmp://automations')).toEqual({
-      kind: 'automations_home',
-      workspaceId: undefined,
     });
     expect(parseDeepLink('atmp://ideas/idea-7')).toEqual({
       kind: 'idea',

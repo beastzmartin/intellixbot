@@ -5,6 +5,7 @@
 - **ATT-P14-003** (`INFO` — repository test config): `mobile-frontend` Jest unit run skips `12` conditionally gated suites (`72` tests) by existing project configuration (`70` suites / `1123` tests execute and pass).
 
 ## 80. Multi-PostgreSQL Phase 1 — Database Registry (2026-12-08)
+## 75. Multi-PostgreSQL Phase 1 — Database Registry (2026-12-08)
 
 - **MPG-001** (`OPEN` — by design): Workspace routing is not active. Every workspace uses the control-plane database; registered databases are only tested and monitored. Phases 3–6 in `docs/database/MULTI_DATABASE_PLAN.md`.
 - **MPG-002** (`OPEN`): Health-change alerts go to the platform audit log and server log only. There is no platform-admin alert channel (email/WhatsApp/webhook/in-app) to reuse yet.
@@ -49,9 +50,26 @@
 - **ATT-V3-P4-001 (`OPEN`, visual & live hardware QA)**: Signed-in browser walkthrough of `/attendance` (live webcam selfie challenge, fallback, GPS freshness, evidence drawer), `/attendance/devices` (rotating QR SVG display & trusted devices governance), `/attendance/corrections` (verification review queue & appeal/decide flows), and `/attendance/settings` (Part 04 rules & expired selfie purge) remains deferred to manual QA sessions.
 - **ATT-V3-P4-002 (`INFO`, dev/prod DB migration sync)**: Migrations `20270104000000_attendance_verification_trust_risk` and `20270105000000_attendance_v3_part04_trust_expiry_history` (with rollbacks in `backend/prisma/rollbacks/`) are applied to `task_management_hierarchy_test` (`62` migrations) and `task_management_location_intel_test` (`62` migrations); run `npx prisma migrate deploy` against `task_management_dev` (never `migrate reset`) before starting local dev servers, and deploy production backend only after commit/push via `infrastructure/deploy/deploy-backend.sh`.
 - **ATT-V3-P4-003 (`NOTE`, native camera/QR hardware bridge & external liveness)**: No unapproved native camera or SVG npm libraries were installed (`mobile-frontend/ios|android` remain unbuilt native placeholders per `REL-BLK-001`). `attendanceCaptureAdapter.ts` fails closed on native devices unless native `AtmpCamera`/`AtmpQrScanner` bridges are linked, and `livenessMode` (`OFF`/`RANDOMIZED_PROMPT`/`PROVIDER`) never fabricates biometric liveness scores without an explicitly configured provider.
+## 74. Workflow Builder SDK canvas (2026-12-07, `feat/automation-studio-redesign`)
+- **STUDIO-WB-001**: the SDK shows its own "Saved data has been restored" toast when the editor opens (props strategy). Harmless; no SDK option to silence it found.
+- **STUDIO-WB-002**: the diagram-templates footer is hidden by matching the SDK's CSS-module class prefix (`_footer_`); re-check after SDK upgrades.
+- **STUDIO-WB-003**: `next dev` compiles the editor route very slowly on 8 GB (14,872 modules, mostly SDK icons); use a production build to check it locally.
+- **STUDIO-WB-004**: the SDK's own undo/redo, copy/paste and auto-layout plugins are not enabled; Studio's undo/redo, clipboard and Arrange (L) act on the definition and push into the canvas.
+- **STUDIO-WB-005**: fixed during integration (not shipped): the first bridge version let the initially empty SDK store overwrite the loaded definition, which autosaved an empty draft on the local test DB. Guarded by seeding + a no-trigger check; covered by the walkthrough, not by an automated UI test (none exists, REL-BLK-002).
+- Web simple mode no longer exists (owner decision); the mobile app keeps its form editor (STUDIO-UI-001 unchanged).
+
+## 73. Automation Studio full-screen editor (2026-12-07, `feat/automation-studio-redesign`)
+- **STUDIO-UI-001 (deferred)**: native mobile has no canvas editor on tablets; the React Native editor stays form-based (reorder + cost added) with the read-only outline/graph for advanced workflows. Web tablets (≥ 640 px) get full canvas editing.
+- **STUDIO-UI-002 (pre-existing)**: `web-frontend` has no ESLint config (`next lint` asks to set one up), so web lint was not run.
+- **STUDIO-UI-003 (pre-existing)**: mobile `check:api-drift` fails at base `e16267c` (Google Calendar `CalendarSettingsDto` fields not regenerated into `src/api/generated/openapi.ts`). Not touched here.
+- **STUDIO-UI-004**: no automated web/mobile UI E2E runner (REL-BLK-002); the editor was verified by a manual signed-in browser walkthrough against a locally built backend on a disposable DB (`task_management_studio_redesign_test`).
+- **STUDIO-UI-005**: templates page (§8 of the brief) keeps its existing category grouping; per-template previews, required integrations and chargeability were not added. Version history panel reused as before.
+- **STUDIO-UI-006**: capabilities the person lacks permission for are not listed at all (the server omits them), so the library cannot show a "needs permission" lock; locks show plan, integration, wallet-contract, implementation and read-only reasons.
+- **STUDIO-UI-007**: copying steps also writes the step JSON (its configuration text) to the OS clipboard, so paste works across tabs.
+- **STUDIO-UI-008**: creating an automation requires the first definition to pass the server's configure check (missing required fields are shown on the step); there is no server-side empty draft.
 
 ## 72. Release 2026-12-07 (VPS deploy of 20151ae)
-- **DEPLOY-WEB-001** (`DEPLOYMENT`): Public web alias `intellixbot-web.vercel.app` still serves a build from ~2026-12-06 (response `age` ≈ 20 h); the new build exists only on the SSO-protected branch alias. Promote in Vercel (needs owner login).
+- **DEPLOY-WEB-001** (`DEPLOYMENT`): Public web alias `intellixbot-web.vercel.app` still serves a build from ~2026-12-06 (response `age` ≈ 20 h); the new build exists only on the SSO-protected branch alias. Promote in Vercel (needs owner login). Still open after `3ba0340` (Automation Studio editor) built on 2026-12-07: alias verified serving the old `/automations/new` chunk.
 - **DEPLOY-5A-001** (`MERGE`): `feat/notifications-5a` (`a44c063`) is not in the release; it edits automation files rewritten by Parts 5–8 and reuses `DEC-246`–`DEC-250`.
 
 ## 71. Attendance 3.0 Part 03 — Advanced Shift, Roster & Workforce Scheduling Engine (2026-12-07)
@@ -296,3 +314,26 @@
 - `web-frontend/src/app/notifications/page.tsx` syntax errors (other session) break plain `tsc`; use the programmatic check excluding it.
 - `mobile-frontend/src/navigation/TenantNavigator.tsx` has 5 pre-existing ESLint import/order errors (location-intel imports).
 - Full backend Jest suite and web production build not re-run after final DTO alignment.
+
+## §75 Automations module removed (2026-12-07, DEC-300)
+- **STUDIO-UI-001..008 and STUDIO-WB-001..005 are closed**: the code they describe is gone.
+- **AUTO-REMOVED-001**: old activity entries of type `automation` stay in the database but are hidden from feeds; `ActivityCategory.AUTOMATIONS` stays in code for them.
+- **AUTO-REMOVED-002**: the `automation` feature flag row and plan terms that still list `automation` or `automations_max` stay in the database; nothing reads them. Clean them up in Super Admin if they show.
+- **AUTO-REMOVED-003**: `wallet_spend_controls` keeps its `rule_budgets`, `max_per_run_minor` columns (unused by the NOTIFICATION scope).
+- **AUTO-REMOVED-004**: merge conflicts expected with uncommitted work in the main checkout (dashboards, HR attendance automation, notifications registry, SaaS operations).
+
+## §76 Automation Studio Part 1 (2026-12-07, DEC-301)
+- **QR-001**: Skipped runs are stored for every event that does not match a rule's conditions; no retention or pruning yet (Part 2).
+- **QR-002**: FAILED and UNKNOWN steps cannot be retried by hand yet (Part 2); the run shows the reason.
+- **QR-003**: No plan limits on rules or runs; only the `automation` module gates access.
+- **QR-004**: Mobile has no Automations screens.
+- **QR-005**: `backend/test/unit/multi-workspace-rbac-hr.spec.ts` fails (leave overlap check runs before the scope check); pre-existing, unrelated.
+
+## §77 Automation Studio Part 2 (2026-12-08, DEC-302)
+- **AS2-001**: WhatsApp session messages, media headers and template buttons are not offered (the sender carries body parameters only).
+- **AS2-002**: CRM, WhatsApp inbox and commerce triggers/actions stay locked until the IntellixAPI bridge contract exists.
+- **AS2-003**: The integration registry has no live contributor yet.
+- **AS2-004**: Gallery entries are built in; Super Admin can view but not edit them.
+- **AS2-005**: The webhook circuit breaker is per process and resets on restart.
+- **AS2-006**: Existing ESLint/Prettier failures in `integrations-hub/messaging/whatsapp-cloud.service.ts` predate this work (only `receiptAdvances` was added there).
+- QR-001 (retention) and QR-002 (manual retry) are closed; QR-003 (plan limits) is closed.

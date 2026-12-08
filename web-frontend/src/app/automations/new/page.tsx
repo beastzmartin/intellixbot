@@ -1,7 +1,13 @@
 'use client';
 
-import { AutomationBuilder } from '@/components/automations/AutomationBuilder';
+import React, { Suspense } from 'react';
+import { Skeleton } from '@/components/ui/Skeleton';
+import { RuleEditor } from '@/components/automations/RuleEditor';
 
 export default function NewAutomationPage() {
-  return <AutomationBuilder ruleId={null} />;
+  return (
+    <Suspense fallback={<Skeleton className="h-64" />}>
+      <RuleEditor ruleId={null} />
+    </Suspense>
+  );
 }

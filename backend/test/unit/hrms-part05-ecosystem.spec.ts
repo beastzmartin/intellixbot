@@ -1,9 +1,8 @@
 import { ForbiddenException } from '@nestjs/common';
 import { SecretBoxService } from '../../src/modules/auth/services/secret-box.service';
-import { AutomationCapabilityRegistry } from '../../src/modules/automations/foundation/capability-registry';
 import { HrmsAccessService } from '../../src/modules/hrms/services/hrms-access.service';
 import { HrmsAnalyticsService } from '../../src/modules/hrms/services/hrms-analytics.service';
-import { HRMS_AUTOMATION_CAPABILITIES, HrmsAutomationService } from '../../src/modules/hrms/services/hrms-automation.service';
+import { HrmsAutomationService } from '../../src/modules/hrms/services/hrms-automation.service';
 import { HrmsEmployeesService } from '../../src/modules/hrms/services/hrms-employees.service';
 import { HrmsSelfServiceService } from '../../src/modules/hrms/services/hrms-self-service.service';
 import { PermissionKey, PermissionScope } from '../../src/modules/rbac/constants/permissions.constant';
@@ -296,8 +295,8 @@ describe('HRMS Part 05 — Self-Service, Administration, Analytics & Automation'
     });
   });
 
-  describe('6. Automation Studio Capabilities, Deduplicated Sweeps & Delivery Retry', () => {
-    it('registers 6 HRMS capabilities, dispatches without leaking birth year, deduplicates on repeat sweep, and retries failed delivery', async () => {
+  describe('6. Deduplicated Sweeps & Delivery Retry', () => {
+    it('dispatches without leaking birth year, deduplicates on repeat sweep, and retries failed delivery', async () => {
       const today = new Date();
       const dobMatchingToday = `1992-${String(today.getUTCMonth() + 1).padStart(2, '0')}-${String(today.getUTCDate()).padStart(2, '0')}`;
       const dispatchedKeys = new Set<string>();
@@ -350,29 +349,14 @@ describe('HRMS Part 05 — Self-Service, Administration, Analytics & Automation'
       const delivery: any = {
         retryDelivery: jest.fn().mockResolvedValue({ id: 'del-1', status: 'PENDING' }),
       };
-      const registry = new AutomationCapabilityRegistry();
       const svc = new HrmsAutomationService(
         prisma,
         makeFullAccessMock() as any,
         makeAudit() as any,
         notifications,
         delivery,
-        registry,
       );
 
-      svc.onModuleInit();
-      const hrmsCaps = registry.list().filter((c) => c.ownerModule === 'HRMS');
-      expect(hrmsCaps).toHaveLength(HRMS_AUTOMATION_CAPABILITIES.length);
-      for (const expectedKey of [
-        'hrms.probation_ending',
-        'hrms.document_expiring',
-        'hrms.celebration_milestone',
-        'hrms.onboarding_overdue',
-        'hrms.performance_deadline',
-        'hrms.notify_hr_milestone',
-      ]) {
-        expect(hrmsCaps.some((c) => c.key === expectedKey)).toBe(true);
-      }
 
       // Run 1: dispatches birthday milestone WITHOUT birth year (1992)
       const first = await svc.runManualSweep('hr-1', 'ws-1');

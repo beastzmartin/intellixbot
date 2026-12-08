@@ -225,7 +225,6 @@ export class NotificationEngineService implements OnModuleInit {
       'project.comment.created': 'project.comment.added',
       'client.invitation.accepted': 'client.invitation.accepted',
       'task.client_request.created': 'task.client_request.created',
-      'automation.failed': 'automation.failed',
       'workspace.ownership_transferred': 'workspace.ownership.transferred',
       'workspace.ownership.transferred': 'workspace.ownership.transferred',
       'client.approval.decided': 'approval.decided',
@@ -978,8 +977,12 @@ export class NotificationEngineService implements OnModuleInit {
                 ? {
                     platformChargeAllowed: false,
                     fallbackToInAppOnBillingBlock: false,
-                    providerTemplateName: meta.providerTemplateName || undefined,
-                    bodyParams: [{ type: 'text', text: String(ctx.variables?.message ?? '') }],
+                    // Automation Studio Part 2: the rule chose an approved template and its values
+                    providerTemplateName: meta.whatsappTemplate?.name || meta.providerTemplateName || undefined,
+                    ...(meta.whatsappTemplate?.language ? { languageCode: String(meta.whatsappTemplate.language) } : {}),
+                    bodyParams: Array.isArray(meta.whatsappTemplate?.bodyParams)
+                      ? (meta.whatsappTemplate.bodyParams as unknown[]).map((t) => ({ type: 'text', text: String(t) }))
+                      : [{ type: 'text', text: String(ctx.variables?.message ?? '') }],
                   }
                 : {}),
               fallbackChannel:

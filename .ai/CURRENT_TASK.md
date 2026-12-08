@@ -80,6 +80,18 @@
   - **Web**: `src/lib/qr/renderQrSvg.ts`, `src/lib/attendance/deviceIdentity.ts`, `src/lib/api/hr.api.ts`, `src/components/attendance/verification/{QrSvgRenderer,LiveSelfieCapturePanel,QrScannerDialog,VerificationEvidenceDrawer,VerificationReviewQueue,TrustedDevicesManager}.tsx`, `src/components/attendance/policies/{PolicyRuleEditor,AttendancePoliciesHub}.tsx`, `src/components/admin/pages/attendance.tsx`, `src/app/attendance/{page,devices,corrections,settings}/page.tsx`, `tests/unit/attendance-v3-part04.test.ts`.
   - **Mobile**: `src/api/generated/openapi.ts`, `src/infrastructure/camera/attendanceCaptureAdapter.ts`, `src/infrastructure/offline/outboxQueue.ts`, `src/access/capabilities.ts`, `src/config/api.ts`, `src/features/attendance/{api.ts,attendanceOfflineService.ts,useTodayAttendance.ts,components/TodayAttendanceCard.tsx,screens/{AttendanceHomeScreen,AttendanceHistoryScreen,TeamAttendanceScreen}.tsx}`, `tests/unit/part9/{attendance-leave,hooks}.test.ts`.
   - **Docs**: `ATTENDANCE_V3_PART_04_REPORT.md`, `.ai/*`, `CHANGELOG.md`.
+## Completed (2026-12-08): Automation Studio Part 2 (`backend/` + `web-frontend/`)
+- **Status**: `COMPLETED` locally on `feat/automation-studio-redesign`, not deployed. Report `docs/architecture/AUTOMATION_STUDIO_PART_02_REPORT.md`; DEC-302.
+
+## Completed (2026-12-07): Automation Studio Part 1 — Quick Rules (`backend/` + `web-frontend/`)
+- **Status**: `COMPLETED` locally on `feat/automation-studio-redesign`, not deployed. Handoff `docs/architecture/AUTOMATION_STUDIO_PART_01_HANDOFF.md`; DEC-301.
+
+## Completed (2026-12-07): Remove the Automations module (`backend/` + `web-frontend/` + `mobile-frontend/` + docs)
+- **Status**: `COMPLETED` on branch `feat/automation-studio-redesign`; see `.ai/PROGRESS.md` for verification and DEC-300 for scope.
+
+## Completed (2026-12-07): Automation Studio full-screen editor redesign (`web-frontend/` + `mobile-frontend/`)
+- **Status**: `COMPLETED` on branch `feat/automation-studio-redesign` (worktree `/Users/muzammil/Documents/tms-studio-redesign`), not deployed. Verification in `.ai/PROGRESS.md`; gaps §73.
+- **Deliverables**: web `src/lib/automations/canvas.ts`, `src/components/automations/studio/{StudioBuilder,StudioCanvas,StudioNode,NodeLibrary,NodePicker,Inspector,SimpleFlow,ExecutionConsole,PublishReview,Panels}.tsx`, `src/components/layout/AppShell.tsx` (focus mode), `src/lib/api/automation-studio.api.ts` (runs, run detail, start run, adapter matrix), `src/app/automations/{new,[ruleId]}/{page,advanced/page}.tsx`, removed `src/components/automations/AdvancedBuilder.tsx`, `tests/unit/automation-studio-canvas.test.ts`; mobile `src/features/automations/{studio/mobileEditor.ts,studio/mobileCost.ts,api/automationsApi.ts,screens/AutomationEditScreen.tsx}`, `src/config/api.ts`, `tests/unit/automation-mobile-cost.test.ts`; docs `docs/architecture/AUTOMATION_STUDIO_EDITOR.md`, `.ai/*`, `CHANGELOG.md`.
 
 ## Completed (2026-12-07): Commit and deploy pending work
 - Committed Attendance 3.0 Parts 01–03 (`c3f9eba`), merged `origin/feat/mobile-app` (`20151ae`), pushed, deployed backend to VPS (6 migrations, health 200). Vercel branch build `success`; production alias pending promotion (DEPLOY-WEB-001). Part 5A committed on its own branch only (`a44c063`).

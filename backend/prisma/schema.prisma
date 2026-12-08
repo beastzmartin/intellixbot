@@ -93,7 +93,6 @@ model User {
   commentReactions         CommentReaction[]
   commentMentions          CommentMention[]
   taskDrafts               TaskDraft[]
-  automationRulesCreated   AutomationRule[]                @relation("AutomationRuleCreator")
   approvalRequestsCreated  ApprovalRequest[]               @relation("ApprovalRequester")
   approvalDecisions        ApprovalDecision[]              @relation("ApprovalDecisionMaker")
   dashboardsOwned          Dashboard[]                     @relation("DashboardOwner")
@@ -479,8 +478,7 @@ model Workspace {
   teams                         Team[]
   taskDrafts                    TaskDraft[]
   automationRules               AutomationRule[]
-  automationControl             AutomationControl?
-  automationTemplates           AutomationTemplate[]
+  automationCredentials         AutomationCredential[]
   approvalWorkflows             ApprovalWorkflow[]
   approvalRequests              ApprovalRequest[]
   dashboards                    Dashboard[]
@@ -2412,122 +2410,6 @@ model CommentReaction {
 // ==========================================
 // PHASE 8: AUTOMATION, APPROVALS & ANALYTICS
 // ==========================================
-
-/// Automation Rules defining no-code event-driven business workflows
-model AutomationRule {
-  id               String    @id @default(uuid())
-  organizationId   String?   @map("organization_id")
-  workspaceId      String    @map("workspace_id")
-  scopeType        String    @default("WORKSPACE") @map("scope_type") // WORKSPACE, PROJECT, DEPARTMENT
-  scopeId          String?   @map("scope_id")
-  name             String
-  description      String?
-  status           String    @default("ACTIVE") // DRAFT, ACTIVE, PAUSED, DISABLED, ARCHIVED
-  executionPolicy  String    @default("STOP_ON_FAILURE") @map("execution_policy") // STOP_ON_FAILURE, CONTINUE_INDEPENDENT
-  activeVersion    Int       @default(1) @map("active_version")
-  createdById      String    @map("created_by_id")
-  createdAt        DateTime  @default(now()) @map("created_at")
-  updatedAt        DateTime  @updatedAt @map("updated_at")
-  archivedAt       DateTime? @map("archived_at")
-  /// Which worker runs the rule: LEGACY (AutomationsService) or STUDIO_V1. CHECK constraint; one engine per rule.
-  engine           String    @default("LEGACY")
-  /// Automation Studio draft (schema v1 JSON). Mutable; published versions are immutable rows.
-  draftDefinition  Json?     @map("draft_definition")
-  draftRevision    Int       @default(0) @map("draft_revision")
-  draftUpdatedAt   DateTime? @map("draft_updated_at")
-  draftUpdatedById String?   @map("draft_updated_by_id")
-
-  workspace  Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  creator    User                    @relation("AutomationRuleCreator", fields: [createdById], references: [id], onDelete: Cascade)
-  versions   AutomationRuleVersion[]
-  executions AutomationExecution[]
-  runs       AutomationRun[]
-
-  @@index([workspaceId, status])
-  @@index([scopeType, scopeId])
-  @@index([workspaceId, engine, status])
-  @@map("automation_rules")
-}
-
-/// Immutable version history for automation rules
-model AutomationRuleVersion {
-  id                  String   @id @default(uuid())
-  ruleId              String   @map("rule_id")
-  version             Int
-  triggerConfig       String   @map("trigger_config") // JSON string: triggerType, options
-  conditionConfig     String?  @map("condition_config") // JSON string: nested conditions
-  actionConfig        String   @map("action_config") // JSON string: ordered actions
-  createdById         String   @map("created_by_id")
-  createdAt           DateTime @default(now()) @map("created_at")
-  publishedAt         DateTime @default(now()) @map("published_at")
-  /// Automation Studio schema v1 document for this version (null until backfilled for pre-Studio versions).
-  definition          Json?
-  schemaVersion       Int?     @map("schema_version")
-  /// sha256 of the definition without presentation metadata.
-  definitionHash      String?  @map("definition_hash")
-  /// Version a rollback re-published (Automation Studio Part 4); null for ordinary publishes.
-  restoredFromVersion Int?     @map("restored_from_version")
-  changeNote          String?  @map("change_note")
-
-  rule       AutomationRule        @relation(fields: [ruleId], references: [id], onDelete: Cascade)
-  executions AutomationExecution[]
-  runs       AutomationRun[]
-
-  @@unique([ruleId, version])
-  @@map("automation_rule_versions")
-}
-
-/// Detailed run log for each automation execution
-model AutomationExecution {
-  id            String    @id @default(uuid())
-  ruleId        String    @map("rule_id")
-  versionId     String    @map("version_id")
-  workspaceId   String    @map("workspace_id")
-  resourceId    String?   @map("resource_id")
-  triggerEvent  String    @map("trigger_event")
-  status        String    @default("RUNNING") // QUEUED, RUNNING, SUCCEEDED, PARTIALLY_SUCCEEDED, FAILED, SKIPPED, CANCELLED
-  chainDepth    Int       @default(0) @map("chain_depth")
-  correlationId String?   @map("correlation_id")
-  causationId   String?   @map("causation_id")
-  startedAt     DateTime  @default(now()) @map("started_at")
-  completedAt   DateTime? @map("completed_at")
-  durationMs    Int?      @map("duration_ms")
-  failureCode   String?   @map("failure_code")
-  errorDetails  String?   @map("error_details") // JSON string
-  createdAt     DateTime  @default(now()) @map("created_at")
-  /// LEGACY or STUDIO_V1: the engine that wrote the row.
-  engine        String    @default("LEGACY")
-  /// Studio engine: sha256(versionId:sourceEventId). Unique, so one version handles one event once.
-  executionKey  String?   @unique @map("execution_key")
-
-  rule    AutomationRule              @relation(fields: [ruleId], references: [id], onDelete: Cascade)
-  version AutomationRuleVersion       @relation(fields: [versionId], references: [id], onDelete: Cascade)
-  actions AutomationActionExecution[]
-
-  @@index([ruleId, createdAt])
-  @@index([workspaceId, status])
-  @@index([correlationId])
-  @@map("automation_executions")
-}
-
-/// Step-by-step action result within an execution
-model AutomationActionExecution {
-  id           String    @id @default(uuid())
-  executionId  String    @map("execution_id")
-  actionIndex  Int       @map("action_index")
-  actionType   String    @map("action_type")
-  status       String    @default("SUCCEEDED") // SUCCEEDED, FAILED, SKIPPED
-  attemptCount Int       @default(1) @map("attempt_count")
-  safeResult   String?   @map("safe_result") // JSON string
-  failureCode  String?   @map("failure_code")
-  startedAt    DateTime  @default(now()) @map("started_at")
-  completedAt  DateTime? @map("completed_at")
-
-  execution AutomationExecution @relation(fields: [executionId], references: [id], onDelete: Cascade)
-
-  @@index([executionId])
-  @@map("automation_action_executions")
-}
 
 /// Workflows defining multi-level approval policies
 model ApprovalWorkflow {
@@ -10269,180 +10151,6 @@ model HrmsAutomationRunLog {
   @@map("hrms_automation_run_logs")
 }
 
-/// Automation Studio runtime (Part 2). One row per logical run of a pinned published version.
-model AutomationRun {
-  id                String    @id @default(uuid())
-  workspaceId       String    @map("workspace_id")
-  ruleId            String    @map("rule_id")
-  versionId         String    @map("version_id")
-  /// sha256(versionId:sourceEventId) for events; manual/schedule/webhook keys are derived the same way
-  executionKey      String    @unique @map("execution_key")
-  triggerKind       String    @map("trigger_kind") // EVENT, MANUAL, SCHEDULE, WEBHOOK, SUBWORKFLOW
-  triggerNodeId     String    @map("trigger_node_id")
-  sourceEventId     String?   @map("source_event_id")
-  sourceEventType   String?   @map("source_event_type")
-  resourceType      String?   @map("resource_type")
-  resourceId        String?   @map("resource_id")
-  principalId       String    @map("principal_id")
-  status            String    @default("QUEUED") // QUEUED, RUNNING, WAITING, PAUSED, SUCCEEDED, FAILED, CANCELLED, EXPIRED
-  billingStatus     String    @default("NONE") @map("billing_status") // NONE, OPEN, SETTLED, REVIEW
-  correlationId     String    @map("correlation_id")
-  causationId       String?   @map("causation_id")
-  chainDepth        Int       @default(0) @map("chain_depth")
-  parentRunId       String?   @map("parent_run_id")
-  parentStepId      String?   @map("parent_step_id")
-  envelope          Json
-  context           Json      @default("{}")
-  deadlineAt        DateTime  @map("deadline_at")
-  startedAt         DateTime? @map("started_at")
-  finishedAt        DateTime? @map("finished_at")
-  cancelRequestedAt DateTime? @map("cancel_requested_at")
-  cancelledById     String?   @map("cancelled_by_id")
-  pausedReason      String?   @map("paused_reason")
-  /// When the run last paused (runtime clock); stale paused runs expire from here
-  pausedAt          DateTime? @map("paused_at")
-  failureCode       String?   @map("failure_code")
-  createdAt         DateTime  @default(now()) @map("created_at")
-  updatedAt         DateTime  @updatedAt @map("updated_at")
-
-  rule    AutomationRule        @relation(fields: [ruleId], references: [id], onDelete: Cascade)
-  version AutomationRuleVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
-  steps   AutomationStepRun[]
-
-  @@index([workspaceId, status, createdAt])
-  @@index([ruleId, createdAt])
-  @@index([status, deadlineAt])
-  @@index([workspaceId, finishedAt])
-  @@map("automation_runs")
-}
-
-/// One logical step instance (node + iteration). Claimed atomically by workers.
-model AutomationStepRun {
-  id                   String    @id @default(uuid())
-  runId                String    @map("run_id")
-  workspaceId          String    @map("workspace_id")
-  nodeId               String    @map("node_id")
-  iterationKey         String    @default("") @map("iteration_key")
-  capabilityKey        String    @map("capability_key")
-  capabilityVersion    Int       @map("capability_version")
-  status               String    @default("PENDING") // PENDING, READY, RUNNING, WAITING, SUCCEEDED, FAILED, SKIPPED, CANCELLED, HELD, DEAD_LETTER
-  dueAt                DateTime? @map("due_at")
-  attemptCount         Int       @default(0) @map("attempt_count")
-  maxAttempts          Int       @default(3) @map("max_attempts")
-  claimedBy            String?   @map("claimed_by")
-  claimExpiresAt       DateTime? @map("claim_expires_at")
-  waitKind             String?   @map("wait_kind") // DELAY, EVENT, APPROVAL, SUBWORKFLOW
-  waitKey              String?   @map("wait_key")
-  waitSince            DateTime? @map("wait_since")
-  waitDeadlineAt       DateTime? @map("wait_deadline_at")
-  satisfiedByEventId   String?   @map("satisfied_by_event_id")
-  takenPort            String?   @map("taken_port")
-  heldReason           String?   @map("held_reason")
-  output               Json?
-  failureCode          String?   @map("failure_code")
-  /// Idempotency identity of the one logical (possibly billable) operation of this step instance
-  operationKey         String    @unique @map("operation_key")
-  billingState         String    @default("NONE") @map("billing_state") // NONE, FREE, INCLUDED, HELD, COMMITTED, RELEASED, REFUNDED, REVIEW
-  holdReference        String?   @map("hold_reference")
-  receipt              Json?
-  providerDispatchedAt DateTime? @map("provider_dispatched_at")
-  providerOperationId  String?   @map("provider_operation_id")
-  createdAt            DateTime  @default(now()) @map("created_at")
-  updatedAt            DateTime  @updatedAt @map("updated_at")
-  finishedAt           DateTime? @map("finished_at")
-
-  run      AutomationRun           @relation(fields: [runId], references: [id], onDelete: Cascade)
-  attempts AutomationStepAttempt[]
-
-  @@unique([runId, nodeId, iterationKey])
-  @@index([status, dueAt])
-  @@index([status, claimExpiresAt])
-  @@index([waitKey, status])
-  @@map("automation_step_runs")
-}
-
-model AutomationStepAttempt {
-  id                  String    @id @default(uuid())
-  stepRunId           String    @map("step_run_id")
-  attemptNo           Int       @map("attempt_no")
-  workerId            String    @map("worker_id")
-  outcome             String    @default("RUNNING") // RUNNING, SUCCEEDED, FAILED, RETRY, UNKNOWN, ABANDONED
-  errorCode           String?   @map("error_code")
-  errorDetail         String?   @map("error_detail") // redacted
-  providerOperationId String?   @map("provider_operation_id")
-  financialReference  String?   @map("financial_reference")
-  startedAt           DateTime  @default(now()) @map("started_at")
-  finishedAt          DateTime? @map("finished_at")
-
-  step AutomationStepRun @relation(fields: [stepRunId], references: [id], onDelete: Cascade)
-
-  @@unique([stepRunId, attemptNo])
-  @@map("automation_step_attempts")
-}
-
-/// Events the runtime has seen, so a wait registered just after its event still finds it (once).
-model AutomationEventInbox {
-  eventId      String   @id @map("event_id")
-  workspaceId  String   @map("workspace_id")
-  eventType    String   @map("event_type")
-  resourceType String   @map("resource_type")
-  resourceId   String   @map("resource_id")
-  envelope     Json
-  occurredAt   DateTime @map("occurred_at")
-  receivedAt   DateTime @default(now()) @map("received_at")
-
-  @@index([workspaceId, eventType, resourceId, occurredAt])
-  @@index([receivedAt])
-  @@map("automation_event_inbox")
-}
-
-model AutomationSchedule {
-  id             String    @id @default(uuid())
-  workspaceId    String    @map("workspace_id")
-  ruleId         String    @map("rule_id")
-  versionId      String    @map("version_id")
-  triggerNodeId  String    @map("trigger_node_id")
-  spec           Json
-  timezone       String
-  nextFireAt     DateTime? @map("next_fire_at")
-  lastFireAt     DateTime? @map("last_fire_at")
-  status         String    @default("ACTIVE") // ACTIVE, PAUSED, DONE
-  claimedBy      String?   @map("claimed_by")
-  claimExpiresAt DateTime? @map("claim_expires_at")
-  createdAt      DateTime  @default(now()) @map("created_at")
-  updatedAt      DateTime  @updatedAt @map("updated_at")
-
-  @@unique([ruleId, triggerNodeId])
-  @@index([status, nextFireAt])
-  @@map("automation_schedules")
-}
-
-model AutomationWebhookEndpoint {
-  id           String    @id @default(uuid())
-  workspaceId  String    @map("workspace_id")
-  ruleId       String    @unique @map("rule_id")
-  secretSealed String    @map("secret_sealed")
-  status       String    @default("ACTIVE") // ACTIVE, DISABLED
-  createdById  String    @map("created_by_id")
-  rotatedAt    DateTime? @map("rotated_at")
-  createdAt    DateTime  @default(now()) @map("created_at")
-  updatedAt    DateTime  @updatedAt @map("updated_at")
-
-  @@index([workspaceId])
-  @@map("automation_webhook_endpoints")
-}
-
-model AutomationWebhookDelivery {
-  id         String   @id @default(uuid())
-  endpointId String   @map("endpoint_id")
-  deliveryId String   @map("delivery_id")
-  runId      String?  @map("run_id")
-  receivedAt DateTime @default(now()) @map("received_at")
-
-  @@unique([endpointId, deliveryId])
-  @@map("automation_webhook_deliveries")
-}
-
 /// Central wallet holds (PROPOSED contract, DEC-230): reserve -> commit (actual) | release | expire, then refund.
 model WalletHold {
   id             String    @id @default(uuid())
@@ -10492,59 +10200,6 @@ model WalletSpendControl {
 
   @@id([workspaceId, scope])
   @@map("wallet_spend_controls")
-}
-
-/// Automation Studio governance (Part 7, DEC-250). `GLOBAL` row: platform policy. One row per workspace: workspace
-/// admin `settings` plus Super Admin `platform_settings` for that workspace. Effective = most restrictive of all.
-model AutomationControl {
-  scopeKey              String    @id @map("scope_key") // 'GLOBAL' or the workspace id
-  workspaceId           String?   @unique @map("workspace_id")
-  settings              Json      @default("{}")
-  platformSettings      Json      @default("{}") @map("platform_settings")
-  /// Emergency execution pause: the worker stops claiming steps. Who set it decides who may lift it.
-  executionPaused       Boolean   @default(false) @map("execution_paused")
-  executionPausedBy     String?   @map("execution_paused_by") // PLATFORM, WORKSPACE
-  executionPausedReason String?   @map("execution_paused_reason")
-  executionPausedAt     DateTime? @map("execution_paused_at")
-  /// Emergency spending pause (GLOBAL row only; a workspace uses wallet_spend_controls.paused).
-  spendPaused           Boolean   @default(false) @map("spend_paused")
-  spendPausedReason     String?   @map("spend_paused_reason")
-  revision              Int       @default(0)
-  updatedById           String?   @map("updated_by_id")
-  createdAt             DateTime  @default(now()) @map("created_at")
-  updatedAt             DateTime  @updatedAt @map("updated_at")
-
-  workspace Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-
-  @@map("automation_controls")
-}
-
-/// Reusable workflow definitions (Part 7). GLOBAL: Super Admin or built in; WORKSPACE: saved by that workspace.
-/// Definitions never carry recipient ids, connection ids or other privileged values (stripped on save).
-model AutomationTemplate {
-  id              String   @id @default(uuid())
-  scope           String // GLOBAL, WORKSPACE
-  workspaceId     String?  @map("workspace_id")
-  key             String
-  name            String
-  description     String?
-  category        String
-  definition      Json
-  placeholders    Json     @default("[]")
-  requiredModules String[] @default([]) @map("required_modules")
-  status          String   @default("PUBLISHED") // DRAFT, PUBLISHED, ARCHIVED
-  version         Int      @default(1)
-  builtIn         Boolean  @default(false) @map("built_in")
-  sourceRuleId    String?  @map("source_rule_id")
-  createdById     String?  @map("created_by_id")
-  createdAt       DateTime @default(now()) @map("created_at")
-  updatedAt       DateTime @updatedAt @map("updated_at")
-
-  workspace Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-
-  @@index([scope, status, category])
-  @@index([workspaceId, status])
-  @@map("automation_templates")
 }
 
 /// Attendance 3.0 Part 02: Reusable Attendance Policy Profile
@@ -11131,6 +10786,174 @@ model FieldClientVisit {
   @@index([workspaceId, locationId])
   @@index([attendanceRecordId])
   @@map("field_client_visits")
+}
+
+// ---------------------------------------------------------------- Automation Studio: Quick Rules (DEC-301)
+
+/// One When → If → Then rule. `draft` is what the editor shows; runs always use a published version.
+model AutomationRule {
+  id                 String    @id @default(uuid())
+  workspaceId        String    @map("workspace_id")
+  name               String
+  description        String?
+  /// DRAFT (never published), ACTIVE, PAUSED, ERROR, ARCHIVED
+  status             String    @default("DRAFT")
+  /// Editor copy of the definition; may differ from the published version
+  draft              Json
+  draftRevision      Int       @default(1) @map("draft_revision")
+  /// Trigger of the published version, for fast event matching
+  triggerKey         String?   @map("trigger_key")
+  publishedVersionId String?   @map("published_version_id")
+  publishedVersion   Int?      @map("published_version")
+  /// Rule acts with the permissions of this person (re-checked at every action)
+  ownerId            String    @map("owner_id")
+  createdById        String    @map("created_by_id")
+  updatedById        String?   @map("updated_by_id")
+  /// Why the rule is in ERROR, in plain words
+  errorReason        String?   @map("error_reason")
+  /// Schedule triggers: next time the rule fires
+  nextFireAt         DateTime? @map("next_fire_at")
+  totalRuns          Int       @default(0) @map("total_runs")
+  lastRunAt          DateTime? @map("last_run_at")
+  lastRunStatus      String?   @map("last_run_status")
+  archivedAt         DateTime? @map("archived_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  versions  AutomationRuleVersion[]
+  runs      AutomationRun[]
+  webhook   AutomationWebhook?
+
+  @@index([workspaceId, status])
+  @@index([status, triggerKey])
+  @@index([status, nextFireAt])
+  @@map("automation_rules")
+}
+
+/// Immutable published definition. Runs record the version they used.
+model AutomationRuleVersion {
+  id            String   @id @default(uuid())
+  ruleId        String   @map("rule_id")
+  version       Int
+  definition    Json
+  publishedById String   @map("published_by_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  rule AutomationRule  @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  runs AutomationRun[]
+
+  @@unique([ruleId, version])
+  @@map("automation_rule_versions")
+}
+
+/// One execution of a rule version for one trigger occurrence.
+model AutomationRun {
+  id               String    @id @default(uuid())
+  workspaceId      String    @map("workspace_id")
+  ruleId           String    @map("rule_id")
+  /// Null for TEST runs of an unpublished draft
+  versionId        String?   @map("version_id")
+  /// LIVE or TEST (tests never have side effects and are not queued)
+  mode             String    @default("LIVE")
+  /// QUEUED, RUNNING, WAITING, SUCCEEDED, SKIPPED, PARTIAL, FAILED, CANCELLED
+  status           String    @default("QUEUED")
+  /// Same occurrence twice → one run (event id, schedule slot or task+day)
+  dedupeKey        String    @map("dedupe_key")
+  triggerKey       String    @map("trigger_key")
+  triggerEventId   String?   @map("trigger_event_id")
+  resourceType     String?   @map("resource_type")
+  resourceId       String?   @map("resource_id")
+  correlationId    String    @map("correlation_id")
+  causationEventId String?   @map("causation_event_id")
+  chainDepth       Int       @default(0) @map("chain_depth")
+  /// Trigger variables at the time of the event (sensitive values redacted)
+  context          Json      @default("{}")
+  /// Each condition with its result and the reason
+  conditionResults Json      @default("[]") @map("condition_results")
+  /// Index of the next action to run
+  cursor           Int       @default(0)
+  wakeAt           DateTime? @map("wake_at")
+  leaseOwner       String?   @map("lease_owner")
+  leaseUntil       DateTime? @map("lease_until")
+  error            String?
+  startedAt        DateTime? @map("started_at")
+  finishedAt       DateTime? @map("finished_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  rule    AutomationRule         @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  version AutomationRuleVersion? @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  steps   AutomationRunStep[]
+
+  @@unique([ruleId, dedupeKey])
+  @@index([workspaceId, createdAt])
+  @@index([status, wakeAt])
+  @@index([ruleId, createdAt])
+  @@map("automation_runs")
+}
+
+/// One action of a run. SUCCEEDED steps are never repeated by a retry.
+model AutomationRunStep {
+  id         String    @id @default(uuid())
+  runId      String    @map("run_id")
+  index      Int
+  actionId   String    @map("action_id")
+  actionKey  String    @map("action_key")
+  /// PENDING, RUNNING, SUCCEEDED, FAILED, SKIPPED, WAITING, UNKNOWN (outcome not known: reconcile before retry)
+  status     String    @default("PENDING")
+  attempts   Int       @default(0)
+  output     Json?
+  error      String?
+  startedAt  DateTime? @map("started_at")
+  finishedAt DateTime? @map("finished_at")
+
+  run AutomationRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, index])
+  @@map("automation_run_steps")
+}
+
+/// Incoming webhook of a rule whose trigger is "Incoming webhook" (Part 2). The signing secret is sealed.
+model AutomationWebhook {
+  id             String    @id @default(uuid())
+  workspaceId    String    @map("workspace_id")
+  ruleId         String    @unique @map("rule_id")
+  /// AES-GCM sealed signing secret (SecretBox); shown once when created or rotated
+  secretSealed   String    @map("secret_sealed")
+  secretHint     String    @map("secret_hint")
+  isEnabled      Boolean   @default(true) @map("is_enabled")
+  lastReceivedAt DateTime? @map("last_received_at")
+  rejectedCount  Int       @default(0) @map("rejected_count")
+  createdById    String    @map("created_by_id")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  rule AutomationRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+  @@map("automation_webhooks")
+}
+
+/// Credentials for outgoing webhook actions. Values are sealed and never returned by the API.
+model AutomationCredential {
+  id          String    @id @default(uuid())
+  workspaceId String    @map("workspace_id")
+  name        String
+  /// BEARER (Authorization: Bearer), HEADER (custom header name), BASIC (user:password)
+  kind        String
+  headerName  String?   @map("header_name")
+  valueSealed String    @map("value_sealed")
+  hint        String
+  createdById String    @map("created_by_id")
+  lastUsedAt  DateTime? @map("last_used_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, name])
+  @@map("automation_credentials")
 }
 
 /// Multi-PostgreSQL Phase 1: control-plane registry of PostgreSQL servers.

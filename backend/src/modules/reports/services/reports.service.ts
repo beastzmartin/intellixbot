@@ -686,16 +686,6 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
         queryConfig: { datePreset: 'THIS_MONTH' },
         isBuiltin: true,
       },
-      {
-        id: 'std-automations',
-        workspaceId,
-        name: 'Automation Rule Performance',
-        description: 'Execution counts, trigger frequencies, and error rates of automated rules.',
-        category: ReportCategory.AUTOMATION,
-        reportType: 'AUTOMATION',
-        queryConfig: { datePreset: 'THIS_MONTH' },
-        isBuiltin: true,
-      },
     ];
   }
 
@@ -843,9 +833,6 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
       case 'APPROVAL':
         data = await this.engine.getApprovalAnalyticsReport(workspaceId, userId, filters);
         break;
-      case 'AUTOMATION':
-        data = await this.executeAutomationReport(workspaceId);
-        break;
       case 'TASK':
       case 'CUSTOM':
       default:
@@ -887,51 +874,6 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
       metadata,
     };
   }
-
-  private async executeAutomationReport(workspaceId: string) {
-    const executions = await this.db.automationExecution.findMany({
-      where: { rule: { workspaceId } },
-      take: 500,
-      include: {
-        rule: { select: { name: true, status: true } },
-        actions: true,
-      },
-      orderBy: { startedAt: 'desc' },
-    });
-
-    const headers: ReportColumnHeader[] = [
-      { key: 'ruleName', label: 'Automation Rule', type: 'string' },
-      { key: 'triggerType', label: 'Rule Status', type: 'string' },
-      { key: 'status', label: 'Execution Status', type: 'string' },
-      { key: 'actionsCount', label: 'Actions Run', type: 'number' },
-      { key: 'durationMs', label: 'Duration (ms)', type: 'number' },
-      { key: 'startedAt', label: 'Executed At', type: 'date' },
-    ];
-
-    const rows = executions.map((e: any) => ({
-      ruleName: e.rule.name,
-      triggerType: e.rule.status,
-      status: e.status,
-      actionsCount: e.actions.length,
-      durationMs: e.durationMs || 0,
-      startedAt: e.startedAt.toISOString(),
-    }));
-
-    return {
-      headers,
-      rows,
-      allRows: rows,
-      summary: {
-        totalExecutions: rows.length,
-        succeeded: rows.filter((r: any) => r.status === 'SUCCEEDED').length,
-        failed: rows.filter((r: any) => r.status === 'FAILED').length,
-      },
-    };
-  }
-
-  // ============================================================
-  // EXPORTS (CSV, XLSX, PDF) WITH PERMISSION & METADATA ENFORCEMENT
-  // ============================================================
 
   private async assertExportPermission(
     workspaceId: string,

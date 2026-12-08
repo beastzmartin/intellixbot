@@ -113,8 +113,6 @@ export class SaasSeedService implements OnApplicationBootstrap {
       'whatsapp_messages',
       'platform_email_messages',
       'platform_push_messages',
-      'automation_runs',
-      'attendance_automation_actions',
     ]) {
       await this.prisma.usageRate.upsert({
         where: { metric },

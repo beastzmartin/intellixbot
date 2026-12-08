@@ -1,151 +1,189 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import {
-  IsString,
-  IsNotEmpty,
-  IsOptional,
-  IsIn,
-  IsArray,
-  ValidateNested,
-  IsObject,
-} from 'class-validator';
+import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
+import {
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsObject,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
 
-export class TriggerConfigDto {
-  @ApiProperty({ description: 'Trigger type identifier e.g. TASK_CREATED, TASK_STATUS_CHANGED' })
-  @IsString()
-  @IsNotEmpty()
-  triggerType!: string;
-
-  @ApiPropertyOptional({ description: 'Optional trigger filtering options e.g. fromStatus, toStatus' })
-  @IsOptional()
-  options?: Record<string, any>;
-}
-
-export class ConditionRuleDto {
-  @ApiProperty({ description: 'Field to evaluate e.g. priority, status, departmentId' })
-  @IsString()
-  @IsNotEmpty()
-  field!: string;
-
-  @ApiProperty({ description: 'Operator e.g. EQUALS, NOT_EQUALS, IN, CONTAINS, IS_EMPTY' })
-  @IsString()
-  @IsNotEmpty()
-  operator!: string;
-
-  @ApiProperty({ description: 'Expected value for comparison' })
-  value: any;
-}
-
-export class ConditionGroupDto {
-  @ApiPropertyOptional({ description: 'Logical operator for group', default: 'AND' })
-  @IsOptional()
-  @IsIn(['AND', 'OR'])
-  logicalOperator?: 'AND' | 'OR';
-
-  @ApiProperty({ description: 'List of condition rules', type: [ConditionRuleDto] })
-  @IsArray()
-  conditions!: ConditionRuleDto[];
-}
-
-export class ActionConfigDto {
-  @ApiProperty({ description: 'Action type identifier e.g. ASSIGN_USER, UPDATE_TASK_STATUS, ADD_COMMENT' })
-  @IsString()
-  @IsNotEmpty()
-  actionType!: string;
-
-  @ApiProperty({ description: 'Action specific parameters' })
-  @IsObject()
-  config!: Record<string, any>;
-}
-
+/** The rule definition is checked by the Automation Studio validator, not by class-validator. */
 export class CreateAutomationRuleDto {
-  @ApiProperty({ description: 'Human readable rule name' })
-  @IsString()
-  @IsNotEmpty()
-  name!: string;
-
-  @ApiPropertyOptional({ description: 'Optional rule description' })
-  @IsOptional()
-  @IsString()
-  description?: string;
-
-  @ApiPropertyOptional({ description: 'Scope type', default: 'WORKSPACE' })
-  @IsOptional()
-  @IsIn(['WORKSPACE', 'PROJECT', 'DEPARTMENT'])
-  scopeType?: string;
-
-  @ApiPropertyOptional({ description: 'Optional Scope UUID if project or department' })
-  @IsOptional()
-  @IsString()
-  scopeId?: string;
-
-  @ApiPropertyOptional({ description: 'Failure policy', default: 'STOP_ON_FAILURE' })
-  @IsOptional()
-  @IsIn(['STOP_ON_FAILURE', 'CONTINUE_INDEPENDENT'])
-  executionPolicy?: string;
-
-  @ApiProperty({ description: 'Rule trigger configuration' })
-  @ValidateNested()
-  @Type(() => TriggerConfigDto)
-  trigger!: TriggerConfigDto;
-
-  @ApiPropertyOptional({ description: 'Optional conditions group' })
-  @IsOptional()
-  conditions?: ConditionGroupDto | ConditionRuleDto[];
-
-  @ApiProperty({ description: 'List of ordered actions to execute', type: [ActionConfigDto] })
-  @IsArray()
-  @ValidateNested({ each: true })
-  @Type(() => ActionConfigDto)
-  actions!: ActionConfigDto[];
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(120) name?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) description?: string | null;
+  @ApiPropertyOptional({ type: Object }) @IsOptional() @IsObject() definition?: Record<
+    string,
+    unknown
+  >;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(80) exampleId?: string;
 }
 
 export class UpdateAutomationRuleDto {
-  @ApiPropertyOptional({ description: 'Rule name' })
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(120) name?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) description?: string | null;
+  @ApiPropertyOptional({ type: Object }) @IsOptional() @IsObject() definition?: Record<
+    string,
+    unknown
+  >;
+  @ApiPropertyOptional()
   @IsOptional()
-  @IsString()
-  name?: string;
-
-  @ApiPropertyOptional({ description: 'Rule description' })
-  @IsOptional()
-  @IsString()
-  description?: string;
-
-  @ApiPropertyOptional({ description: 'Rule trigger configuration' })
-  @IsOptional()
-  trigger?: TriggerConfigDto;
-
-  @ApiPropertyOptional({ description: 'Conditions' })
-  @IsOptional()
-  conditions?: ConditionGroupDto | ConditionRuleDto[];
-
-  @ApiPropertyOptional({ description: 'Ordered actions' })
-  @IsOptional()
-  @IsArray()
-  actions?: ActionConfigDto[];
-
-  @ApiPropertyOptional({ description: 'Status' })
-  @IsOptional()
-  @IsIn(['ACTIVE', 'PAUSED', 'DRAFT', 'ARCHIVED'])
-  status?: string;
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  expectedRevision?: number;
 }
 
-export class SimulateAutomationDto {
-  @ApiProperty({ description: 'Sample task UUID to test against' })
-  @IsString()
-  @IsNotEmpty()
-  taskId!: string;
-
-  @ApiProperty({ description: 'Trigger type' })
-  @IsString()
-  @IsNotEmpty()
-  triggerType!: string;
-
-  @ApiPropertyOptional({ description: 'Optional conditions' })
+export class PublishAutomationRuleDto {
+  @ApiPropertyOptional({ description: 'Turn the rule on after publishing' })
   @IsOptional()
-  conditions?: ConditionGroupDto | ConditionRuleDto[];
+  @IsBoolean()
+  activate?: boolean;
+}
 
-  @ApiProperty({ description: 'Actions to simulate', type: [ActionConfigDto] })
+export class TestAutomationRuleDto {
+  @ApiPropertyOptional({ description: 'Real task, idea or approval to test against (read only)' })
+  @IsOptional()
+  @IsUUID()
+  resourceId?: string;
+  @ApiPropertyOptional({ type: Object, description: 'Sample values for trigger fields' })
+  @IsOptional()
+  @IsObject()
+  sample?: Record<string, unknown>;
+  @ApiPropertyOptional({ description: 'Fields to treat as changed' })
+  @IsOptional()
   @IsArray()
-  actions!: ActionConfigDto[];
+  @IsString({ each: true })
+  changed?: string[];
+  @ApiPropertyOptional({
+    type: Object,
+    description: 'Unsaved definition to test instead of the saved draft',
+  })
+  @IsOptional()
+  @IsObject()
+  definition?: Record<string, unknown>;
+}
+
+export class AutomationRuleQueryDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(120) search?: string;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsIn(['DRAFT', 'ACTIVE', 'PAUSED', 'ERROR', 'ARCHIVED'])
+  status?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(40) module?: string;
+  @ApiPropertyOptional() @IsOptional() @IsIn(['updated', 'name', 'lastRun', 'runs']) sort?:
+    'updated' | 'name' | 'lastRun' | 'runs';
+}
+
+export class AutomationRunQueryDto {
+  @ApiPropertyOptional() @IsOptional() @IsUUID() ruleId?: string;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsIn(['QUEUED', 'RUNNING', 'WAITING', 'SUCCEEDED', 'SKIPPED', 'PARTIAL', 'FAILED', 'CANCELLED'])
+  status?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(60) triggerKey?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() from?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() to?: string;
+  @ApiPropertyOptional() @IsOptional() @IsUUID() runId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(60) actionKey?: string;
+  @ApiPropertyOptional() @IsOptional() @IsIn(['LIVE', 'TEST']) mode?: string;
+  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+}
+
+export class ResolveStepDto {
+  @ApiPropertyOptional({ enum: ['RETRY', 'DONE'] }) @IsIn(['RETRY', 'DONE']) decision!:
+    'RETRY' | 'DONE';
+  @ApiPropertyOptional({
+    description: 'I checked whether an action with an unknown outcome happened',
+  })
+  @IsOptional()
+  @IsBoolean()
+  confirmed?: boolean;
+}
+
+export class AnalyticsQueryDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() from?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() to?: string;
+}
+
+export class CreateCredentialDto {
+  @ApiPropertyOptional() @IsString() @MaxLength(80) name!: string;
+  @ApiPropertyOptional({ enum: ['BEARER', 'HEADER', 'BASIC'] })
+  @IsIn(['BEARER', 'HEADER', 'BASIC'])
+  kind!: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(64) headerName?: string;
+  @ApiPropertyOptional() @IsString() @MaxLength(4000) value!: string;
+}
+
+export class AutomationPolicyDto {
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() enabled?: boolean;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  disabledTriggers?: string[];
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  disabledActions?: string[];
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(25)
+  maxActionsPerRule?: number;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(10)
+  maxRetries?: number;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  maxRunsPerWorkspacePerHour?: number;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(1000)
+  maxMessagesPerRecipientPerHour?: number;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(500)
+  maxRecipientsPerAction?: number;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(7)
+  @Max(3650)
+  retentionDays?: number;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(3650)
+  skippedRetentionDays?: number;
+  @ApiPropertyOptional({ description: 'Why the change was made (audit)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
 }

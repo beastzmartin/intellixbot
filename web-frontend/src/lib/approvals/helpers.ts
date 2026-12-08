@@ -33,7 +33,7 @@ export const ESCALATION_TEXT: Record<string, string> = {
 };
 export const ACTION_TEXT: Record<string, string> = {
   COMPLETE_TASK: 'Complete the task', REOPEN_TASK: 'Reopen the task', UPDATE_STATUS: 'Change the status', ADD_COMMENT: 'Add a comment', ADD_TAG: 'Add a tag', REMOVE_TAG: 'Remove a tag',
-  UPDATE_FIELD: 'Set a custom field', CREATE_TASK: 'Create a follow-up task', ASSIGN_TASK: 'Assign the next task', ACTIVATE_DEPENDENTS: 'Start dependent tasks', TRIGGER_AUTOMATION: 'Run an automation', SEND_NOTIFICATION: 'Send a notification',
+  UPDATE_FIELD: 'Set a custom field', CREATE_TASK: 'Create a follow-up task', ASSIGN_TASK: 'Assign the next task', ACTIVATE_DEPENDENTS: 'Start dependent tasks', SEND_NOTIFICATION: 'Send a notification',
 };
 export const SCOPE_TEXT: Record<string, string> = {
   DEPARTMENTS: 'Departments', PROJECTS: 'Projects', EMPLOYEES: 'Employees (assignee or creator)', TEAMS: 'Teams', CREATORS: 'Task creators', ASSIGNEES: 'Assignees', ROLES: 'Roles of the assignee',
@@ -99,13 +99,13 @@ export function move<T>(list: T[], from: number, to: number): T[] {
 export const NODE_TEXT: Record<string, string> = {
   START: 'Start', TRIGGER: 'Trigger', CONDITION: 'Condition', BRANCH: 'Conditional branch', APPROVAL: 'Approval', PARALLEL_APPROVAL: 'Parallel approval', MERGE: 'Merge', REMINDER: 'Reminder', WAIT: 'Wait',
   ESCALATION: 'Escalation', REASSIGN: 'Reassign approver', NOTIFY: 'Send notification', REQUEST_CHANGES: 'Request changes', UPDATE_STATUS: 'Update status', ADD_COMMENT: 'Add comment', ADD_TAG: 'Add tag',
-  UPDATE_FIELD: 'Update custom field', COMPLETE_TASK: 'Complete task', REOPEN_TASK: 'Reopen task', TRIGGER_AUTOMATION: 'Run automation', END: 'End',
+  UPDATE_FIELD: 'Update custom field', COMPLETE_TASK: 'Complete task', REOPEN_TASK: 'Reopen task', END: 'End',
 };
 export const NODE_GROUPS: Array<[string, string[]]> = [
   ['Flow', ['TRIGGER', 'CONDITION', 'BRANCH', 'MERGE', 'WAIT', 'END']],
   ['People', ['APPROVAL', 'PARALLEL_APPROVAL', 'REASSIGN', 'ESCALATION', 'REQUEST_CHANGES']],
   ['Messages', ['NOTIFY', 'REMINDER']],
-  ['Task', ['UPDATE_STATUS', 'ADD_COMMENT', 'ADD_TAG', 'UPDATE_FIELD', 'COMPLETE_TASK', 'REOPEN_TASK', 'TRIGGER_AUTOMATION']],
+  ['Task', ['UPDATE_STATUS', 'ADD_COMMENT', 'ADD_TAG', 'UPDATE_FIELD', 'COMPLETE_TASK', 'REOPEN_TASK']],
 ];
 export function ports(n: GraphNode): Array<{ id: string; label: string }> {
   if (n.type === 'CONDITION') return [{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'No' }];

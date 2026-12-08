@@ -13,6 +13,8 @@ export interface AutomationOrigin {
   chainDepth: number;
   /** Event that started the run, when there was one. */
   causationEventId: string | null;
+  /** Rules that led to this run, oldest first (cross-rule cycle detection: A → B → A stops at A) */
+  ruleChain?: string[];
 }
 
 const storage = new AsyncLocalStorage<AutomationOrigin>();
@@ -44,6 +46,7 @@ export function originData(
     _chainDepth: Math.max(Number.isInteger(existing) ? existing : 0, origin.chainDepth),
     _originRuleId: base._originRuleId ?? origin.ruleId,
     _originRunId: base._originRunId ?? origin.runId,
+    _ruleChain: Array.from(new Set([...(Array.isArray(base._ruleChain) ? (base._ruleChain as string[]) : []), ...(origin.ruleChain || []), origin.ruleId])).slice(-10),
     ...(origin.causationEventId && !base._causationEventId
       ? { _causationEventId: origin.causationEventId }
       : {}),

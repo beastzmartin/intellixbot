@@ -263,7 +263,7 @@ export function WalletAdjust({ id, onClose, onDone }: P) {
   );
 }
 
-const SCOPES: Array<[string, string]> = [['SETTINGS', 'Workspace settings'], ['MEMBERS', 'Member names and roles'], ['DELIVERY', 'Message delivery results'], ['AUTOMATION', 'Failed automations'], ['TASK_METADATA', 'Task counts']];
+const SCOPES: Array<[string, string]> = [['SETTINGS', 'Workspace settings'], ['MEMBERS', 'Member names and roles'], ['DELIVERY', 'Message delivery results'], ['TASK_METADATA', 'Task counts']];
 
 export function AccessRequest({ workspaceId, ticketId, onClose }: { workspaceId: string; ticketId?: string; onClose: () => void }) {
   const [scope, setScope] = useState<string[]>([]);

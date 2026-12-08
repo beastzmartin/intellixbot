@@ -1,9 +1,5 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service';
-import {
-  AutomationCapabilityRegistry,
-  CapabilityDescriptor,
-} from '../../automations/foundation/capability-registry';
 import { NotificationDeliveryService } from '../../notifications/services/notification-delivery.service';
 import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
@@ -29,253 +25,6 @@ export interface HrmsSweepDomainSummary {
   upcomingShiftReminders: number;
 }
 
-export const HRMS_AUTOMATION_CAPABILITIES: readonly CapabilityDescriptor[] = [
-  {
-    kind: 'TRIGGER',
-    key: 'hrms.probation_ending',
-    version: 1,
-    title: 'HRMS probation period ending soon',
-    description: 'Fires when an employee probation end date enters the configured reminder window.',
-    ownerModule: 'HRMS',
-    inputs: [{ name: 'daysBefore', type: 'integer', label: 'Days before probation end' }],
-    outputs: [
-      { name: 'employeeId', type: 'uuid', label: 'Employee ID' },
-      { name: 'employeeName', type: 'string', label: 'Employee Name' },
-      { name: 'daysRemaining', type: 'integer', label: 'Days Remaining' },
-    ],
-    sourceEvents: ['hrms.probation.reminder'],
-    requires: { permissions: [PermissionKey.HRMS_AUTOMATION_MANAGE], module: 'HRMS', features: ['hrms_automation'] },
-    billing: { mode: 'NONE' },
-    implementation: { state: 'IMPLEMENTED', executor: 'STUDIO_WORKER' },
-  },
-  {
-    kind: 'TRIGGER',
-    key: 'hrms.document_expiring',
-    version: 1,
-    title: 'HRMS document or certification expiring',
-    description: 'Fires when an employee document or certification nears its expiry date.',
-    ownerModule: 'HRMS',
-    inputs: [{ name: 'daysBefore', type: 'integer', label: 'Reminder lead days' }],
-    outputs: [
-      { name: 'employeeId', type: 'uuid', label: 'Employee ID' },
-      { name: 'documentTitle', type: 'string', label: 'Document Title' },
-      { name: 'expiryDate', type: 'datetime', label: 'Expiry Date' },
-    ],
-    sourceEvents: ['hrms.document.expiring'],
-    requires: { permissions: [PermissionKey.HRMS_AUTOMATION_MANAGE], module: 'HRMS', features: ['hrms_automation'] },
-    billing: { mode: 'NONE' },
-    implementation: { state: 'IMPLEMENTED', executor: 'STUDIO_WORKER' },
-  },
-  {
-    kind: 'TRIGGER',
-    key: 'hrms.celebration_milestone',
-    version: 1,
-    title: 'HRMS birthday or work anniversary milestone',
-    description: 'Fires on employee birthdays (without exposing birth year) or work anniversaries.',
-    ownerModule: 'HRMS',
-    inputs: [
-      {
-        name: 'milestoneType',
-        type: 'enum',
-        label: 'Milestone Type',
-        enum: ['BIRTHDAY', 'WORK_ANNIVERSARY'],
-      },
-    ],
-    outputs: [
-      { name: 'employeeId', type: 'uuid', label: 'Employee ID' },
-      { name: 'employeeName', type: 'string', label: 'Employee Name' },
-      { name: 'milestoneLabel', type: 'string', label: 'Milestone Label' },
-    ],
-    sourceEvents: ['hrms.celebration.milestone'],
-    requires: { permissions: [PermissionKey.HRMS_AUTOMATION_MANAGE], module: 'HRMS', features: ['hrms_automation'] },
-    billing: { mode: 'NONE' },
-    implementation: { state: 'IMPLEMENTED', executor: 'STUDIO_WORKER' },
-  },
-  {
-    kind: 'TRIGGER',
-    key: 'hrms.onboarding_overdue',
-    version: 1,
-    title: 'HRMS onboarding task overdue',
-    description: 'Fires when an onboarding checklist item passes its due date without completion.',
-    ownerModule: 'HRMS',
-    inputs: [],
-    outputs: [
-      { name: 'employeeId', type: 'uuid', label: 'Employee ID' },
-      { name: 'taskTitle', type: 'string', label: 'Task Title' },
-    ],
-    sourceEvents: ['hrms.onboarding.overdue_reminder'],
-    requires: { permissions: [PermissionKey.HRMS_AUTOMATION_MANAGE], module: 'HRMS', features: ['hrms_automation'] },
-    billing: { mode: 'NONE' },
-    implementation: { state: 'IMPLEMENTED', executor: 'STUDIO_WORKER' },
-  },
-  {
-    kind: 'TRIGGER',
-    key: 'hrms.performance_deadline',
-    version: 1,
-    title: 'HRMS performance review deadline approaching',
-    description: 'Fires when an active performance review self or manager assessment approaches its deadline.',
-    ownerModule: 'HRMS',
-    inputs: [],
-    outputs: [
-      { name: 'reviewId', type: 'uuid', label: 'Review ID' },
-      { name: 'cycleName', type: 'string', label: 'Cycle Name' },
-    ],
-    sourceEvents: ['hrms.performance.deadline_reminder'],
-    requires: { permissions: [PermissionKey.HRMS_AUTOMATION_MANAGE], module: 'HRMS', features: ['hrms_automation'] },
-    billing: { mode: 'NONE' },
-    implementation: { state: 'IMPLEMENTED', executor: 'STUDIO_WORKER' },
-  },
-  {
-    kind: 'ACTION',
-    key: 'hrms.notify_hr_milestone',
-    version: 1,
-    title: 'Send permission-safe HRMS milestone notification',
-    description: 'Dispatches a deduplicated, permission-safe HR notification through the centralized Notification Engine.',
-    ownerModule: 'HRMS',
-    inputs: [
-      { name: 'eventKey', type: 'string', label: 'Event Key', required: true },
-      { name: 'title', type: 'string', label: 'Notification Title', allowVariables: true },
-    ],
-    outputs: [{ name: 'dispatched', type: 'boolean', label: 'Dispatched' }],
-    requires: { permissions: [PermissionKey.HRMS_AUTOMATION_MANAGE], module: 'HRMS', features: ['hrms_automation'] },
-    billing: { mode: 'NONE' },
-    implementation: { state: 'IMPLEMENTED', executor: 'STUDIO_WORKER' },
-  },
-  {
-    kind: 'TRIGGER',
-    key: 'hrms.roster_published',
-    version: 1,
-    title: 'HRMS roster schedule published',
-    description: 'Fires when a drafted or scheduled roster version is published to affected employees.',
-    ownerModule: 'HRMS',
-    inputs: [],
-    outputs: [
-      { name: 'publicationId', type: 'uuid', label: 'Publication ID' },
-      { name: 'version', type: 'integer', label: 'Version' },
-    ],
-    sourceEvents: ['hrms.roster.published'],
-    requires: { permissions: [PermissionKey.HRMS_AUTOMATION_MANAGE], module: 'HRMS', features: ['hrms_automation'] },
-    billing: { mode: 'NONE' },
-    implementation: { state: 'IMPLEMENTED', executor: 'STUDIO_WORKER' },
-  },
-  {
-    kind: 'TRIGGER',
-    key: 'hrms.staffing_below_requirement',
-    version: 1,
-    title: 'HRMS staffing coverage below minimum threshold',
-    description: 'Fires when scheduled available employees fall below the configured minimum staffing threshold.',
-    ownerModule: 'HRMS',
-    inputs: [],
-    outputs: [
-      { name: 'shiftName', type: 'string', label: 'Shift Name' },
-      { name: 'shortageCount', type: 'integer', label: 'Shortage Count' },
-    ],
-    sourceEvents: ['hrms.staffing.below_requirement'],
-    requires: { permissions: [PermissionKey.HRMS_AUTOMATION_MANAGE], module: 'HRMS', features: ['hrms_automation'] },
-    billing: { mode: 'NONE' },
-    implementation: { state: 'IMPLEMENTED', executor: 'STUDIO_WORKER' },
-  },
-  {
-    kind: 'TRIGGER',
-    key: 'hrms.leave_lifecycle',
-    version: 1,
-    title: 'HRMS leave submitted or decided',
-    description: 'Fires when an employee submits a leave request or a manager/HR approves, rejects, or cancels it.',
-    ownerModule: 'HRMS',
-    inputs: [],
-    outputs: [
-      { name: 'employeeId', type: 'uuid', label: 'Employee ID' },
-      { name: 'leaveType', type: 'string', label: 'Leave Type' },
-      { name: 'days', type: 'number', label: 'Leave Days' },
-      { name: 'status', type: 'string', label: 'Status' },
-    ],
-    sourceEvents: ['hrms.leave.submitted', 'hrms.leave.decided'],
-    requires: { permissions: [PermissionKey.HRMS_AUTOMATION_MANAGE], module: 'HRMS', features: ['hrms_automation'] },
-    billing: { mode: 'NONE' },
-    implementation: { state: 'IMPLEMENTED', executor: 'STUDIO_WORKER' },
-  },
-  {
-    kind: 'TRIGGER',
-    key: 'hrms.leave_conflict_detected',
-    version: 1,
-    title: 'HRMS leave and attendance conflict detected',
-    description: 'Fires when a submitted leave request overlaps existing attendance punches, locked periods, or workforce requests.',
-    ownerModule: 'HRMS',
-    inputs: [],
-    outputs: [
-      { name: 'employeeId', type: 'uuid', label: 'Employee ID' },
-      { name: 'conflictCount', type: 'integer', label: 'Conflict Count' },
-      { name: 'payrollPeriodLocked', type: 'boolean', label: 'Locked Period Overlap' },
-    ],
-    sourceEvents: ['hrms.leave.conflict_detected'],
-    requires: { permissions: [PermissionKey.HRMS_AUTOMATION_MANAGE], module: 'HRMS', features: ['hrms_automation'] },
-    billing: { mode: 'NONE' },
-    implementation: { state: 'IMPLEMENTED', executor: 'STUDIO_WORKER' },
-  },
-  {
-    kind: 'TRIGGER',
-    key: 'hrms.compoff_lifecycle',
-    version: 1,
-    title: 'HRMS Comp-Off credited or expiring',
-    description: 'Fires when compensatory off credits are awarded or FIFO comp-off expiry sweep identifies expiring lots.',
-    ownerModule: 'HRMS',
-    inputs: [],
-    outputs: [
-      { name: 'employeeId', type: 'uuid', label: 'Employee ID' },
-      { name: 'days', type: 'number', label: 'Comp-Off Days' },
-      { name: 'expiresAt', type: 'datetime', label: 'Expiry Date' },
-    ],
-    sourceEvents: ['hrms.compoff.credited', 'hrms.compoff.expiring'],
-    requires: { permissions: [PermissionKey.HRMS_AUTOMATION_MANAGE], module: 'HRMS', features: ['hrms_automation'] },
-    billing: { mode: 'NONE' },
-    implementation: { state: 'IMPLEMENTED', executor: 'STUDIO_WORKER' },
-  },
-  {
-    kind: 'TRIGGER',
-    key: 'hrms.attendance_period_integration',
-    version: 1,
-    title: 'HRMS attendance period readiness or lock state changed',
-    description: 'Fires when a monthly closing period becomes ready, is blocked on readiness checks, or is locked for payroll.',
-    ownerModule: 'HRMS',
-    inputs: [],
-    outputs: [
-      { name: 'periodKey', type: 'string', label: 'Period (YYYY-MM)' },
-      { name: 'readinessScore', type: 'integer', label: 'Readiness Score' },
-      { name: 'blockerCount', type: 'integer', label: 'Blocker Count' },
-    ],
-    sourceEvents: [
-      'hrms.attendance_period.ready',
-      'hrms.attendance_period.locked',
-      'hrms.payroll.readiness_blocked',
-    ],
-    requires: { permissions: [PermissionKey.HRMS_AUTOMATION_MANAGE], module: 'HRMS', features: ['hrms_automation'] },
-    billing: { mode: 'NONE' },
-    implementation: { state: 'IMPLEMENTED', executor: 'STUDIO_WORKER' },
-  },
-  {
-    kind: 'TRIGGER',
-    key: 'hrms.payroll_lifecycle',
-    version: 1,
-    title: 'HRMS payroll run finalized or retro adjustment event',
-    description: 'Fires when a payroll run is finalized or a post-lock retro payroll adjustment is created or decided.',
-    ownerModule: 'HRMS',
-    inputs: [],
-    outputs: [
-      { name: 'periodKey', type: 'string', label: 'Period (YYYY-MM)' },
-      { name: 'runNumber', type: 'string', label: 'Run Number' },
-      { name: 'employeeId', type: 'uuid', label: 'Employee ID' },
-    ],
-    sourceEvents: [
-      'hrms.payroll.retro_created',
-      'hrms.payroll.retro_decided',
-      'hrms.payroll.finalized',
-    ],
-    requires: { permissions: [PermissionKey.HRMS_AUTOMATION_MANAGE], module: 'HRMS', features: ['hrms_automation'] },
-    billing: { mode: 'NONE' },
-    implementation: { state: 'IMPLEMENTED', executor: 'STUDIO_WORKER' },
-  },
-];
-
 @Injectable()
 export class HrmsAutomationService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(HrmsAutomationService.name);
@@ -288,26 +37,12 @@ export class HrmsAutomationService implements OnModuleInit, OnModuleDestroy {
     private readonly audit: HrmsAuditService,
     @Optional() private readonly notifications?: NotificationEngineService,
     @Optional() private readonly delivery?: NotificationDeliveryService,
-    @Optional() private readonly capabilityRegistry?: AutomationCapabilityRegistry,
     @Optional() private readonly attendanceReconciliation?: AttendanceReconciliationService,
     @Optional() private readonly scheduling?: HrmsSchedulingService,
   ) {}
 
   onModuleInit(): void {
-    // 1. Register HRMS capabilities with Automation Studio registry (idempotent guard)
-    if (this.capabilityRegistry) {
-      for (const cap of HRMS_AUTOMATION_CAPABILITIES) {
-        try {
-          this.capabilityRegistry.register(cap);
-        } catch (err: any) {
-          if (!String(err?.message || '').includes('already registered')) {
-            this.logger.warn(`Could not register capability ${cap.key}: ${err?.message}`);
-          }
-        }
-      }
-    }
-
-    // 2. Start periodic DB-leased sweep in production/dev (skip under Jest/test workers)
+    // Start periodic DB-leased sweep in production/dev (skip under Jest/test workers)
     if (process.env.NODE_ENV === 'test' || process.env.JEST_WORKER_ID) {
       return;
     }
@@ -457,13 +192,6 @@ export class HrmsAutomationService implements OnModuleInit, OnModuleDestroy {
         recurringTrainingReminders: true,
         policyAcknowledgmentReminders: true,
       },
-      registeredCapabilities: HRMS_AUTOMATION_CAPABILITIES.map((c) => ({
-        key: c.key,
-        version: c.version,
-        kind: c.kind,
-        title: c.title,
-        description: c.description,
-      })),
       recentRuns,
       recentDeliveries,
       failedDeliveriesCount,

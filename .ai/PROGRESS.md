@@ -119,6 +119,26 @@
   - **Backend**: `prisma validate`, `prisma generate`, `prisma migrate deploy` (`62` migrations on both `task_management_hierarchy_test` and `task_management_location_intel_test`) exit 0; `tsc --noEmit` & `nest build` exit 0 (`task-3657`); `openapi:export` updated `contracts/api/openapi.json`; Backend Unit **5/5 suites, 50/50 PASS** (`task-3657`); PG16 E2E sequential (`task-3688`): **8/8 Attendance/HRMS suites (`37/37` tests PASS)** (`part04` `6/6`, `platform-ecosystem`, `part03`, `part02`, `part01`, `workforce-v2`, `hrms-attendance-v2-deep`, `hrms-attendance-deep`) + `location-intelligence-postgres` **10/10 PASS** (**9/9 suites, 47/47 PASS**).
   - **Web**: `tsc --noEmit` exit 0; Next.js `14.2.35` build (`112/112` pages) exit 0; Vitest **44/44 suites, 234/234 PASS**, `0` failed, `0` skipped (`task-3664`).
   - **Mobile**: `generate:api` + `check:api-drift` OK; `check:permissions-drift` (`300/300` OK); `tsc --noEmit` 0 errors; targeted ESLint `0` errors (`21` warnings); Jest **64 suites passed, 12 skipped (`1,076` tests passed, `72` skipped)** (`task-3676`).
+## Automation Studio Part 2 (2026-12-08, DEC-302)
+- **Status**: **COMPLETED locally, not deployed**. Report `docs/architecture/AUTOMATION_STUDIO_PART_02_REPORT.md` §2.
+- **Verification**: backend tsc 0; ESLint 0 on `modules/automations`; backend unit 69/70 suites (746/747; only pre-existing QR-005 fails); web tsc 0, tests 213/213, build ok; mobile tsc 0, part8 91/91, permissions 306 match; Part 2 API scenarios 36/36 + revoked sender 1/1; browser checks incl. 375 px and Super Admin policy round trip (audited).
+- **Not run**: PostgreSQL e2e suites; real WhatsApp send or Meta receipts; API-level quota exhaustion.
+
+## Automation Studio Part 1 — Quick Rules (2026-12-07, DEC-301)
+- **Status**: **COMPLETED locally, not deployed** (brief: do not deploy). Handoff `docs/architecture/AUTOMATION_STUDIO_PART_01_HANDOFF.md` §8 has every check.
+- **Verification**: backend tsc 0; backend unit 68/69 suites (685/686; only pre-existing QR-005 fails); web tsc 0, tests 211/211, next build ok; mobile tsc 0, part8 77/77, permissions 306 match; API scenarios 20/20 on the local stack; browser Tests A, B, F on the built web app (desktop, 768, 375).
+- **Not run**: PostgreSQL e2e suites; WhatsApp, email, webhooks (Part 2).
+
+## Automations module removed (2026-12-07, DEC-300)
+- **Status**: **COMPLETED** in code; backend, web and mobile no longer contain the Automations feature. Production had 1 rule, 0 runs, 0 executions, 0 templates before the drop.
+- **Verification**: backend `tsc --noEmit` 0 (src + tests); backend unit 67/68 suites pass — the one failure (`multi-workspace-rbac-hr.spec.ts`, leave overlap check before scope check) is in `leave.service.ts`, untouched here (last changed `c3f9eba`); web `tsc` 0, `npm test` 206/206; mobile `tsc` 0, part8 + part16 162/162, permissions drift OK; contract pruned of 54 automation paths and mobile types regenerated.
+- **Not run**: PostgreSQL e2e suites and a local dry run of the drop migration (local Postgres not available after a machine restart).
+
+## Automation Studio full-screen editor redesign (2026-12-07, branch `feat/automation-studio-redesign`)
+- **Status**: **COMPLETED (web) / PARTIAL (mobile)**, committed on its own branch, not deployed. Doc `docs/architecture/AUTOMATION_STUDIO_EDITOR.md`; `DEC-270`, `DEC-271`; gaps `.ai/KNOWN_ISSUES.md` §73.
+- **Web**: `tsc --noEmit` 0; `npm test` 55 suites / 256 tests pass (incl. new `tests/unit/automation-studio-canvas.test.ts`, 25 tests); `next build` 112/112 pages. Lint not runnable (no ESLint config, STUDIO-UI-002).
+- **Mobile**: `tsc --noEmit` 0; ESLint 0 problems on touched files; `jest tests/unit/automation-mobile-cost.test.ts tests/unit/automation-mobile-editor.test.ts` 2 suites / 10 tests pass; `check:permissions-drift` 300/300; `check:api-drift` fails at the base commit (STUDIO-UI-003, pre-existing).
+- **Browser walkthrough** (built backend :4105 on disposable `task_management_studio_redesign_test`, web :3105, signed in with the local test OTP): create via picker, server rejection mapped to fields, `{{` autocomplete, create + redirect, autosave `PUT …/draft 200`, refresh persistence (snapped position kept), simple ↔ canvas sync, add condition/action and reorder in simple view, server dry run with canvas overlay, publish review → v1, live run (Succeeded, condition took `no`), runs timeline, copy/paste/undo/redo, context-menu delete, splice on a connection, cost tab with channel billing, dark mode, 768 px tablet, 375 px phone (preview + bottom sheet). Bugs found and fixed during it: triggers group flooding the library, paste/duplicate not selecting new steps, simple-mode inserts overlapping, redundant edge labels, layout-only "draft differs" badge, phone viewport/header, runs list not refreshing, deliveries offered on skipped steps.
 
 ## Release to VPS — Automation Studio Parts 2–8 + Attendance 3.0 Parts 01–03 (2026-12-07)
 - **Status**: **DEPLOYED** backend `feat/mobile-app@20151ae` via `infrastructure/deploy/deploy-backend.sh`; 6 migrations applied (60 total), pre-deploy DB backup taken, health 200.

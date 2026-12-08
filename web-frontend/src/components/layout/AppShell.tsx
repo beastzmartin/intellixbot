@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
+import { usePathname } from 'next/navigation';
 import { PageLoader } from '@/components/loading/PageLoader';
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 import { cn } from '@/lib/utils';
@@ -23,12 +24,12 @@ const SIDEBAR_COLLAPSED_KEY = 'atmp_sidebar_collapsed';
 export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <ProtectedRoute>
-      <AppShellFrame>{children}</AppShellFrame>
+      <NavFrame>{children}</NavFrame>
     </ProtectedRoute>
   );
 }
 
-function AppShellFrame({ children }: { children: React.ReactNode }) {
+function NavFrame({ children }: { children: React.ReactNode }) {
   const { activeWorkspaceId, isSwitching, refreshContext } = useWorkspace();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);

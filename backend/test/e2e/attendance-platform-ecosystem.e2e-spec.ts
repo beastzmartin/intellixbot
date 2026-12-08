@@ -9,7 +9,6 @@ import { createHierarchyRbacFixture, HierarchyRbacFixture } from '../fixtures/hi
 import { EntitlementsService } from '../../src/modules/saas/core/entitlements.service';
 import { AuthorizationService } from '../../src/modules/rbac/services/authorization.service';
 import { WalletsService } from '../../src/modules/saas/core/wallets.service';
-import { AutomationRuntimeService } from '../../src/modules/automations/runtime/automation-runtime.service';
 import { NotificationDeliveryService } from '../../src/modules/notifications/services/notification-delivery.service';
 import { OutboxService } from '../../src/modules/events/services/outbox.service';
 
@@ -185,12 +184,11 @@ function startTlsSmtpServer(): Promise<{
   });
 }
 
-describe('Attendance 2.0 Platform, Billing, Wallet, Notifications, Automation & Location Privacy (PostgreSQL E2E)', () => {
+describe('Attendance 2.0 Platform, Billing, Wallet, Notifications & Location Privacy (PostgreSQL E2E)', () => {
   let fx: HierarchyRbacFixture;
   let entitlements: EntitlementsService;
   let authz: AuthorizationService;
   let wallets: WalletsService;
-  let runtime: AutomationRuntimeService;
   let delivery: NotificationDeliveryService;
   let outbox: OutboxService;
 
@@ -225,7 +223,6 @@ describe('Attendance 2.0 Platform, Billing, Wallet, Notifications, Automation & 
       'attendance_corrections',
       'attendance_automation',
       'attendance_devices',
-      'automation',
       'integrations',
       'location_verification',
       'hr_reports',
@@ -243,8 +240,8 @@ describe('Attendance 2.0 Platform, Billing, Wallet, Notifications, Automation & 
         status: 'ACTIVE',
         billingCycle: 'MONTHLY',
         features: JSON.stringify(keys),
-        terms: JSON.stringify({ modules: keys, limits: { automations_max: 25, attendance_devices: 10 } }),
-        overrides: JSON.stringify({ grant: keys, revoke: [], limits: { automations_max: 25, attendance_devices: 10 } }),
+        terms: JSON.stringify({ modules: keys, limits: { attendance_devices: 10 } }),
+        overrides: JSON.stringify({ grant: keys, revoke: [], limits: { attendance_devices: 10 } }),
       },
       update: {
         planId: plan.id,
@@ -252,8 +249,8 @@ describe('Attendance 2.0 Platform, Billing, Wallet, Notifications, Automation & 
         planName: plan.name,
         status: 'ACTIVE',
         features: JSON.stringify(keys),
-        terms: JSON.stringify({ modules: keys, limits: { automations_max: 25, attendance_devices: 10 } }),
-        overrides: JSON.stringify({ grant: keys, revoke: [], limits: { automations_max: 25, attendance_devices: 10 } }),
+        terms: JSON.stringify({ modules: keys, limits: { attendance_devices: 10 } }),
+        overrides: JSON.stringify({ grant: keys, revoke: [], limits: { attendance_devices: 10 } }),
       },
     });
     const enabledModulesJson = JSON.stringify([
@@ -265,7 +262,6 @@ describe('Attendance 2.0 Platform, Billing, Wallet, Notifications, Automation & 
       'leave',
       'hrms',
       'approvals',
-      'automation',
       'reports',
       'integrations',
       'billing',
@@ -284,34 +280,6 @@ describe('Attendance 2.0 Platform, Billing, Wallet, Notifications, Automation & 
     authz.invalidatePermissionCache(workspaceId);
   };
 
-  const drainRuntimeAndDeliveries = async (ruleId?: string, minRuns = 1) => {
-    const deadline = Date.now() + 5000;
-    while (Date.now() < deadline) {
-      const r = await runtime.tick('att-eco-worker');
-      await delivery.runWorkerTick();
-      const pendingRuns = ruleId
-        ? await fx.prisma.automationRun.findMany({
-            where: { ruleId },
-            select: { status: true },
-          })
-        : [];
-      const allRunsDone =
-        !ruleId ||
-        (pendingRuns.length >= minRuns &&
-          pendingRuns.every((x) => !['QUEUED', 'RUNNING'].includes(x.status)));
-      const pendingDeliveries = await fx.prisma.notificationDelivery.count({
-        where: { workspaceId: fx.wsA1Id, status: { in: ['PENDING', 'PROCESSING'] } },
-      });
-      if (
-        allRunsDone &&
-        pendingDeliveries === 0 &&
-        r.executed + r.woken + r.recovered + r.timedOut + r.schedulesFired === 0
-      ) {
-        return;
-      }
-      await new Promise((res) => setTimeout(res, 40));
-    }
-  };
 
   beforeAll(async () => {
     try {
@@ -328,7 +296,6 @@ describe('Attendance 2.0 Platform, Billing, Wallet, Notifications, Automation & 
     entitlements = fx.app.get(EntitlementsService);
     authz = fx.app.get(AuthorizationService);
     wallets = fx.app.get(WalletsService);
-    runtime = fx.app.get(AutomationRuntimeService);
     delivery = fx.app.get(NotificationDeliveryService);
     outbox = fx.app.get(OutboxService);
 
@@ -394,7 +361,7 @@ describe('Attendance 2.0 Platform, Billing, Wallet, Notifications, Automation & 
       if (fx?.prisma) {
         await fx.prisma.usageRate
           .updateMany({
-            where: { metric: { in: ['attendance_automation_actions', 'platform_email_messages'] } },
+            where: { metric: { in: ['platform_email_messages'] } },
             data: { isActive: false, amountMinor: 0 },
           })
           .catch(() => null);
@@ -421,8 +388,6 @@ describe('Attendance 2.0 Platform, Billing, Wallet, Notifications, Automation & 
         'whatsapp_messages',
         'platform_email_messages',
         'platform_push_messages',
-        'automation_runs',
-        'attendance_automation_actions',
       ]),
     );
 
@@ -456,9 +421,9 @@ describe('Attendance 2.0 Platform, Billing, Wallet, Notifications, Automation & 
     });
   });
 
-  it('manages Central Wallet spend controls for both AUTOMATION and NOTIFICATION scopes', async () => {
+  it('manages Central Wallet spend controls for the NOTIFICATION scope', async () => {
     const allScopes = await fx.ok(fx.actors.orgAOwner.token, 'get', `/workspaces/${fx.wsA1Id}/billing/spend-controls`);
-    expect(allScopes.AUTOMATION).toBeDefined();
+    expect(allScopes.AUTOMATION).toBeUndefined();
     expect(allScopes.NOTIFICATION).toBeDefined();
 
     const updatedNotif = await fx.ok(
@@ -472,7 +437,6 @@ describe('Attendance 2.0 Platform, Billing, Wallet, Notifications, Automation & 
     );
     expect(updatedNotif.monthlyBudgetMinor).toBe(5000);
     expect(updatedNotif.paused).toBe(false);
-    expect(updatedNotif.runAllowance).toBeNull();
 
     const compatGet = await fx.ok(fx.actors.orgAOwner.token, 'get', `/workspaces/${fx.wsA1Id}/billing/notification-spend`);
     expect(compatGet.monthlyBudgetMinor).toBe(5000);
@@ -569,236 +533,4 @@ describe('Attendance 2.0 Platform, Billing, Wallet, Notifications, Automation & 
     });
   });
 
-  it('runs Automation Studio rules from Attendance events, bills platform notifications, exempts workspace SMTP, and never blocks attendance on low wallet balance', async () => {
-    // Enable chargeable rates for Attendance automation action (100 minor) and platform Email (50 minor)
-    await fx.prisma.usageRate.update({
-      where: { metric: 'attendance_automation_actions' },
-      data: { isActive: true, amountMinor: 100, unitSize: 1, currency: 'INR' },
-    });
-    await fx.prisma.usageRate.update({
-      where: { metric: 'platform_email_messages' },
-      data: { isActive: true, amountMinor: 50, unitSize: 1, currency: 'INR' },
-    });
-
-    // Fund workspace wallet via Cash credit
-    await wallets.credit(fx.wsA1Id, {
-      kind: 'CASH',
-      amountMinor: 1000,
-      category: 'RECHARGE',
-      reason: 'E2E attendance wallet test funds',
-      reference: 'eco-topup-1',
-    });
-
-    // Create & verify Studio capability gating under DEC-215:
-    // - attendance.action.send_notification stays UNAVAILABLE (BILLING_CONTRACT_MISSING) until Central Wallet contract sign-off
-    // - attendance.employee_checked_in + attendance.action.flag_exception (RUN_METER) publish & execute end-to-end
-    const capContract = await fx.ok(fx.actors.orgAOwner.token, 'get', `/workspaces/${fx.wsA1Id}/automations/capabilities`);
-    const trigCap = capContract.capabilities.find((c: any) => c.key === 'attendance.employee_checked_in');
-    const actCap = capContract.capabilities.find((c: any) => c.key === 'attendance.action.send_notification');
-    const flagCap = capContract.capabilities.find((c: any) => c.key === 'attendance.action.flag_exception');
-    expect(trigCap?.availability?.state).toBe('AVAILABLE');
-    expect(actCap?.availability?.state).toBe('UNAVAILABLE');
-    expect(actCap?.availability?.reasons).toContain('BILLING_CONTRACT_MISSING');
-    expect(flagCap?.availability?.state).toBe('AVAILABLE');
-
-    const blockedRule = await fx.ok(fx.actors.orgAOwner.token, 'post', `/workspaces/${fx.wsA1Id}/automations/studio`, {
-      name: 'Blocked wallet-charged attendance notification (DEC-215)',
-      definition: {
-        schemaVersion: 1,
-        scope: { type: 'WORKSPACE', id: null },
-        policy: { onActionFailure: 'STOP_ON_FAILURE', policyRefs: [] },
-        nodes: [
-          { id: 't1', kind: 'TRIGGER', capability: { key: 'attendance.employee_checked_in', version: 1 }, config: {} },
-          {
-            id: 'a1',
-            kind: 'ACTION',
-            capability: { key: 'attendance.action.send_notification', version: 1 },
-            config: {
-              eventKey: 'attendance.checked_in',
-              title: 'Employee checked in',
-              body: 'Check-in recorded for {{trigger.employeeName}}',
-              channels: ['EMAIL'],
-              recipients: ['SELECTED_EMPLOYEES'],
-              recipientUserIds: [fx.actors.level2Manager.id],
-            },
-          },
-        ],
-        edges: [{ id: 'e1', from: 't1', to: 'a1', port: 'next' }],
-      },
-    });
-    const blockedPublishRes = await fx.call(
-      fx.actors.orgAOwner.token,
-      'post',
-      `/automations/${blockedRule.ruleId}/publish`,
-      { expectedRevision: blockedRule.draftRevision ?? 1 },
-    );
-    expect(blockedPublishRes.status).toBeGreaterThanOrEqual(400);
-
-    const createdRule = await fx.ok(fx.actors.orgAOwner.token, 'post', `/workspaces/${fx.wsA1Id}/automations/studio`, {
-      name: 'Flag check-in review note on check-in',
-      definition: {
-        schemaVersion: 1,
-        scope: { type: 'WORKSPACE', id: null },
-        policy: { onActionFailure: 'STOP_ON_FAILURE', policyRefs: [] },
-        nodes: [
-          { id: 't1', kind: 'TRIGGER', capability: { key: 'attendance.employee_checked_in', version: 1 }, config: {} },
-          {
-            id: 'a1',
-            kind: 'ACTION',
-            capability: { key: 'attendance.action.flag_exception', version: 1 },
-            config: {
-              discrepancyCode: 'STUDIO_CHECKIN_REVIEW',
-              note: 'Check-in recorded for {{trigger.employeeName}} on {{trigger.dateKey}}',
-            },
-          },
-        ],
-        edges: [{ id: 'e1', from: 't1', to: 'a1', port: 'next' }],
-      },
-    });
-    await fx.ok(fx.actors.orgAOwner.token, 'post', `/automations/${createdRule.ruleId}/publish`, {
-      expectedRevision: createdRule.draftRevision ?? 1,
-    });
-
-    // Move target attendance date to an empty date (delete today's test record cleanly after prior scenario)
-    await fx.prisma.attendanceRecord.deleteMany({ where: { workspaceId: fx.wsA1Id } });
-
-    // 1) Employee checks in -> Automation Studio runs -> Platform Email delivery charges wallet (PLATFORM_PROVIDED)
-    await fx.ok(fx.actors.level4Employee.token, 'post', `/workspaces/${fx.wsA1Id}/attendance/check-in`, {
-      method: 'WEB',
-      workMode: 'REMOTE',
-      notes: 'Automation check-in #1 (Platform channel)',
-    });
-    await drainRuntimeAndDeliveries(createdRule.ruleId, 1);
-
-    const runs1 = await fx.prisma.automationRun.findMany({
-      where: { ruleId: createdRule.ruleId },
-      include: { steps: { include: { attempts: true } } },
-      orderBy: { createdAt: 'desc' },
-    });
-    expect(runs1.length).toBe(1);
-    if (runs1[0].status !== 'SUCCEEDED') {
-      throw new Error(`Expected SUCCEEDED run, got ${runs1[0].status}: ${JSON.stringify(runs1[0].steps)}`);
-    }
-
-    await delivery.enqueueDelivery({
-      workspaceId: fx.wsA1Id,
-      userId: fx.actors.level2Manager.id,
-      eventKey: 'attendance.checked_in',
-      idempotencyKey: `eco-platform-email-${Date.now()}`,
-      channel: 'EMAIL',
-      recipientAddress: 'manager.att@alpha.test',
-      subject: 'Employee checked in',
-      payload: { title: 'Employee checked in', body: 'Check-in recorded via platform channel' },
-    });
-    await drainRuntimeAndDeliveries(createdRule.ruleId, 1);
-
-    const platformDeliveries = await fx.prisma.notificationDelivery.findMany({
-      where: { workspaceId: fx.wsA1Id, channel: 'EMAIL', eventKey: 'attendance.checked_in' },
-      orderBy: { createdAt: 'desc' },
-    });
-    expect(platformDeliveries.length).toBeGreaterThanOrEqual(1);
-    expect(platformDeliveries[0].billingMode).toBe('PLATFORM_PROVIDED');
-    expect(platformDeliveries[0].isWorkspaceOwnedChannel).toBe(false);
-    expect(platformDeliveries[0].billingAmountMinor).toBe(50);
-
-    // Check out & clear record for scenario #2
-    await fx.ok(fx.actors.level4Employee.token, 'post', `/workspaces/${fx.wsA1Id}/attendance/check-out`, {});
-    await fx.prisma.attendanceRecord.deleteMany({ where: { workspaceId: fx.wsA1Id } });
-
-    // 2) Connect Workspace-owned SMTP server -> next delivery routes via workspace SMTP with $0 platform channel fee!
-    const wsSmtpConn = await fx.ok(fx.actors.orgAOwner.token, 'post', `/workspaces/${fx.wsA1Id}/integrations/smtp`, {
-      name: 'Company Mailer',
-      host: '127.0.0.1',
-      port: workspaceSmtp.port,
-      encryption: 'SSL_TLS',
-      username: 'ws-mailer',
-      password: 'ws-password',
-      senderName: 'Alpha HR',
-      senderEmail: 'hr@alpha.test',
-    });
-    await fx.ok(fx.actors.orgAOwner.token, 'post', `/workspaces/${fx.wsA1Id}/integrations/connections/${wsSmtpConn.id}/test`, {});
-
-    await fx.ok(fx.actors.level4Employee.token, 'post', `/workspaces/${fx.wsA1Id}/attendance/check-in`, {
-      method: 'WEB',
-      workMode: 'ON_SITE',
-      notes: 'Automation check-in #2 (Workspace SMTP)',
-    });
-    await drainRuntimeAndDeliveries(createdRule.ruleId, 2);
-
-    await delivery.enqueueDelivery({
-      workspaceId: fx.wsA1Id,
-      userId: fx.actors.level2Manager.id,
-      eventKey: 'attendance.checked_in',
-      idempotencyKey: `eco-ws-smtp-${Date.now()}`,
-      channel: 'EMAIL',
-      recipientAddress: 'manager.att@alpha.test',
-      subject: 'Employee checked in (WS SMTP)',
-      payload: { title: 'Employee checked in', body: 'Check-in recorded via workspace SMTP' },
-    });
-    await drainRuntimeAndDeliveries(createdRule.ruleId, 2);
-
-    const wsDeliveries = await fx.prisma.notificationDelivery.findMany({
-      where: { workspaceId: fx.wsA1Id, channel: 'EMAIL', eventKey: 'attendance.checked_in' },
-      orderBy: { createdAt: 'desc' },
-    });
-    expect(wsDeliveries[0].billingMode).toBe('WORKSPACE_OWNED');
-    expect(wsDeliveries[0].isWorkspaceOwnedChannel).toBe(true);
-    expect(wsDeliveries[0].billingAmountMinor).toBe(0);
-    expect(workspaceSmtp.messages.length).toBeGreaterThanOrEqual(1);
-
-    // 3) Drain wallet to zero and trigger platform WhatsApp/Email delivery + attendance checkout -> Attendance NEVER blocked!
-    const walletRows = await fx.prisma.wallet.findMany({ where: { workspaceId: fx.wsA1Id } });
-    for (const w of walletRows) {
-      if (w.balanceMinor > 0) {
-        await wallets.debit(fx.wsA1Id, {
-          kind: w.kind as 'CASH',
-          amountMinor: w.balanceMinor,
-          category: 'ADJUSTMENT',
-          reason: 'Drain wallet to verify non-blocking attendance',
-          reference: `eco-drain-${w.id}`,
-        });
-      }
-    }
-    // Remove workspace SMTP so notification attempts platform channel with 0 wallet balance
-    await fx.prisma.integrationConnection.delete({ where: { id: wsSmtpConn.id } });
-
-    const checkoutRes = await fx.ok(
-      fx.actors.level4Employee.token,
-      'post',
-      `/workspaces/${fx.wsA1Id}/attendance/check-out`,
-      { notes: 'Zero wallet check-out still succeeds' },
-    );
-    expect(checkoutRes.checkOutAt).toBeTruthy();
-
-    // Direct delivery attempt on empty wallet gets suppressed without throwing or losing attendance data
-    const blockedDelivery = await delivery.enqueueDelivery({
-      workspaceId: fx.wsA1Id,
-      userId: fx.actors.level2Manager.id,
-      eventKey: 'attendance.checked_out',
-      idempotencyKey: `eco-empty-wallet-${Date.now()}`,
-      channel: 'EMAIL',
-      recipientAddress: 'manager.att@alpha.test',
-      subject: 'Checkout notice',
-      payload: {
-        title: 'Checkout',
-        body: 'Employee checked out',
-        fallbackToInAppOnBillingBlock: true,
-      },
-    });
-    expect(blockedDelivery).not.toBeNull();
-    await delivery.runWorkerTick();
-    const settledBlocked = await fx.prisma.notificationDelivery.findUniqueOrThrow({
-      where: { id: blockedDelivery!.id },
-    });
-    expect(settledBlocked.status).toBe('SUPPRESSED');
-    expect(settledBlocked.errorCategory).toBe('BILLING');
-
-    // Automation sweep & overview endpoint work cleanly
-    const sweep = await fx.ok(fx.actors.orgAOwner.token, 'post', `/workspaces/${fx.wsA1Id}/attendance/automation/sweep`, {});
-    expect(sweep.dateKey).toBeTruthy();
-    const attAutoOverview = await fx.ok(fx.actors.orgAOwner.token, 'get', `/workspaces/${fx.wsA1Id}/attendance/automation/overview`);
-    expect(attAutoOverview.rules.length).toBeGreaterThanOrEqual(1);
-    expect(attAutoOverview.recentEvents.length).toBeGreaterThanOrEqual(1);
-    void outbox;
-  });
 });

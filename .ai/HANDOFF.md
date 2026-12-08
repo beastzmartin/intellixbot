@@ -118,6 +118,64 @@
   - **Web**: `tsc --noEmit` exit 0; Next.js `14.2.35` build (`112/112` pages) exit 0; Vitest **44/44 suites, 234/234 PASS**, `0` failed, `0` skipped (`task-3664`).
   - **Mobile**: `generate:api` + `check:api-drift` OK; `check:permissions-drift` (`300/300` OK); `tsc --noEmit` 0 errors; targeted ESLint `0` errors (`21` warnings); Jest **64 suites passed, 12 skipped (`1,076` tests passed, `72` skipped)** (`task-3676`).
 - **Next**: Apply `prisma migrate deploy` on `task_management_dev`, run manual signed-in Web/Mobile & hardware QA (`ATT-V3-P4-001`, `ATT-V3-P4-003`), commit & push approved slices, and deploy backend via `infrastructure/deploy/deploy-backend.sh` when requested.
+- **Migration**: `20270113000000_database_registry` (additive; runs after the Automation Studio migrations).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-08 (Automation Studio Part 2)
+
+## State
+- Branch `feat/automation-studio-redesign` adds Part 2 (DEC-302) on top of Part 1. Read `docs/architecture/AUTOMATION_STUDIO_FINAL_ARCHITECTURE.md` and `AUTOMATION_STUDIO_PART_02_REPORT.md`. Not deployed (brief).
+- Migration `20270112000000_automation_studio_part2` (additive) is applied only to the local test DB.
+- The local test DB has a Super Admin grant for the test user and fake WhatsApp fixtures (no credentials).
+- Messaging for automations never uses platform senders (DEC-215); CRM / WhatsApp inbox / commerce need the IntellixAPI bridge.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-07 (Automation Studio Part 1: Quick Rules)
+
+## State
+- Branch `feat/automation-studio-redesign` adds Quick Rules (DEC-301). Read `docs/architecture/AUTOMATION_STUDIO_PART_01_HANDOFF.md` first. Not deployed (brief says not to).
+- Migration `20270111000000_automation_quick_rules` is additive (4 new tables). Applied only to the local disposable test DB.
+- The worktree now has its own `backend/node_modules` (it was a symlink to the main checkout's, so `prisma generate` here overwrote the main checkout's client; never symlink it again).
+- Part 2 (messaging, webhooks, integrations, analytics, billing limits, admin controls) has not started.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-07 (Automations module removed)
+
+## State
+- Branch `feat/automation-studio-redesign` removes the whole Automations module (owner request, DEC-300): backend module + 13 tables (migration `20270110000000_remove_automations`), web `/automations`, Super Admin automations page, mobile automation screens, Studio docs, Workflow Builder SDK packages.
+- Attendance and HRMS sweeps, approvals and the central wallet (NOTIFICATION scope) stay. Approval rules can no longer run an automation.
+- Data is dropped on deploy; `deploy-backend.sh` backs up the database first. Do not restore the tables without the owner.
+- Other sessions have uncommitted work in the main checkout touching the same backend files (dashboards, HR, notifications, SaaS); expect merge conflicts there. Their newest migration is `20270108…`; this one is `20270110…`.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-07 (Studio canvas on Workflow Builder SDK)
+
+## State
+- Branch `feat/automation-studio-redesign` adds the Workflow Builder SDK canvas and removes the web form editor (owner request, DEC-272). Not yet on `feat/mobile-app`, not deployed. Read `docs/architecture/AUTOMATION_STUDIO_EDITOR.md` §7 and `.ai/KNOWN_ISSUES.md` §74.
+- The worktree now has its own `web-frontend/node_modules` (new dependencies); the main checkout's `node_modules` was not touched. Run `npm ci` in any checkout that takes this branch.
+- Check the editor with `next build` + `next start` (dev mode is too slow on this machine).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-07 (Automation Studio editor pushed to `feat/mobile-app`)
+
+## State
+- `3ba0340` (full-screen Automation Studio editor) fast-forwarded onto `origin/feat/mobile-app` (`e16267c..3ba0340`) and pushed as `feat/automation-studio-redesign`. Web-only: no backend, migration or contract change, so no VPS deploy was needed.
+- Vercel built `3ba0340` (commit status `success`, deployment `43wW5182dJ4aSnobCiqNvwBS7kLJ`). The public alias `intellixbot-web.vercel.app` still serves an older build (DEPLOY-WEB-001): promotion needs the owner's Vercel login (dashboard "Promote to Production", or `npx vercel login` + `npx vercel --prod` from `web-frontend/`).
+- The local checkout `Task Management System /` on `feat/mobile-app` is one commit behind origin (other sessions had uncommitted work there, so it was not touched): `git pull --ff-only` when convenient.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-07 (Automation Studio full-screen editor, own branch)
+
+## State
+- Branch `feat/automation-studio-redesign` (worktree `/Users/muzammil/Documents/tms-studio-redesign`, from `e16267c`) holds the redesigned web editor and small mobile editor upgrades. Not merged, not deployed. No backend or contract change.
+- Read `docs/architecture/AUTOMATION_STUDIO_EDITOR.md` first (routes, files, saving, money, responsive rules, keyboard). Decisions `DEC-270`, `DEC-271`; gaps `.ai/KNOWN_ISSUES.md` §73.
+- Local verification recipe: build `backend/` in the worktree, run `node dist/main.js` with `APP_PORT=4105`, `DATABASE_URL` → a disposable `*_test` DB (`prisma migrate deploy` creates it), `DEFAULT_TEST_OTP=123456`, `CORS_ALLOWED_ORIGINS=http://localhost:3105`; web `next dev -p 3105` from `web-frontend/` with `NEXT_PUBLIC_API_BASE_URL=http://localhost:4105/api/v1` (use `localhost`, not `127.0.0.1`, or the refresh cookie is cross-site and sessions drop on reload) and `NEXT_DIST_DIR=.next-studio`.
 
 ---
 

@@ -414,7 +414,7 @@ describe('Multi-Workspace, Members, Invitations, Granular RBAC & HR Suite', () =
     it('should block a manager from approving leave requests outside their authorized department/team scope', async () => {
       const prisma: any = {
         employee: {
-          findMany: jest.fn().mockResolvedValue([{ userId: 'emp_in_team' }]),
+          findMany: jest.fn().mockResolvedValue([{ id: 'emp_id_in_team', userId: 'emp_in_team' }]),
         },
         department: {
           findMany: jest.fn().mockResolvedValue([]),
@@ -424,6 +424,7 @@ describe('Multi-Workspace, Members, Invitations, Granular RBAC & HR Suite', () =
             id: 'leave_other',
             workspaceId: 'ws_1',
             userId: 'emp_other_dept',
+            employeeId: 'emp_id_other_dept',
             status: 'PENDING',
           }),
           update: jest.fn(),

@@ -276,11 +276,11 @@ export class IdeaCoreService {
       resourceType: 'idea',
       resourceId: idea.id,
     });
-    await this.publish(idea);
+    await this.publish(idea, action);
   }
 
   /** Realtime is an invalidation signal only: clients refetch through the authorised API. */
-  async publish(idea: { id: string; workspaceId: string; visibility: string; authorId: string }) {
+  async publish(idea: { id: string; workspaceId: string; visibility: string; authorId: string }, action?: string) {
     await this.outbox.recordEvent({
       eventType: 'idea.changed',
       workspaceId: idea.workspaceId,
@@ -290,7 +290,7 @@ export class IdeaCoreService {
       data:
         idea.visibility === 'PRIVATE'
           ? { visibility: 'PRIVATE', recipientUserId: idea.authorId }
-          : { ideaId: idea.id },
+          : { ideaId: idea.id, ...(action ? { action } : {}) },
     });
   }
 

@@ -212,7 +212,6 @@ function Diagnostics({ id, onClose }: { id: string; onClose: () => void }) {
         {d?.settings && <Panel title="Settings"><Facts items={Object.entries(d.settings).map(([k, v]) => [label(k.replace(/([A-Z])/g, ' $1')), String(v)] as [string, string])} /></Panel>}
         {d?.members && <Panel title="Members"><PlainTable rows={d.members} empty="None." columns={[{ key: 'n', name: 'Name', render: (m) => m.user.displayName }, { key: 'r', name: 'Role', render: (m) => m.role.name }, { key: 'status', name: 'Status', render: (m) => <Status value={m.status} /> }]} /></Panel>}
         {d?.delivery && <Panel title="Message delivery, 30 days"><PlainTable rows={d.delivery} empty="None." columns={[{ key: 'c', name: 'Message', render: (m) => `${label(m.channel)} ${label(m.category).toLowerCase()}` }, { key: 'recipientMasked', name: 'To' }, { key: 'status', name: 'Result', render: (m) => <Status value={m.status} /> }, { key: 'errorMessage', name: 'Error', render: (m) => m.errorMessage || '—' }]} /></Panel>}
-        {d?.automation && <Panel title="Failed automations, 30 days"><PlainTable rows={d.automation} empty="None." columns={[{ key: 'triggerEvent', name: 'Trigger' }, { key: 'status', name: 'Result', render: (m) => <Status value={m.status} /> }, { key: 'failureCode', name: 'Code' }, { key: 'createdAt', name: 'When', render: (m) => when(m.createdAt) }]} /></Panel>}
         {d?.tasks && <Panel title="Task counts by priority"><Bars items={d.tasks.map((t: any) => ({ name: label(t.priority), value: t._count }))} /></Panel>}
       </LoadState>
     </Drawer>
@@ -381,13 +380,13 @@ export function AuditPage() {
 
 export function JobsPage() {
   const me = useAdminAccess();
-  const [kind, setKind] = useState<'OUTBOX' | 'PAYMENT_WEBHOOK' | 'AUTOMATION' | 'REPORT'>('OUTBOX');
+  const [kind, setKind] = useState<'OUTBOX' | 'PAYMENT_WEBHOOK' | 'REPORT'>('OUTBOX');
   const [retry, setRetry] = useState<Row | null>(null);
   const [key, setKey] = useState(0);
   return (
     <>
-      <PageHeader title="Background Jobs" hint="Only work that is safe to repeat can be retried. Automations and reports may already have acted, so they cannot." />
-      <div className="mb-4"><Tabs tabs={[['OUTBOX', 'Event queue'], ['PAYMENT_WEBHOOK', 'Payment webhooks'], ['AUTOMATION', 'Automations'], ['REPORT', 'Scheduled reports']]} value={kind} onChange={setKind} /></div>
+      <PageHeader title="Background Jobs" hint="Only work that is safe to repeat can be retried. Scheduled reports may already have been sent, so they cannot." />
+      <div className="mb-4"><Tabs tabs={[['OUTBOX', 'Event queue'], ['PAYMENT_WEBHOOK', 'Payment webhooks'], ['REPORT', 'Scheduled reports']]} value={kind} onChange={setKind} /></div>
       <DataTable key={kind} path="/jobs" searchable={false} params={{ type: kind }} reloadKey={key} empty="No failed jobs." columns={[{ key: 'name', name: 'Job' }, { key: 'status', name: 'Status', render: (j) => <Status value={j.status} /> }, { key: 'attempts', name: 'Attempts', right: true }, { key: 'error', name: 'Error', render: (j) => <span className="line-clamp-2 whitespace-normal">{j.error || '—'}</span> }, { key: 'createdAt', name: 'Created', render: (j) => when(j.createdAt) }, { key: 'x', name: 'Actions', render: (j) => (j.retryable && me.can('jobs.manage') ? <Button size="sm" variant="ghost" onClick={() => setRetry(j)}>Retry</Button> : '—') }]} />
       {retry && <ActionDialog title={`Retry ${retry.name}`} confirm="Retry" onClose={() => setRetry(null)} onConfirm={async (reason) => { await adminSend('POST', `/jobs/${retry.kind}/${retry.id}/retry`, { reason }); setKey(key + 1); }} />}
     </>

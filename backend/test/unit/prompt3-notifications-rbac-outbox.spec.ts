@@ -59,14 +59,13 @@ describe('Prompt 3: Notification Event Aliases, Privacy Intersections, & Outbox 
     it('marks workload-threshold and permission-change descriptors dormant while keeping real-feature AI & workflow keys active', () => {
       const workload = CORE_NOTIFICATION_EVENTS.find((e) => e.eventKey === 'department.workload.exceeded');
       const permChanged = CORE_NOTIFICATION_EVENTS.find((e) => e.eventKey === 'workspace.permission.changed');
-      const automationFailed = CORE_NOTIFICATION_EVENTS.find((e) => e.eventKey === 'automation.failed');
       const clientAccepted = CORE_NOTIFICATION_EVENTS.find((e) => e.eventKey === 'client.invitation.accepted');
       const clientTaskReq = CORE_NOTIFICATION_EVENTS.find((e) => e.eventKey === 'task.client_request.created');
       const aiWarn = CORE_NOTIFICATION_EVENTS.find((e) => e.eventKey === 'ai.usage_warning');
 
       expect(workload?.isImplemented).toBe(false);
       expect(permChanged?.isImplemented).toBe(false);
-      expect(automationFailed?.isImplemented).toBe(true);
+      expect(CORE_NOTIFICATION_EVENTS.find((e) => e.eventKey === 'automation.message')?.isImplemented).toBe(true);
       expect(clientAccepted?.isImplemented).toBe(true);
       expect(clientTaskReq?.isImplemented).toBe(true);
       expect(aiWarn?.isImplemented).not.toBe(false);

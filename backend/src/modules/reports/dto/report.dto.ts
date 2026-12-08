@@ -22,7 +22,6 @@ export enum ReportCategory {
   TIME_TRACKING = 'TIME_TRACKING',
   TIME_LOG = 'TIME_LOG',
   APPROVAL = 'APPROVAL',
-  AUTOMATION = 'AUTOMATION',
   CUSTOM = 'CUSTOM',
 }
 

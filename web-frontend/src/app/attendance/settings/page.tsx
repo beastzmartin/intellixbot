@@ -1103,9 +1103,6 @@ export default function AttendanceSettingsPage() {
                 </label>
               </div>
               <div className="flex flex-wrap gap-2">
-                <Link href="/automations">
-                  <Button type="button" size="sm" variant="secondary">Open Automation Studio</Button>
-                </Link>
                 <Link href="/billing?tab=wallet">
                   <Button type="button" size="sm" variant="secondary">Spend & Channel Wallet Caps</Button>
                 </Link>
