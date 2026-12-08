@@ -8008,6 +8008,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/notifications/provider-capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What each notification provider supports (channels, owner scopes, reported statuses, blocked capabilities). Static; no secrets or workspace state. */
+        get: operations["NotificationsController_getProviderCapabilities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/notifications/unread-by-workspace": {
         parameters: {
             query?: never;
@@ -24401,6 +24418,23 @@ export interface paths {
             cookie?: never;
         };
         get: operations["PlatformAiControlController_errors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/ai/control/alerts/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Open AI alerts and how many are critical (sidebar badge) */
+        get: operations["PlatformAiControlController_alertSummary"];
         put?: never;
         post?: never;
         delete?: never;
@@ -44826,6 +44860,23 @@ export interface operations {
             query: {
                 workspaceId: string;
             };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    NotificationsController_getProviderCapabilities: {
+        parameters: {
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -70120,6 +70171,23 @@ export interface operations {
         };
     };
     PlatformAiControlController_errors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAiControlController_alertSummary: {
         parameters: {
             query?: never;
             header?: never;

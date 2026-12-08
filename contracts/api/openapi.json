@@ -71112,10 +71112,6 @@
       "description": "WhatsApp OTP login, verification, token rotation, and multi-device sessions"
     },
     {
-      "name": "Account Security",
-      "description": "Login methods, password, two-factor authentication, step-up, and security activity"
-    },
-    {
       "name": "User Profile & Onboarding",
       "description": "Authenticated user profile and onboarding setup"
     },
@@ -71182,6 +71178,14 @@
     {
       "name": "Time Tracking",
       "description": "Server-authoritative timer tracking and manual logs"
+    },
+    {
+      "name": "Workload Management",
+      "description": "Team workload balance, criteria thresholds, and capacity planning"
+    },
+    {
+      "name": "Task Settings",
+      "description": "Centralized hierarchical workspace task configuration engine"
     },
     {
       "name": "Productivity & Views",
