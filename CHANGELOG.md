@@ -562,6 +562,13 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ### Fixed (Mobile Parts 1–2, 2026-12-03)
 - Parts 1–2 moved into the repository and rebound to the contract: double `/api/v1` prefix, request/response shapes, refresh parsing, step-up and phone-gate endpoints, onboarding gate no longer fails open or submits empty steps, provider discovery fails closed, branding `logoUrl`, type errors, package configuration and exact dependency pins.
+### Added (AI gap closure, 2026-12-03)
+- Separate AI switches for description improvement and for subtasks/checklists in the Task Creator; one switch for voice transcription across Tasks, Ideas and Reports; one for AI Business Insights.
+- Platform AI alerts from live requests (rejected key, exhausted OpenRouter credit, outages), e-mailed to platform administrators with AI access, with an open-alert count in the Super Admin sidebar and settings for the e-mails and the outage threshold.
+- Live refresh of the AI overview, usage, request log and the workspace AI usage & billing page while they are open.
+
+### Changed (AI gap closure, 2026-12-03)
+- Task help requests are recorded as `tasks.ai_assist.improve` or `tasks.ai_assist.breakdown`; rules for `tasks.ai_assist` still apply to both.
 
 ### Added (AI Pricing & Billing, 2026-12-03)
 - AI pricing: markup, fee per successful request and feature-specific rates, platform-wide and per workspace; every charge stored on the request and in the ledger with the rule it used.

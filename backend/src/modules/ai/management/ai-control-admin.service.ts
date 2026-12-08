@@ -10,7 +10,13 @@ import { PrismaService } from '../../../core/database/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { PlatformActor, PlatformAuditService } from '../../saas/core/platform-audit.service';
-import { FEATURE_KEY_PATTERN, featureKind, MODEL_ID_PATTERN } from '../core/ai.constants';
+import {
+  AI_FEATURE_SETS,
+  FEATURE_KEY_PATTERN,
+  featureKind,
+  featureMatches,
+  MODEL_ID_PATTERN,
+} from '../core/ai.constants';
 import { AiCatalogService } from '../services/ai-catalog.service';
 import { AiEngineService } from '../services/ai-engine.service';
 import { AiSettingsService, normalizePlatformConfig } from '../services/ai-settings.service';
@@ -471,7 +477,8 @@ export class AiControlAdminService {
       input.metric === 'AUDIO_MINUTES' &&
       input.featureRule &&
       input.featureRule !== '*' &&
-      featureKind(`${input.featureRule}.x_voice`) !== 'TRANSCRIPTION'
+      (AI_FEATURE_SETS[input.featureRule]?.kind ?? featureKind(`${input.featureRule}.x_voice`)) !==
+        'TRANSCRIPTION'
     )
       throw bad('Audio minutes only count speech-to-text use.', 'metric');
     return {
@@ -615,7 +622,9 @@ export class AiControlAdminService {
   async saveRoute(actor: PlatformActor, feature: string, input: RouteInput, reason: string) {
     if (!FEATURE_KEY_PATTERN.test(feature) && !/^[a-z][a-z0-9_]*$/.test(feature))
       throw bad('Unknown feature.', 'feature');
-    const kind = featureKind(feature.includes('.') ? feature : `${feature}.x`);
+    const kind =
+      AI_FEATURE_SETS[feature]?.kind ??
+      featureKind(feature.includes('.') ? feature : `${feature}.x`);
     const models = [input.primaryModel, ...(input.fallbackModels || [])].filter((m): m is string =>
       Boolean(m),
     );
@@ -1298,32 +1307,32 @@ export class AiControlAdminService {
       platformEnabled: platform.enabled,
       planCode: ent.planCode,
       planAllowed,
-      features: featureCatalog().map((g) => ({
-        ...g,
-        features: g.features.map((f) => {
-          const p = decideFeature(platformRules, [], wsSubject, f.key);
-          const platformOff = platform.disabledFeatures.some(
-            (r) => f.key === r || f.key.startsWith(`${r}.`),
-          );
-          return {
-            ...f,
-            platformAllowed: p.allowed && !platformOff && platform.enabled && planAllowed,
-            platformReason: !platform.enabled
-              ? 'AI is switched off on the platform.'
-              : !planAllowed
-                ? 'Not included in your plan.'
-                : platformOff || !p.allowed
-                  ? `Not available for ${p.rule ? describeScope(p.rule) : 'this workspace'}.`
-                  : null,
-            workspaceRules: wsRules.filter(
-              (r) =>
-                r.featureRule === '*' ||
-                f.key === r.featureRule ||
-                f.key.startsWith(`${r.featureRule}.`),
-            ),
-          };
-        }),
-      })),
+      features: featureCatalog()
+        .filter((g) => !g.crossGroup)
+        .map((g) => ({
+          ...g,
+          features: g.features.map((f) => {
+            const p = decideFeature(platformRules, [], wsSubject, f.key);
+            const platformOff = platform.disabledFeatures.some((r) => featureMatches(r, f.key));
+            return {
+              ...f,
+              platformAllowed: p.allowed && !platformOff && platform.enabled && planAllowed,
+              platformReason: !platform.enabled
+                ? 'AI is switched off on the platform.'
+                : !planAllowed
+                  ? 'Not included in your plan.'
+                  : platformOff || !p.allowed
+                    ? `Not available for ${p.rule ? describeScope(p.rule) : 'this workspace'}.`
+                    : null,
+              workspaceRules: wsRules.filter(
+                (r) =>
+                  r.featureRule === '*' ||
+                  f.key === r.featureRule ||
+                  f.key.startsWith(`${r.featureRule}.`),
+              ),
+            };
+          }),
+        })),
       rules: await this.listPolicies('WORKSPACE', workspaceId),
       limits: await this.listLimits('WORKSPACE', workspaceId),
       platformLimits: (await this.store.limits(workspaceId))

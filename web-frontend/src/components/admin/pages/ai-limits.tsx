@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/Button';
 import { useAdminAccess } from '@/components/admin/AdminShell';
 import { ActionDialog, Check, Choice, Drawer, Field, LoadState, PageHeader, Panel, PlainTable, Status, adminSend, useAdmin } from '@/components/admin/kit';
 import { label, money, queryString, when } from '@/lib/admin/format';
-import { AI, FEATURE_RULE_LABEL, KeyValue, adminDelete, inr, newKey, usd } from '@/components/admin/ai/shared';
+import { AI, FEATURE_RULE_LABEL, KeyValue, adminDelete, featureRuleOptions, inr, newKey, usd } from '@/components/admin/ai/shared';
 import { LIMIT_METRICS, LIMIT_PERIODS, BILLING_MODES, limitPayload, limitUnit, modeLabel, periodWord, ratesToText, textToRates } from '@/lib/admin/ai-control';
 
 export const METRICS = LIMIT_METRICS;
@@ -88,7 +88,7 @@ export function LimitForm({ value, onChange, catalog, plans, owner, roles, membe
     owner === 'PLATFORM'
       ? [['GLOBAL', 'Each workspace'], ['PLAN', 'Workspaces on a plan'], ['WORKSPACE', 'One workspace'], ['ROLE', 'A role'], ['USER', 'One person']]
       : [['WORKSPACE', 'This workspace'], ['ROLE', 'A role'], ['USER', 'One member']];
-  const featureOptions: Array<[string, string]> = [['', 'All AI features'], ...catalog.flatMap((g: any) => [[g.key, `${g.label} (all)`] as [string, string], ...g.features.map((f: any) => [f.key, `${g.label} · ${f.label}`] as [string, string])])];
+  const featureOptions = featureRuleOptions(catalog, ['', 'All AI features']);
   const perMemberChoice = value.scopeType === 'GLOBAL' || value.scopeType === 'PLAN' || value.scopeType === 'WORKSPACE';
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

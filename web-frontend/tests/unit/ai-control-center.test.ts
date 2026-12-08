@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inr, lastDays, limitPayload, usd } from '../../src/lib/admin/ai-control.ts';
+import { featureRuleOptions, inr, lastDays, limitPayload, usd } from '../../src/lib/admin/ai-control.ts';
 
 test('usd shows sub-cent AI costs with enough digits', () => {
   assert.equal(usd(0), '$0.00');
@@ -34,4 +34,21 @@ test('limitPayload shapes the form for the API', () => {
   assert.equal(g.enforcement, 'SOFT');
   assert.equal(g.alertAtPct, 80);
   assert.equal(g.isActive, false);
+});
+
+test('feature rule choices list a cross-group switch once, without repeating its members', () => {
+  const opts = featureRuleOptions(
+    [
+      { key: 'tasks', label: 'AI Task Creator', features: [{ key: 'tasks.ai_voice', label: 'Voice notes for tasks' }] },
+      { key: 'voice', label: 'Voice transcription', crossGroup: true, features: [{ key: 'tasks.ai_voice', label: 'Voice notes for tasks' }] },
+    ],
+    ['*', 'All AI features'],
+  );
+  assert.deepEqual(opts, [
+    ['*', 'All AI features'],
+    ['tasks', 'AI Task Creator (all)'],
+    ['tasks.ai_voice', 'AI Task Creator · Voice notes for tasks'],
+    ['voice', 'Voice transcription (every group)'],
+  ]);
+  assert.equal(new Set(opts.map((o) => o[0])).size, opts.length);
 });

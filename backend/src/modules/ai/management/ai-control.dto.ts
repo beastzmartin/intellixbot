@@ -64,6 +64,8 @@ export class ControlSettingsDto extends ReasonDto {
   budgetAlertPercents?: number[];
   @IsOptional() @IsNumber() @Min(0) @Max(1000000) lowCreditUsd?: number;
   @IsOptional() @IsNumber() @Min(0) @Max(1000000) providerLowCreditUsd?: number;
+  @IsOptional() @IsBoolean() adminAlertEmails?: boolean;
+  @IsOptional() @IsInt() @Min(2) @Max(1000) providerFailureThreshold?: number;
   @IsOptional() @ValidateNested() @Type(() => PrivacyDto) privacy?: PrivacyDto;
   @IsOptional() @IsNumber() @Min(0) @Max(100) fixedFeeUsd?: number;
   /** { "<feature or group>": rate in basis points } (10 000 = 1×). */

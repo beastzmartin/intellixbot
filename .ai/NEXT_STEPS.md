@@ -327,6 +327,10 @@
 2. Supply a staging origin + approved QA accounts (Personal; two workspaces with different grants; restricted guest/client; pending invitation; no workspace) and run `npm run test:integration` (MOB3-006).
 3. Backend contract fixes: unique operationIds (MOB3-002), `workspaceId` on `SwitchWorkspaceDto` (MOB3-003), optional People params and response schemas (MOB3-005), field selection on pending invitations (MOB3-007); consider an organization effective-permissions read (MOB3-004).
 4. Part 2 gaps: native onboarding steps and registration (MOB2-001).
+## AI gap closure complete (2026-12-03)
+1. Review and commit the worktree `/Users/muzammil/Documents/tms-ai-gaps` on `feat/ai-phase`, then merge `feat/ai-phase` into `feat/mobile-app` or `main` as planned.
+2. With a real OpenRouter key and e-mail provider (AICC-001, AIG-001): break the key once and confirm the alert e-mail and the sidebar count.
+3. Decide per plan whether voice transcription and AI Business Insights are included (Feature management → Voice transcription / AI Business Insights).
 
 ## AI Pricing & Billing Complete (2026-12-03)
 1. With a real OpenRouter key (AICC-001): run Testing & diagnostics, then compare a month of provider spend on Usage & analytics with OpenRouter's activity page.

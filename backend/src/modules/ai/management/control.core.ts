@@ -7,7 +7,13 @@
  * - Redaction of previews kept for diagnostics.
  * - Exchange-rate conversion for USD → INR reporting.
  */
-import { AI_FEATURE_GROUPS, featureMatches, NANOS_PER_USD } from '../core/ai.constants';
+import {
+  AI_FEATURE_GROUPS,
+  AI_FEATURE_SETS,
+  featureMatches,
+  featureSetMembers,
+  NANOS_PER_USD,
+} from '../core/ai.constants';
 
 // ---- feature policies ----------------------------------------------------------------------------------------
 
@@ -137,11 +143,24 @@ export function describeScope(r: Pick<PolicyRule, 'scopeType' | 'scopeId'>): str
 
 /** Every feature people can switch, grouped, including future features added to AI_FEATURE_GROUPS. */
 export function featureCatalog() {
-  return Object.entries(AI_FEATURE_GROUPS).map(([key, g]) => ({
-    key,
-    label: g.label,
-    features: Object.entries(g.features).map(([fk, label]) => ({ key: fk, label })),
-  }));
+  const labels = Object.fromEntries(
+    Object.values(AI_FEATURE_GROUPS).flatMap((g) => Object.entries(g.features)),
+  );
+  return [
+    ...Object.entries(AI_FEATURE_GROUPS).map(([key, g]) => ({
+      key,
+      label: g.label,
+      crossGroup: false,
+      features: Object.entries(g.features).map(([fk, label]) => ({ key: fk, label })),
+    })),
+    // Switches across groups: one rule turns off every member, wherever it lives
+    ...Object.entries(AI_FEATURE_SETS).map(([key, set]) => ({
+      key,
+      label: set.label,
+      crossGroup: true,
+      features: featureSetMembers(key).map((fk) => ({ key: fk, label: labels[fk] || fk })),
+    })),
+  ];
 }
 
 /** The module (entitlement key) a feature group belongs to, used by MODULE rules' defaults and the UI. */
@@ -507,6 +526,10 @@ export interface AiControlConfig {
   lowCreditUsd: number;
   /** Warn when the OpenRouter key's remaining limit falls below this many USD. */
   providerLowCreditUsd: number;
+  /** E-mail platform administrators with AI access about key, credit, outage and model alerts. */
+  adminAlertEmails: boolean;
+  /** Failed platform-key requests in 15 minutes (at least half of them) that raise an outage alert. */
+  providerFailureThreshold: number;
   privacy: {
     /** Keep redacted previews of input and output for diagnostics. Off by default. */
     storePreviews: boolean;
@@ -525,6 +548,8 @@ export const DEFAULT_CONTROL_CONFIG: AiControlConfig = {
   budgetAlertPercents: [80, 100],
   lowCreditUsd: 1,
   providerLowCreditUsd: 5,
+  adminAlertEmails: true,
+  providerFailureThreshold: 5,
   privacy: {
     storePreviews: false,
     previewChars: 400,
@@ -580,6 +605,11 @@ export function normalizeControlConfig(raw: Record<string, unknown>): AiControlC
     budgetAlertPercents: percents,
     lowCreditUsd: clamp(raw.lowCreditUsd, d.lowCreditUsd, 0, 1_000_000),
     providerLowCreditUsd: clamp(raw.providerLowCreditUsd, d.providerLowCreditUsd, 0, 1_000_000),
+    adminAlertEmails:
+      typeof raw.adminAlertEmails === 'boolean' ? raw.adminAlertEmails : d.adminAlertEmails,
+    providerFailureThreshold: Math.round(
+      clamp(raw.providerFailureThreshold, d.providerFailureThreshold, 2, 1_000),
+    ),
     privacy: {
       storePreviews:
         typeof p.storePreviews === 'boolean' ? p.storePreviews : d.privacy.storePreviews,

@@ -278,6 +278,16 @@ export function draftSchema(catalog: DraftCatalog, maxTasks: number): JsonSchema
   };
 }
 
+// ---- features ---------------------------------------------------------------------------------------------
+
+/** Feature keys of the AI Task Creator; each can be switched off and limited on its own. */
+export const TASK_AI_FEATURES = {
+  draft: 'tasks.ai_draft',
+  voice: 'tasks.ai_voice',
+  improve: 'tasks.ai_assist.improve',
+  breakdown: 'tasks.ai_assist.breakdown',
+} as const;
+
 // ---- prompt -----------------------------------------------------------------------------------------------
 
 export const DRAFT_TEMPLATE: PromptTemplate = {

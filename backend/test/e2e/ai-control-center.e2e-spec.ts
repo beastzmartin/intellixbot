@@ -41,6 +41,7 @@ const KEY_2 = 'sk-or-v1-control-key-two-5678';
 
 // ---- OpenRouter stand-in ---------------------------------------------------------------------------------------
 const platformSent: Array<{ to: string; template: string; text: string }> = [];
+const emailsSent: Array<{ to: string; subject: string }> = [];
 type OrCall = { path: string; auth: string; body: any };
 const or = {
   calls: [] as OrCall[],
@@ -186,6 +187,7 @@ const stub = http.createServer((req, res) => {
       return respond();
     }
     const j = b ? JSON.parse(b) : {};
+    if (j.subject && j.to) emailsSent.push({ to: String(j.to), subject: String(j.subject) });
     if (j.messaging_product) {
       platformSent.push({
         to: `+${j.to}`,
@@ -1679,6 +1681,200 @@ describe('AI Management & Control Center (PostgreSQL)', () => {
       expect(o.key.configured).toBe(true);
       expect(o.monthToDate.requests).toBe(await prisma.aiRequest.count());
       expect(o.usdInrRate.rate).toBe(90);
+    });
+  });
+
+  // ==============================================================================================================
+  describe('cross-group switches and provider alerts', () => {
+    afterAll(async () => {
+      VALID.add(KEY_1);
+      VALID.add(KEY_2);
+      or.fail.clear();
+      await clearControl();
+      await platformSettings({ maxRetries: 2 });
+    });
+
+    it('splits task help into description improvement and subtasks/checklists, each switchable', async () => {
+      const T = `/workspaces/${a.ws}/tasks/ai`;
+      const ctx = await ok(call('get', `${T}/context`, a.token));
+      expect(Object.keys(ctx.features).sort()).toEqual(['breakdown', 'draft', 'improve', 'voice']);
+      expect(Object.values(ctx.features).every((f: any) => f.available)).toBe(true);
+      await ok(
+        call('put', `${C}/policies`, owner.token, {
+          featureRule: 'tasks.ai_assist.breakdown',
+          scopeType: 'GLOBAL',
+          effect: 'DENY',
+          reason: REASON,
+        }),
+      );
+      const after = await ok(call('get', `${T}/context`, a.token));
+      expect(after.features.breakdown.available).toBe(false);
+      expect(after.features.improve.available).toBe(true);
+      expect(after.available).toBe(true);
+      expect(
+        await err(call('post', `${T}/assist`, a.token, { action: 'checklist', title: 'Launch' })),
+      ).toEqual([403, 'AI_DISABLED']);
+      const improved = await ok(
+        call('post', `${T}/assist`, a.token, { action: 'improve', text: 'call bank tmrw' }),
+      );
+      expect(improved.text).toContain('Answer from');
+      expect((await last({ workspaceId: a.ws, status: 'SUCCESS' })).feature).toBe(
+        'tasks.ai_assist.improve',
+      );
+      // A rule written before the split still covers both parts
+      await prisma.aiFeaturePolicy.deleteMany();
+      await ok(
+        call('put', `${C}/policies`, owner.token, {
+          featureRule: 'tasks.ai_assist',
+          scopeType: 'GLOBAL',
+          effect: 'DENY',
+          reason: REASON,
+        }),
+      );
+      expect(
+        await err(call('post', `${T}/assist`, a.token, { action: 'improve', text: 'x y' })),
+      ).toEqual([403, 'AI_DISABLED']);
+      await prisma.aiFeaturePolicy.deleteMany();
+    });
+
+    it('turns voice transcription off in every module with one rule, and insights apart from reports', async () => {
+      const routes = await ok(call('get', `${C}/routes`, owner.token));
+      const voice = routes.features.find((g: any) => g.key === 'voice');
+      expect(voice.crossGroup).toBe(true);
+      expect(voice.features.map((f: any) => f.key).sort()).toEqual([
+        'ideas.ai_voice',
+        'reports.ai_voice',
+        'tasks.ai_voice',
+      ]);
+      expect(
+        routes.features.find((g: any) => g.key === 'insights').features.map((f: any) => f.key),
+      ).toEqual(['reports.ai_summary', 'reports.ai_analysis']);
+      await ok(
+        call('put', `${C}/policies`, owner.token, {
+          featureRule: 'voice',
+          scopeType: 'GLOBAL',
+          effect: 'DENY',
+          reason: REASON,
+        }),
+      );
+      await ok(
+        call('put', `${C}/policies`, owner.token, {
+          featureRule: 'insights',
+          scopeType: 'GLOBAL',
+          effect: 'DENY',
+          reason: REASON,
+        }),
+      );
+      const ex = await ok(
+        call('get', `${C}/explain?workspaceId=${a.ws}&userId=${a.userId}`, owner.token),
+      );
+      const state = Object.fromEntries(
+        ex.features.flatMap((g: any) => g.features.map((f: any) => [f.key, f.allowedByPolicy])),
+      );
+      expect(state['tasks.ai_voice']).toBe(false);
+      expect(state['ideas.ai_voice']).toBe(false);
+      expect(state['reports.ai_voice']).toBe(false);
+      expect(state['reports.ai_summary']).toBe(false);
+      expect(state['reports.ai_analysis']).toBe(false);
+      expect(state['tasks.ai_draft']).toBe(true);
+      expect(state['reports.ai_builder']).toBe(true);
+      expect(state['ideas.ai_structure']).toBe(true);
+      const ideas = await ok(call('get', `/workspaces/${a.ws}/ai/ideas/context`, a.token));
+      expect(ideas.features.voice.available).toBe(false);
+      expect(ideas.features.structure.available).toBe(true);
+      expect(
+        await err(
+          call('post', `/workspaces/${a.ws}/tasks/ai/transcribe`, a.token, {
+            audioBase64: pcmWav(1).toString('base64'),
+          }),
+        ),
+      ).toEqual([403, 'AI_DISABLED']);
+      // A feature rule is more specific than the cross-group switch
+      await ok(
+        call('put', `${C}/policies`, owner.token, {
+          featureRule: 'ideas.ai_voice',
+          scopeType: 'GLOBAL',
+          effect: 'ALLOW',
+          reason: REASON,
+        }),
+      );
+      const ideas2 = await ok(call('get', `/workspaces/${a.ws}/ai/ideas/context`, a.token));
+      expect(ideas2.features.voice.available).toBe(true);
+      // The workspace's read-only list shows each feature once, without the cross-group switches
+      const overview = await ok(call('get', `/workspaces/${a.ws}/ai/billing`, a.token));
+      const keys = overview.features.flatMap((g: any) => g.features.map((f: any) => f.key));
+      expect(new Set(keys).size).toBe(keys.length);
+      expect(overview.features.map((g: any) => g.key)).not.toContain('voice');
+      await prisma.aiFeaturePolicy.deleteMany();
+    });
+
+    it('raises a key alert from a live request, e-mails AI administrators and clears it on the next success', async () => {
+      await prisma.user.update({ where: { id: owner.userId }, data: { email: 'pat@ops.test' } });
+      await prisma.aiAlert.deleteMany({ where: { workspaceId: null } });
+      emailsSent.length = 0;
+      VALID.clear();
+      expect((await err(gen(a.ws, a.token)))[1]).toBe('AI_KEY_INVALID');
+      VALID.add(KEY_1);
+      VALID.add(KEY_2);
+      const alert = await prisma.aiAlert.findUniqueOrThrow({
+        where: { dedupeKey: 'key:platform' },
+      });
+      expect(alert).toMatchObject({ kind: 'KEY_PROBLEM', status: 'OPEN', severity: 'CRITICAL' });
+      expect(emailsSent).toEqual([
+        { to: 'pat@ops.test', subject: 'Intellix AI: OpenRouter rejects the platform key' },
+      ]);
+      const summary = await ok(call('get', `${C}/alerts/summary`, owner.token));
+      expect(summary.critical).toBeGreaterThanOrEqual(1);
+      expect((await err(call('get', `${C}/alerts/summary`, a.token)))[0]).toBe(403);
+      await ok(gen(a.ws, a.token));
+      expect(
+        (await prisma.aiAlert.findUniqueOrThrow({ where: { dedupeKey: 'key:platform' } })).status,
+      ).toBe('RESOLVED');
+      // Switched off: no e-mail for the next incident
+      await ok(
+        call('put', `${C}/settings`, owner.token, { adminAlertEmails: false, reason: REASON }),
+      );
+      emailsSent.length = 0;
+      VALID.clear();
+      await err(gen(a.ws, a.token));
+      VALID.add(KEY_1);
+      VALID.add(KEY_2);
+      expect(emailsSent).toEqual([]);
+      await ok(
+        call('put', `${C}/settings`, owner.token, { adminAlertEmails: true, reason: REASON }),
+      );
+      await ok(gen(a.ws, a.token));
+    });
+
+    it('raises one outage alert when most platform requests fail within 15 minutes', async () => {
+      // Earlier successes in this suite would hide an outage: move them out of the window
+      await prisma.aiRequest.updateMany({
+        where: { createdAt: { gte: new Date(Date.now() - 20 * 60_000) } },
+        data: { createdAt: new Date(Date.now() - 60 * 60_000) },
+      });
+      await prisma.aiAlert.deleteMany({ where: { dedupeKey: 'provider-failures' } });
+      await platformSettings({ maxRetries: 0 });
+      await ok(
+        call('put', `${C}/settings`, owner.token, { providerFailureThreshold: 2, reason: REASON }),
+      );
+      emailsSent.length = 0;
+      for (const m of ['openai/gpt-oss-20b', 'google/gemini-2.5-flash-lite', 'openai/gpt-4.1-nano'])
+        or.fail.set(m, [503, 503, 503, 503]);
+      await err(gen(a.ws, a.token));
+      expect(await prisma.aiAlert.count({ where: { dedupeKey: 'provider-failures' } })).toBe(0);
+      await err(gen(a.ws, a.token));
+      const outage = await prisma.aiAlert.findUniqueOrThrow({
+        where: { dedupeKey: 'provider-failures' },
+      });
+      expect(outage).toMatchObject({ kind: 'PROVIDER_FAILURES', status: 'OPEN' });
+      expect(outage.message).toMatch(/2 of 2 AI requests/);
+      expect(emailsSent.map((e) => e.subject)).toEqual(['Intellix AI: AI requests are failing']);
+      or.fail.clear();
+      await ok(gen(a.ws, a.token));
+      expect(
+        (await prisma.aiAlert.findUniqueOrThrow({ where: { dedupeKey: 'provider-failures' } }))
+          .status,
+      ).toBe('RESOLVED');
     });
   });
 });

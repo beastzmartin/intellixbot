@@ -179,3 +179,28 @@ forecast, redaction, CSV); E2E (in `ai-control-center.e2e-spec.ts`): charge form
 refund once and append-only ledger, postpaid billing and usage invoice with PDF, unlimited, credit request approval with
 invoice and notification, limit increase exemption, weekly input-token quota with reset time, CSV exports, forecast and
 trends, plus read-only refusals; web `ai-billing.test.ts`.
+
+---
+
+## 10. Feature switches, platform alerts and live usage (2026-12-03)
+
+**Switches.** The Task Creator has four features: `tasks.ai_draft`, `tasks.ai_voice`, `tasks.ai_assist.improve` (description
+improvement: improve, expand, shorten, grammar, translate) and `tasks.ai_assist.breakdown` (subtasks and checklists). A rule on
+`tasks.ai_assist` covers both help features. Two switches cut across groups: `voice` (every speech-to-text feature:
+`tasks.ai_voice`, `ideas.ai_voice`, `reports.ai_voice`, `audio.*`) and `insights` (`reports.ai_summary`, `reports.ai_analysis`).
+They work wherever a feature rule does (policies, limits, rates, routes, `disabledFeatures`), rank like a group, and lose to a rule
+on a single feature. The catalogue lists them after the groups with `crossGroup: true`; workspace views leave them out. The Task
+Creator context returns `features.{draft,voice,improve,breakdown}` and the dialog hides parts that are off.
+
+**Platform alerts.** Requests on the platform key report problems as they finish: `AI_KEY_INVALID` opens `KEY_PROBLEM`,
+`AI_PROVIDER_CREDITS` opens `PROVIDER_LOW_CREDITS`, and provider failures (unavailable, rate limited, rejected, model unavailable,
+timeout, network) open `PROVIDER_FAILURES` once at least `providerFailureThreshold` (default 5) requests failed in 15 minutes and
+they are at least half of the requests. A later success closes key and outage alerts. When a platform alert opens (or reopens),
+active platform administrators whose role has `ai.read` or `ai.manage` and who have an e-mail address get one e-mail through the
+transactional e-mail service (`adminAlertEmails`, default on; AI pricing & billing → Alerts and markup).
+`GET /platform/ai/control/alerts/summary` returns `{ open, critical }` for the sidebar count next to AI Overview.
+
+**Live usage.** While a tab is visible: AI overview, usage totals, daily spend, breakdowns, financials, open alerts and the request
+log refresh every 20 s; the sidebar count every 30 s; the workspace AI usage & billing page (summary, usage, activity, credit
+transactions) every 30 s. Hidden tabs do not poll; returning to a tab refreshes at once.
+

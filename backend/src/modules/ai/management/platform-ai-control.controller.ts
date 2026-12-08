@@ -655,6 +655,13 @@ export class PlatformAiControlController {
     return this.analytics.errors(q);
   }
 
+  @Get('alerts/summary')
+  @Can('ai.read')
+  @ApiOperation({ summary: 'Open AI alerts and how many are critical (sidebar badge)' })
+  alertSummary() {
+    return this.alerts.openSummary();
+  }
+
   @Get('alerts')
   @Can('ai.read')
   listAlerts(@Query() q: AlertsQueryDto) {

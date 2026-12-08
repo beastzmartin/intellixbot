@@ -560,10 +560,11 @@ describe('AI Task Creator (PostgreSQL)', () => {
       { title: 'Draft copy', priority: 'HIGH' },
       { title: 'Pick images', priority: 'MEDIUM' },
     ]);
-    const features = await prisma.aiRequest.findMany({
-      where: { workspaceId: a.ws, feature: 'tasks.ai_assist' },
-    });
-    expect(features).toHaveLength(4);
+    // Text help and list generation are recorded (and switched) as separate features
+    const count = (feature: string) =>
+      prisma.aiRequest.count({ where: { workspaceId: a.ws, feature } });
+    expect(await count('tasks.ai_assist.improve')).toBe(2);
+    expect(await count('tasks.ai_assist.breakdown')).toBe(2);
   });
 
   it('re-checks edited drafts on the server and never trusts ids from the browser', async () => {

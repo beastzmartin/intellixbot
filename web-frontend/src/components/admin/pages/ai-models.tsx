@@ -8,7 +8,7 @@ import { Notice } from '@/components/auth/AuthShell';
 import { useAdminAccess } from '@/components/admin/AdminShell';
 import { ActionDialog, Check, Choice, Drawer, Field, LoadState, PageHeader, Panel, PlainTable, Tabs, adminSend, useAdmin } from '@/components/admin/kit';
 import { label, queryString, when } from '@/lib/admin/format';
-import { AI, Dot, FEATURE_RULE_LABEL, adminDelete, ms, pct, usd } from '@/components/admin/ai/shared';
+import { AI, AiFeatureCatalog, Dot, FEATURE_RULE_LABEL, adminDelete, featureRuleOptions, ms, pct, usd } from '@/components/admin/ai/shared';
 import { VoiceSettings } from '@/components/admin/ai/VoiceSettings';
 
 const perM = (n: number | null | undefined) => (n === null || n === undefined ? '—' : `$${n.toLocaleString('en-US', { maximumFractionDigits: 3 })}`);
@@ -200,7 +200,7 @@ function Routes({ canManage }: { canManage: boolean }) {
           <p className="max-w-3xl text-sm text-muted-foreground">
             A route gives a feature its own primary and fallback models, a routing profile, price ceilings and provider rules. Features without a route use the defaults: <span className="font-mono text-xs">{data.defaults.text.join(' → ')}</span>.
           </p>
-          {data.features.map((g: any) => (
+          {data.features.filter((g: any) => !g.crossGroup).map((g: any) => (
             <Panel key={g.key} title={g.label}>
               <PlainTable
                 onRow={canManage ? (r) => setEdit({ feature: r.key, label: r.label, route: r.route }) : undefined}
@@ -387,7 +387,7 @@ export function AiFeatureControlsPage() {
   const [removing, setRemoving] = useState<any | null>(null);
   const [kill, setKill] = useState(false);
   const [explain, setExplain] = useState(false);
-  const catalog = routes.data?.features as Array<{ key: string; label: string; features: Array<{ key: string; label: string }> }> | undefined;
+  const catalog = routes.data?.features as AiFeatureCatalog | undefined;
   const rulesFor = (key: string) => (policies.data || []).filter((p) => p.featureRule === key);
   const enabled = overview.data?.enabled;
   return (
@@ -431,6 +431,11 @@ export function AiFeatureControlsPage() {
                   <RuleList plans={plans.data || []} rules={rulesFor(g.key)} onRemove={can('ai.manage') ? setRemoving : undefined} />
                 </div>
               )}
+              {g.crossGroup ? (
+                <p className="text-sm text-muted-foreground">
+                  One switch across groups. A group rule here covers {g.features.map((f) => f.label.toLowerCase()).join(', ') || 'no features yet'}; a rule on a single feature still decides for that feature.
+                </p>
+              ) : (
               <ul className="divide-y divide-border">
                 {g.features.map((f) => {
                   const rules = rulesFor(f.key);
@@ -452,6 +457,7 @@ export function AiFeatureControlsPage() {
                   );
                 })}
               </ul>
+              )}
             </Panel>
           ))}
         </div>
@@ -509,7 +515,7 @@ function RuleList({ rules, onRemove, plans = [] }: { rules: any[]; onRemove?: (r
   );
 }
 
-function RuleDialog({ initial, catalog, plans, onClose, onSaved }: { initial: string; catalog: Array<{ key: string; label: string; features: Array<{ key: string; label: string }> }>; plans: any[]; onClose: () => void; onSaved: () => void }) {
+function RuleDialog({ initial, catalog, plans, onClose, onSaved }: { initial: string; catalog: AiFeatureCatalog; plans: any[]; onClose: () => void; onSaved: () => void }) {
   const [featureRule, setFeatureRule] = useState(initial);
   const [scopeType, setScopeType] = useState('PLAN');
   const [scopeId, setScopeId] = useState('');
@@ -517,7 +523,7 @@ function RuleDialog({ initial, catalog, plans, onClose, onSaved }: { initial: st
   const [note, setNote] = useState('');
   const workspaces = useAdmin<any>(scopeType === 'WORKSPACE' ? '/workspaces?limit=100' : null);
   const featureOptions = useMemo<Array<[string, string]>>(
-    () => [['*', 'All AI features'], ...catalog.flatMap((g) => [[g.key, `${g.label} (all)`] as [string, string], ...g.features.map((f) => [f.key, `${g.label} · ${f.label}`] as [string, string])])],
+    () => featureRuleOptions(catalog, ['*', 'All AI features']),
     [catalog],
   );
   const ROLES: Array<[string, string]> = [['OWNER', 'Owner'], ['ADMIN', 'Admin'], ['MANAGER', 'Manager'], ['DEPARTMENT_HEAD', 'Department head'], ['PROJECT_MANAGER', 'Project manager'], ['HR_MANAGER', 'HR manager'], ['MEMBER', 'Member']];

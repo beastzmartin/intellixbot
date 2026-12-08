@@ -47,9 +47,16 @@ export interface TaskDraft {
   warnings: DraftWarning[];
 }
 
+export interface AiFeatureState {
+  available: boolean;
+  reason: string | null;
+}
+
 export interface AiTaskContext {
   available: boolean;
   reason: string | null;
+  /** Each part can be switched off on its own by the platform. Missing on older servers: treat as available. */
+  features?: Partial<Record<'draft' | 'voice' | 'improve' | 'breakdown', AiFeatureState>>;
   timezone: string;
   today: string;
   defaultDueTime: string;

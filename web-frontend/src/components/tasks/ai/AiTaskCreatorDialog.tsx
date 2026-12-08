@@ -320,6 +320,7 @@ export function AiTaskCreatorDialog({ isOpen, onClose, workspaceId, defaultProje
               <p className="mt-1 text-[11px] text-muted-foreground">English, Hindi and Hinglish all work. Ctrl + Enter to draft.</p>
             </div>
 
+            {ctx.features?.voice?.available !== false && (
             <VoiceCapture
               workspaceId={workspaceId!}
               maxSeconds={ctx.limits.maxAudioSeconds}
@@ -330,6 +331,7 @@ export function AiTaskCreatorDialog({ isOpen, onClose, workspaceId, defaultProje
                 setTimeout(() => textRef.current?.focus(), 0);
               }}
             />
+            )}
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div>

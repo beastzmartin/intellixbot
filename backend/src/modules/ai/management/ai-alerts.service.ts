@@ -1,7 +1,11 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
+import { EmailService } from '../../invitations/services/email.service';
 import { MeteringService } from '../../saas/core/metering.service';
+import { permissionsOf } from '../../saas/platform/platform-admin.guard';
+import { AiControlStore } from './ai-control-store.service';
 
 /** Workspace alerts that also reach the workspace owner through the notification system. */
 const NOTIFY: Partial<Record<AiAlertKind, string>> = {
@@ -22,7 +26,16 @@ export type AiAlertKind =
   | 'QUOTA_REACHED'
   | 'MODEL_UNAVAILABLE'
   | 'KEY_PROBLEM'
-  | 'PROVIDER_LOW_CREDITS';
+  | 'PROVIDER_LOW_CREDITS'
+  | 'PROVIDER_FAILURES';
+
+/** Platform alerts about the AI service itself; platform administrators with AI access are e-mailed. */
+export const PLATFORM_ALERT_SUBJECTS: Partial<Record<AiAlertKind, string>> = {
+  KEY_PROBLEM: 'OpenRouter rejects the platform key',
+  PROVIDER_LOW_CREDITS: 'OpenRouter credit is running out',
+  PROVIDER_FAILURES: 'AI requests are failing',
+  MODEL_UNAVAILABLE: 'An AI model in use is no longer available',
+};
 
 export interface RaiseAlert {
   kind: AiAlertKind;
@@ -42,7 +55,62 @@ export class AiAlertsService {
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly metering?: MeteringService,
+    @Optional() private readonly store?: AiControlStore,
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
+
+  /** The transactional e-mail sender, looked up lazily so the AI module does not import Invitations. */
+  private email(): EmailService | null {
+    try {
+      return this.moduleRef?.get(EmailService, { strict: false }) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Active platform administrators whose role can see AI (`ai.read` or `ai.manage`), with an e-mail address. */
+  async platformRecipients(): Promise<Array<{ userId: string; email: string }>> {
+    const admins = await this.prisma.platformAdmin.findMany({
+      where: { status: 'ACTIVE' },
+      include: { role: true, user: { select: { email: true, deletedAt: true } } },
+    });
+    return admins
+      .filter((a) => {
+        if (!a.user?.email || a.user.deletedAt) return false;
+        const perms = permissionsOf(a);
+        return perms.includes('ai.read') || perms.includes('ai.manage');
+      })
+      .map((a) => ({ userId: a.userId, email: a.user.email as string }));
+  }
+
+  /** E-mails platform administrators about a platform alert, when switched on. Never throws. */
+  private async notifyPlatform(a: RaiseAlert) {
+    const subject = PLATFORM_ALERT_SUBJECTS[a.kind];
+    if (!subject || a.workspaceId) return;
+    try {
+      const cfg = this.store ? await this.store.config() : null;
+      if (cfg && !cfg.adminAlertEmails) return;
+      const email = this.email();
+      if (!email) return;
+      const base = (process.env.APP_WEB_URL || 'http://localhost:3000').replace(/\/+$/, '');
+      for (const r of await this.platformRecipients()) {
+        await email
+          .sendTransactionalEmail({
+            toEmail: r.email,
+            subject: `Intellix AI: ${subject}`,
+            title: subject,
+            bodyText: a.message,
+            actionLabel: 'Open AI overview',
+            actionUrl: `${base}/super-admin/ai`,
+            workspaceId: null,
+            category: 'AI_ALERT',
+          })
+          .catch((err: Error) => this.logger.warn(`AI alert e-mail failed: ${err.message}`));
+      }
+    } catch (err) {
+      this.logger.warn(`AI platform alert notification failed: ${(err as Error).message}`);
+    }
+  }
 
   /** Sends a workspace notification for an AI billing event. Never throws. */
   async notify(
@@ -87,6 +155,7 @@ export class AiAlertsService {
       if (existing) {
         if (existing.status === 'RESOLVED') {
           await this.notifyAlert(a, `${existing.id}:${Date.now()}`);
+          await this.notifyPlatform(a);
           await this.prisma.aiAlert.update({
             where: { id: existing.id },
             data: {
@@ -112,6 +181,7 @@ export class AiAlertsService {
         },
       });
       await this.notifyAlert(a, created.id);
+      await this.notifyPlatform(a);
     } catch (err) {
       // Two settlements raising the same alert at once: the other one created it
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') return;
@@ -181,6 +251,19 @@ export class AiAlertsService {
 
   async openCount() {
     return this.prisma.aiAlert.count({ where: { status: 'OPEN' } });
+  }
+
+  /** Open alerts and how many are critical, for the Super Admin sidebar. */
+  async openSummary(): Promise<{ open: number; critical: number }> {
+    const rows = await this.prisma.aiAlert.groupBy({
+      by: ['severity'],
+      where: { status: 'OPEN' },
+      _count: { _all: true },
+    });
+    return {
+      open: rows.reduce((n, r) => n + r._count._all, 0),
+      critical: rows.find((r) => r.severity === 'CRITICAL')?._count._all ?? 0,
+    };
   }
 }
 
