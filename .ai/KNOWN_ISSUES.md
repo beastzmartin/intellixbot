@@ -276,3 +276,12 @@
 - **QR-003**: No plan limits on rules or runs; only the `automation` module gates access.
 - **QR-004**: Mobile has no Automations screens.
 - **QR-005**: `backend/test/unit/multi-workspace-rbac-hr.spec.ts` fails (leave overlap check runs before the scope check); pre-existing, unrelated.
+
+## §77 Automation Studio Part 2 (2026-12-08, DEC-302)
+- **AS2-001**: WhatsApp session messages, media headers and template buttons are not offered (the sender carries body parameters only).
+- **AS2-002**: CRM, WhatsApp inbox and commerce triggers/actions stay locked until the IntellixAPI bridge contract exists.
+- **AS2-003**: The integration registry has no live contributor yet.
+- **AS2-004**: Gallery entries are built in; Super Admin can view but not edit them.
+- **AS2-005**: The webhook circuit breaker is per process and resets on restart.
+- **AS2-006**: Existing ESLint/Prettier failures in `integrations-hub/messaging/whatsapp-cloud.service.ts` predate this work (only `receiptAdvances` was added there).
+- QR-001 (retention) and QR-002 (manual retry) are closed; QR-003 (plan limits) is closed.

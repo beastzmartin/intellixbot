@@ -599,6 +599,10 @@ export class EntitlementsService {
         return p.client.count({ where: { workspaceId, deletedAt: null } });
       case 'projects_max':
         return p.project.count({ where: { workspaceId, deletedAt: null } });
+      case 'automations_max':
+        return p.automationRule.count({ where: { workspaceId, status: { not: 'ARCHIVED' } } });
+      case 'automations_active_max':
+        return p.automationRule.count({ where: { workspaceId, status: 'ACTIVE' } });
       case 'custom_fields_max':
         return p.customField.count({ where: { workspaceId, isArchived: false } });
       case 'storage_mb':

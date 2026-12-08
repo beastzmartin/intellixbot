@@ -84,6 +84,7 @@ export const ADMIN_NAV: AdminNavGroup[] = [
       i('email', 'Email Management', 'Mail', 'integrations.read'),
       i('announcements', 'Announcements', 'Megaphone', 'announcements.read'),
       i('notification-management', 'Notification Management', 'BellRing', 'notifications.read'),
+      i('automations', 'Automations', 'Workflow', 'automations.read'),
       i('notifications', 'Announcement Logs', 'Bell', 'announcements.read'),
       i('tickets', 'Support Tickets', 'LifeBuoy', 'support.read'),
     ],

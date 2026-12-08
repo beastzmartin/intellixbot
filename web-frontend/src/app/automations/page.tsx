@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Plus } from 'lucide-react';
@@ -10,6 +10,7 @@ import { RulesTab } from '@/components/automations/RulesTab';
 import { ExamplesTab } from '@/components/automations/ExamplesTab';
 import { RunHistoryTab } from '@/components/automations/RunHistoryTab';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
+import { Usage, automationsApi } from '@/lib/api/automations.api';
 import { cn } from '@/lib/utils';
 
 const TABS = [
@@ -31,7 +32,13 @@ function Studio() {
   const params = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const { hasPermission } = useWorkspace();
+  const { hasPermission, activeWorkspaceId: ws } = useWorkspace();
+  const [usage, setUsage] = useState<Usage | null>(null);
+  useEffect(() => {
+    if (ws) automationsApi.usage(ws).then(setUsage).catch(() => setUsage(null));
+  }, [ws]);
+  const limits = usage ? ([['Rules', usage.rules], ['On', usage.activeRules], ['Runs this month', usage.monthlyRuns]] as const).filter(([, v]) => v.limit !== null) : [];
+  const nearLimit = limits.some(([, v]) => v.limit !== null && v.used >= v.limit * 0.9);
   const tab = (TABS.some(([k]) => k === params.get('tab')) ? params.get('tab') : 'rules') as Tab;
   const canCreate = hasPermission('automation.create');
   const canHistory = hasPermission('automation.history');
@@ -46,6 +53,12 @@ function Studio() {
         <div>
           <h1 className="text-xl font-semibold text-foreground">Automations</h1>
           <p className="mt-1 text-sm text-muted-foreground">When something happens, check a few conditions, then act. Rules start switched off.</p>
+          {limits.length > 0 && (
+            <p className={cn('mt-2 text-xs', nearLimit ? 'text-warning-foreground' : 'text-muted-foreground')}>
+              {limits.map(([l, v]) => `${l} ${v.used} of ${v.limit}`).join(' · ')}
+              {nearLimit && <> · <Link href="/billing" className="underline">See plans</Link></>}
+            </p>
+          )}
         </div>
         {canCreate && (
           <Link href="/automations/new">

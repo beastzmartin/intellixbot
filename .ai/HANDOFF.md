@@ -1,3 +1,13 @@
+# AI Agent Handoff Brief — 2026-12-08 (Automation Studio Part 2)
+
+## State
+- Branch `feat/automation-studio-redesign` adds Part 2 (DEC-302) on top of Part 1. Read `docs/architecture/AUTOMATION_STUDIO_FINAL_ARCHITECTURE.md` and `AUTOMATION_STUDIO_PART_02_REPORT.md`. Not deployed (brief).
+- Migration `20270112000000_automation_studio_part2` (additive) is applied only to the local test DB.
+- The local test DB has a Super Admin grant for the test user and fake WhatsApp fixtures (no credentials).
+- Messaging for automations never uses platform senders (DEC-215); CRM / WhatsApp inbox / commerce need the IntellixAPI bridge.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-07 (Automation Studio Part 1: Quick Rules)
 
 ## State

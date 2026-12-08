@@ -579,6 +579,7 @@ model Workspace {
   hrmsTeamTransferRequests     HrmsTeamTransferRequest[]
   hrmsAutomationRunLogs        HrmsAutomationRunLog[]
   automationRules              AutomationRule[]
+  automationCredentials        AutomationCredential[]
   attendanceRecords            AttendanceRecord[]
   attendancePunchEvents        AttendancePunchEvent[]
   attendanceQrTerminals        AttendanceQrTerminal[]
@@ -10328,6 +10329,7 @@ model AutomationRule {
   workspace Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   versions  AutomationRuleVersion[]
   runs      AutomationRun[]
+  webhook   AutomationWebhook?
 
   @@index([workspaceId, status])
   @@index([status, triggerKey])
@@ -10356,7 +10358,8 @@ model AutomationRun {
   id               String    @id @default(uuid())
   workspaceId      String    @map("workspace_id")
   ruleId           String    @map("rule_id")
-  versionId        String    @map("version_id")
+  /// Null for TEST runs of an unpublished draft
+  versionId        String?   @map("version_id")
   /// LIVE or TEST (tests never have side effects and are not queued)
   mode             String    @default("LIVE")
   /// QUEUED, RUNNING, WAITING, SUCCEEDED, SKIPPED, PARTIAL, FAILED, CANCELLED
@@ -10385,8 +10388,8 @@ model AutomationRun {
   createdAt        DateTime  @default(now()) @map("created_at")
   updatedAt        DateTime  @updatedAt @map("updated_at")
 
-  rule    AutomationRule        @relation(fields: [ruleId], references: [id], onDelete: Cascade)
-  version AutomationRuleVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  rule    AutomationRule         @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  version AutomationRuleVersion? @relation(fields: [versionId], references: [id], onDelete: Cascade)
   steps   AutomationRunStep[]
 
   @@unique([ruleId, dedupeKey])
@@ -10415,4 +10418,46 @@ model AutomationRunStep {
 
   @@unique([runId, index])
   @@map("automation_run_steps")
+}
+
+/// Incoming webhook of a rule whose trigger is "Incoming webhook" (Part 2). The signing secret is sealed.
+model AutomationWebhook {
+  id             String    @id @default(uuid())
+  workspaceId    String    @map("workspace_id")
+  ruleId         String    @unique @map("rule_id")
+  /// AES-GCM sealed signing secret (SecretBox); shown once when created or rotated
+  secretSealed   String    @map("secret_sealed")
+  secretHint     String    @map("secret_hint")
+  isEnabled      Boolean   @default(true) @map("is_enabled")
+  lastReceivedAt DateTime? @map("last_received_at")
+  rejectedCount  Int       @default(0) @map("rejected_count")
+  createdById    String    @map("created_by_id")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  rule AutomationRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+  @@map("automation_webhooks")
+}
+
+/// Credentials for outgoing webhook actions. Values are sealed and never returned by the API.
+model AutomationCredential {
+  id           String    @id @default(uuid())
+  workspaceId  String    @map("workspace_id")
+  name         String
+  /// BEARER (Authorization: Bearer), HEADER (custom header name), BASIC (user:password)
+  kind         String
+  headerName   String?   @map("header_name")
+  valueSealed  String    @map("value_sealed")
+  hint         String
+  createdById  String    @map("created_by_id")
+  lastUsedAt   DateTime? @map("last_used_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, name])
+  @@map("automation_credentials")
 }

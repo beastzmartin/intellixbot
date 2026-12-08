@@ -1,5 +1,8 @@
 # Active Task Specification
 
+## Completed (2026-12-08): Automation Studio Part 2 (`backend/` + `web-frontend/`)
+- **Status**: `COMPLETED` locally on `feat/automation-studio-redesign`, not deployed. Report `docs/architecture/AUTOMATION_STUDIO_PART_02_REPORT.md`; DEC-302.
+
 ## Completed (2026-12-07): Automation Studio Part 1 — Quick Rules (`backend/` + `web-frontend/`)
 - **Status**: `COMPLETED` locally on `feat/automation-studio-redesign`, not deployed. Handoff `docs/architecture/AUTOMATION_STUDIO_PART_01_HANDOFF.md`; DEC-301.
 

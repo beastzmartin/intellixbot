@@ -29,6 +29,7 @@ const FlagsPage = dynamic(() => import('@/components/admin/pages/operations').th
 const JobsPage = dynamic(() => import('@/components/admin/pages/operations').then((m) => m.JobsPage), { loading: () => <PageLoader variant="page" /> });
 const MaintenancePage = dynamic(() => import('@/components/admin/pages/operations').then((m) => m.MaintenancePage), { loading: () => <PageLoader variant="page" /> });
 const MessagingPage = dynamic(() => import('@/components/admin/pages/operations').then((m) => m.MessagingPage), { loading: () => <PageLoader variant="page" /> });
+const AutomationsAdminPage = dynamic(() => import('@/components/admin/pages/automations').then((m) => m.AutomationsAdminPage), { loading: () => <PageLoader variant="page" /> });
 const NotificationsPage = dynamic(() => import('@/components/admin/pages/operations').then((m) => m.NotificationsPage), { loading: () => <PageLoader variant="page" /> });
 const PlatformSettingsPage = dynamic(() => import('@/components/admin/pages/operations').then((m) => m.PlatformSettingsPage), { loading: () => <PageLoader variant="page" /> });
 const RolesPage = dynamic(() => import('@/components/admin/pages/operations').then((m) => m.RolesPage), { loading: () => <PageLoader variant="page" /> });
@@ -96,6 +97,7 @@ const PAGES: Record<string, React.ReactNode> = {
   announcements: <AnnouncementsPage />,
   'notification-management': <NotificationManagementPage />,
   notifications: <NotificationsPage />,
+  automations: <AutomationsAdminPage />,
   tickets: <TicketsPage />,
   team: <TeamPage />,
   roles: <RolesPage />,

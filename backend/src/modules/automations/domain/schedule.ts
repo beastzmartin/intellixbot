@@ -1,4 +1,9 @@
-import { getZonedParts, isValidTimeZone, normalizeTimeZone, zonedWallClockToUtc } from '../../../common/utils/timezone-date.util';
+import {
+  getZonedParts,
+  isValidTimeZone,
+  normalizeTimeZone,
+  zonedWallClockToUtc,
+} from '../../../common/utils/timezone-date.util';
 
 /**
  * Schedule of a `schedule` trigger, always in a named time zone.
@@ -21,16 +26,31 @@ export function scheduleIssues(s: unknown): string[] {
   if (!s || typeof s !== 'object') return ['Choose when the rule runs.'];
   const x = s as Record<string, unknown>;
   const out: string[] = [];
-  if (typeof x.timezone !== 'string' || !isValidTimeZone(x.timezone)) out.push('Choose a valid time zone.');
+  if (typeof x.timezone !== 'string' || !isValidTimeZone(x.timezone))
+    out.push('Choose a valid time zone.');
   if (x.kind === 'ONCE') {
-    if (typeof x.at !== 'string' || Number.isNaN(Date.parse(x.at))) out.push('Choose the date and time.');
+    if (typeof x.at !== 'string' || Number.isNaN(Date.parse(x.at)))
+      out.push('Choose the date and time.');
     return out;
   }
-  if (!['DAILY', 'WEEKLY', 'MONTHLY'].includes(String(x.kind))) return [...out, 'Choose once, daily, weekly or monthly.'];
+  if (!['DAILY', 'WEEKLY', 'MONTHLY'].includes(String(x.kind)))
+    return [...out, 'Choose once, daily, weekly or monthly.'];
   if (typeof x.time !== 'string' || !TIME.test(x.time)) out.push('Choose the time of day.');
-  if (x.kind === 'WEEKLY' && (!Array.isArray(x.days) || !x.days.length || !x.days.every((d) => Number.isInteger(d) && (d as number) >= 1 && (d as number) <= 7)))
+  if (
+    x.kind === 'WEEKLY' &&
+    (!Array.isArray(x.days) ||
+      !x.days.length ||
+      !x.days.every((d) => Number.isInteger(d) && (d as number) >= 1 && (d as number) <= 7))
+  )
     out.push('Choose at least one day of the week.');
-  if (x.kind === 'MONTHLY' && !(Number.isInteger(x.dayOfMonth) && (x.dayOfMonth as number) >= 1 && (x.dayOfMonth as number) <= 31))
+  if (
+    x.kind === 'MONTHLY' &&
+    !(
+      Number.isInteger(x.dayOfMonth) &&
+      (x.dayOfMonth as number) >= 1 &&
+      (x.dayOfMonth as number) <= 31
+    )
+  )
     out.push('Choose a day of the month from 1 to 31.');
   return out;
 }
@@ -53,7 +73,8 @@ export function nextFireAt(s: Schedule, after: Date): Date | null {
     const weekday = d.getUTCDay() || 7;
     let match = true;
     if (s.kind === 'WEEKLY') match = s.days.includes(weekday);
-    if (s.kind === 'MONTHLY') match = dom === Math.min(s.dayOfMonth, new Date(Date.UTC(y, m, 0)).getUTCDate());
+    if (s.kind === 'MONTHLY')
+      match = dom === Math.min(s.dayOfMonth, new Date(Date.UTC(y, m, 0)).getUTCDate());
     if (!match) continue;
     const at = zonedWallClockToUtc(y, m, dom, hh, mm, 0, tz);
     if (at.getTime() > after.getTime()) return at;
@@ -65,6 +86,7 @@ const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Satu
 export function describeSchedule(s: Schedule): string {
   if (s.kind === 'ONCE') return `once on ${s.at.slice(0, 16).replace('T', ' ')} (${s.timezone})`;
   if (s.kind === 'DAILY') return `every day at ${s.time}`;
-  if (s.kind === 'WEEKLY') return `every ${s.days.map((d) => DAY_NAMES[d - 1]).join(', ')} at ${s.time}`;
+  if (s.kind === 'WEEKLY')
+    return `every ${s.days.map((d) => DAY_NAMES[d - 1]).join(', ')} at ${s.time}`;
   return `on day ${s.dayOfMonth} of every month at ${s.time}`;
 }

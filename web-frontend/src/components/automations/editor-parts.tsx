@@ -22,6 +22,7 @@ import type {
 import { issuesAt, operatorsFor, valueShape, variablesFor } from '@/lib/automations/quick-rules';
 import { cn } from '@/lib/utils';
 import { FieldLabel, MultiPick, Select, errorMessage, inputClass, textareaClass } from './shared';
+import { CredentialSelect, HeadersInput, JsonBodyInput, PushToggle, TeamPicker, WhatsAppBubble, WhatsAppTemplateFields } from './message-parts';
 
 // ------------------------------------------------------------------------------------------ conditions
 
@@ -245,6 +246,20 @@ function ParamInput({ p, value, onChange, options, vars, id }: { p: ActionParam;
     }
     case 'date':
       return <input id={id} type="datetime-local" value={String(value ?? '')} onChange={(e) => onChange(e.target.value)} className={inputClass} />;
+    case 'team':
+      return <TeamPicker id={id} value={String(value ?? '')} onChange={onChange} options={options} />;
+    case 'channels':
+      return <PushToggle value={value} onChange={onChange} />;
+    case 'url':
+      return <input id={id} type="url" inputMode="url" placeholder="https://" value={String(value ?? '')} onChange={(e) => onChange(e.target.value)} className={cn(inputClass, 'font-mono text-xs')} />;
+    case 'http_method':
+      return <Select id={id} value={String(value ?? 'POST')} onChange={onChange} options={p.options || []} className="w-32" />;
+    case 'headers':
+      return <HeadersInput value={value} onChange={onChange} />;
+    case 'credential':
+      return <CredentialSelect id={id} value={String(value ?? '')} onChange={onChange} />;
+    case 'json':
+      return <JsonBodyInput id={id} value={String(value ?? '')} onChange={onChange} vars={vars} />;
     default:
       return null;
   }
@@ -269,7 +284,11 @@ export function ActionCard({ catalog, def, options, action, index, count, issues
   const vars = useMemo(() => variablesFor(catalog, def, index), [catalog, def, index]);
   const errors = issues.filter((i) => i.severity === 'ERROR');
   const set = (k: string, v: unknown) => onChange({ ...action, config: { ...action.config, [k]: v } });
-  const recipientIsUsers = action.key === 'notify.in_app' && action.config.recipient === 'USERS';
+  const isMessage = ['notify.in_app', 'notify.email', 'notify.whatsapp'].includes(action.key);
+  const hidden = (k: string) =>
+    (isMessage && k === 'userIds' && action.config.recipient !== 'USERS') ||
+    (isMessage && k === 'teamId' && action.config.recipient !== 'TEAM') ||
+    k === 'template' || k === 'params';
   return (
     <div className={cn('rounded-xl border bg-surface', errors.length ? 'border-destructive/40' : 'border-border')}>
       <div className="flex items-center gap-2 px-3 py-2.5">
@@ -289,9 +308,18 @@ export function ActionCard({ catalog, def, options, action, index, count, issues
       {open && (
         <div className="space-y-3 border-t border-border-subtle px-3 py-3">
           {ad && <p className="text-xs text-muted-foreground">{ad.description}</p>}
-          {(ad?.params || []).filter((p) => p.key !== 'userIds' || action.key !== 'notify.in_app' || recipientIsUsers).map((p) => {
+          {(ad?.params || []).filter((p) => !hidden(p.key)).map((p) => {
             const id = `${action.id}-${p.key}`;
             const err = issuesAt(issues, `actions.${index}.${p.key}`)[0]?.message;
+            if (p.type === 'whatsapp_sender') {
+              const tErr = [...issuesAt(issues, `actions.${index}.template`), ...issuesAt(issues, `actions.${index}.params`)].map((i) => i.message);
+              return (
+                <div key={p.key} className="space-y-1.5">
+                  <WhatsAppTemplateFields id={id} config={action.config} set={(patch) => onChange({ ...action, config: { ...action.config, ...patch } })} options={options} vars={vars} />
+                  {tErr.map((m, k) => <p key={k} className="text-xs text-destructive">{m}</p>)}
+                </div>
+              );
+            }
             return (
               <FieldLabel key={p.key} label={`${p.label}${p.required ? '' : ' (optional)'}`} htmlFor={id} hint={p.help} error={err}>
                 <ParamInput id={id} p={p} value={action.config[p.key]} onChange={(v) => set(p.key, v)} options={options} vars={vars} />
@@ -469,6 +497,7 @@ export function TestDialog({ open, onClose, trig, def, run }: {
         {error && <p className="text-destructive">{error}</p>}
         {result && (
           <div className="space-y-4 border-t border-border pt-4">
+            <p className="text-xs text-muted-foreground">Simulated. Nothing was sent, created or charged.{result.runId ? ' Saved to Run history as a test run.' : ''}</p>
             <p className={cn('font-medium', result.matched ? 'text-foreground' : 'text-muted-foreground')}>{result.summary}</p>
             {result.conditions.length > 0 && (
               <ul className="space-y-1">
@@ -484,8 +513,9 @@ export function TestDialog({ open, onClose, trig, def, run }: {
               {result.actions.map((a, i) => (
                 <li key={a.id} className="rounded-lg border border-border p-2.5">
                   <p className="font-medium">{i + 1}. {a.label} <span className="font-normal text-muted-foreground">· {a.wouldRun ? 'would run (simulated)' : 'would not run'}</span></p>
-                  {a.recipients !== null && <p className="text-xs text-muted-foreground">{a.recipients} {a.recipients === 1 ? 'person' : 'people'} would be notified</p>}
-                  {Object.entries(a.filled).filter(([k, v]) => typeof v === 'string' && v && !['recipient', 'mode', 'taskListId', 'statusId', 'priority'].includes(k)).map(([k, v]) => (
+                  {a.recipients !== null && <p className="text-xs text-muted-foreground">{a.recipients} {a.recipients === 1 ? 'person' : 'people'} would receive it{a.usage ? ` · ${a.usage.channel}: about ${a.usage.messages} message${a.usage.messages === 1 ? '' : 's'}${a.usage.withPhone !== undefined && a.usage.withPhone < a.recipients ? ` (${a.recipients - a.usage.withPhone} without a phone number are skipped)` : ''} · platform charge: ${a.usage.platformCharge.toLowerCase()}` : ''}</p>}
+                  {a.preview && <div className="mt-2"><WhatsAppBubble body={a.preview} values={[]} /></div>}
+                  {Object.entries(a.filled).filter(([k, v]) => typeof v === 'string' && v && !['recipient', 'mode', 'taskListId', 'statusId', 'priority', 'connectionId', 'credentialId', 'teamId', 'method'].includes(k)).map(([k, v]) => (
                     <p key={k} className="mt-0.5 text-xs"><span className="text-muted-foreground">{k}: </span>{String(v)}</p>
                   ))}
                   {a.missingVariables.length > 0 && <p className="mt-0.5 text-xs text-warning-foreground">Empty values: {a.missingVariables.join(', ')}</p>}

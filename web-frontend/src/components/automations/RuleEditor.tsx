@@ -7,10 +7,11 @@ import { ArrowLeft, ChevronDown, FlaskConical, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { Catalog, ConditionGroup, ConditionItem, ConditionLeaf, EditorOptions, Issue, Rule, RuleDefinition, automationsApi } from '@/lib/api/automations.api';
-import { emptyDefinition, incompatibleConditions, isGroup, issuesAt, move, newId, summarize, triggerOf } from '@/lib/automations/quick-rules';
+import { effectiveTrigger, emptyDefinition, incompatibleConditions, isGroup, issuesAt, move, newId, summarize, triggerOf } from '@/lib/automations/quick-rules';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { cn } from '@/lib/utils';
 import { ActionCard, ConditionRow, ScheduleEditor, SettingsPanel, TestDialog } from './editor-parts';
+import { WebhookTriggerPanel } from './message-parts';
 import { ConfirmDialog, PickerDialog, Select, StatusPill, errorMessage, fieldIssues, inputClass } from './shared';
 
 /**
@@ -77,7 +78,7 @@ export function RuleEditor({ ruleId }: { ruleId: string | null }) {
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
 
-  const trig = triggerOf(catalog, def.trigger.key);
+  const trig = effectiveTrigger(catalog, def);
   const names = useMemo(() => Object.fromEntries([...(options?.members || []).map((m) => [m.id, m.name]), ...(options?.departments || []).map((d) => [d.id, d.name])]), [options]);
   const summary = summarize(catalog, def, names);
   const incompatible = useMemo(() => new Set(incompatibleConditions(def, trig)), [def, trig]);
@@ -205,6 +206,12 @@ export function RuleEditor({ ruleId }: { ruleId: string | null }) {
               <ScheduleEditor value={def.trigger.config?.schedule} timezone={options?.timezone || 'UTC'} onChange={(schedule) => change({ ...def, trigger: { ...def.trigger, config: { ...def.trigger.config, schedule } } })} />
             </div>
           )}
+          {trig?.config === 'WEBHOOK' && (
+            <div className="rounded-xl border border-border bg-surface p-4">
+              <WebhookTriggerPanel ruleId={rule?.id ?? null} fields={def.trigger.config?.webhookFields || []}
+                onFields={(webhookFields) => change({ ...def, trigger: { ...def.trigger, config: { ...def.trigger.config, webhookFields } } })} />
+            </div>
+          )}
           {trig?.config === 'DUE_SOON' && (
             <div className="flex items-center gap-2 rounded-xl border border-border bg-surface p-4 text-[13px]">
               <label htmlFor="due-hours">Remind when the due date is within</label>
@@ -322,14 +329,19 @@ export function RuleEditor({ ruleId }: { ruleId: string | null }) {
       <PickerDialog open={picker === 'trigger'} title="What starts the rule?" items={triggerItems} selected={def.trigger.key} onClose={() => setPicker(null)}
         onPick={(key) => {
           const t = triggerOf(catalog, key);
-          change({ ...def, trigger: { key, config: t?.config === 'DUE_SOON' ? { dueSoonHours: 24 } : t?.config === 'SCHEDULE' ? { schedule: { kind: 'DAILY', time: '09:00', timezone: options?.timezone || 'UTC' } } : {} } });
+          change({ ...def, trigger: { key, config: t?.config === 'DUE_SOON' ? { dueSoonHours: 24 } : t?.config === 'SCHEDULE' ? { schedule: { kind: 'DAILY', time: '09:00', timezone: options?.timezone || 'UTC' } } : t?.config === 'WEBHOOK' ? { webhookFields: [] } : {} } });
           setPicker(null);
         }} />
       <PickerDialog open={picker === 'action'} title="Add an action" items={actionItems} onClose={() => setPicker(null)}
         onPick={(key) => {
           const id = newId('a');
           const ad = catalog.actions.find((a) => a.key === key);
-          const config: Record<string, unknown> = key === 'notify.in_app' ? { recipient: trig?.resourceType === 'task' ? 'TASK_ASSIGNEES' : 'RULE_OWNER' } : key === 'task.assign' ? { mode: 'ADD' } : {};
+          const recipient = trig?.resourceType === 'task' ? 'TASK_ASSIGNEES' : 'RULE_OWNER';
+          const config: Record<string, unknown> =
+            key === 'notify.in_app' || key === 'notify.email' ? { recipient }
+            : key === 'notify.whatsapp' ? { recipient, connectionId: options?.whatsappSenders?.[0]?.id, params: [] }
+            : key === 'webhook.send' ? { method: 'POST', headers: {} }
+            : key === 'task.assign' ? { mode: 'ADD' } : {};
           change({ ...def, actions: [...def.actions, { id, key, config }] });
           if (ad?.params.length) setOpenActions((s) => new Set(s).add(id));
           setPicker(null);

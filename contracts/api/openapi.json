@@ -60098,6 +60098,22 @@
             }
           },
           {
+            "name": "actionKey",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mode",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "page",
             "required": false,
             "in": "query",
@@ -60673,6 +60689,438 @@
         },
         "tags": [
           "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/automations/analytics": {
+      "get": {
+        "operationId": "AutomationsController_analytics",
+        "summary": "Execution and messaging analytics from real run data",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/automations/usage": {
+      "get": {
+        "operationId": "AutomationsController_usage",
+        "summary": "Plan usage: rules, rules on, runs this month",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/automations/credentials": {
+      "get": {
+        "operationId": "AutomationsController_credentials",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "AutomationsController_createCredential",
+        "summary": "Store a webhook credential (sealed; the value is never returned)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCredentialDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/automations/credentials/{credentialId}": {
+      "delete": {
+        "operationId": "AutomationsController_deleteCredential",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "credentialId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/automations/audience/teams/{teamId}": {
+      "get": {
+        "operationId": "AutomationsController_audience",
+        "summary": "Who a team-wide message would reach",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/automations/runs/{runId}/steps/{index}/resolve": {
+      "post": {
+        "operationId": "AutomationsController_resolveStep",
+        "summary": "Retry a failed step, or settle one with an unknown outcome",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "runId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "index",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveStepDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/automations/{ruleId}/webhook": {
+      "get": {
+        "operationId": "AutomationsController_webhook",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ruleId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "AutomationsController_webhookIssue",
+        "summary": "Create the incoming webhook or rotate its secret (secret returned once)",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ruleId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/webhooks/automations/{hookId}": {
+      "post": {
+        "operationId": "AutomationWebhookController_receive",
+        "summary": "Signed call that starts an automation rule",
+        "parameters": [
+          {
+            "name": "hookId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Automation Studio"
+        ]
+      }
+    },
+    "/api/v1/platform/automations": {
+      "get": {
+        "operationId": "PlatformAutomationsController_overview",
+        "summary": "Policy, catalog, queue health, failures, integration health and usage",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/automations/policy": {
+      "put": {
+        "operationId": "PlatformAutomationsController_setPolicy",
+        "summary": "Change the platform automation policy (audited)",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutomationPolicyDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
+        ],
+        "security": [
+          {
+            "JWT-Auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/automations/retention/run": {
+      "post": {
+        "operationId": "PlatformAutomationsController_runRetention",
+        "summary": "Apply run retention now (audited)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Platform Administration"
         ],
         "security": [
           {
@@ -79173,6 +79621,89 @@
           "definition": {
             "type": "object",
             "description": "Unsaved definition to test instead of the saved draft"
+          }
+        }
+      },
+      "CreateCredentialDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "BEARER",
+              "HEADER",
+              "BASIC"
+            ]
+          },
+          "headerName": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "AutomationPolicyDto": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "disabledTriggers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "disabledActions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "maxActionsPerRule": {
+            "type": "number"
+          },
+          "maxRetries": {
+            "type": "number"
+          },
+          "maxRunsPerWorkspacePerHour": {
+            "type": "number"
+          },
+          "maxMessagesPerRecipientPerHour": {
+            "type": "number"
+          },
+          "maxRecipientsPerAction": {
+            "type": "number"
+          },
+          "retentionDays": {
+            "type": "number"
+          },
+          "skippedRetentionDays": {
+            "type": "number"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why the change was made (audit)"
+          }
+        }
+      },
+      "ResolveStepDto": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "RETRY",
+              "DONE"
+            ]
+          },
+          "confirmed": {
+            "type": "boolean",
+            "description": "I checked whether an action with an unknown outcome happened"
           }
         }
       }

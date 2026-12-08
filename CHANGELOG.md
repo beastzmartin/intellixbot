@@ -6,6 +6,12 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Added (Automation Studio Part 2 — 2026-12-08, DEC-302, not deployed)
+- **Actions**: send email (workspace SMTP), send WhatsApp template (workspace WhatsApp Cloud number, approved templates, value mapping with fallbacks, live preview), richer notifications (push, priority, link), call a webhook (credentials, headers, JSON mapping, response value). New recipients: project manager, current approvers, a whole team (with audience preview).
+- **Triggers**: incoming signed webhook with declared fields. Integration registry for contributed triggers and actions.
+- **Safety**: per-recipient hourly limit, recipients cap, workspace hourly cap, cross-rule cycle stop, webhook circuit breaker, timeout → outcome unknown, manual retry and reconcile in Run history, WhatsApp receipts can no longer move a message backwards.
+- **Insight and control**: analytics, plan usage, plan limits (`automations_max`, `automations_active_max`, `automation_runs`, `automation_actions_max`, `automation_premium`, `automation_condition_groups`), test runs in history, 19-example gallery, Super Admin → Automations (kill switch, availability, limits, retention, health). Migration `20270112000000_automation_studio_part2`.
+
 ### Added (Automation Studio Part 1: Quick Rules — 2026-12-07, DEC-301, not deployed)
 - **Backend**: `modules/automations` with a trigger/action catalog (15 available triggers, 14 actions; CRM, WhatsApp, commerce and Part 2 items listed as unavailable), condition evaluation with plain explanations, draft and published versions, publish/activate/pause/duplicate/archive/restore/delete, dry-run testing (`runSimulated`), run history, a polling worker with leases, retries, waits, cooldowns, run limits, loop protection, schedule and due-date sweeps. Migration `20270111000000_automation_quick_rules` (4 new tables). Permissions `automation.read/create/edit/test/activate/history/delete/messaging`; notification event `automation.message`; idea events now carry the action.
 - **Web**: `/automations` (My rules, Examples, Run history), `/automations/new` and `/automations/{id}` rule editor (When / If / Then, live summary, variable picker, timing and safety settings, test panel, unsaved-change protection).

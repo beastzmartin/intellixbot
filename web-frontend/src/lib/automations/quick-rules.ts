@@ -27,6 +27,14 @@ export function triggerOf(catalog: Catalog | null, key: string): TriggerDef | un
   return catalog?.triggers.find((t) => t.key === key);
 }
 
+/** The rule's trigger plus the fields an incoming webhook declares (variables `webhook.<name>`). */
+export function effectiveTrigger(catalog: Catalog | null, def: RuleDefinition): TriggerDef | undefined {
+  const t = triggerOf(catalog, def.trigger.key);
+  if (!t || t.config !== 'WEBHOOK') return t;
+  const extra: FieldDef[] = (def.trigger.config?.webhookFields || []).filter((f) => f.name).map((f) => ({ key: `webhook.${f.name}`, label: f.label || f.name, type: f.type }));
+  return { ...t, fields: [...t.fields, ...extra] };
+}
+
 /** Operators the server accepts for this field and trigger. */
 export function operatorsFor(catalog: Catalog, trig: TriggerDef | undefined, field: FieldDef | undefined): string[] {
   if (!field) return [];
@@ -64,10 +72,11 @@ const DISPLAY_VARS: Record<string, FieldDef[]> = {
 
 /** Variables an action at `index` may use: trigger fields, names and links, and outputs of earlier actions. */
 export function variablesFor(catalog: Catalog | null, def: RuleDefinition, index: number): Array<FieldDef & { group: string }> {
-  const trig = triggerOf(catalog, def.trigger.key);
+  const trig = effectiveTrigger(catalog, def);
   const out: Array<FieldDef & { group: string }> = [];
   for (const f of trig?.fields || []) out.push({ ...f, group: trig!.label });
   for (const f of trig ? DISPLAY_VARS[trig.resourceType] : []) out.push({ ...f, group: trig!.label });
+  if (trig?.config === 'WEBHOOK') out.push({ key: 'webhook.receivedAt', label: 'Received at', type: 'date', group: trig.label });
   out.push({ key: 'rule.name', label: 'Rule name', type: 'text', group: 'Rule' }, { key: 'time.now', label: 'Current date and time', type: 'date', group: 'Rule' });
   def.actions.slice(0, index).forEach((a, i) => {
     const ad = catalog?.actions.find((x) => x.key === a.key);
@@ -110,7 +119,7 @@ function leafText(catalog: Catalog, trig: TriggerDef | undefined, c: ConditionLe
 
 /** "When a task is created and priority is High, change status and notify task assignees." */
 export function summarize(catalog: Catalog | null, def: RuleDefinition, names: Record<string, string> = {}): string {
-  const trig = triggerOf(catalog, def.trigger.key);
+  const trig = effectiveTrigger(catalog, def);
   if (!catalog || !trig) return 'Choose what starts the rule.';
   let when = `When ${trig.phrase || trig.label.toLowerCase()}`;
   const sched = trig.key === 'schedule' ? describeSchedule(def.trigger.config?.schedule) : null;
@@ -124,9 +133,10 @@ export function summarize(catalog: Catalog | null, def: RuleDefinition, names: R
     const ad = catalog.actions.find((x) => x.key === a.key);
     if (!ad) return 'an unknown action';
     if (a.key === 'flow.wait') return `wait ${a.config.minutes || '…'} minutes`;
-    if (a.key === 'notify.in_app') {
+    if (['notify.in_app', 'notify.email', 'notify.whatsapp'].includes(a.key)) {
       const r = ad.params.find((p) => p.key === 'recipient')?.options?.find((o) => o.value === a.config.recipient);
-      return `notify ${r ? r.label.toLowerCase() : 'someone'}`;
+      const how = a.key === 'notify.email' ? 'email' : a.key === 'notify.whatsapp' ? 'send WhatsApp to' : 'notify';
+      return `${how} ${r ? r.label.toLowerCase() : 'someone'}`;
     }
     return ad.label.charAt(0).toLowerCase() + ad.label.slice(1);
   });
@@ -152,5 +162,5 @@ export function move<T>(list: T[], from: number, to: number): T[] {
 export const STATUS_LABEL: Record<string, string> = {
   DRAFT: 'Draft', ACTIVE: 'On', PAUSED: 'Off', ERROR: 'Needs attention', ARCHIVED: 'Archived',
   QUEUED: 'Queued', RUNNING: 'Running', WAITING: 'Waiting', SUCCEEDED: 'Succeeded', SKIPPED: 'Skipped', PARTIAL: 'Partly succeeded', FAILED: 'Failed', CANCELLED: 'Cancelled',
-  PENDING: 'Not started', UNKNOWN: 'Outcome unknown',
+  PENDING: 'Not started', UNKNOWN: 'Outcome unknown', SIMULATED: 'Simulated',
 };

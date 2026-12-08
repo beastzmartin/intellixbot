@@ -14,16 +14,29 @@ const WEEKDAYS = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATUR
 export class AutomationContextService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async load(trig: TriggerDef, workspaceId: string, resourceId: string | null, now = new Date()): Promise<Vars | null> {
+  async load(
+    trig: TriggerDef,
+    workspaceId: string,
+    resourceId: string | null,
+    now = new Date(),
+  ): Promise<Vars | null> {
     const base: Vars = { 'time.now': now.toISOString() };
     if (trig.resourceType === 'task' && resourceId) return this.task(workspaceId, resourceId, base);
     if (trig.resourceType === 'idea' && resourceId) return this.idea(workspaceId, resourceId, base);
-    if (trig.resourceType === 'approval' && resourceId) return this.approval(workspaceId, resourceId, base);
+    if (trig.resourceType === 'approval' && resourceId)
+      return this.approval(workspaceId, resourceId, base);
     if (trig.resourceType === 'none') {
-      const ws = await this.prisma.workspace.findUnique({ where: { id: workspaceId }, select: { timezone: true } });
+      const ws = await this.prisma.workspace.findUnique({
+        where: { id: workspaceId },
+        select: { timezone: true },
+      });
       const p = getZonedParts(now, normalizeTimeZone(ws?.timezone));
       const weekday = new Date(Date.UTC(p.year, p.month - 1, p.day)).getUTCDay() || 7;
-      return { ...base, 'time.weekday': WEEKDAYS[weekday - 1], 'time.date': `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}` };
+      return {
+        ...base,
+        'time.weekday': WEEKDAYS[weekday - 1],
+        'time.date': `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`,
+      };
     }
     return null;
   }
@@ -32,8 +45,16 @@ export class AutomationContextService {
     const t = await this.prisma.task.findFirst({
       where: { id: taskId, workspaceId, deletedAt: null },
       select: {
-        id: true, title: true, taskKey: true, priority: true, dueDate: true, startDate: true, departmentId: true, projectId: true,
-        parentTaskId: true, createdBy: true,
+        id: true,
+        title: true,
+        taskKey: true,
+        priority: true,
+        dueDate: true,
+        startDate: true,
+        departmentId: true,
+        projectId: true,
+        parentTaskId: true,
+        createdBy: true,
         status: { select: { name: true, category: true } },
         creator: { select: { displayName: true } },
         department: { select: { name: true, managerId: true } },
@@ -70,7 +91,14 @@ export class AutomationContextService {
     const i = await this.prisma.workspaceIdea.findFirst({
       where: { id: ideaId, workspaceId, deletedAt: null },
       select: {
-        id: true, title: true, status: true, priority: true, category: true, authorId: true, departmentId: true, visibility: true,
+        id: true,
+        title: true,
+        status: true,
+        priority: true,
+        category: true,
+        authorId: true,
+        departmentId: true,
+        visibility: true,
         stage: { select: { name: true } },
         author: { select: { displayName: true } },
       },
@@ -95,7 +123,14 @@ export class AutomationContextService {
   private async approval(workspaceId: string, requestId: string, base: Vars): Promise<Vars | null> {
     const a = await this.prisma.approvalRequest.findFirst({
       where: { id: requestId, workspaceId },
-      select: { id: true, title: true, module: true, requestedById: true, taskId: true, requester: { select: { displayName: true } } },
+      select: {
+        id: true,
+        title: true,
+        module: true,
+        requestedById: true,
+        taskId: true,
+        requester: { select: { displayName: true } },
+      },
     });
     if (!a) return null;
     return {

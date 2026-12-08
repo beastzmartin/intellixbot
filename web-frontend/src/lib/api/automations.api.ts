@@ -16,16 +16,18 @@ export interface TriggerDef {
   label: string;
   phrase?: string;
   description: string;
-  source: 'EVENT' | 'SCHEDULE' | 'SWEEP';
+  source: 'EVENT' | 'SCHEDULE' | 'SWEEP' | 'WEBHOOK';
   resourceType: 'task' | 'idea' | 'approval' | 'none';
   fields: FieldDef[];
-  config?: 'SCHEDULE' | 'DUE_SOON';
+  config?: 'SCHEDULE' | 'DUE_SOON' | 'WEBHOOK';
+  integration?: string;
   availability: Availability;
 }
 export interface ActionParam {
   key: string;
   label: string;
-  type: 'text' | 'longtext' | 'number' | 'enum' | 'user' | 'users' | 'status' | 'department' | 'tasklist' | 'recipient' | 'duration' | 'date' | 'stringlist';
+  type: 'text' | 'longtext' | 'number' | 'enum' | 'user' | 'users' | 'status' | 'department' | 'tasklist' | 'recipient' | 'duration' | 'date' | 'stringlist'
+    | 'team' | 'channels' | 'whatsapp_sender' | 'whatsapp_template' | 'template_params' | 'url' | 'http_method' | 'headers' | 'credential' | 'json';
   required?: boolean;
   templated?: boolean;
   options?: Option[];
@@ -71,8 +73,10 @@ export interface RuleSettings {
   maxRunsPerDay: number | null;
   expiresAt: string | null;
 }
+export interface WebhookField { name: string; label: string; type: 'text' | 'number' | 'boolean' | 'date'; required: boolean }
+export interface TemplateParam { source: 'var' | 'fixed'; value: string; fallback?: string }
 export interface RuleDefinition {
-  trigger: { key: string; config?: { schedule?: Schedule; dueSoonHours?: number } };
+  trigger: { key: string; config?: { schedule?: Schedule; dueSoonHours?: number; webhookFields?: WebhookField[] } };
   conditions: { match: 'ALL' | 'ANY'; items: ConditionItem[] };
   actions: RuleAction[];
   settings: RuleSettings;
@@ -117,16 +121,42 @@ export interface Example {
   name: string;
   description: string;
   category: string;
+  integrations: string[];
   needs: string[];
   definition: RuleDefinition;
   summary: string;
+  triggerLabel: string;
+  actionLabels: string[];
+  conditionCount: number;
+  usable: boolean;
+  unavailableReason: string | null;
 }
+export interface WhatsAppTemplate { name: string; language: string; category: string | null; paramCount: number; body: string }
+export interface WhatsAppSender { id: string; name: string; number: string | null; healthy: boolean; templates: WhatsAppTemplate[] }
+export interface Credential { id: string; name: string; kind: 'BEARER' | 'HEADER' | 'BASIC'; headerName?: string | null; hint: string; lastUsedAt?: string | null }
+export interface Usage { rules: { used: number; limit: number | null }; activeRules: { used: number; limit: number | null }; monthlyRuns: { used: number; limit: number | null }; actionsPerRule: { limit: number | null } }
+export interface Analytics {
+  from: string;
+  to: string;
+  runs: { total: number; succeeded: number; partial: number; failed: number; skipped: number; cancelled: number; inProgress: number };
+  successRate: number | null;
+  averageDurationMs: number | null;
+  topRules: Array<{ ruleId: string; name: string; runs: number }>;
+  topFailures: Array<{ reason: string; count: number }>;
+  actions: Array<{ key: string; label: string; total: number; succeeded: number; failed: number }>;
+  messages: Array<{ channel: string; initiated: number; delivered: number; failed: number; chargedMinor: number }>;
+}
+export interface WebhookEndpoint { id: string; url: string; secretHint: string; isEnabled?: boolean; lastReceivedAt?: string | null; rejectedCount?: number; secret?: string }
 export interface EditorOptions {
   timezone: string;
   members: Array<{ id: string; name: string }>;
   statuses: Array<{ id: string; name: string; category: string; projectId: string | null }>;
   taskLists: Array<{ id: string; name: string }>;
   departments: Array<{ id: string; name: string }>;
+  teams: Array<{ id: string; name: string }>;
+  whatsappSenders: WhatsAppSender[];
+  email: { connected: boolean; name?: string; healthy?: boolean };
+  credentials: Array<{ id: string; name: string; kind: string; hint: string }>;
 }
 export interface ConditionResult { id: string; passed: boolean; reason: string }
 export interface TestResult {
@@ -136,15 +166,16 @@ export interface TestResult {
   summary: string;
   conditions: ConditionResult[];
   variables: Record<string, unknown>;
-  actions: Array<{ id: string; key: string; label: string; wouldRun: boolean; filled: Record<string, unknown>; missingVariables: string[]; recipients: number | null; problems: string[] }>;
+  actions: Array<{ id: string; key: string; label: string; wouldRun: boolean; filled: Record<string, unknown>; missingVariables: string[]; recipients: number | null; usage: { channel: string; messages: number; withPhone?: number; platformCharge: string } | null; preview: string | null; problems: string[] }>;
   issues: Issue[];
+  runId: string;
 }
 export type RunStatus = 'QUEUED' | 'RUNNING' | 'WAITING' | 'SUCCEEDED' | 'SKIPPED' | 'PARTIAL' | 'FAILED' | 'CANCELLED';
 export interface RunSummary {
   id: string;
   ruleId: string;
   ruleName: string;
-  version: number;
+  version: number | null;
   status: RunStatus;
   mode: string;
   triggerKey: string;
@@ -165,7 +196,11 @@ export interface RunDetail extends Omit<RunSummary, 'durationMs'> {
   wakeAt: string | null;
   conditions: ConditionResult[];
   variables: Record<string, unknown>;
-  steps: Array<{ index: number; actionId: string; actionKey: string; label: string; status: string; attempts: number; output: Record<string, unknown> | null; error: string | null; startedAt: string | null; finishedAt: string | null }>;
+  steps: Array<{
+    index: number; actionId: string; actionKey: string; label: string; status: string; attempts: number; output: Record<string, unknown> | null; error: string | null; startedAt: string | null; finishedAt: string | null;
+    retryable: boolean;
+    deliveries: Array<{ channel: string; status: string; errorCode: string | null; billing: string | null; amountMinor: number | null; currency: string | null; ledgerRef: string | null }>;
+  }>;
 }
 
 const base = (ws: string, path = '') => `/workspaces/${encodeURIComponent(ws)}/automations${path}`;
@@ -194,6 +229,15 @@ export const automationsApi = {
   remove: (ws: string, id: string) => send<{ id: string }>(base(ws, `/${id}`), 'DELETE'),
   versions: (ws: string, id: string) => apiClient<Array<{ id: string; version: number; summary: string; publishedByName: string; createdAt: string }>>(base(ws, `/${id}/versions`)),
   test: (ws: string, id: string, body: { resourceId?: string; sample?: Record<string, unknown>; changed?: string[]; definition?: RuleDefinition }) => send<TestResult>(base(ws, `/${id}/test`), 'POST', body),
-  runs: (ws: string, q: { ruleId?: string; status?: string; triggerKey?: string; from?: string; to?: string; runId?: string; page?: number } = {}) => apiClient<{ total: number; page: number; runs: RunSummary[] }>(base(ws, `/runs${qs(q)}`)),
+  runs: (ws: string, q: { ruleId?: string; status?: string; triggerKey?: string; actionKey?: string; mode?: string; from?: string; to?: string; runId?: string; page?: number } = {}) => apiClient<{ total: number; page: number; runs: RunSummary[] }>(base(ws, `/runs${qs(q)}`)),
   run: (ws: string, runId: string) => apiClient<RunDetail>(base(ws, `/runs/${runId}`)),
+  resolveStep: (ws: string, runId: string, index: number, decision: 'RETRY' | 'DONE', confirmed = false) => send<RunDetail>(base(ws, `/runs/${runId}/steps/${index}/resolve`), 'POST', { decision, confirmed }),
+  analytics: (ws: string, q: { from?: string; to?: string } = {}) => apiClient<Analytics>(base(ws, `/analytics${qs(q)}`)),
+  usage: (ws: string) => apiClient<Usage>(base(ws, '/usage')),
+  credentials: (ws: string) => apiClient<Credential[]>(base(ws, '/credentials')),
+  createCredential: (ws: string, body: { name: string; kind: string; headerName?: string; value: string }) => send<Credential>(base(ws, '/credentials'), 'POST', body),
+  deleteCredential: (ws: string, id: string) => send<{ id: string }>(base(ws, `/credentials/${id}`), 'DELETE'),
+  audience: (ws: string, teamId: string) => apiClient<{ team: string; count: number; limit: number; people: Array<{ id: string; name: string }> }>(base(ws, `/audience/teams/${teamId}`)),
+  webhook: (ws: string, ruleId: string) => apiClient<WebhookEndpoint | null>(base(ws, `/${ruleId}/webhook`)),
+  issueWebhook: (ws: string, ruleId: string) => send<WebhookEndpoint>(base(ws, `/${ruleId}/webhook`), 'POST'),
 };

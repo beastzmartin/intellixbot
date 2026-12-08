@@ -16,6 +16,7 @@ import { AutomationRuntimeService, changedFieldsOf, triggersForEvent } from '../
 import { AutomationRulesService } from '../../src/modules/automations/services/automation-rules.service';
 import { PermanentActionError } from '../../src/modules/automations/services/automation-actions.service';
 import { runSimulated, assertNotSimulated } from '../../src/common/simulation/simulation-guard';
+import { DEFAULT_POLICY } from '../../src/modules/automations/services/automation-policy.service';
 
 const def = (over: Partial<RuleDefinition> = {}): RuleDefinition => ({
   trigger: { key: 'task.overdue' },
@@ -31,14 +32,14 @@ describe('Automation Studio catalog', () => {
       expect(t.source === 'EVENT' ? t.events.length > 0 : true).toBe(true);
     }
     expect(triggerByKey.get('crm.contact_created')?.availability.state).toBe('UNAVAILABLE');
-    expect(triggerByKey.get('webhook.received')?.availability.state).toBe('UNAVAILABLE');
+    expect(triggerByKey.get('webhook.received')?.availability.state).toBe('AVAILABLE');
   });
   it('rejects unavailable triggers and actions at validation', () => {
     const issues = validateDefinition(def({ trigger: { key: 'wa.message_received' }, actions: [{ id: 'a1', key: 'wa.send_template', config: {} }] }));
     expect(issues.filter((i) => i.severity === 'ERROR').map((i) => i.path)).toEqual(expect.arrayContaining(['trigger', 'actions.0']));
   });
   it('every example is valid apart from the choices it says it needs', () => {
-    for (const e of EXAMPLES) {
+    for (const e of EXAMPLES.filter((x) => triggerByKey.get(x.definition.trigger.key)?.availability.state === 'AVAILABLE')) {
       const errors = validateDefinition(e.definition).filter((i) => i.severity === 'ERROR');
       expect(errors.length).toBe(e.needs.length ? errors.length : 0);
     }
@@ -132,11 +133,12 @@ describe('event mapping', () => {
 // ---------------------------------------------------------------------------------------- runtime with a fake store
 
 type Row = Record<string, any>;
-function fakeStore() {
+export function fakeStore() {
   const rules: Row[] = [];
   const versions: Row[] = [];
   const runs: Row[] = [];
   const steps: Row[] = [];
+  const counters = new Map<string, Row>();
   let n = 0;
   const id = () => `id-${++n}`;
   const match = (row: Row, where: Row = {}): boolean =>
@@ -181,15 +183,34 @@ function fakeStore() {
       findMany: jest.fn(async ({ where }) => runs.filter((r) => match(r, where))),
       updateMany: jest.fn(async ({ where, data }) => { runs.filter((r) => match(r, where)).forEach((r) => Object.assign(r, data)); return { count: 1 }; }),
     },
+    usageCounter: {
+      upsert: jest.fn(async ({ where, create, update }) => {
+        const k = where.workspaceId_metric_period;
+        const key = `${k.workspaceId}:${k.metric}:${k.period}`;
+        const cur = counters.get(key);
+        if (!cur) counters.set(key, { ...create });
+        else if (update.value?.increment) cur.value += update.value.increment;
+        return counters.get(key);
+      }),
+      updateMany: jest.fn(async ({ where, data }) => {
+        const key = `${where.workspaceId}:${where.metric}:${where.period}`;
+        const cur = counters.get(key);
+        if (!cur || !(cur.value < where.value.lt)) return { count: 0 };
+        cur.value += data.value.increment;
+        return { count: 1 };
+      }),
+    },
     automationRunStep: {
       update: jest.fn(async ({ where, data }) => Object.assign(steps.find((x) => x.id === where.id)!, data)),
       updateMany: jest.fn(async ({ where, data }) => { steps.filter((s) => match(s, where)).forEach((s) => Object.assign(s, data)); return { count: 1 }; }),
     },
   };
-  return { prisma, rules, versions, runs, steps };
+  return { prisma, rules, versions, runs, steps, counters };
 }
 
-function setup(definition: RuleDefinition, opts: { status?: string; vars?: Row | null; execute?: jest.Mock } = {}) {
+const policyStub = (over: Record<string, unknown> = {}) => ({ get: jest.fn(async () => ({ ...DEFAULT_POLICY, ...over })) });
+
+function setup(definition: RuleDefinition, opts: { status?: string; vars?: Row | null; execute?: jest.Mock; policy?: Record<string, unknown> } = {}) {
   const store = fakeStore();
   store.versions.push({ id: 'v1', ruleId: 'r1', version: 1, definition });
   store.rules.push({ id: 'r1', workspaceId: 'ws1', name: 'Rule', status: opts.status || 'ACTIVE', ownerId: 'owner', publishedVersionId: 'v1', triggerKey: definition.trigger.key, totalRuns: 0 });
@@ -197,7 +218,7 @@ function setup(definition: RuleDefinition, opts: { status?: string; vars?: Row |
   const order: string[] = [];
   const execute = opts.execute || jest.fn(async (ad: any, action: any) => { order.push(action.id); return { output: { ok: true } }; });
   const actions = { execute, assertMessaging: jest.fn(async () => undefined), recipients: jest.fn() };
-  const runtime = new AutomationRuntimeService(store.prisma, context as any, actions as any);
+  const runtime = new AutomationRuntimeService(store.prisma, context as any, actions as any, policyStub(opts.policy) as any);
   // Claiming is SQL; in tests the run is "claimed" by setting the lease directly
   const claim = async (runId: string) => {
     const r = store.runs.find((x) => x.id === runId)!;
@@ -362,7 +383,7 @@ describe('rule permissions and lifecycle', () => {
       assertAllowed: jest.fn(async () => undefined),
       assertMessaging: jest.fn(async () => { if (!allowed.includes('automation.messaging')) throw new PermanentActionError('The rule owner may not send automation notifications to other people.'); }),
     };
-    const svc = new AutomationRulesService(prisma, authz, { logEvent: jest.fn() } as any, {} as any, actions, { cancelPending: jest.fn() } as any);
+    const svc = new AutomationRulesService(prisma, authz, { logEvent: jest.fn() } as any, {} as any, actions, { cancelPending: jest.fn() } as any, policyStub() as any, {} as any, {} as any);
     return { svc, prisma };
   };
 

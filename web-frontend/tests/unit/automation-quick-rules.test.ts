@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_SETTINGS, describeSchedule, incompatibleConditions, issuesAt, move, operatorsFor, summarize, valueShape, variablesFor } from '../../src/lib/automations/quick-rules.ts';
+import { DEFAULT_SETTINGS, describeSchedule, effectiveTrigger, incompatibleConditions, issuesAt, move, operatorsFor, summarize, valueShape, variablesFor } from '../../src/lib/automations/quick-rules.ts';
 import type { Catalog, RuleDefinition } from '../../src/lib/api/automations.api.ts';
 
 const catalog: Catalog = {
@@ -69,5 +69,21 @@ describe('Quick Rules editor logic', () => {
     assert.deepEqual(move(['a', 'b'], 0, -1), ['a', 'b']);
     assert.equal(describeSchedule({ kind: 'WEEKLY', time: '09:00', days: [1, 5], timezone: 'UTC' }), 'every Monday, Friday at 09:00');
     assert.equal(describeSchedule({ kind: 'WEEKLY', time: '09:00', days: [], timezone: 'UTC' }), null);
+  });
+});
+
+describe('Part 2 editor logic', () => {
+  const cat: Catalog = {
+    ...catalog,
+    triggers: [...catalog.triggers, { key: 'webhook.received', module: 'Integrations', label: 'Incoming webhook', phrase: 'the webhook is called', description: '', source: 'WEBHOOK', resourceType: 'none', config: 'WEBHOOK', availability: { state: 'AVAILABLE' }, fields: [] }],
+    actions: [...catalog.actions, { key: 'notify.whatsapp', module: 'Notifications', label: 'Send WhatsApp template', description: '', availability: { state: 'AVAILABLE' }, params: [{ key: 'recipient', label: 'Send to', type: 'recipient', options: [{ value: 'RULE_OWNER', label: 'Rule owner' }] }] }],
+  };
+  const hook = (): RuleDefinition => ({ trigger: { key: 'webhook.received', config: { webhookFields: [{ name: 'amount', label: 'Amount', type: 'number', required: true }] } }, conditions: { match: 'ALL', items: [] }, actions: [{ id: 'a1', key: 'notify.whatsapp', config: { recipient: 'RULE_OWNER' } }], settings: { ...DEFAULT_SETTINGS } });
+  it('webhook fields become trigger fields and variables', () => {
+    assert.deepEqual(effectiveTrigger(cat, hook())?.fields.map((f) => f.key), ['webhook.amount']);
+    assert.ok(variablesFor(cat, hook(), 0).some((v) => v.key === 'webhook.receivedAt'));
+  });
+  it('summaries name the channel', () => {
+    assert.equal(summarize(cat, hook()), 'When the webhook is called, send WhatsApp to rule owner.');
   });
 });

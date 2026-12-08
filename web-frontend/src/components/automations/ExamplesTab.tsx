@@ -27,7 +27,7 @@ export function ExamplesTab() {
   }, [ws]);
 
   const categories = useMemo(() => Array.from(new Set((examples || []).map((e) => e.category))), [examples]);
-  const shown = (examples || []).filter((e) => (!category || e.category === category) && `${e.name} ${e.description}`.toLowerCase().includes(q.toLowerCase()));
+  const shown = (examples || []).slice().sort((x, y) => Number(y.usable) - Number(x.usable)).filter((e) => (!category || e.category === category) && `${e.name} ${e.description}`.toLowerCase().includes(q.toLowerCase()));
 
   const use = async (e: Example) => {
     if (!ws) return;
@@ -64,14 +64,20 @@ export function ExamplesTab() {
       ) : (
         <div className="grid gap-3 md:grid-cols-2">
           {shown.map((e) => (
-            <article key={e.id} className="flex flex-col rounded-xl border border-border bg-surface p-4">
-              <p className="text-xs text-muted-foreground">{e.category}</p>
+            <article key={e.id} className={cn('flex flex-col rounded-xl border border-border bg-surface p-4', !e.usable && 'opacity-70')}>
+              <p className="text-xs text-muted-foreground">{e.category}{e.integrations.length ? ` · needs ${e.integrations.join(', ')}` : ''}</p>
               <h3 className="mt-1 text-[13px] font-medium text-foreground">{e.name}</h3>
               <p className="mt-1 text-[13px] text-muted-foreground">{e.description}</p>
-              <p className="mt-3 rounded-lg bg-canvas px-3 py-2 text-[13px] text-foreground">{e.summary}</p>
-              {e.needs.length > 0 && <p className="mt-2 text-xs text-muted-foreground">You still need to: {e.needs.join(' ')}</p>}
+              <dl className="mt-3 space-y-0.5 text-xs">
+                <div className="flex gap-1.5"><dt className="w-16 shrink-0 font-mono uppercase tracking-normal text-primary-ink">When</dt><dd>{e.triggerLabel}</dd></div>
+                <div className="flex gap-1.5"><dt className="w-16 shrink-0 font-mono uppercase tracking-normal text-primary-ink">If</dt><dd>{e.conditionCount ? `${e.conditionCount} condition${e.conditionCount === 1 ? '' : 's'}` : 'Always'}</dd></div>
+                <div className="flex gap-1.5"><dt className="w-16 shrink-0 font-mono uppercase tracking-normal text-primary-ink">Then</dt><dd>{e.actionLabels.join(', ')}</dd></div>
+              </dl>
+              {e.usable && <p className="mt-3 rounded-lg bg-canvas px-3 py-2 text-[13px] text-foreground">{e.summary}</p>}
+              {e.needs.length > 0 && e.usable && <p className="mt-2 text-xs text-muted-foreground">You still need to: {e.needs.join(' ')}</p>}
+              {!e.usable && <p className="mt-3 text-xs text-muted-foreground">Not available here: {e.unavailableReason || 'an integration is missing.'}</p>}
               <div className="mt-auto pt-3">
-                {canCreate && (
+                {canCreate && e.usable && (
                   <Button size="sm" variant="outline" loading={busy === e.id} onClick={() => use(e)}>
                     Use example
                   </Button>
