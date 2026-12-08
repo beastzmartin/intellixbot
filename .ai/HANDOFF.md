@@ -1,3 +1,12 @@
+# AI Agent Handoff Brief — 2026-12-08 (Multi-PostgreSQL Phase 1 Complete; Routing Not Started)
+
+- **Delivered**: database registry + Super Admin → Infrastructure → Databases. Read `docs/database/MULTI_DATABASE_PLAN.md` first: it has the audit (215 services on one `PrismaService`, 58 raw-SQL files, transaction-scoped advisory locks only), what Phase 1 does, env vars, deploy steps and Phases 2–6.
+- **Not active**: workspace routing. Nothing sends tenant data to registered databases; `assignedWorkspaces` is always 0 by design.
+- **Owner actions pending**: set `DB_REGISTRY_ENCRYPTION_KEYS` on the server after deploying; supply a least-privilege Voroa role/password; decide whether to move the application database to Voroa (data move, needs approval).
+- **Migration**: `20270113000000_database_registry` (additive; runs after the Automation Studio migrations).
+
+---
+
 # AI Agent Handoff Brief — 2026-12-08 (Automation Studio Part 2)
 
 ## State

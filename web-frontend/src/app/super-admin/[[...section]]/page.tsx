@@ -56,6 +56,7 @@ const AiLimitsPage = dynamic(() => import('@/components/admin/pages/ai-limits').
 const AiBillingPage = dynamic(() => import('@/components/admin/pages/ai-billing').then((m) => m.AiBillingPage), { loading: () => <PageLoader variant="page" /> });
 const AiWorkspacesPage = dynamic(() => import('@/components/admin/pages/ai-workspaces').then((m) => m.AiWorkspacesPage), { loading: () => <PageLoader variant="page" /> });
 const AiPromptsPage = dynamic(() => import('@/components/admin/pages/ai-prompts').then((m) => m.AiPromptsPage), { loading: () => <PageLoader variant="page" /> });
+const DatabasesPage = dynamic(() => import('@/components/admin/pages/databases').then((m) => m.DatabasesPage), { loading: () => <PageLoader variant="page" /> });
 const BillingModulesPage = dynamic(() => import('@/components/admin/pages/billing').then((m) => m.BillingModulesPage), { loading: () => <PageLoader variant="page" /> });
 const BillingSettingsPage = dynamic(() => import('@/components/admin/pages/billing').then((m) => m.BillingSettingsPage), { loading: () => <PageLoader variant="page" /> });
 const PaymentMethodsPage = dynamic(() => import('@/components/admin/pages/billing').then((m) => m.PaymentMethodsPage), { loading: () => <PageLoader variant="page" /> });
@@ -119,6 +120,7 @@ const PAGES: Record<string, React.ReactNode> = {
   'ai/prompts': <AiPromptsPage />,
   'ai/logs': <AiLogsPage />,
   'ai/testing': <AiTestingPage />,
+  'infrastructure/databases': <DatabasesPage />,
 };
 
 export default function SuperAdminPage() {

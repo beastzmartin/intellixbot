@@ -1,3 +1,11 @@
+## 75. Multi-PostgreSQL Phase 1 — Database Registry (2026-12-08)
+
+- **MPG-001** (`OPEN` — by design): Workspace routing is not active. Every workspace uses the control-plane database; registered databases are only tested and monitored. Phases 3–6 in `docs/database/MULTI_DATABASE_PLAN.md`.
+- **MPG-002** (`OPEN`): Health-change alerts go to the platform audit log and server log only. There is no platform-admin alert channel (email/WhatsApp/webhook/in-app) to reuse yet.
+- **MPG-003** (`INFO`): With `VERIFY_FULL` TLS, Prisma resolves the host again (no address pinning); the certificate check is the protection in that mode.
+- **MPG-004** (`INFO`): `nest build` ran out of heap on the 8 GB dev Mac during verification; `tsc -p tsconfig.build.json` with `NODE_OPTIONS=--max-old-space-size=4096` worked.
+- **MPG-005** (`BLOCKED`): Voroa endpoint not connected — no password supplied, pooler mode on port 10535 unverified.
+
 ## 74. Workflow Builder SDK canvas (2026-12-07, `feat/automation-studio-redesign`)
 - **STUDIO-WB-001**: the SDK shows its own "Saved data has been restored" toast when the editor opens (props strategy). Harmless; no SDK option to silence it found.
 - **STUDIO-WB-002**: the diagram-templates footer is hidden by matching the SDK's CSS-module class prefix (`_footer_`); re-check after SDK upgrades.

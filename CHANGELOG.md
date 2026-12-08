@@ -6,6 +6,15 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Added — Multi-PostgreSQL Phase 1: Database Registry (2026-12-08)
+
+- Super Admin → Infrastructure → Databases: totals, control-plane status, regions, registered databases, detail drawer (health, latency trend, provider notes, history) and a seven-step Add database wizard.
+- `/platform/databases` API (permissions `databases.read`, `databases.manage`; step-up and reason on changes; audit-logged): register, edit, test, check now, rotate credentials, maintenance/disable, re-encrypt secrets.
+- `DatabaseConnectionManager`, AES-256-GCM credential vault (`DB_REGISTRY_ENCRYPTION_KEYS`), SSRF host guard, read-only probe with schema comparison, and a leased health monitor.
+- Prisma models `DatabaseServer`, `DatabaseHealthSample`; additive migration `20270113000000_database_registry`.
+- `docs/database/MULTI_DATABASE_PLAN.md`: compatibility audit, setup, security notes, deploy/rollback and Phases 2–6.
+- Workspace routing is intentionally not active yet.
+
 ### Added (Automation Studio Part 2 — 2026-12-08, DEC-302, not deployed)
 - **Actions**: send email (workspace SMTP), send WhatsApp template (workspace WhatsApp Cloud number, approved templates, value mapping with fallbacks, live preview), richer notifications (push, priority, link), call a webhook (credentials, headers, JSON mapping, response value). New recipients: project manager, current approvers, a whole team (with audience preview).
 - **Triggers**: incoming signed webhook with declared fields. Integration registry for contributed triggers and actions.

@@ -47,6 +47,8 @@ export const PLATFORM_PERMISSIONS = {
   'notifications.providers.manage': 'Configure SMTP, WhatsApp IntellixAPI, and Push provider credentials and connection tests',
   'notifications.templates.manage': 'Create, edit, lock, and version global notification templates',
   'notifications.retry': 'Retry, bulk-retry, and cancel queued or failed notification deliveries',
+  'databases.read': 'View registered PostgreSQL databases, their health and audit history',
+  'databases.manage': 'Register databases, change their settings, rotate credentials and set maintenance or disabled',
   'automations.read': 'View automation policy, queue health, failure reasons and usage across workspaces (aggregates only)',
   'automations.manage': 'Change the platform automation policy: kill switch, trigger and action availability, limits, retention',
 } as const;
@@ -106,6 +108,7 @@ export const SYSTEM_PLATFORM_ROLES: Array<{
       'notifications.read', 'notifications.manage', 'notifications.providers.manage', 'notifications.templates.manage', 'notifications.retry',
       'automations.read', 'automations.manage',
       'support.read', 'support.access',
+      'databases.read',
     ],
   },
   {

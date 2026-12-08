@@ -90,6 +90,10 @@ export const ADMIN_NAV: AdminNavGroup[] = [
     ],
   },
   {
+    name: 'Infrastructure',
+    items: [i('infrastructure/databases', 'Databases', 'Database', 'databases.read')],
+  },
+  {
     name: 'Administration',
     items: [
       i('team', 'Admin Team', 'ShieldCheck', 'admins.read'),

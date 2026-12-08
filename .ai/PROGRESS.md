@@ -1,5 +1,11 @@
 # Project Milestone Progress & Verification Record
 
+## Multi-PostgreSQL Phase 1 — Database Registry (2026-12-08)
+
+- **Status**: Phase 1 of 6 `COMPLETE`. Registry, AES-256-GCM credentials with key rotation, SSRF host guard with address pinning, read-only connection testing and schema comparison, connection manager (cache cap, idle close, backpressure, circuit breaker, bounded read-only retry, leak timeout), 60 s health monitor with lease, Super Admin API and page with wizard.
+- **Verification**: backend typecheck 0 errors; unit 36/36; live probe on PostgreSQL 16; web typecheck 0 errors; browser check of page and wizard.
+- **Not done**: routing (Phase 3+), alerts (Phase 2), workspace migration, backup orchestration, load tests.
+
 ## Automation Studio Part 2 (2026-12-08, DEC-302)
 - **Status**: **COMPLETED locally, not deployed**. Report `docs/architecture/AUTOMATION_STUDIO_PART_02_REPORT.md` §2.
 - **Verification**: backend tsc 0; ESLint 0 on `modules/automations`; backend unit 69/70 suites (746/747; only pre-existing QR-005 fails); web tsc 0, tests 213/213, build ok; mobile tsc 0, part8 91/91, permissions 306 match; Part 2 API scenarios 36/36 + revoked sender 1/1; browser checks incl. 375 px and Super Admin policy round trip (audited).

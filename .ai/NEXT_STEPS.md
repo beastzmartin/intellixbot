@@ -1,5 +1,13 @@
 # Prioritized Next Steps Queue
 
+## Multi-PostgreSQL Follow-Ups (2026-12-08)
+
+1. **P1 — Deploy Phase 1**: push, deploy, then set `DB_REGISTRY_ENCRYPTION_KEYS` in `/opt/intellixbot/backend.env` and recreate the backend container (owner keeps an off-server copy of the key).
+2. **P1 — Voroa**: owner supplies a least-privilege app role and password; confirm the pooler mode on port 10535 with Voroa; register it through the wizard.
+3. **P2 — Phase 2 alerts**: platform-admin alert channel (email, WhatsApp, webhook, in-app) with thresholds and cooldowns for database health changes.
+4. **P2 — Phase 3 design review**: classify all models as control-plane vs tenant and agree the FK/join removals before any routing code.
+5. **Owner decision**: whether to move the application's own database from the VPS to Voroa (pg_dump → restore → verify → switch `DATABASE_URL`/`DIRECT_URL`).
+
 ## Automation Studio
 1. Owner review of Part 1 (Quick Rules) on the branch; deploying needs owner approval (backend migration + web).
 2. Part 2 is done (DEC-302). Next: owner review; deploy (backend migrations 20270111/20270112 + web) needs owner approval; IntellixAPI bridge contract for CRM, WhatsApp inbox and commerce; first live registry contributor; WhatsApp session messages and media.

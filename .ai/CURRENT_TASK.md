@@ -1,5 +1,11 @@
 # Active Task Specification
 
+## Completed (2026-12-08): Multi-PostgreSQL Phase 1 — Database Registry, Credentials, Testing & Monitoring (`backend/` + `web-frontend/`)
+
+- **Status**: `PHASE 1 COMPLETE` (routing, migration, backup orchestration and alerts are later phases; see `docs/database/MULTI_DATABASE_PLAN.md`).
+- **Deliverables**: `backend/src/modules/infrastructure/databases/*` (registry service, `DatabaseConnectionManager`, secret vault, SSRF host guard, health monitor, `/platform/databases` API), Prisma models `DatabaseServer` + `DatabaseHealthSample` and additive migration `20270113000000_database_registry`, permissions `databases.read`/`databases.manage`, `backend/.env.example` entries, `backend/test/unit/database-registry.spec.ts`, web page `web-frontend/src/components/admin/pages/databases.tsx` (Super Admin → Infrastructure → Databases with 7-step wizard), `docs/database/MULTI_DATABASE_PLAN.md`.
+- **Verification**: `prisma validate` OK; backend `tsc -p tsconfig.build.json --noEmit` 0 errors; `database-registry.spec.ts` 36/36; browser check of the Super Admin page and wizard against a test DB (wrong password and 169.254.169.254 refused); rollback script `backend/prisma/rollbacks/20270113000000_database_registry.down.sql`; migration applied to local `task_management_dev` and a test DB; live read-only probe against local PostgreSQL 16 (schema MATCHING 68/68, READ ONLY rejects `CREATE TABLE`, no rows written); web `tsc --noEmit` 0 errors.
+
 ## Completed (2026-12-08): Automation Studio Part 2 (`backend/` + `web-frontend/`)
 - **Status**: `COMPLETED` locally on `feat/automation-studio-redesign`, not deployed. Report `docs/architecture/AUTOMATION_STUDIO_PART_02_REPORT.md`; DEC-302.
 

@@ -10461,3 +10461,74 @@ model AutomationCredential {
   @@unique([workspaceId, name])
   @@map("automation_credentials")
 }
+
+/// Multi-PostgreSQL Phase 1: control-plane registry of PostgreSQL servers.
+/// The password is sealed with AES-256-GCM using DB_REGISTRY_ENCRYPTION_KEYS (held outside the database).
+/// Workspace routing is not active yet: every workspace still lives on the control-plane database.
+model DatabaseServer {
+  id                   String    @id @default(uuid())
+  name                 String
+  provider             String // VOROA | NEON | SUPABASE | AWS_RDS | GCP_CLOUD_SQL | AZURE | RAILWAY | RENDER | DIGITALOCEAN | SELF_HOSTED | CUSTOM
+  purpose              String // PRIMARY | WORKSPACE_SHARD | DEDICATED | READ_REPLICA | ANALYTICS | ARCHIVE | BACKUP
+  region               String?
+  host                 String
+  directPort           Int       @map("direct_port")
+  pooledPort           Int?      @map("pooled_port")
+  poolerMode           String    @default("NONE") @map("pooler_mode") // NONE | TRANSACTION | SESSION
+  databaseName         String    @map("database_name")
+  username             String
+  sslMode              String    @default("REQUIRE") @map("ssl_mode") // DISABLE | REQUIRE | VERIFY_FULL
+  poolMaxConnections   Int       @default(10) @map("pool_max_connections")
+  connectTimeoutMs     Int       @default(10000) @map("connect_timeout_ms")
+  idleTimeoutMs        Int       @default(30000) @map("idle_timeout_ms")
+  workspaceCapacity    Int?      @map("workspace_capacity")
+  storageCapacityBytes BigInt?   @map("storage_capacity_bytes")
+  status               String    @default("ACTIVE") // ACTIVE | MAINTENANCE | DISABLED
+  sealedSecret         String    @map("sealed_secret")
+  secretKeyId          String    @map("secret_key_id")
+  secretVersion        Int       @default(1) @map("secret_version")
+  secretRotatedAt      DateTime  @default(now()) @map("secret_rotated_at")
+  healthStatus         String    @default("UNKNOWN") @map("health_status") // UNKNOWN | HEALTHY | DEGRADED | OFFLINE
+  consecutiveFailures  Int       @default(0) @map("consecutive_failures")
+  lastHealthCheckAt    DateTime? @map("last_health_check_at")
+  lastSuccessAt        DateTime? @map("last_success_at")
+  lastError            String?   @map("last_error")
+  serverVersion        String?   @map("server_version")
+  schemaVersion        String?   @map("schema_version") // newest applied Prisma migration
+  schemaStatus         String?   @map("schema_status") // MATCHING | BEHIND | AHEAD | EMPTY | UNMANAGED
+  sizeBytes            BigInt?   @map("size_bytes")
+  createdById          String?   @map("created_by_id")
+  updatedById          String?   @map("updated_by_id")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  samples DatabaseHealthSample[]
+
+  @@unique([host, directPort, databaseName])
+  @@index([status])
+  @@map("database_servers")
+}
+
+/// One health probe of a registered database. Only values PostgreSQL itself reported are stored.
+model DatabaseHealthSample {
+  id                    String   @id @default(uuid())
+  serverId              String   @map("server_id")
+  checkedAt             DateTime @default(now()) @map("checked_at")
+  ok                    Boolean
+  connectLatencyMs      Int?     @map("connect_latency_ms")
+  queryLatencyMs        Int?     @map("query_latency_ms")
+  activeConnections     Int?     @map("active_connections")
+  idleConnections       Int?     @map("idle_connections")
+  maxConnections        Int?     @map("max_connections")
+  waitingLocks          Int?     @map("waiting_locks")
+  sizeBytes             BigInt?  @map("size_bytes")
+  inRecovery            Boolean? @map("in_recovery")
+  replicationLagSeconds Float?   @map("replication_lag_seconds")
+  error                 String?
+
+  server DatabaseServer @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@index([serverId, checkedAt])
+  @@index([checkedAt])
+  @@map("database_health_samples")
+}
