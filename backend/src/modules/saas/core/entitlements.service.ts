@@ -968,7 +968,7 @@ export class EntitlementsService {
         this.prisma.featureFlag.findUnique({ where: { key: 'location_intelligence' } }).catch(() => null),
         (this.prisma as any).locationWorkspaceConfig?.findUnique
           ? (this.prisma as any).locationWorkspaceConfig
-              .findUnique({ where: { workspaceId }, select: { trackingEnabled: true, disclosureVersion: true } })
+              .findUnique({ where: { workspaceId }, select: { enabled: true, disclosureVersion: true } })
               .catch(() => null)
           : Promise.resolve(null),
       ]);
@@ -1194,7 +1194,7 @@ export class EntitlementsService {
         locationIntelligence: {
           enabled: !locFlagRow || locFlagRow.mode !== 'OFF',
           flagMode: locFlagRow?.mode || 'ON',
-          trackingEnabled: Boolean(locConfig?.trackingEnabled),
+          trackingEnabled: Boolean(locConfig?.enabled),
           disclosureVersion: locConfig?.disclosureVersion ?? 1,
           activeGeofences,
           consentedEmployees: consentCount,

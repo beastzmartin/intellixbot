@@ -223,7 +223,7 @@ export class AttendanceGovernanceService {
         })
         .catch(() => []),
       (this.prisma as any).locationWorkspaceConfig?.count
-        ? (this.prisma as any).locationWorkspaceConfig.count({ where: { trackingEnabled: true } }).catch(() => 0)
+        ? (this.prisma as any).locationWorkspaceConfig.count({ where: { enabled: true } }).catch(() => 0)
         : Promise.resolve(0),
       (this.prisma as any).hrmsWorkforceRequest?.count
         ? (this.prisma as any).hrmsWorkforceRequest
