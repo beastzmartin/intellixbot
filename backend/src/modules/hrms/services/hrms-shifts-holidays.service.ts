@@ -13,11 +13,12 @@ import { PrismaService } from '../../../core/database/prisma.service';
 import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
 import { EntitlementsService } from '../../saas/core/entitlements.service';
 import { ApprovalEngineService } from '../../approvals/services/approval-engine.service';
+import { OutboxService } from '../../events/services/outbox.service';
 import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
 import { HrmsAccessService } from './hrms-access.service';
 import { HrmsAuditService } from './hrms-audit.service';
 import { AttendanceReconciliationService } from '../../hr/services/attendance-reconciliation.service';
-import { resolveAssignedShiftAssignment, ResolvedShiftConfig } from '../../hr/domain/attendance-calculator';
+import { resolveAssignedShiftAssignment, resolveAttendancePolicy, ResolvedShiftConfig } from '../../hr/domain/attendance-calculator';
 import {
   DEFAULT_SCHEDULING_CONFIG,
   evaluateScheduleConflicts,
@@ -32,6 +33,7 @@ import {
   eachDateKey,
   evaluateShiftTiming,
   getIsoWeekdayForKey,
+  matchLeavePolicy,
   parseHhMmMinutes,
   resolveTimeZone,
 } from '../domain/workforce-calculator';
@@ -59,6 +61,7 @@ export class HrmsShiftsHolidaysService {
     private readonly approvalEngine?: ApprovalEngineService,
     @Optional() private readonly notifications?: NotificationEngineService,
     @Optional() private readonly attendanceReconciliation?: AttendanceReconciliationService,
+    @Optional() private readonly outbox?: OutboxService,
   ) {}
 
   async safeReconcileDates(workspaceId: string, fromKey: string, toKey: string, employeeIds?: string[]) {
@@ -307,6 +310,21 @@ export class HrmsShiftsHolidaysService {
       ? await this.prisma.hrmsShiftDefinition.findFirst({ where: { id: shiftId, workspaceId, deletedAt: null } })
       : null;
     if (shiftId && !existing) throw new NotFoundException('Shift definition not found.');
+    if (!shiftId && this.entitlements) {
+      if (typeof (this.entitlements as any).forWorkspace === 'function') {
+        const ent = await (this.entitlements as any).forWorkspace(workspaceId).catch(() => null);
+        if (ent && !ent.isPersonal && ent.denied?.['attendance_shifts'] && ent.modules?.has('attendance')) {
+          throw new ForbiddenException({
+            code: 'FEATURE_NOT_AVAILABLE',
+            feature: 'attendance_shifts',
+            message: 'Shift creation is currently disabled by platform governance or workspace overrides.',
+          });
+        }
+      }
+      if (typeof (this.entitlements as any).assertCapacity === 'function') {
+        await (this.entitlements as any).assertCapacity(workspaceId, 'attendance_shifts_max', 1);
+      }
+    }
 
     const nextVersion = existing ? (existing.currentVersion || 1) + 1 : 1;
     const status = (dto.status || existing?.status || 'ACTIVE').toUpperCase();
@@ -2060,30 +2078,84 @@ export class HrmsShiftsHolidaysService {
         }
 
         if (req.requestType === 'OVERTIME') {
-          if (req.targetDate && req.requestedMinutes) {
-            await tx.attendanceRecord.upsert({
+          const approvedOtMins = Math.max(0, Number((req as any).approvedMinutes ?? req.requestedMinutes ?? 0));
+          const [payrollSettingsRow, wfPolicies, leavePolicies] = await Promise.all([
+            tx.hrmsPayrollSettings.findUnique({ where: { workspaceId: req.workspaceId } }).catch(() => null),
+            tx.hrmsWorkforcePolicy
+              .findMany({ where: { workspaceId: req.workspaceId, status: 'ACTIVE', category: { in: ['ATTENDANCE', 'OVERTIME'] } } })
+              .catch(() => []),
+            tx.hrmsLeavePolicy
+              .findMany({ where: { workspaceId: req.workspaceId, isActive: true, deletedAt: null } })
+              .catch(() => []),
+          ]);
+          const empEffPolicy = resolveAttendancePolicy({
+            employee: req.employee,
+            policies: wfPolicies,
+            referenceDate: req.targetDate || new Date(),
+          });
+
+          if (req.targetDate && approvedOtMins > 0) {
+            const lockedPeriodRow =
+              typeof (tx as any).hrmsAttendancePeriod?.findFirst === 'function'
+                ? await (tx as any).hrmsAttendancePeriod
+                    .findFirst({
+                      where: {
+                        workspaceId: req.workspaceId,
+                        status: 'LOCKED',
+                        periodStart: { lte: req.targetDate },
+                        periodEnd: { gte: req.targetDate },
+                      },
+                      select: { id: true },
+                    })
+                    .catch(() => null)
+                : null;
+            const existingOtRec = await tx.attendanceRecord.findUnique({
               where: { workspaceId_employeeId_date: { workspaceId: req.workspaceId, employeeId: req.employeeId, date: req.targetDate } },
-              create: {
-                workspaceId: req.workspaceId,
-                employeeId: req.employeeId,
-                userId: req.userId || null,
-                date: req.targetDate,
-                status: 'PRESENT',
-                overtimeMinutes: req.requestedMinutes,
-                source: 'REGULARIZATION',
-                notes: `Approved overtime (${req.requestedMinutes}m)`,
-                approvedById: actorId,
-                approvedAt: new Date(),
-              },
-              update: { overtimeMinutes: req.requestedMinutes, approvedById: actorId, approvedAt: new Date() },
+              select: { id: true, payrollLockedAt: true, periodLockedAt: true },
             });
+            const isDateLocked = Boolean(existingOtRec?.payrollLockedAt || (existingOtRec as any)?.periodLockedAt || lockedPeriodRow);
+
+            const isDualPayBlocked = payrollSettingsRow?.overtimePayWithCompOffAllowed === false;
+            const cashApprovedMins = req.grantCompOff && isDualPayBlocked ? 0 : approvedOtMins;
+
+            if (!isDateLocked) {
+              await tx.attendanceRecord.upsert({
+                where: { workspaceId_employeeId_date: { workspaceId: req.workspaceId, employeeId: req.employeeId, date: req.targetDate } },
+                create: {
+                  workspaceId: req.workspaceId,
+                  employeeId: req.employeeId,
+                  userId: req.userId || null,
+                  date: req.targetDate,
+                  status: 'PRESENT',
+                  overtimeMinutes: cashApprovedMins,
+                  approvedOvertimeMinutes: cashApprovedMins,
+                  overtimeCategory: (req as any).overtimeCategory || null,
+                  source: 'REGULARIZATION',
+                  notes: `Approved overtime (${approvedOtMins}m${req.grantCompOff && isDualPayBlocked ? ', comp-off only' : ''})`,
+                  approvedById: actorId,
+                  approvedAt: new Date(),
+                },
+                update: {
+                  overtimeMinutes: cashApprovedMins,
+                  approvedOvertimeMinutes: cashApprovedMins,
+                  ...((req as any).overtimeCategory ? { overtimeCategory: (req as any).overtimeCategory } : {}),
+                  approvedById: actorId,
+                  approvedAt: new Date(),
+                },
+              });
+            }
           }
           if (req.grantCompOff && !req.compOffGranted && req.compOffDays > 0) {
             const compType = await tx.hrmsLeaveType.findFirst({
               where: { workspaceId: req.workspaceId, code: 'COMPENSATORY', deletedAt: null },
             });
             if (compType) {
-              const year = (req.targetDate || new Date()).getUTCFullYear();
+              const matchedLeavePol = matchLeavePolicy(leavePolicies, req.employee, compType.id, req.targetDate || new Date());
+              const expiryDays = Number((matchedLeavePol as any)?.compOffExpiryDays || empEffPolicy.compOffExpiryDays || 90);
+              const baseDt = req.targetDate || new Date();
+              const expiresAt = expiryDays > 0 ? new Date(baseDt.getTime() + expiryDays * 86_400_000) : null;
+
+              const year = baseDt.getUTCFullYear();
               await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`hrms_lb:${req.workspaceId}:${req.employeeId}:${compType.id}:${year}`}))`;
               const bal =
                 (await tx.hrmsLeaveBalance.findUnique({
@@ -2096,7 +2168,7 @@ export class HrmsShiftsHolidaysService {
                 where: { id: bal.id },
                 data: { accrued: { increment: req.compOffDays }, version: { increment: 1 } },
               });
-              await tx.hrmsLeaveLedger.create({
+              await (tx.hrmsLeaveLedger as any).create({
                 data: {
                   workspaceId: req.workspaceId,
                   employeeId: req.employeeId,
@@ -2104,12 +2176,15 @@ export class HrmsShiftsHolidaysService {
                   year,
                   entryType: 'COMP_OFF_CREDIT',
                   deltaDays: req.compOffDays,
+                  remainingDays: req.compOffDays,
                   balanceAfter: calculateAvailableBalance(updBal),
                   referenceType: 'WORKFORCE_REQUEST',
                   referenceId: req.id,
+                  workforceRequestId: req.id,
                   idempotencyKey: `compoff:${req.id}`,
+                  expiresAt,
                   actorId,
-                  note: `Compensatory off credited from approved overtime (${req.requestedMinutes || 0} mins)`,
+                  note: `Compensatory off credited from approved overtime (${approvedOtMins} mins${expiresAt ? `, expires ${expiresAt.toISOString().slice(0, 10)}` : ''})`,
                 },
               });
             }
@@ -2243,6 +2318,18 @@ export class HrmsShiftsHolidaysService {
           actorId,
           reason: 'Approved overtime',
         });
+        if (req.grantCompOff && req.compOffDays > 0) {
+          await this.outbox
+            ?.recordEvent({
+              eventType: 'hrms.compoff.credited',
+              workspaceId: req.workspaceId,
+              actorId: actorId || undefined,
+              resourceType: 'hrms_workforce_request',
+              resourceId: req.id,
+              data: { employeeId: req.employeeId, days: req.compOffDays, targetDate: dk },
+            })
+            ?.catch(() => null);
+        }
       }
     }
 
@@ -2460,7 +2547,20 @@ export class HrmsShiftsHolidaysService {
 
     const rec = await this.prisma.attendanceRecord.findFirst({
       where: { id: attendanceRecordId, workspaceId },
-      include: { employee: { select: { id: true, fullName: true, employeeCode: true } } },
+      include: {
+        employee: {
+          select: {
+            id: true,
+            fullName: true,
+            employeeCode: true,
+            departmentId: true,
+            branchId: true,
+            teamId: true,
+            categoryId: true,
+            workLocation: true,
+          },
+        },
+      },
     });
     if (!rec) throw new NotFoundException('Attendance record not found.');
     if (!rec.isHoliday && !rec.isWeeklyOff) {
@@ -2470,19 +2570,57 @@ export class HrmsShiftsHolidaysService {
       throw new BadRequestException('No logged work minutes exist on this holiday/weekly-off record.');
     }
 
-    const compType = await this.prisma.hrmsLeaveType.findFirst({
-      where: { workspaceId, code: 'COMPENSATORY', deletedAt: null },
-    });
+    const [compType, wfPolicies, leavePolicies, payrollSettings] = await Promise.all([
+      this.prisma.hrmsLeaveType.findFirst({ where: { workspaceId, code: 'COMPENSATORY', deletedAt: null } }),
+      this.prisma.hrmsWorkforcePolicy.findMany({ where: { workspaceId, status: 'ACTIVE', category: { in: ['ATTENDANCE', 'OVERTIME'] } } }),
+      this.prisma.hrmsLeavePolicy.findMany({ where: { workspaceId, isActive: true, deletedAt: null } }),
+      this.prisma.hrmsPayrollSettings.findUnique({ where: { workspaceId } }),
+    ]);
     if (!compType) {
       throw new NotFoundException('COMPENSATORY leave type is not configured in this workspace.');
     }
 
-    const creditDays =
-      overrideDays !== undefined && overrideDays > 0
-        ? Math.min(2, Math.max(0.5, overrideDays))
-        : (rec.workMinutes || 0) >= 360
-          ? 1
-          : 0.5;
+    const effPolicy = resolveAttendancePolicy({
+      employee: rec.employee,
+      policies: wfPolicies,
+      referenceDate: rec.date,
+    });
+    const matchedLeavePol = matchLeavePolicy(leavePolicies, rec.employee, compType.id, rec.date);
+    if ((matchedLeavePol as any)?.compOffEnabled === false && !effPolicy.compOffEnabled) {
+      throw new BadRequestException({
+        code: 'COMP_OFF_DISABLED',
+        message: 'Compensatory off credits are disabled by leave/attendance policy for this employee.',
+      });
+    }
+
+    if (
+      payrollSettings?.overtimePayWithCompOffAllowed === false &&
+      Number((rec as any).approvedOvertimeMinutes || 0) > 0
+    ) {
+      throw new ConflictException({
+        code: 'COMP_OFF_OT_DOUBLE_CLAIM',
+        message: 'Workspace payroll settings disallow granting compensatory off on a date that already has approved paid overtime.',
+      });
+    }
+
+    const fullThresh = Math.max(60, effPolicy.compOffFullDayThresholdMinutes || 360);
+    const halfThresh = Math.max(30, effPolicy.compOffHalfDayThresholdMinutes || 180);
+    let creditDays = 0;
+    if (overrideDays !== undefined && overrideDays > 0) {
+      creditDays = Math.min(2, Math.max(0.5, overrideDays));
+    } else if ((rec.workMinutes || 0) >= fullThresh) {
+      creditDays = 1;
+    } else if ((rec.workMinutes || 0) >= halfThresh) {
+      creditDays = 0.5;
+    } else {
+      throw new BadRequestException({
+        code: 'INSUFFICIENT_WORK_FOR_COMP_OFF',
+        message: `Worked minutes (${rec.workMinutes || 0}m) is below the minimum half-day comp-off threshold (${halfThresh}m).`,
+      });
+    }
+
+    const expiryDays = Number((matchedLeavePol as any)?.compOffExpiryDays || effPolicy.compOffExpiryDays || 90);
+    const expiresAt = expiryDays > 0 ? new Date(rec.date.getTime() + expiryDays * 86_400_000) : null;
     const year = rec.date.getUTCFullYear();
     const idemp = `compoff_att:${rec.id}`;
 
@@ -2490,7 +2628,7 @@ export class HrmsShiftsHolidaysService {
       where: { workspaceId, idempotencyKey: idemp },
     });
     if (existingLedger) {
-      return { alreadyCredited: true, days: existingLedger.deltaDays, ledgerId: existingLedger.id };
+      return { alreadyCredited: true, days: existingLedger.deltaDays, ledgerId: existingLedger.id, expiresAt: (existingLedger as any).expiresAt || null };
     }
 
     const result = await this.prisma.$transaction(async (tx) => {
@@ -2515,7 +2653,7 @@ export class HrmsShiftsHolidaysService {
         data: { accrued: { increment: creditDays }, version: { increment: 1 } },
       });
 
-      const ledger = await tx.hrmsLeaveLedger.create({
+      const ledger = await (tx.hrmsLeaveLedger as any).create({
         data: {
           workspaceId,
           employeeId: rec.employeeId,
@@ -2523,15 +2661,18 @@ export class HrmsShiftsHolidaysService {
           year,
           entryType: 'COMP_OFF_CREDIT',
           deltaDays: creditDays,
+          remainingDays: creditDays,
           balanceAfter: calculateAvailableBalance(updBal),
           referenceType: 'ATTENDANCE_RECORD',
           referenceId: rec.id,
+          attendanceRecordId: rec.id,
           idempotencyKey: idemp,
+          expiresAt,
           actorId,
-          note: `Compensatory off credited for working ${rec.workMinutes} mins on ${rec.isHoliday ? 'holiday' : 'weekly off'} (${rec.date.toISOString().slice(0, 10)})`,
+          note: `Compensatory off credited for working ${rec.workMinutes} mins on ${rec.isHoliday ? 'holiday' : 'weekly off'} (${rec.date.toISOString().slice(0, 10)}${expiresAt ? `, expires ${expiresAt.toISOString().slice(0, 10)}` : ''})`,
         },
       });
-      return { alreadyCredited: false, days: creditDays, ledgerId: ledger.id, balanceAfter: ledger.balanceAfter };
+      return { alreadyCredited: false, days: creditDays, ledgerId: ledger.id, balanceAfter: ledger.balanceAfter, expiresAt };
     });
 
     await this.audit.log({
@@ -2545,6 +2686,17 @@ export class HrmsShiftsHolidaysService {
       summary: `Credited ${creditDays}d compensatory off to ${rec.employee.fullName} (${rec.employee.employeeCode}) for ${rec.date.toISOString().slice(0, 10)}`,
     });
 
+    await this.outbox
+      ?.recordEvent({
+        eventType: 'hrms.compoff.credited',
+        workspaceId,
+        actorId,
+        resourceType: 'attendance_record',
+        resourceId: rec.id,
+        data: { employeeId: rec.employeeId, days: creditDays, expiresAt: expiresAt?.toISOString() || null },
+      })
+      ?.catch(() => null);
+
     return result;
   }
 
@@ -2552,7 +2704,7 @@ export class HrmsShiftsHolidaysService {
   async getTaskSchedulingAvailability(
     actorId: string,
     workspaceId: string,
-    query: { from?: string; to?: string; userIds?: string[] },
+    query: { from?: string; to?: string; userIds?: string[]; employeeIds?: string[] },
   ) {
     await this.access.assertAnyAccess(
       actorId,
@@ -2564,13 +2716,17 @@ export class HrmsShiftsHolidaysService {
     const fromDate = query.from ? dateKeyToUtcDate(query.from.slice(0, 10)) : dateKeyToUtcDate(now.toISOString().slice(0, 10));
     const toDate = query.to ? dateKeyToUtcDate(query.to.slice(0, 10)) : new Date(fromDate.getTime() + 14 * 86_400_000);
 
+    const filterClauses: any[] = [];
+    if (query.userIds?.length) filterClauses.push({ userId: { in: query.userIds } });
+    if (query.employeeIds?.length) filterClauses.push({ employeeId: { in: query.employeeIds } });
+
     const leaves = await this.prisma.leaveRequest.findMany({
       where: {
         workspaceId,
         status: 'APPROVED',
         startDate: { lte: toDate },
         endDate: { gte: fromDate },
-        ...(query.userIds?.length ? { userId: { in: query.userIds } } : {}),
+        ...(filterClauses.length > 0 ? { OR: filterClauses } : {}),
       },
       include: { employee: { select: { id: true, userId: true, fullName: true } } },
     });

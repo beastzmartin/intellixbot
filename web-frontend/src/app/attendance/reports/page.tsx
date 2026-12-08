@@ -85,7 +85,7 @@ export default function AttendanceReportsPage() {
       const [empList, attList, leaveList] = await Promise.all([
         hrApi.listEmployees(activeWorkspaceId).catch(() => []),
         canViewAttendance
-          ? hrApi.listAttendance(activeWorkspaceId, { from, to })
+          ? hrApi.listAttendance(activeWorkspaceId, { from, to, limit: 5000 })
           : Promise.resolve([]),
         canViewLeaves
           ? hrApi.listLeaveRequests(activeWorkspaceId, { status: 'APPROVED' })

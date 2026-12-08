@@ -35,7 +35,19 @@ export const DEFAULT_DISCLOSURE =
 
 export const POINT_SOURCES = ['GPS', 'NETWORK', 'FUSED', 'BROWSER'] as const;
 export const DEVICE_STATUSES = ['OK', 'PERMISSION_DENIED', 'SERVICES_OFF', 'BACKGROUND_UNAVAILABLE', 'NO_FIX'] as const;
-export const PLACE_KINDS = ['OFFICE', 'BRANCH', 'WAREHOUSE', 'CLIENT_SITE', 'PROJECT_SITE', 'OTHER'] as const;
+export const PLACE_KINDS = [
+  'HEAD_OFFICE',
+  'OFFICE',
+  'BRANCH',
+  'WAREHOUSE',
+  'CLIENT_SITE',
+  'PROJECT_SITE',
+  'CONSTRUCTION_SITE',
+  'SERVICE_LOCATION',
+  'RETAIL_OUTLET',
+  'REMOTE_AUTHORIZED',
+  'OTHER',
+] as const;
 export const GAP_REASONS = ['GPS_UNAVAILABLE', 'NO_SIGNAL', 'DEVICE_OFF', 'PERMISSION_REVOKED', 'OTHER'] as const;
 
 /** Notification event keys (registered in the notification registry). */

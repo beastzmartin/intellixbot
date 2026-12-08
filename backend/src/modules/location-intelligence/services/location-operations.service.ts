@@ -441,6 +441,11 @@ export class LocationOperationsService {
             clientRecordedAt: recordedAt.toISOString(),
             method: 'GPS',
             workMode: (dto as any).workMode,
+            qrToken: (dto as any).qrToken,
+            selfieAssetId: (dto as any).selfieAssetId,
+            idempotencyKey: (dto as any).idempotencyKey,
+            clientEventId: (dto as any).clientEventId,
+            deviceId: (dto as any).deviceId,
           })
         : await this.attendance.checkOut(userId, workspaceId, {
             notes: dto.notes,
@@ -450,6 +455,11 @@ export class LocationOperationsService {
             isMocked: Boolean(dto.isMocked),
             clientRecordedAt: recordedAt.toISOString(),
             method: 'GPS',
+            qrToken: (dto as any).qrToken,
+            selfieAssetId: (dto as any).selfieAssetId,
+            idempotencyKey: (dto as any).idempotencyKey,
+            clientEventId: (dto as any).clientEventId,
+            deviceId: (dto as any).deviceId,
           });
     const recordId = record?.id ?? record?.record?.id;
     const employeeId = record?.employeeId ?? record?.record?.employeeId;

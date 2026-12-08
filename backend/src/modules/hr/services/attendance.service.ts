@@ -26,6 +26,7 @@ import {
   EffectiveAttendancePolicy,
 } from '../domain/attendance-calculator';
 import { evaluateVerificationRequirements } from '../domain/attendance-policy.domain';
+import { computeAttendanceStateHash } from '../domain/attendance-operations.domain';
 import {
   BulkAttendanceCorrectionDto,
   CheckInDto,
@@ -39,6 +40,7 @@ import {
 } from '../dto/hr.dto';
 import { AttendanceChannelsService } from './attendance-channels.service';
 import { AttendanceReconciliationService } from './attendance-reconciliation.service';
+import { AttendanceVerificationService, RequestVerificationContext } from './attendance-verification.service';
 import { EmployeesService } from './employees.service';
 
 const VALID_WORK_MODES = ['ON_SITE', 'REMOTE', 'HYBRID', 'FIELD'] as const;
@@ -60,6 +62,7 @@ export class AttendanceService {
     @Optional() private readonly channels?: AttendanceChannelsService,
     @Optional() private readonly entitlements?: EntitlementsService,
     @Optional() private readonly outbox?: OutboxService,
+    @Optional() private readonly verification?: AttendanceVerificationService,
   ) { }
 
   private async emitAttendanceOutbox(
@@ -111,6 +114,7 @@ export class AttendanceService {
     wsSettings: any;
     method: string;
     hasQr: boolean;
+    hasSelfie?: boolean;
     phase: 'CHECK_IN' | 'CHECK_OUT';
     isOffline?: boolean;
     latitude?: unknown;
@@ -118,6 +122,9 @@ export class AttendanceService {
     accuracyMeters?: unknown;
     clientRecordedAt?: string;
     isMocked?: boolean;
+    employeeId?: string | null;
+    departmentId?: string | null;
+    occurredAt?: Date;
   }) {
     const { workspaceId, actorId, workMode, policy, wsSettings, method, hasQr, phase, isOffline } = params;
     const hasLatInput = params.latitude !== undefined && params.latitude !== null;
@@ -174,7 +181,8 @@ export class AttendanceService {
     if (!isOffline && params.clientRecordedAt) {
       const fixDate = new Date(params.clientRecordedAt);
       const nowMs = Date.now();
-      if (!Number.isFinite(fixDate.getTime()) || fixDate.getTime() > nowMs + 5 * 60_000) {
+      const futureSkewMs = Math.max(30, Number(policy.gpsFutureSkewSeconds ?? 300)) * 1000;
+      if (!Number.isFinite(fixDate.getTime()) || fixDate.getTime() > nowMs + futureSkewMs) {
         throw new BadRequestException({
           code: 'INVALID_GPS_TIMESTAMP',
           message: 'Location reading timestamp is invalid or too far in the future.',
@@ -182,8 +190,8 @@ export class AttendanceService {
       }
       const maxAgeMs =
         Math.max(
-          60,
-          Number(wsSettings?.locationPolicy?.maxCoordinateAgeSeconds ?? DEFAULT_MAX_LIVE_GPS_AGE_SECONDS),
+          30,
+          Number(policy.gpsMaxAgeSeconds ?? wsSettings?.locationPolicy?.maxCoordinateAgeSeconds ?? DEFAULT_MAX_LIVE_GPS_AGE_SECONDS),
         ) * 1000;
       if (nowMs - fixDate.getTime() > maxAgeMs) {
         if (gpsRequired || method === 'GPS') {
@@ -200,13 +208,28 @@ export class AttendanceService {
       }
     }
 
-    if (params.isMocked && (gpsRequired || (workMode === 'ON_SITE' && policy.geofenceEnforcement === 'BLOCK'))) {
-      throw new ForbiddenException({
-        code: 'MOCK_LOCATION_DETECTED',
-        message: 'Simulated or mocked GPS locations are not permitted by workspace attendance policy.',
-        reasonCode: 'MOCKED',
-        workMode,
-      });
+    const mockPolicy = policy.mockLocationPolicy || 'BLOCK';
+    if (params.isMocked) {
+      if (
+        mockPolicy === 'BLOCK' &&
+        (gpsRequired || (workMode === 'ON_SITE' && policy.geofenceEnforcement === 'BLOCK'))
+      ) {
+        throw new ForbiddenException({
+          code: 'MOCK_LOCATION_DETECTED',
+          message: 'Simulated or mocked GPS locations are not permitted by workspace attendance policy.',
+          reasonCode: 'MOCKED',
+          workMode,
+        });
+      }
+      if (mockPolicy === 'REQUIRE_ADDITIONAL_VERIFICATION' && !hasQr && !params.hasSelfie) {
+        throw new ForbiddenException({
+          code: 'ADDITIONAL_VERIFICATION_REQUIRED',
+          message: 'Mocked location indicator requires secondary verification (QR scan or live selfie).',
+          reasonCode: 'MOCKED',
+          workMode,
+          missingFactors: ['QR', 'SELFIE'],
+        });
+      }
     }
 
     const privacy = await this.resolveLocationPrivacyForWrite(
@@ -234,12 +257,32 @@ export class AttendanceService {
     let effectiveFlags: string | null = [extraFlag, params.isMocked ? 'MOCKED' : null].filter(Boolean).join(',') || null;
 
     if (hasCoords && !privacy.consentMissing && this.channels) {
-      const geo = await this.channels.evaluateCoordinates(
+      const geoOpts: {
+        allowedLocationIds?: string[] | null;
+        boundaryToleranceMeters?: number | null;
+        employeeId?: string | null;
+        departmentId?: string | null;
+        workMode?: string | null;
+        at?: Date;
+      } = {
+        ...(policy.allowedLocationIds && policy.allowedLocationIds.length > 0
+          ? { allowedLocationIds: policy.allowedLocationIds }
+          : {}),
+        ...(policy.geofenceBoundaryToleranceMeters
+          ? { boundaryToleranceMeters: policy.geofenceBoundaryToleranceMeters }
+          : {}),
+        employeeId: params.employeeId ?? null,
+        departmentId: params.departmentId ?? null,
+        workMode,
+        at: params.occurredAt || new Date(),
+      };
+      const geo = await (this.channels as any).evaluateCoordinates(
         workspaceId,
         latNum,
         lngNum,
         accNum,
         Boolean(params.isMocked),
+        geoOpts,
       );
       if (geo.evaluated) {
         effectiveInsidePlace = geo.insidePlace;
@@ -250,7 +293,7 @@ export class AttendanceService {
         const combinedFlags = [effectiveFlags, geo.flags].filter(Boolean).join(',');
         effectiveFlags = combinedFlags || null;
 
-        if (workMode === 'ON_SITE' && policy.geofenceEnforcement === 'BLOCK') {
+        if ((workMode === 'ON_SITE' || workMode === 'FIELD') && policy.geofenceEnforcement === 'BLOCK') {
           if (geo.containment === 'UNCERTAIN' && geo.flags?.includes('LOW_ACCURACY')) {
             throw new UnprocessableEntityException({
               code: 'GPS_ACCURACY_TOO_LOW',
@@ -263,12 +306,32 @@ export class AttendanceService {
             });
           }
           if (geo.insidePlace === false) {
+            const denied = geo.authorizationDeniedReason;
             throw new ForbiddenException({
-              code: geo.containment === 'UNCERTAIN' ? 'GEOFENCE_UNCERTAIN' : 'GEOFENCE_OUTSIDE_BLOCKED',
+              code:
+                denied === 'PENDING_APPROVAL'
+                  ? 'TEMP_LOCATION_PENDING_APPROVAL'
+                  : denied === 'EXPIRED'
+                    ? 'TEMP_LOCATION_EXPIRED'
+                    : denied === 'REVOKED'
+                      ? 'TEMP_LOCATION_REVOKED'
+                      : denied === 'OUTSIDE_TIME_WINDOW'
+                        ? 'TEMP_LOCATION_OUTSIDE_WINDOW'
+                        : geo.containment === 'UNCERTAIN'
+                          ? 'GEOFENCE_UNCERTAIN'
+                          : 'GEOFENCE_OUTSIDE_BLOCKED',
               message:
-                geo.containment === 'UNCERTAIN'
-                  ? 'Location accuracy overlaps geofence boundary; move inside an authorized workplace location.'
-                  : `Action blocked: current location (${geo.distanceMeters ?? 'unknown'}m) is outside the authorized geofence perimeter.`,
+                denied === 'PENDING_APPROVAL'
+                  ? 'Action blocked: temporary location authorization is still pending supervisor approval.'
+                  : denied === 'EXPIRED'
+                    ? 'Action blocked: temporary location authorization has expired.'
+                    : denied === 'REVOKED'
+                      ? 'Action blocked: temporary location authorization was revoked.'
+                      : denied === 'OUTSIDE_TIME_WINDOW'
+                        ? 'Action blocked: current time is outside the authorized daily window for this location.'
+                        : geo.containment === 'UNCERTAIN'
+                          ? 'Location accuracy overlaps geofence boundary; move inside an authorized workplace location.'
+                          : `Action blocked: current location (${geo.distanceMeters ?? 'unknown'}m) is outside the authorized geofence perimeter.`,
               distanceMeters: geo.distanceMeters ?? undefined,
               radiusMeters: geo.radiusMeters ?? undefined,
               accuracyMeters: geo.accuracyMeters ?? undefined,
@@ -295,13 +358,23 @@ export class AttendanceService {
     };
   }
 
+  private resolveClientChannel(reqCtx?: RequestVerificationContext): 'WEB' | 'MOBILE' | undefined {
+    const p = reqCtx?.platform?.toUpperCase();
+    if (p === 'ANDROID' || p === 'IOS') return 'MOBILE';
+    if (p === 'WEB') return 'WEB';
+    return undefined;
+  }
+
   private async assertMethodAllowed(
     workspaceId: string,
     method: string,
-    flags?: { hasCoords?: boolean; hasQr?: boolean; hasSelfie?: boolean },
+    flags?: { hasCoords?: boolean; hasQr?: boolean; hasSelfie?: boolean; clientChannel?: 'WEB' | 'MOBILE' },
   ) {
     if (this.entitlements) {
-      await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE');
+      await (this.entitlements as any).assertAttendanceAccess(workspaceId, 'WRITE', undefined, {
+        clientChannel: flags?.clientChannel,
+        method,
+      });
       if (flags?.hasQr || method === 'QR') {
         await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE', 'attendance_qr');
       }
@@ -340,23 +413,34 @@ export class AttendanceService {
     gpsRequired: boolean,
     hasCoords: boolean,
   ): Promise<{ consentMissing: boolean; stripCoordinates: boolean; consentStatus: string }> {
-    const consentRow =
+    const [consentRow, locCfg] = await Promise.all([
       typeof (this.prisma as any).locationConsent?.findUnique === 'function'
-        ? await (this.prisma as any).locationConsent
-          .findUnique({ where: { workspaceId_userId: { workspaceId, userId } } })
-          .catch(() => null)
-        : null;
+        ? (this.prisma as any).locationConsent
+            .findUnique({ where: { workspaceId_userId: { workspaceId, userId } } })
+            .catch(() => null)
+        : Promise.resolve(null),
+      typeof (this.prisma as any).locationWorkspaceConfig?.findUnique === 'function'
+        ? (this.prisma as any).locationWorkspaceConfig
+            .findUnique({ where: { workspaceId }, select: { disclosureVersion: true } })
+            .catch(() => null)
+        : Promise.resolve(null),
+    ]);
     const consentStatus: string = consentRow?.status || 'NONE';
+    const requiredVersion = locCfg?.disclosureVersion ?? 1;
+    const versionValid =
+      consentRow?.disclosureVersion == null || Number(consentRow.disclosureVersion) >= Number(requiredVersion);
     const consentRequired = Boolean(settings?.locationPolicy?.consentRequired);
     const storeRawCoordinates = settings?.locationPolicy?.storeRawCoordinates !== false;
     if (!hasCoords) {
       return { consentMissing: false, stripCoordinates: !storeRawCoordinates, consentStatus };
     }
-    if (consentRequired && consentStatus !== 'GRANTED') {
+    if (consentRequired && (consentStatus !== 'GRANTED' || !versionValid)) {
       if (gpsRequired) {
         throw new ForbiddenException({
           code: 'LOCATION_CONSENT_REQUIRED',
-          message: 'Location collection consent must be granted before GPS attendance verification can proceed.',
+          message: !versionValid && consentStatus === 'GRANTED'
+            ? 'Updated location privacy disclosure requires re-consent before GPS verification can proceed.'
+            : 'Location collection consent must be granted before GPS attendance verification can proceed.',
         });
       }
       return { consentMissing: true, stripCoordinates: true, consentStatus };
@@ -478,6 +562,7 @@ export class AttendanceService {
       conflictReason?: string | null;
       locationData?: Record<string, unknown> | null;
       locationPurgedAt?: Date | null;
+      locationStampId?: string | null;
       geofenceStatus?: string | null;
       distanceMeters?: number | null;
       selfieAssetId?: string | null;
@@ -486,6 +571,16 @@ export class AttendanceService {
       externalEventId?: string | null;
       deviceMeta?: Record<string, unknown> | null;
       rawPayload?: Record<string, unknown> | null;
+      verificationResults?: unknown[] | null;
+      riskLevel?: string | null;
+      riskScore?: number | null;
+      riskSignals?: unknown[] | null;
+      deviceId?: string | null;
+      deviceTrustStatus?: string | null;
+      networkStatus?: string | null;
+      ipHash?: string | null;
+      policyVersionId?: string | null;
+      captureChallengeId?: string | null;
       createdById?: string | null;
     },
     db: PrismaService = this.prisma,
@@ -511,6 +606,7 @@ export class AttendanceService {
           conflictReason: data.conflictReason ?? null,
           locationData: (data.locationData as Prisma.InputJsonValue) ?? Prisma.JsonNull,
           locationPurgedAt: data.locationPurgedAt ?? null,
+          locationStampId: data.locationStampId ?? null,
           geofenceStatus: data.geofenceStatus ?? null,
           distanceMeters: data.distanceMeters ?? null,
           selfieAssetId: data.selfieAssetId ?? null,
@@ -519,6 +615,16 @@ export class AttendanceService {
           externalEventId: data.externalEventId ?? null,
           deviceMeta: (data.deviceMeta as Prisma.InputJsonValue) ?? Prisma.JsonNull,
           rawPayload: (data.rawPayload as Prisma.InputJsonValue) ?? Prisma.JsonNull,
+          ...(data.verificationResults ? { verificationResults: data.verificationResults as Prisma.InputJsonValue } : {}),
+          ...(data.riskLevel ? { riskLevel: data.riskLevel } : {}),
+          ...(typeof data.riskScore === 'number' ? { riskScore: data.riskScore } : {}),
+          ...(data.riskSignals ? { riskSignals: data.riskSignals as Prisma.InputJsonValue } : {}),
+          ...(data.deviceId ? { deviceId: data.deviceId } : {}),
+          ...(data.deviceTrustStatus ? { deviceTrustStatus: data.deviceTrustStatus } : {}),
+          ...(data.networkStatus ? { networkStatus: data.networkStatus } : {}),
+          ...(data.ipHash ? { ipHash: data.ipHash } : {}),
+          ...(data.policyVersionId ? { policyVersionId: data.policyVersionId } : {}),
+          ...(data.captureChallengeId ? { captureChallengeId: data.captureChallengeId } : {}),
           createdById: data.createdById ?? null,
         },
       });
@@ -530,6 +636,277 @@ export class AttendanceService {
     } catch {
       return null;
     }
+  }
+
+  private async upsertLocationStampIfCoords(
+    txDb: PrismaService,
+    params: {
+      workspaceId: string;
+      userId: string;
+      attendanceRecordId: string;
+      phase: 'CHECK_IN' | 'CHECK_OUT';
+      now: Date;
+      capture: Awaited<ReturnType<AttendanceService['evaluateCaptureCoordinates']>>;
+    },
+  ): Promise<string | null> {
+    if (!params.capture.hasCoords || params.capture.privacy.consentMissing) return null;
+    if (typeof (txDb as any).locationAttendanceStamp?.upsert !== 'function') return null;
+    const strip = params.capture.privacy.stripCoordinates;
+    const flags = strip
+      ? [params.capture.effectiveFlags, 'COORDINATES_REDACTED'].filter(Boolean).join(',') || null
+      : params.capture.effectiveFlags;
+    try {
+      const stamp = await (txDb as any).locationAttendanceStamp.upsert({
+        where: { attendanceRecordId_phase: { attendanceRecordId: params.attendanceRecordId, phase: params.phase } },
+        create: {
+          workspaceId: params.workspaceId,
+          userId: params.userId,
+          attendanceRecordId: params.attendanceRecordId,
+          phase: params.phase,
+          latitude: strip ? null : params.capture.latitude ?? null,
+          longitude: strip ? null : params.capture.longitude ?? null,
+          accuracyMeters: strip ? null : params.capture.accuracyMeters ?? null,
+          coordinatesPurgedAt: strip ? params.now : null,
+          recordedAt: params.now,
+          placeId: params.capture.matchedLocationId ?? null,
+          placeName: params.capture.placeName ?? null,
+          insidePlace: params.capture.effectiveInsidePlace,
+          distanceMeters: params.capture.distanceMeters ?? null,
+          flags,
+        },
+        update: {
+          latitude: strip ? null : params.capture.latitude ?? null,
+          longitude: strip ? null : params.capture.longitude ?? null,
+          accuracyMeters: strip ? null : params.capture.accuracyMeters ?? null,
+          coordinatesPurgedAt: strip ? params.now : null,
+          recordedAt: params.now,
+          placeId: params.capture.matchedLocationId ?? null,
+          placeName: params.capture.placeName ?? null,
+          insidePlace: params.capture.effectiveInsidePlace,
+          distanceMeters: params.capture.distanceMeters ?? null,
+          flags,
+        },
+        select: { id: true },
+      });
+      return stamp?.id ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async runPunchVerificationAndRisk(params: {
+    workspaceId: string;
+    emp: any;
+    actorId: string;
+    policy: EffectiveAttendancePolicy;
+    phase: 'CHECK_IN' | 'CHECK_OUT';
+    workMode: string;
+    method: string;
+    occurredAt: Date;
+    capture: Awaited<ReturnType<AttendanceService['evaluateCaptureCoordinates']>>;
+    qrVerifiedMeta: { terminalId: string; terminalCode?: string } | null;
+    selfieMeta: { id: string; duplicateChecksumDetected?: boolean; captureChallengeId?: string | null; livenessStatus?: string; accessibilityFallback?: boolean } | null;
+    accessibilityFallback?: boolean;
+    shiftRequiredMethods?: Record<string, unknown> | null;
+    dto: CheckInDto & { clientRecordedAt?: string; deviceId?: string; platform?: string };
+    reqCtx?: RequestVerificationContext;
+    isOffline?: boolean;
+  }) {
+    const { workspaceId, emp, actorId, policy, phase, workMode, method, occurredAt, capture, qrVerifiedMeta, selfieMeta, dto, reqCtx, isOffline } = params;
+
+    const netRes = this.verification
+      ? await this.verification.resolveRequestNetwork(workspaceId, policy, workMode, emp.branchId, reqCtx)
+      : {
+          network: {
+            status: 'UNAVAILABLE' as const,
+            networkResultStatus: 'UNAVAILABLE' as const,
+            clientIp: null,
+            matchedCidr: null,
+            reason: 'Network verification inactive',
+            ignoredUntrustedForwardHeader: false,
+          },
+          ipHash: null,
+        };
+
+    const rawCred = dto.deviceId || reqCtx?.rawDeviceIdHeader || reqCtx?.deviceCookie || null;
+    const devRes = this.verification
+      ? await this.verification.evaluateOrRegisterDeviceForPunch({
+          workspaceId,
+          employeeId: emp.id,
+          userId: actorId,
+          policy,
+          rawCredential: rawCred,
+          deviceLabel: dto.deviceLabel || null,
+          platform: dto.platform || reqCtx?.platform || (method === 'MOBILE' ? 'ANDROID' : 'WEB'),
+          userAgent: reqCtx?.userAgent || null,
+          appVersion: dto.appVersion || reqCtx?.appVersion || null,
+          osVersion: dto.osVersion || reqCtx?.osVersion || null,
+          attestationStatus: dto.attestationStatus || reqCtx?.attestationStatus || 'NONE',
+          attestationProvider: dto.attestationProvider || reqCtx?.attestationProvider || null,
+          ipHash: netRes.ipHash,
+        })
+      : {
+          deviceRecordId: null,
+          status: 'NOT_REQUIRED' as const,
+          factorStatus: 'UNAVAILABLE' as const,
+          label: null,
+          platform: null,
+          attestationStatus: null,
+          isNewRegistration: false,
+        };
+
+    const accFallback = Boolean(params.accessibilityFallback || selfieMeta?.accessibilityFallback);
+    const verCheck = evaluateVerificationRequirements(policy, {
+      phase,
+      workMode,
+      method,
+      hasValidCoords: capture.hasCoords && !capture.privacy.consentMissing,
+      accuracyMeters: capture.accuracyMeters,
+      geofenceInside: capture.effectiveInsidePlace,
+      hasQr: Boolean(qrVerifiedMeta),
+      qrStatus: qrVerifiedMeta ? 'PASSED' : undefined,
+      qrEvidenceRef: qrVerifiedMeta?.terminalId ?? null,
+      hasSelfie: Boolean(selfieMeta || accFallback),
+      selfieStatus: accFallback ? 'REVIEW_REQUIRED' : selfieMeta ? 'PASSED' : undefined,
+      selfieEvidenceRef: selfieMeta?.id ?? null,
+      livenessStatus:
+        selfieMeta?.livenessStatus === 'REVIEW_REQUIRED'
+          ? 'REVIEW_REQUIRED'
+          : selfieMeta?.livenessStatus === 'PASSED'
+            ? 'PASSED'
+            : undefined,
+      networkStatus: netRes.network.networkResultStatus,
+      networkReason: netRes.network.reason,
+      networkEvidenceRef: netRes.network.matchedCidr,
+      deviceTrustStatus: devRes.status,
+      deviceFactorStatus: devRes.factorStatus,
+      deviceEvidenceRef: devRes.deviceRecordId,
+      isOffline,
+      matchedLocationId: capture.matchedLocationId,
+      shiftRequiredMethods: params.shiftRequiredMethods ?? null,
+      nowIso: occurredAt.toISOString(),
+    });
+
+    if (!verCheck.ok) {
+      return { ok: false as const, verCheck, netRes, devRes };
+    }
+
+    const clientRecordedDate = dto.clientRecordedAt ? new Date(dto.clientRecordedAt) : null;
+    const extraSignals: any[] = [];
+    if (accFallback) {
+      extraSignals.push({
+        code: 'SELFIE_ACCESSIBILITY_FALLBACK',
+        category: 'SELFIE',
+        severity: 'LOW',
+        weight: 10,
+        advisoryOnly: true,
+        message: 'Employee submitted accessibility/camera-unavailable fallback requiring authorized review.',
+      });
+    }
+    if (policy.mockLocationPolicy === 'REQUIRE_ADDITIONAL_VERIFICATION' && capture.effectiveFlags?.includes('MOCKED') && !qrVerifiedMeta && !selfieMeta) {
+      extraSignals.push({
+        code: 'MOCK_REQUIRES_SECONDARY_FACTOR',
+        category: 'LOCATION',
+        severity: 'HIGH',
+        weight: 30,
+        advisoryOnly: true,
+        message: 'Mocked GPS indicator requires secondary verification factor.',
+      });
+    }
+
+    const risk = this.verification
+      ? await this.verification.assessPunchRisk({
+          workspaceId,
+          employeeId: emp.id,
+          policy,
+          occurredAt,
+          latitude: capture.latitude ?? null,
+          longitude: capture.longitude ?? null,
+          accuracyMeters: capture.accuracyMeters ?? null,
+          clientRecordedAt: clientRecordedDate,
+          isMocked: Boolean(dto.isMocked),
+          insidePlace: capture.effectiveInsidePlace,
+          geofenceEvaluated: capture.hasCoords && !capture.privacy.consentMissing,
+          deviceTrustStatus: devRes.status,
+          networkStatus: netRes.network.status,
+          ignoredUntrustedProxyHeader: netRes.network.ignoredUntrustedForwardHeader,
+          selfieReused: Boolean(selfieMeta?.duplicateChecksumDetected),
+          isOffline,
+          extraSignals,
+        })
+      : {
+          riskScore: 0,
+          riskLevel: 'LOW' as const,
+          signals: [],
+          triggeredActions: ['PERMIT_AND_LOG' as const],
+          confidenceLimitations: [],
+          recommendedQueueCategory: null,
+          neverAutoDeductOrDiscipline: true as const,
+          evaluatedAt: occurredAt.toISOString(),
+        };
+
+    if (!isOffline && risk.triggeredActions.includes('BLOCK_BY_POLICY')) {
+      throw new ForbiddenException({
+        code: 'VERIFICATION_RISK_BLOCKED',
+        message: 'Attendance punch blocked by high-risk verification policy rules. Contact your manager or HR.',
+        riskLevel: risk.riskLevel,
+        riskScore: risk.riskScore,
+        riskSignals: risk.signals.map((s) => ({ code: s.code, message: s.message })),
+      });
+    }
+
+    const needsReviewFromRisk =
+      risk.triggeredActions.includes('FLAG_FOR_REVIEW') ||
+      (capture.effectiveFlags?.includes('MOCKED') && policy.mockLocationPolicy === 'FLAG_REVIEW') ||
+      (netRes.network.status === 'FAILED' && policy.networkFailurePolicy === 'FLAG_REVIEW');
+
+    const reviewRequired =
+      accFallback ||
+      verCheck.summaryStatus === 'REVIEW_REQUIRED' ||
+      needsReviewFromRisk ||
+      (isOffline &&
+        (capture.effectiveInsidePlace !== true ||
+          netRes.network.status === 'FAILED' ||
+          netRes.network.status === 'UNAVAILABLE'));
+
+    let verificationStatus: string = 'NONE';
+    if (reviewRequired) {
+      verificationStatus = 'REVIEW_REQUIRED';
+    } else if (isOffline) {
+      verificationStatus = qrVerifiedMeta || selfieMeta ? 'PENDING' : 'REVIEW_REQUIRED';
+    } else if (
+      capture.effectiveFlags?.includes('MOCKED') ||
+      capture.effectiveInsidePlace === false ||
+      netRes.network.status === 'FAILED' ||
+      risk.triggeredActions.includes('WARN_EMPLOYEE')
+    ) {
+      verificationStatus = 'FLAGGED';
+    } else if (
+      qrVerifiedMeta ||
+      selfieMeta ||
+      capture.effectiveInsidePlace === true ||
+      netRes.network.status === 'PASSED' ||
+      devRes.status === 'TRUSTED'
+    ) {
+      verificationStatus = 'VERIFIED';
+    }
+
+    const queueCategory = accFallback
+      ? 'SELFIE_FALLBACK'
+      : isOffline && reviewRequired
+        ? 'PENDING_OFFLINE'
+        : risk.recommendedQueueCategory ||
+          (needsReviewFromRisk ? (netRes.network.status === 'FAILED' ? 'FAILED_VERIFICATION' : 'SUSPICIOUS') : null);
+
+    return {
+      ok: true as const,
+      verCheck,
+      netRes,
+      devRes,
+      risk,
+      verificationStatus,
+      queueCategory,
+    };
   }
 
   private normalizeDateUtc(input?: string | Date): Date {
@@ -615,6 +992,7 @@ export class AttendanceService {
       departmentId?: string;
       status?: string;
       discrepancyStatus?: string;
+      limit?: number;
     },
   ) {
     await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_VIEW, { workspaceId });
@@ -691,7 +1069,7 @@ export class AttendanceService {
           sessions: { orderBy: { startedAt: 'asc' } },
         },
         orderBy: [{ date: 'desc' }, { checkInAt: 'desc' }],
-        take: 250,
+        take: Math.min(5000, Math.max(1, Number(query?.limit) || (query?.from || query?.to ? 5000 : 1000))),
       });
 
       const recIds = records.map((r) => r.id);
@@ -720,12 +1098,21 @@ export class AttendanceService {
         stampMap.get(s.attendanceRecordId)!.push(sanitized);
       }
 
-      return records.map((r) =>
-        this.withLiveState({
-          ...r,
+      return records.map((r) => {
+        const isOwnOrRawAllowed = allowRawCoords || r.userId === actorId;
+        const redactedRecord = isOwnOrRawAllowed
+          ? { ...r, hasSelfie: Boolean(r.selfieAssetId) }
+          : {
+              ...r,
+              selfieAssetId: null,
+              hasSelfie: Boolean(r.selfieAssetId),
+              rawEvidence: null,
+            };
+        return this.withLiveState({
+          ...redactedRecord,
           locationStamps: stampMap.get(r.id) || [],
-        }),
-      );
+        });
+      });
     } catch (err) {
       if (this.devStore?.isDatabaseConnectionError(err) && this.devStore.workspaces.has(workspaceId)) {
         const list = Array.from(this.devStore.attendanceRecords.values()).filter((a: any) => a.workspaceId === workspaceId);
@@ -744,7 +1131,7 @@ export class AttendanceService {
     }
   }
 
-  async checkIn(actorId: string, workspaceId: string, dto: CheckInDto = {}) {
+  async checkIn(actorId: string, workspaceId: string, dto: CheckInDto = {}, reqCtx?: RequestVerificationContext) {
     await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_CREATE, { workspaceId });
     const emp = await this.ensureEmployeeRecord(workspaceId, actorId);
 
@@ -796,7 +1183,13 @@ export class AttendanceService {
     let qrVerifiedMeta: { terminalId: string; branchId: string | null; terminalName: string; terminalCode: string; locationId: string | null; nonce: string; exp: number } | null = null;
     if (dto.qrToken && this.channels) {
       if (typeof (this.channels as any).verifyQrTokenMetadata === 'function') {
-        qrVerifiedMeta = await (this.channels as any).verifyQrTokenMetadata(workspaceId, dto.qrToken);
+        qrVerifiedMeta = await (this.channels as any).verifyQrTokenMetadata(workspaceId, dto.qrToken, {
+          employeeBranchId: emp.branchId ?? null,
+          expectedAction: 'CHECK_IN',
+          latitude: dto.latitude,
+          longitude: dto.longitude,
+          accuracyMeters: dto.accuracyMeters,
+        });
       } else {
         const consumed = await this.channels.verifyAndConsumeQrToken(workspaceId, emp.id, dto.qrToken, 'CHECK_IN');
         qrVerifiedMeta = { ...consumed, exp: Math.floor(Date.now() / 1000) + 60 };
@@ -809,11 +1202,18 @@ export class AttendanceService {
       });
     }
 
+    const useAccessibilityFallback = Boolean(dto.accessibilityFallback && policy.selfieAllowAccessibilityFallback !== false);
+    let selfieMeta: { id: string; duplicateChecksumDetected?: boolean; captureChallengeId?: string | null; livenessStatus?: string; accessibilityFallback?: boolean } | null = null;
     if (dto.selfieAssetId && this.channels) {
-      await this.channels.verifySelfieOwnership(workspaceId, actorId, dto.selfieAssetId);
+      selfieMeta = await (this.channels as any).verifySelfieOwnership(workspaceId, actorId, dto.selfieAssetId, {
+        idempotencyKey: dto.idempotencyKey,
+        requireUnused: true,
+        requireChallenge: Boolean(policy.selfieChallengeRequired),
+      });
     } else if (
-      policy.selfieVerificationMode === 'REQUIRED_ALL' ||
-      (policy.selfieVerificationMode === 'REQUIRED_ON_SITE' && requestedMode === 'ON_SITE')
+      !useAccessibilityFallback &&
+      (policy.selfieVerificationMode === 'REQUIRED_ALL' ||
+        (policy.selfieVerificationMode === 'REQUIRED_ON_SITE' && requestedMode === 'ON_SITE'))
     ) {
       throw new ForbiddenException({
         code: 'SELFIE_VERIFICATION_REQUIRED',
@@ -824,14 +1224,16 @@ export class AttendanceService {
 
     const hasLatInput = dto.latitude !== undefined && dto.latitude !== null;
     const hasLngInput = dto.longitude !== undefined && dto.longitude !== null;
+    const clientChannel = this.resolveClientChannel(reqCtx);
     const method = (
       dto.method ||
-      (qrVerifiedMeta ? 'QR' : dto.selfieAssetId ? 'SELFIE' : hasLatInput && hasLngInput ? 'GPS' : 'WEB')
+      (qrVerifiedMeta ? 'QR' : dto.selfieAssetId ? 'SELFIE' : hasLatInput && hasLngInput ? 'GPS' : clientChannel || 'WEB')
     ).toUpperCase();
     const wsSettings = await this.assertMethodAllowed(workspaceId, method, {
       hasCoords: hasLatInput || hasLngInput,
       hasQr: Boolean(dto.qrToken || qrVerifiedMeta),
-      hasSelfie: Boolean(dto.selfieAssetId),
+      hasSelfie: Boolean(dto.selfieAssetId || useAccessibilityFallback),
+      clientChannel,
     });
 
     const capture = await this.evaluateCaptureCoordinates({
@@ -842,42 +1244,51 @@ export class AttendanceService {
       wsSettings,
       method,
       hasQr: Boolean(qrVerifiedMeta),
+      hasSelfie: Boolean(dto.selfieAssetId || useAccessibilityFallback),
       phase: 'CHECK_IN',
       latitude: dto.latitude,
       longitude: dto.longitude,
       accuracyMeters: dto.accuracyMeters,
       clientRecordedAt: dto.clientRecordedAt,
       isMocked: dto.isMocked,
+      employeeId: emp.id,
+      departmentId: emp.departmentId ?? null,
+      occurredAt: now,
     });
 
-    const verCheck = evaluateVerificationRequirements(policy, {
+    const orch = await this.runPunchVerificationAndRisk({
+      workspaceId,
+      emp,
+      actorId,
+      policy,
+      phase: 'CHECK_IN',
       workMode: requestedMode,
       method,
-      hasValidCoords: capture.hasCoords && !capture.privacy.consentMissing,
-      accuracyMeters: capture.accuracyMeters,
-      hasQr: Boolean(qrVerifiedMeta),
-      hasSelfie: Boolean(dto.selfieAssetId),
-      matchedLocationId: capture.matchedLocationId,
+      occurredAt: now,
+      capture,
+      qrVerifiedMeta,
+      selfieMeta,
+      accessibilityFallback: useAccessibilityFallback,
       shiftRequiredMethods: shift.requiredMethods ?? null,
+      dto,
+      reqCtx,
+      isOffline: false,
     });
-    if (!verCheck.ok) {
+    if (!orch.ok) {
       throw new ForbiddenException({
-        code: verCheck.code,
-        message: verCheck.message,
+        code: orch.verCheck.code,
+        message: orch.verCheck.message,
         workMode: requestedMode,
-        missingFactors: verCheck.missingFactors,
+        missingFactors: orch.verCheck.missingFactors,
+        verificationResults: orch.verCheck.results,
       });
     }
-    if (verCheck.flags.length) {
-      capture.effectiveFlags = [capture.effectiveFlags, ...verCheck.flags].filter(Boolean).join(',');
+    if (orch.verCheck.flags.length) {
+      capture.effectiveFlags = [capture.effectiveFlags, ...orch.verCheck.flags].filter(Boolean).join(',');
     }
 
-    const verificationStatus =
-      capture.effectiveFlags?.includes('MOCKED') || capture.effectiveInsidePlace === false
-        ? 'FLAGGED'
-        : qrVerifiedMeta || dto.selfieAssetId || capture.effectiveInsidePlace === true
-          ? 'VERIFIED'
-          : 'NONE';
+    const verificationStatus = orch.verificationStatus;
+    const { netRes, devRes, risk, queueCategory } = orch;
 
     const txOutcome = await this.runWithEmployeeLock(workspaceId, emp.id, async (txDb, txClient) => {
       const innerIdem = await this.findIdempotentPunchRecord(workspaceId, dto.idempotencyKey, txDb);
@@ -930,6 +1341,28 @@ export class AttendanceService {
         }
       }
 
+      let validatedLocName: string | null = capture.placeName || null;
+      const requestedLocId = dto.locationId || capture.matchedLocationId || null;
+      if (dto.locationId) {
+        const locRow = await txDb.workspaceLocation.findFirst({
+          where: { id: dto.locationId, workspaceId, archivedAt: null },
+          select: { id: true, name: true },
+        });
+        if (!locRow) {
+          throw new BadRequestException({ code: 'LOCATION_NOT_FOUND', message: 'Selected work location not found in this workspace.' });
+        }
+        validatedLocName = locRow.name;
+      }
+      if (dto.fieldVisitId) {
+        const visitRow = await txDb.fieldClientVisit.findFirst({
+          where: { id: dto.fieldVisitId, workspaceId },
+          select: { id: true },
+        });
+        if (!visitRow) {
+          throw new BadRequestException({ code: 'FIELD_VISIT_NOT_FOUND', message: 'Referenced client visit does not belong to this workspace.' });
+        }
+      }
+
       let baseRecord: any = existing;
       if (!existing) {
         baseRecord = await txDb.attendanceRecord.create({
@@ -948,11 +1381,29 @@ export class AttendanceService {
             selfieAssetId: dto.selfieAssetId || null,
             qrVerified: Boolean(qrVerifiedMeta),
             verificationStatus,
+            riskLevel: risk.riskLevel,
+            riskScore: risk.riskScore,
+            riskFlags: risk.signals.map((s) => s.code) as any,
+            deviceTrustStatus: devRes.status,
+            networkStatus: netRes.network.networkResultStatus,
+            activeLocationId: requestedLocId,
+            activeLocationName: validatedLocName,
+            verificationSummary: {
+              phase: 'CHECK_IN',
+              results: orch.verCheck.results,
+              riskScore: risk.riskScore,
+              riskLevel: risk.riskLevel,
+              limitations: risk.confidenceLimitations,
+            } as any,
             idempotencyKey: dto.idempotencyKey || null,
             notes: dto.notes,
           },
         });
       } else {
+        const escalateVer =
+          verificationStatus === 'REVIEW_REQUIRED' ||
+          existing.verificationStatus === 'NONE' ||
+          verificationStatus === 'FLAGGED';
         baseRecord = await txDb.attendanceRecord.update({
           where: { id: existing.id },
           data: {
@@ -963,16 +1414,35 @@ export class AttendanceService {
             workMode: requestedMode,
             selfieAssetId: dto.selfieAssetId || existing.selfieAssetId,
             qrVerified: existing.qrVerified || Boolean(qrVerifiedMeta),
-            verificationStatus:
-              existing.verificationStatus === 'NONE' || verificationStatus === 'FLAGGED'
-                ? verificationStatus
-                : existing.verificationStatus,
+            verificationStatus: escalateVer ? verificationStatus : existing.verificationStatus,
+            riskLevel: risk.riskScore >= Number(existing.riskScore || 0) ? risk.riskLevel : existing.riskLevel,
+            riskScore: Math.max(risk.riskScore, Number(existing.riskScore || 0)),
+            riskFlags: risk.signals.map((s) => s.code) as any,
+            deviceTrustStatus: devRes.status,
+            networkStatus: netRes.network.networkResultStatus,
+            ...(requestedLocId ? { activeLocationId: requestedLocId, activeLocationName: validatedLocName } : {}),
+            verificationSummary: {
+              phase: 'CHECK_IN',
+              results: orch.verCheck.results,
+              riskScore: risk.riskScore,
+              riskLevel: risk.riskLevel,
+              limitations: risk.confidenceLimitations,
+            } as any,
             notes: dto.notes ? [existing.notes, dto.notes].filter(Boolean).join(' | ') : existing.notes,
           },
         });
       }
 
-      await txDb.attendanceSession.create({
+      const locationStampId = await this.upsertLocationStampIfCoords(txDb, {
+        workspaceId,
+        userId: emp.userId || actorId,
+        attendanceRecordId: baseRecord.id,
+        phase: 'CHECK_IN',
+        now,
+        capture,
+      });
+
+      const createdSession = await txDb.attendanceSession.create({
         data: {
           workspaceId,
           attendanceRecordId: baseRecord.id,
@@ -981,12 +1451,15 @@ export class AttendanceService {
           sessionType: requestedMode === 'REMOTE' ? 'REMOTE' : requestedMode === 'FIELD' ? 'FIELD' : 'WORK',
           startedAt: now,
           workMode: requestedMode,
+          locationId: requestedLocId,
+          fieldVisitId: dto.fieldVisitId || null,
           source: 'TRACKER',
           method,
           selfieAssetId: dto.selfieAssetId || null,
           qrTerminalId: qrVerifiedMeta?.terminalId || null,
           clientEventId: dto.clientEventId || null,
           idempotencyKey: dto.idempotencyKey || null,
+          locationStampId,
           geofenceStatus:
             capture.effectiveInsidePlace === true
               ? 'INSIDE'
@@ -995,11 +1468,23 @@ export class AttendanceService {
                 : 'UNVERIFIED',
           distanceMeters: capture.distanceMeters,
           locationFlags: capture.effectiveFlags,
+          verificationResults: orch.verCheck.results as any,
+          deviceId: devRes.deviceRecordId,
+          deviceTrustStatus: devRes.status,
+          networkStatus: netRes.network.networkResultStatus,
           notes: dto.notes || null,
         },
       });
+      if (dto.fieldVisitId) {
+        await txDb.fieldClientVisit
+          .updateMany({
+            where: { id: dto.fieldVisitId, workspaceId },
+            data: { attendanceRecordId: baseRecord.id, attendanceSessionId: createdSession.id },
+          })
+          .catch(() => null);
+      }
 
-      await this.appendPunchEvent(
+      const punchEvt = await this.appendPunchEvent(
         {
           workspaceId,
           employeeId: emp.id,
@@ -1021,6 +1506,7 @@ export class AttendanceService {
               }
               : null,
           locationPurgedAt: capture.hasCoords && capture.privacy.stripCoordinates ? now : null,
+          locationStampId,
           geofenceStatus:
             capture.effectiveInsidePlace === true
               ? 'INSIDE'
@@ -1030,11 +1516,54 @@ export class AttendanceService {
           distanceMeters: capture.distanceMeters,
           selfieAssetId: dto.selfieAssetId || null,
           qrTerminalId: qrVerifiedMeta?.terminalId || null,
+          verificationResults: orch.verCheck.results,
+          riskLevel: risk.riskLevel,
+          riskScore: risk.riskScore,
+          riskSignals: risk.signals,
+          deviceId: devRes.deviceRecordId,
+          deviceTrustStatus: devRes.status,
+          networkStatus: netRes.network.networkResultStatus,
+          ipHash: netRes.ipHash,
+          policyVersionId: policy.policyVersionId ?? null,
+          captureChallengeId: selfieMeta?.captureChallengeId ?? dto.captureChallengeId ?? null,
           createdById: actorId,
         },
         txDb,
         Boolean(txClient),
       );
+
+      if (queueCategory && this.verification) {
+        await this.verification.createVerificationReviewTx(txDb, {
+          workspaceId,
+          employeeId: emp.id,
+          userId: actorId,
+          attendanceRecordId: baseRecord.id,
+          punchEventId: punchEvt?.id ?? null,
+          dateKey,
+          queueCategory,
+          riskAssessment: risk,
+          verificationResults: orch.verCheck.results,
+          actorId,
+          departmentId: emp.departmentId ?? null,
+        });
+        await this.emitAttendanceOutbox(
+          'attendance.verification.flagged',
+          workspaceId,
+          actorId,
+          'ATTENDANCE_RECORD',
+          baseRecord.id,
+          {
+            attendanceRecordId: baseRecord.id,
+            employeeId: emp.id,
+            employeeCode: emp.employeeCode,
+            employeeName: emp.fullName,
+            riskLevel: risk.riskLevel,
+            queueCategory,
+            dateKey,
+          },
+          txClient,
+        );
+      }
 
       const recalc = await this.reconciliation.recalculateEmployeeDay(workspaceId, emp.id, dateKey, {
         actorId,
@@ -1126,7 +1655,7 @@ export class AttendanceService {
     return txOutcome.record;
   }
 
-  async checkOut(actorId: string, workspaceId: string, dto: CheckInDto = {}) {
+  async checkOut(actorId: string, workspaceId: string, dto: CheckInDto = {}, reqCtx?: RequestVerificationContext) {
     await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_CREATE, { workspaceId });
     const emp = await this.ensureEmployeeRecord(workspaceId, actorId);
 
@@ -1138,14 +1667,24 @@ export class AttendanceService {
     let qrVerifiedMeta: { terminalId: string; branchId: string | null; terminalName: string; terminalCode: string; locationId: string | null; nonce: string; exp: number } | null = null;
     if (dto.qrToken && this.channels) {
       if (typeof (this.channels as any).verifyQrTokenMetadata === 'function') {
-        qrVerifiedMeta = await (this.channels as any).verifyQrTokenMetadata(workspaceId, dto.qrToken);
+        qrVerifiedMeta = await (this.channels as any).verifyQrTokenMetadata(workspaceId, dto.qrToken, {
+          employeeBranchId: emp.branchId ?? null,
+          expectedAction: 'CHECK_OUT',
+          latitude: dto.latitude,
+          longitude: dto.longitude,
+          accuracyMeters: dto.accuracyMeters,
+        });
       } else {
         const consumed = await this.channels.verifyAndConsumeQrToken(workspaceId, emp.id, dto.qrToken, 'CHECK_OUT');
         qrVerifiedMeta = { ...consumed, exp: Math.floor(Date.now() / 1000) + 60 };
       }
     }
+    let selfieMeta: { id: string; duplicateChecksumDetected?: boolean; captureChallengeId?: string | null; livenessStatus?: string; accessibilityFallback?: boolean } | null = null;
     if (dto.selfieAssetId && this.channels) {
-      await this.channels.verifySelfieOwnership(workspaceId, actorId, dto.selfieAssetId);
+      selfieMeta = await (this.channels as any).verifySelfieOwnership(workspaceId, actorId, dto.selfieAssetId, {
+        idempotencyKey: dto.idempotencyKey,
+        requireUnused: true,
+      });
     }
 
     const now = new Date();
@@ -1158,14 +1697,16 @@ export class AttendanceService {
 
     const hasLatInput = dto.latitude !== undefined && dto.latitude !== null;
     const hasLngInput = dto.longitude !== undefined && dto.longitude !== null;
+    const clientChannel = this.resolveClientChannel(reqCtx);
     const method = (
       dto.method ||
-      (qrVerifiedMeta ? 'QR' : dto.selfieAssetId ? 'SELFIE' : hasLatInput && hasLngInput ? 'GPS' : 'WEB')
+      (qrVerifiedMeta ? 'QR' : dto.selfieAssetId ? 'SELFIE' : hasLatInput && hasLngInput ? 'GPS' : clientChannel || 'WEB')
     ).toUpperCase();
     const wsSettings = await this.assertMethodAllowed(workspaceId, method, {
       hasCoords: hasLatInput || hasLngInput,
       hasQr: Boolean(dto.qrToken || qrVerifiedMeta),
       hasSelfie: Boolean(dto.selfieAssetId),
+      clientChannel,
     });
 
     const txResult = await this.runWithEmployeeLock(workspaceId, emp.id, async (txDb, txClient) => {
@@ -1233,6 +1774,33 @@ export class AttendanceService {
 
       const policy = await this.reconciliation.resolveEffectivePolicyForEmployee(workspaceId, emp, existing.date, undefined, txClient);
       const effectiveMode = (existing.workMode || 'ON_SITE').toUpperCase();
+      const useAccessibilityFallback = Boolean(dto.accessibilityFallback && policy.selfieAllowAccessibilityFallback !== false);
+
+      if (
+        (policy.checkOutVerificationPolicy === 'INHERIT' || policy.checkOutVerificationPolicy === 'CUSTOM') &&
+        policy.qrVerificationMode === 'REQUIRED_ON_SITE' &&
+        effectiveMode === 'ON_SITE' &&
+        !qrVerifiedMeta
+      ) {
+        throw new ForbiddenException({
+          code: 'QR_VERIFICATION_REQUIRED',
+          message: 'Checkout verification policy requires scanning an active office QR code.',
+          workMode: effectiveMode,
+        });
+      }
+      if (
+        (policy.checkOutVerificationPolicy === 'INHERIT' || policy.checkOutVerificationPolicy === 'CUSTOM') &&
+        !useAccessibilityFallback &&
+        !selfieMeta &&
+        (policy.selfieVerificationMode === 'REQUIRED_ALL' ||
+          (policy.selfieVerificationMode === 'REQUIRED_ON_SITE' && effectiveMode === 'ON_SITE'))
+      ) {
+        throw new ForbiddenException({
+          code: 'SELFIE_VERIFICATION_REQUIRED',
+          message: 'Checkout verification policy requires live selfie verification.',
+          workMode: effectiveMode,
+        });
+      }
 
       const openSessions = await txDb.attendanceSession.findMany({
         where: { workspaceId, attendanceRecordId: existing.id, endedAt: null },
@@ -1256,30 +1824,47 @@ export class AttendanceService {
         wsSettings,
         method,
         hasQr: Boolean(qrVerifiedMeta),
+        hasSelfie: Boolean(selfieMeta || useAccessibilityFallback),
         phase: 'CHECK_OUT',
         latitude: dto.latitude,
         longitude: dto.longitude,
         accuracyMeters: dto.accuracyMeters,
         clientRecordedAt: dto.clientRecordedAt,
         isMocked: dto.isMocked,
+        employeeId: emp.id,
+        departmentId: emp.departmentId ?? null,
+        occurredAt: now,
       });
 
-      const verCheck = evaluateVerificationRequirements(policy, {
+      const orch = await this.runPunchVerificationAndRisk({
+        workspaceId,
+        emp,
+        actorId,
+        policy,
+        phase: 'CHECK_OUT',
         workMode: effectiveMode,
         method,
-        hasValidCoords: capture.hasCoords && !capture.privacy.consentMissing,
-        accuracyMeters: capture.accuracyMeters,
-        hasQr: Boolean(qrVerifiedMeta),
-        hasSelfie: Boolean(dto.selfieAssetId),
-        matchedLocationId: capture.matchedLocationId,
+        occurredAt: now,
+        capture,
+        qrVerifiedMeta,
+        selfieMeta,
+        accessibilityFallback: useAccessibilityFallback,
+        shiftRequiredMethods: existing.shift?.requiredMethods ?? null,
+        dto,
+        reqCtx,
+        isOffline: false,
       });
-      if (!verCheck.ok) {
+      if (!orch.ok) {
         throw new ForbiddenException({
-          code: verCheck.code,
-          message: verCheck.message,
+          code: orch.verCheck.code,
+          message: orch.verCheck.message,
           workMode: effectiveMode,
-          missingFactors: verCheck.missingFactors,
+          missingFactors: orch.verCheck.missingFactors,
+          verificationResults: orch.verCheck.results,
         });
+      }
+      if (orch.verCheck.flags.length) {
+        capture.effectiveFlags = [capture.effectiveFlags, ...orch.verCheck.flags].filter(Boolean).join(',');
       }
 
       if (qrVerifiedMeta && this.channels) {
@@ -1313,25 +1898,67 @@ export class AttendanceService {
         );
       }
 
+      const checkoutStampId = await this.upsertLocationStampIfCoords(txDb, {
+        workspaceId,
+        userId: emp.userId || actorId,
+        attendanceRecordId: existing.id,
+        phase: 'CHECK_OUT',
+        now,
+        capture,
+      });
+
       for (const sess of openSessions.filter((s: any) => s.sessionType !== 'BREAK')) {
         const mins = Math.max(0, Math.round((now.getTime() - sess.startedAt.getTime()) / 60_000));
         await txDb.attendanceSession.update({
           where: { id: sess.id },
-          data: { endedAt: now, durationMinutes: mins },
+          data: {
+            endedAt: now,
+            durationMinutes: mins,
+            ...(dto.selfieAssetId && !sess.selfieAssetId ? { selfieAssetId: dto.selfieAssetId } : {}),
+            ...(qrVerifiedMeta?.terminalId && !sess.qrTerminalId ? { qrTerminalId: qrVerifiedMeta.terminalId } : {}),
+            ...(checkoutStampId && !sess.locationStampId ? { locationStampId: checkoutStampId } : {}),
+            verificationResults: orch.verCheck.results as any,
+            deviceId: orch.devRes.deviceRecordId || sess.deviceId,
+            deviceTrustStatus: orch.devRes.status,
+            networkStatus: orch.netRes.network.networkResultStatus,
+          },
         });
       }
+
+      const nextVerStatus =
+        orch.verificationStatus === 'REVIEW_REQUIRED'
+          ? 'REVIEW_REQUIRED'
+          : orch.verificationStatus === 'FLAGGED' || existing.verificationStatus === 'FLAGGED'
+            ? 'FLAGGED'
+            : existing.verificationStatus === 'NONE'
+              ? orch.verificationStatus
+              : existing.verificationStatus;
 
       await txDb.attendanceRecord.update({
         where: { id: existing.id },
         data: {
           checkOutAt: now,
           rawCheckOutAt: existing.rawCheckOutAt || now,
-          ...(capture.effectiveFlags?.includes('MOCKED') ? { verificationStatus: 'FLAGGED' } : {}),
+          selfieAssetId: existing.selfieAssetId || dto.selfieAssetId || null,
+          qrVerified: existing.qrVerified || Boolean(qrVerifiedMeta),
+          verificationStatus: nextVerStatus,
+          riskLevel: orch.risk.riskScore >= Number(existing.riskScore || 0) ? orch.risk.riskLevel : existing.riskLevel,
+          riskScore: Math.max(orch.risk.riskScore, Number(existing.riskScore || 0)),
+          riskFlags: orch.risk.signals.map((s) => s.code) as any,
+          deviceTrustStatus: orch.devRes.status,
+          networkStatus: orch.netRes.network.networkResultStatus,
+          verificationSummary: {
+            phase: 'CHECK_OUT',
+            results: orch.verCheck.results,
+            riskScore: orch.risk.riskScore,
+            riskLevel: orch.risk.riskLevel,
+            limitations: orch.risk.confidenceLimitations,
+          } as any,
           notes: dto.notes ? [existing.notes, dto.notes].filter(Boolean).join(' | ') : existing.notes,
         },
       });
 
-      await this.appendPunchEvent(
+      const checkoutPunchEvt = await this.appendPunchEvent(
         {
           workspaceId,
           employeeId: emp.id,
@@ -1353,6 +1980,7 @@ export class AttendanceService {
               }
               : null,
           locationPurgedAt: capture.hasCoords && capture.privacy.stripCoordinates ? now : null,
+          locationStampId: checkoutStampId,
           geofenceStatus:
             capture.effectiveInsidePlace === true
               ? 'INSIDE'
@@ -1362,11 +1990,54 @@ export class AttendanceService {
           distanceMeters: capture.distanceMeters,
           selfieAssetId: dto.selfieAssetId || null,
           qrTerminalId: qrVerifiedMeta?.terminalId || null,
+          verificationResults: orch.verCheck.results,
+          riskLevel: orch.risk.riskLevel,
+          riskScore: orch.risk.riskScore,
+          riskSignals: orch.risk.signals,
+          deviceId: orch.devRes.deviceRecordId,
+          deviceTrustStatus: orch.devRes.status,
+          networkStatus: orch.netRes.network.networkResultStatus,
+          ipHash: orch.netRes.ipHash,
+          policyVersionId: policy.policyVersionId ?? null,
+          captureChallengeId: selfieMeta?.captureChallengeId ?? dto.captureChallengeId ?? null,
           createdById: actorId,
         },
         txDb,
         Boolean(txClient),
       );
+
+      if (orch.queueCategory && this.verification) {
+        await this.verification.createVerificationReviewTx(txDb, {
+          workspaceId,
+          employeeId: emp.id,
+          userId: actorId,
+          attendanceRecordId: existing.id,
+          punchEventId: checkoutPunchEvt?.id ?? null,
+          dateKey: resolvedKey,
+          queueCategory: orch.queueCategory,
+          riskAssessment: orch.risk,
+          verificationResults: orch.verCheck.results,
+          actorId,
+          departmentId: emp.departmentId ?? null,
+        });
+        await this.emitAttendanceOutbox(
+          'attendance.verification.flagged',
+          workspaceId,
+          actorId,
+          'ATTENDANCE_RECORD',
+          existing.id,
+          {
+            attendanceRecordId: existing.id,
+            employeeId: emp.id,
+            employeeCode: emp.employeeCode,
+            employeeName: emp.fullName,
+            riskLevel: orch.risk.riskLevel,
+            queueCategory: orch.queueCategory,
+            dateKey: resolvedKey,
+          },
+          txClient,
+        );
+      }
 
       const recalc = await this.reconciliation.recalculateEmployeeDay(workspaceId, emp.id, resolvedKey, {
         actorId,
@@ -1473,8 +2144,314 @@ export class AttendanceService {
     return txResult.record;
   }
 
-  async startBreak(actorId: string, workspaceId: string, notes?: string, method = 'WEB', idempotencyKey?: string, breakCategory?: string) {
+  /**
+   * Transitions an already checked-in attendance session cleanly between OFFICE, FIELD,
+   * TRAVEL, WAITING, or REMOTE modes while preserving immutable punch history, geofence
+   * verification, and locked period immutability.
+   */
+  async switchWorkMode(
+    actorId: string,
+    workspaceId: string,
+    dto: {
+      targetMode: 'OFFICE' | 'FIELD' | 'TRAVEL' | 'WAITING' | 'REMOTE';
+      locationId?: string;
+      fieldVisitId?: string;
+      isPayableTravel?: boolean;
+      notes?: string;
+      latitude?: number;
+      longitude?: number;
+      accuracyMeters?: number;
+      isMocked?: boolean;
+      clientRecordedAt?: string;
+      idempotencyKey?: string;
+      method?: string;
+    },
+    reqCtx?: RequestVerificationContext,
+  ) {
     await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_CREATE, { workspaceId });
+    const emp = await this.ensureEmployeeRecord(workspaceId, actorId);
+    if (dto.idempotencyKey) {
+      const hit = await this.findIdempotentPunchRecord(workspaceId, dto.idempotencyKey);
+      if (hit?.record) return hit.record;
+    }
+
+    const now = new Date();
+    const targetUpper = String(dto.targetMode || '').toUpperCase();
+    const modeMap: Record<string, { workMode: string; sessionType: string }> = {
+      OFFICE: { workMode: 'ON_SITE', sessionType: 'WORK' },
+      ON_SITE: { workMode: 'ON_SITE', sessionType: 'WORK' },
+      FIELD: { workMode: 'FIELD', sessionType: 'FIELD' },
+      TRAVEL: { workMode: 'FIELD', sessionType: 'TRAVEL' },
+      WAITING: { workMode: 'FIELD', sessionType: 'WAITING' },
+      REMOTE: { workMode: 'REMOTE', sessionType: 'REMOTE' },
+    };
+    const resolvedTarget = modeMap[targetUpper];
+    if (!resolvedTarget) {
+      throw new BadRequestException({
+        code: 'INVALID_TARGET_MODE',
+        message: `Unsupported transition mode "${targetUpper}". Must be OFFICE, FIELD, TRAVEL, WAITING, or REMOTE.`,
+      });
+    }
+
+    const op = await this.reconciliation.resolveOperationalDateKeyForEmployee(workspaceId, emp, now, 'CHECK_OUT');
+    const wsSettings = await this.reconciliation.getAttendanceSettings(workspaceId).catch(() => null);
+
+    const txRes = await this.runWithEmployeeLock(workspaceId, emp.id, async (txDb, txClient) => {
+      if (dto.idempotencyKey) {
+        const innerHit = await this.findIdempotentPunchRecord(workspaceId, dto.idempotencyKey, txDb);
+        if (innerHit?.record) return { replayed: true as const, record: innerHit.record };
+      }
+
+      let existing: any = await txDb.attendanceRecord.findUnique({
+        where: { workspaceId_employeeId_date: { workspaceId, employeeId: emp.id, date: op.dateUtc } },
+        include: { sessions: { orderBy: { startedAt: 'asc' } } },
+      });
+      let resolvedKey = op.dateKey;
+      const hasOpen = (rec: any) =>
+        Boolean(rec?.sessions?.some((s: any) => !s.endedAt)) || Boolean(rec?.checkInAt && !rec?.checkOutAt);
+      if (!existing || !hasOpen(existing)) {
+        const openSess = await txDb.attendanceSession.findFirst({
+          where: { workspaceId, employeeId: emp.id, endedAt: null },
+          orderBy: { startedAt: 'desc' },
+        });
+        if (openSess && now.getTime() - openSess.startedAt.getTime() < 24 * 3600_000) {
+          existing = await txDb.attendanceRecord.findUnique({
+            where: { id: openSess.attendanceRecordId },
+            include: { sessions: { orderBy: { startedAt: 'asc' } } },
+          });
+          if (existing) resolvedKey = existing.date.toISOString().slice(0, 10);
+        }
+      }
+      if (!existing || !hasOpen(existing)) {
+        throw new BadRequestException({
+          code: 'NO_ACTIVE_CHECKIN',
+          message: 'Check in first before switching between Office, Field, Travel, or Remote modes.',
+        });
+      }
+
+      const lockedPeriod = await this.reconciliation.isDatePeriodLocked(workspaceId, resolvedKey, txClient);
+      if (existing.payrollLockedAt || (existing as any).periodLockedAt || lockedPeriod) {
+        throw new ConflictException({
+          code: existing.payrollLockedAt ? 'PAYROLL_PERIOD_LOCKED' : 'ATTENDANCE_PERIOD_LOCKED',
+          message: 'Attendance for this date is locked by a closed period. Submit a work-mode correction request.',
+        });
+      }
+
+      const activeBreaks = (existing.sessions || []).filter((s: any) => s.sessionType === 'BREAK' && !s.endedAt);
+      if (activeBreaks.length > 0) {
+        throw new ConflictException({
+          code: 'BREAK_ACTIVE',
+          message: 'End your active break before switching work modes.',
+        });
+      }
+
+      const policy = await this.reconciliation.resolveEffectivePolicyForEmployee(workspaceId, emp, existing.date, undefined, txClient);
+      if (policy.allowedWorkModes?.length && !policy.allowedWorkModes.includes(resolvedTarget.workMode)) {
+        throw new ForbiddenException({
+          code: 'WORK_MODE_DISABLED',
+          message: `Work mode ${resolvedTarget.workMode} is disabled by your workspace attendance policy.`,
+        });
+      }
+      if (resolvedTarget.workMode === 'REMOTE' && !policy.allowRemoteCheckIn) {
+        throw new ForbiddenException({
+          code: 'REMOTE_CHECKIN_DISABLED',
+          message: 'Remote work mode is disabled by your attendance policy.',
+        });
+      }
+
+      const hasCoords = dto.latitude !== undefined && dto.longitude !== undefined;
+      const method = (dto.method || (hasCoords ? 'GPS' : 'MOBILE')).toUpperCase();
+      const capture = await this.evaluateCaptureCoordinates({
+        workspaceId,
+        actorId,
+        workMode: resolvedTarget.workMode,
+        policy,
+        wsSettings,
+        method,
+        hasQr: false,
+        phase: 'CHECK_IN',
+        latitude: dto.latitude,
+        longitude: dto.longitude,
+        accuracyMeters: dto.accuracyMeters,
+        clientRecordedAt: dto.clientRecordedAt,
+        isMocked: dto.isMocked,
+        employeeId: emp.id,
+        departmentId: emp.departmentId ?? null,
+        occurredAt: now,
+      });
+
+      let locId = dto.locationId || capture.matchedLocationId || null;
+      let locName = capture.placeName || null;
+      if (dto.locationId) {
+        const loc = await txDb.workspaceLocation.findFirst({
+          where: { id: dto.locationId, workspaceId, archivedAt: null },
+          select: { id: true, name: true },
+        });
+        if (!loc) {
+          throw new NotFoundException({ code: 'LOCATION_NOT_FOUND', message: 'Selected work location not found.' });
+        }
+        locId = loc.id;
+        locName = loc.name;
+      }
+      if (dto.fieldVisitId) {
+        const visit = await txDb.fieldClientVisit.findFirst({
+          where: { id: dto.fieldVisitId, workspaceId },
+          select: { id: true },
+        });
+        if (!visit) {
+          throw new NotFoundException({ code: 'FIELD_VISIT_NOT_FOUND', message: 'Field visit not found in this workspace.' });
+        }
+      }
+
+      const prevWorkMode = existing.workMode;
+      const openWorkSessions = (existing.sessions || []).filter((s: any) => s.sessionType !== 'BREAK' && !s.endedAt);
+      for (const s of openWorkSessions) {
+        const mins = Math.max(0, Math.round((now.getTime() - new Date(s.startedAt).getTime()) / 60_000));
+        await txDb.attendanceSession.update({
+          where: { id: s.id },
+          data: { endedAt: now, durationMinutes: mins },
+        });
+      }
+
+      const stampId = await this.upsertLocationStampIfCoords(txDb, {
+        workspaceId,
+        userId: emp.userId || actorId,
+        attendanceRecordId: existing.id,
+        phase: 'CHECK_IN',
+        now,
+        capture,
+      });
+
+      const newSession = await txDb.attendanceSession.create({
+        data: {
+          workspaceId,
+          attendanceRecordId: existing.id,
+          employeeId: emp.id,
+          userId: actorId,
+          sessionType: resolvedTarget.sessionType,
+          startedAt: now,
+          workMode: resolvedTarget.workMode,
+          locationId: locId,
+          fieldVisitId: dto.fieldVisitId || null,
+          isPayableTravel: dto.isPayableTravel !== false,
+          source: 'TRACKER',
+          method,
+          idempotencyKey: dto.idempotencyKey || null,
+          locationStampId: stampId,
+          geofenceStatus:
+            capture.effectiveInsidePlace === true
+              ? 'INSIDE'
+              : capture.effectiveInsidePlace === false
+                ? 'OUTSIDE'
+                : 'UNVERIFIED',
+          distanceMeters: capture.distanceMeters,
+          locationFlags: capture.effectiveFlags,
+          notes: dto.notes || `Mode switch to ${targetUpper}`,
+        },
+      });
+
+      await txDb.attendanceRecord.update({
+        where: { id: existing.id },
+        data: {
+          workMode: resolvedTarget.workMode,
+          activeLocationId: locId,
+          activeLocationName: locName,
+        },
+      });
+
+      await this.appendPunchEvent(
+        {
+          workspaceId,
+          employeeId: emp.id,
+          userId: actorId,
+          attendanceRecordId: existing.id,
+          eventType: 'WORK_MODE_SWITCH',
+          method,
+          workMode: resolvedTarget.workMode,
+          occurredAt: now,
+          dateKey: resolvedKey,
+          idempotencyKey: dto.idempotencyKey,
+          locationData:
+            capture.hasCoords && !capture.privacy.stripCoordinates
+              ? { latitude: capture.latitude, longitude: capture.longitude, accuracyMeters: capture.accuracyMeters ?? null }
+              : null,
+          geofenceStatus:
+            capture.effectiveInsidePlace === true
+              ? 'INSIDE'
+              : capture.effectiveInsidePlace === false
+                ? 'OUTSIDE'
+                : 'UNVERIFIED',
+          distanceMeters: capture.distanceMeters,
+          rawPayload: { previousWorkMode: prevWorkMode, targetMode: targetUpper, sessionId: newSession.id },
+          createdById: actorId,
+        },
+        txDb,
+        Boolean(txClient),
+      );
+
+      const recalc = await this.reconciliation.recalculateEmployeeDay(workspaceId, emp.id, resolvedKey, {
+        actorId,
+        now,
+        overrideWorkMode: resolvedTarget.workMode,
+        prismaTx: txClient,
+      });
+      const rec = recalc?.record || existing;
+
+      await this.emitAttendanceOutbox(
+        'attendance.field_work_mode_changed',
+        workspaceId,
+        actorId,
+        'ATTENDANCE_RECORD',
+        rec.id,
+        {
+          attendanceRecordId: rec.id,
+          employeeId: emp.id,
+          userId: emp.userId || actorId,
+          previousWorkMode: prevWorkMode,
+          workMode: resolvedTarget.workMode,
+          sessionType: resolvedTarget.sessionType,
+          locationName: locName,
+          dateKey: resolvedKey,
+        },
+        txClient,
+      );
+
+      return { replayed: false as const, record: this.withLiveState(rec, policy), session: newSession, dateKey: resolvedKey };
+    });
+
+    if (txRes.replayed) return txRes.record;
+
+    await this.audit.logEvent({
+      userId: actorId,
+      workspaceId,
+      action: 'attendance.work_mode.switched',
+      resourceType: 'attendance_record',
+      resourceId: txRes.record.id,
+      newValues: {
+        targetMode: targetUpper,
+        workMode: txRes.record.workMode,
+        locationId: txRes.session?.locationId ?? null,
+        fieldVisitId: txRes.session?.fieldVisitId ?? null,
+        dateKey: txRes.dateKey,
+      },
+    });
+
+    return txRes.record;
+  }
+
+  async startBreak(
+    actorId: string,
+    workspaceId: string,
+    notes?: string,
+    method = 'WEB',
+    idempotencyKey?: string,
+    breakCategory?: string,
+    reqCtx?: RequestVerificationContext,
+  ) {
+    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_CREATE, { workspaceId });
+    await this.assertMethodAllowed(workspaceId, method.toUpperCase(), {
+      clientChannel: this.resolveClientChannel(reqCtx) || (method.toUpperCase() === 'MOBILE' ? 'MOBILE' : 'WEB'),
+    });
     const emp = await this.ensureEmployeeRecord(workspaceId, actorId);
     const now = new Date();
 
@@ -1607,12 +2584,40 @@ export class AttendanceService {
         Boolean(txClient),
       );
 
+      await this.emitAttendanceOutbox(
+        'attendance.break_started',
+        workspaceId,
+        actorId,
+        'ATTENDANCE',
+        record.id,
+        {
+          attendanceRecordId: record.id,
+          employeeId: emp.id,
+          userId: actorId,
+          departmentId: emp.departmentId ?? null,
+          branchId: emp.branchId ?? null,
+          breakCategory: normCategory,
+          method: method.toUpperCase(),
+          occurredAt: now.toISOString(),
+        },
+        txClient,
+      );
+
       return { ...session, liveState: 'ON_BREAK' };
     });
   }
 
-  async endBreak(actorId: string, workspaceId: string, method = 'WEB', idempotencyKey?: string) {
+  async endBreak(
+    actorId: string,
+    workspaceId: string,
+    method = 'WEB',
+    idempotencyKey?: string,
+    reqCtx?: RequestVerificationContext,
+  ) {
     await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_CREATE, { workspaceId });
+    await this.assertMethodAllowed(workspaceId, method.toUpperCase(), {
+      clientChannel: this.resolveClientChannel(reqCtx) || (method.toUpperCase() === 'MOBILE' ? 'MOBILE' : 'WEB'),
+    });
     const emp = await this.ensureEmployeeRecord(workspaceId, actorId);
     const now = new Date();
 
@@ -1656,9 +2661,45 @@ export class AttendanceService {
           now,
           prismaTx: txClient,
         });
+        await this.emitAttendanceOutbox(
+          'attendance.break_ended',
+          workspaceId,
+          actorId,
+          'ATTENDANCE',
+          record.id,
+          {
+            attendanceRecordId: record.id,
+            employeeId: emp.id,
+            userId: actorId,
+            departmentId: emp.departmentId ?? null,
+            branchId: emp.branchId ?? null,
+            durationMinutes,
+            method: method.toUpperCase(),
+            occurredAt: now.toISOString(),
+          },
+          txClient,
+        );
         const liveState = recalc?.record ? this.withLiveState(recalc.record).liveState : 'WORKING';
         return { ...closed, liveState };
       }
+      await this.emitAttendanceOutbox(
+        'attendance.break_ended',
+        workspaceId,
+        actorId,
+        'ATTENDANCE',
+        activeBreak.attendanceRecordId,
+        {
+          attendanceRecordId: activeBreak.attendanceRecordId,
+          employeeId: emp.id,
+          userId: actorId,
+          departmentId: emp.departmentId ?? null,
+          branchId: emp.branchId ?? null,
+          durationMinutes,
+          method: method.toUpperCase(),
+          occurredAt: now.toISOString(),
+        },
+        txClient,
+      );
       return { ...closed, liveState: 'WORKING' };
     });
   }
@@ -1798,6 +2839,15 @@ export class AttendanceService {
         resourceId: txOutcome.record.id,
         newValues: { employeeId: employee.id, targetUserId: employee.userId, status: dto.status, date: date.toISOString() },
       });
+      await this.emitAttendanceOutbox('attendance.manual_updated', workspaceId, actorId, 'ATTENDANCE_RECORD', txOutcome.record.id, {
+        attendanceRecordId: txOutcome.record.id,
+        employeeId: employee.id,
+        userId: employee.userId ?? null,
+        departmentId: employee.departmentId ?? null,
+        branchId: employee.branchId ?? null,
+        status: dto.status,
+        dateKey,
+      });
     }
 
     return txOutcome.record ? this.withLiveState(txOutcome.record) : null;
@@ -1827,7 +2877,15 @@ export class AttendanceService {
 
     const updated = await this.prisma.attendanceRecord.update({
       where: { id: recordId },
-      data: { approvedById: actorId, approvedAt: new Date() },
+      data: {
+        approvedById: actorId,
+        approvedAt: new Date(),
+        verificationReviewedById: actorId,
+        verificationReviewedAt: new Date(),
+        ...(record.verificationStatus === 'FLAGGED' || record.verificationStatus === 'REVIEW_REQUIRED' || record.verificationStatus === 'PENDING'
+          ? { verificationStatus: 'VERIFIED' }
+          : {}),
+      },
     });
 
     await this.audit.logEvent({
@@ -1931,6 +2989,23 @@ export class AttendanceService {
       });
     });
 
+    if (resolvedRecord) {
+      await this.emitAttendanceOutbox(
+        'attendance.exception.resolved',
+        workspaceId,
+        actorId,
+        'ATTENDANCE_RECORD',
+        resolvedRecord.id,
+        {
+          attendanceRecordId: resolvedRecord.id,
+          employeeId: resolvedRecord.employeeId,
+          userId: resolvedRecord.userId ?? null,
+          resolutionStatus: dto.resolutionStatus,
+          discrepancyCode: resolvedRecord.discrepancyCode ?? null,
+        },
+      );
+    }
+
     return resolvedRecord ? this.withLiveState(resolvedRecord) : resolvedRecord;
   }
 
@@ -1947,6 +3022,7 @@ export class AttendanceService {
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE');
     }
+    const previous = await this.reconciliation.getAttendanceSettings(workspaceId).catch(() => null);
     const updated = await this.reconciliation.updateAttendanceSettings(actorId, workspaceId, {
       ...dto,
       syncHrmsPolicy: true,
@@ -1957,6 +3033,16 @@ export class AttendanceService {
       action: 'attendance.settings_updated',
       resourceType: 'workspace_settings',
       resourceId: workspaceId,
+      previousValues: previous
+        ? {
+            allowedMethods: previous.allowedMethods,
+            offlineMaxAgeHours: previous.offlineMaxAgeHours,
+            selfieRetentionDays: previous.selfieRetentionDays,
+            deviceTrustMode: previous.deviceTrustMode,
+            mockLocationPolicy: previous.mockLocationPolicy,
+            locationPolicy: previous.locationPolicy,
+          }
+        : undefined,
       newValues: dto as unknown as Record<string, unknown>,
     });
     return updated;
@@ -2203,7 +3289,45 @@ export class AttendanceService {
       });
     }
 
-    const row = await this.prisma.hrmsWorkforceRequest.create({
+    const requestedCategory = (dto.correctionCategory || 'GENERAL').trim().toUpperCase();
+    const existingPendingCorrections = await this.prisma.hrmsWorkforceRequest.findMany({
+      where: {
+        workspaceId,
+        employeeId: emp.id,
+        requestType: 'ATTENDANCE_REGULARIZATION',
+        status: 'PENDING',
+        targetDate,
+      },
+      select: { id: true, payload: true },
+    });
+    const hasDuplicateIssue = existingPendingCorrections.some((existingReq) => {
+      const existingCategory = String((existingReq.payload as any)?.correctionCategory || 'GENERAL')
+        .trim()
+        .toUpperCase();
+      return (
+        existingCategory === requestedCategory ||
+        existingCategory === 'GENERAL' ||
+        requestedCategory === 'GENERAL'
+      );
+    });
+    if (hasDuplicateIssue) {
+      throw new ConflictException({
+        code: 'DUPLICATE_CORRECTION_REQUEST',
+        message: `An unresolved regularization request already exists for ${targetDateKey}.`,
+      });
+    }
+
+    const previewSnapshot = await this.reconciliation
+      .previewEmployeeDay(workspaceId, emp.id, targetDateKey, {
+        overrideCheckInAt: dto.requestedCheckInAt ? new Date(dto.requestedCheckInAt) : undefined,
+        overrideCheckOutAt: dto.requestedCheckOutAt ? new Date(dto.requestedCheckOutAt) : undefined,
+        overrideWorkMode: dto.workMode || emp.workMode || 'ON_SITE',
+        regularized: true,
+      })
+      .catch(() => null);
+    const mcCfg = (regPolicy as any)?.makerChecker || {};
+
+    const row = await (this.prisma.hrmsWorkforceRequest as any).create({
       data: {
         workspaceId,
         employeeId: emp.id,
@@ -2212,11 +3336,18 @@ export class AttendanceService {
         title: dto.title?.trim() || `Attendance Regularization (${targetDateKey})`,
         targetDate,
         workMode: dto.workMode || emp.workMode || 'ON_SITE',
+        beforeSnapshot: previewSnapshot?.diff?.before || null,
+        afterSnapshot: previewSnapshot?.diff?.after || null,
+        snapshotHash: previewSnapshot?.existingSnapshotHash || computeAttendanceStateHash(null),
+        evidenceUrls: dto.proofUrl ? [dto.proofUrl] : [],
+        attachmentAssetId: dto.attachmentAssetId || null,
+        slaDueAt: new Date(Date.now() + Number(mcCfg.slaDeadlineHours ?? 48) * 3600_000),
         payload: {
           checkInAt: dto.requestedCheckInAt || null,
           checkOutAt: dto.requestedCheckOutAt || null,
           attachmentAssetId: dto.attachmentAssetId || null,
           proofUrl: dto.proofUrl || null,
+          correctionCategory: requestedCategory,
           source: 'ATTENDANCE_MODULE',
         } as Prisma.InputJsonValue,
         reason: dto.reason.trim(),
@@ -2334,8 +3465,36 @@ export class AttendanceService {
       { id: req.employeeId, userId: req.employee?.userId ?? req.userId },
       'You cannot approve or reject regularization requests outside your authorized scope.',
     );
-    if (req.status !== 'PENDING') {
+    if (!['PENDING', 'IN_REVIEW', 'CHANGES_REQUESTED'].includes(req.status)) {
       return req;
+    }
+
+    const effPolicy = req.employee
+      ? await this.reconciliation.resolveEffectivePolicyForEmployee(workspaceId, req.employee, req.targetDate || new Date()).catch(() => null)
+      : null;
+    const blockSelf = (effPolicy as any)?.makerChecker?.blockSelfApproval !== false;
+    if (blockSelf && (actorId === req.userId || actorId === req.employee?.userId)) {
+      throw new ForbiddenException({
+        code: 'SELF_APPROVAL_DISALLOWED',
+        message: 'Maker-checker policy prevents deciding your own attendance correction request.',
+      });
+    }
+
+    if (dto.decision === 'APPROVE' && (req as any).snapshotHash && req.targetDate) {
+      const targetDk = formatDateKeyInTz(req.targetDate, 'UTC');
+      const liveRec = await this.prisma.attendanceRecord.findUnique({
+        where: { workspaceId_employeeId_date: { workspaceId, employeeId: req.employeeId, date: this.normalizeDateUtc(targetDk) } },
+      }).catch(() => null);
+      if (liveRec && computeAttendanceStateHash(liveRec) !== (req as any).snapshotHash) {
+        await (this.prisma.hrmsWorkforceRequest as any).update({
+          where: { id: req.id },
+          data: { status: 'EXPIRED', reviewComment: 'Invalidated automatically (APPROVAL_STALE): attendance record changed after submission.' },
+        });
+        throw new ConflictException({
+          code: 'APPROVAL_STALE',
+          message: 'Underlying attendance record changed since submission. Please resubmit.',
+        });
+      }
     }
 
     if (req.approvalRequestId && this.approvalEngine) {
@@ -2345,12 +3504,15 @@ export class AttendanceService {
       if (ar) {
         try {
           await this.approvalEngine.decide(actorId, ar.id, { decision: dto.decision, comment: dto.comment });
-        } catch {
+        } catch (err: any) {
+          if (err?.response?.code === 'SELF_APPROVAL_DISALLOWED' || err?.response?.code === 'APPROVAL_STALE') {
+            throw err;
+          }
           await this.prisma.approvalRequest
             .update({
               where: { id: ar.id },
               data: {
-                status: dto.decision === 'APPROVE' ? 'APPROVED' : 'REJECTED',
+                status: dto.decision === 'APPROVE' ? 'APPROVED' : dto.decision === 'REJECT' ? 'REJECTED' : 'CHANGES_REQUESTED',
                 resolvedAt: new Date(),
                 resolvedById: actorId,
               },
@@ -2360,7 +3522,12 @@ export class AttendanceService {
       }
     }
 
-    const outcome = dto.decision === 'APPROVE' ? 'APPROVED' : 'REJECTED';
+    const outcome =
+      dto.decision === 'APPROVE'
+        ? 'APPROVED'
+        : dto.decision === 'REJECT'
+          ? 'REJECTED'
+          : 'CHANGES_REQUESTED';
     const updated = await this.runWithEmployeeLock(workspaceId, req.employeeId, async (txDb, txClient) => {
       const row = await txDb.hrmsWorkforceRequest.update({
         where: { id: req.id },
@@ -2375,7 +3542,7 @@ export class AttendanceService {
       if (outcome === 'APPROVED' && req.targetDate) {
         const payload = (req.payload as Record<string, any> | null) || {};
         const dateKey = formatDateKeyInTz(req.targetDate, 'UTC');
-        await this.reconciliation.recalculateEmployeeDay(workspaceId, req.employeeId, dateKey, {
+        const recalc = await this.reconciliation.recalculateEmployeeDay(workspaceId, req.employeeId, dateKey, {
           actorId,
           overrideCheckInAt: payload.checkInAt ? new Date(payload.checkInAt) : undefined,
           overrideCheckOutAt: payload.checkOutAt ? new Date(payload.checkOutAt) : undefined,
@@ -2385,6 +3552,35 @@ export class AttendanceService {
           createIfMissing: true,
           prismaTx: txClient,
         });
+        if (typeof (txDb as any).attendanceAdjustmentEntry?.create === 'function') {
+          await (txDb as any).attendanceAdjustmentEntry
+            .create({
+              data: {
+                workspaceId,
+                employeeId: req.employeeId,
+                attendanceRecordId: recalc?.record?.id ?? null,
+                dateKey,
+                source: 'REGULARIZATION',
+                category: payload.correctionCategory || 'ATTENDANCE_REGULARIZATION',
+                beforeSnapshot: (req as any).beforeSnapshot || null,
+                afterSnapshot: recalc?.record
+                  ? {
+                      status: recalc.record.status,
+                      workMode: recalc.record.workMode,
+                      workMinutes: recalc.record.workMinutes,
+                      payableUnits: Number(recalc.record.payableUnits ?? 0),
+                    }
+                  : (req as any).afterSnapshot || null,
+                reason: req.reason || dto.comment || 'Approved attendance regularization',
+                workforceRequestId: req.id,
+                approvalRequestId: req.approvalRequestId || null,
+                actorId: req.userId || req.employeeId,
+                approvedById: actorId,
+                approvedAt: new Date(),
+              },
+            })
+            .catch(() => null);
+        }
       }
 
       await this.emitAttendanceOutbox(
@@ -2577,11 +3773,19 @@ export class AttendanceService {
       }),
     ]);
     const allowRawCoords = await this.canViewRawCoordinates(actorId, workspaceId, settings?.locationPolicy);
-    if (allowRawCoords) return rows;
-    return rows.map((p: any) => ({
-      ...p,
-      locationData: p.locationData ? { redacted: true, coordinatesMasked: true } : null,
-    }));
+    return rows.map((p: any) => {
+      const canView = allowRawCoords || p.userId === actorId;
+      if (canView) {
+        return { ...p, hasSelfie: Boolean(p.selfieAssetId && !p.selfiePurgedAt) };
+      }
+      return {
+        ...p,
+        selfieAssetId: null,
+        hasSelfie: Boolean(p.selfieAssetId && !p.selfiePurgedAt),
+        ipHash: null,
+        locationData: p.locationData ? { redacted: true, coordinatesMasked: true } : null,
+      };
+    });
   }
 
   /**
@@ -2603,7 +3807,14 @@ export class AttendanceService {
       throw new BadRequestException({ code: 'INVALID_BULK_BATCH', message: 'Provide between 1 and 100 correction items.' });
     }
 
-    const results: Array<{ employeeId: string; date: string; status: string; lockedByPayroll: boolean }> = [];
+    const results: Array<{
+      employeeId: string;
+      date: string;
+      status: string;
+      lockedByPayroll: boolean;
+      lockedByPeriod: boolean;
+      retroAdjustmentCreated: boolean;
+    }> = [];
     for (const item of dto.items) {
       const emp = await this.resolveTargetEmployee(workspaceId, { employeeId: item.employeeId });
       this.assertEmployeeWithinVisibleScope(scopeSets, emp, `Cannot modify attendance outside your scope (${emp.employeeCode}).`);
@@ -2685,6 +3896,8 @@ export class AttendanceService {
         date: dateKey,
         status: updatedRes?.record?.status || item.status || 'PRESENT',
         lockedByPayroll: Boolean(updatedRes?.lockedByPayroll),
+        lockedByPeriod: Boolean((updatedRes as any)?.lockedByPeriod),
+        retroAdjustmentCreated: Boolean((updatedRes as any)?.retroAdjustmentCreated),
       });
     }
 
@@ -2697,15 +3910,49 @@ export class AttendanceService {
       newValues: { count: results.length, reason: dto.reason },
     });
 
+    await this.emitAttendanceOutbox(
+      'attendance.bulk_corrected',
+      workspaceId,
+      actorId,
+      'ATTENDANCE',
+      workspaceId,
+      {
+        count: results.length,
+        dates: Array.from(new Set(results.map((r) => r.date))),
+        employeeIds: Array.from(new Set(results.map((r) => r.employeeId))),
+      },
+    );
+
     return { processed: results.length, results };
   }
 
   /**
    * Idempotent offline mobile punch replay with conflict preservation (never silently overwrites conflicts).
    */
-  async syncOfflineEvents(actorId: string, workspaceId: string, dto: OfflineAttendanceSyncDto) {
+  async syncOfflineEvents(
+    actorId: string,
+    workspaceId: string,
+    dto: OfflineAttendanceSyncDto,
+    reqCtx?: RequestVerificationContext,
+  ) {
     await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_CREATE, { workspaceId });
-    const wsSettings = await this.assertMethodAllowed(workspaceId, 'OFFLINE_SYNC');
+    const wsSettings = await this.assertMethodAllowed(workspaceId, 'OFFLINE_SYNC', {
+      clientChannel: this.resolveClientChannel(reqCtx),
+    });
+    const effLimits =
+      typeof (this.entitlements as any)?.getEffectiveAttendanceLimits === 'function'
+        ? await (this.entitlements as any).getEffectiveAttendanceLimits(workspaceId).catch(() => null)
+        : null;
+    const maxBatchSize = effLimits?.offlineBatchSizeMax ?? wsSettings?.platformLocks?.maxOfflineBatchSize ?? 200;
+    const incomingEvents = dto.events || [];
+    if (incomingEvents.length > maxBatchSize) {
+      throw new BadRequestException({
+        code: 'OFFLINE_BATCH_LIMIT_EXCEEDED',
+        message: `Offline sync accepts at most ${maxBatchSize} queued events per batch (submitted ${incomingEvents.length}). Split your queue and sync again.`,
+        limit: maxBatchSize,
+        submitted: incomingEvents.length,
+      });
+    }
     const emp = await this.ensureEmployeeRecord(workspaceId, actorId);
     const policy = await this.reconciliation.resolveEffectivePolicyForEmployee(workspaceId, emp, new Date());
 
@@ -2716,7 +3963,8 @@ export class AttendanceService {
       });
     }
 
-    const platformMaxOffline = wsSettings?.platformPolicy?.defaultOfflineMaxHours ?? 72;
+    const platformMaxOffline =
+      effLimits?.offlineMaxHours ?? wsSettings?.platformLocks?.maxOfflineMaxHours ?? wsSettings?.platformPolicy?.defaultOfflineMaxHours ?? 72;
     const effectiveOfflineMaxHours = Math.min(policy.offlineMaxAgeHours ?? 72, platformMaxOffline);
     const maxAgeMs = effectiveOfflineMaxHours * 3600_000;
     const now = new Date();
@@ -2731,6 +3979,7 @@ export class AttendanceService {
       code?: string;
       message?: string;
       dateKey?: string;
+      verificationStatus?: string;
     }> = [];
 
     for (const evt of sorted) {
@@ -2775,6 +4024,21 @@ export class AttendanceService {
       );
       const dayPolicy = await this.reconciliation.resolveEffectivePolicyForEmployee(workspaceId, emp, op.dateUtc);
       const workMode = (evt.workMode || emp.workMode || 'ON_SITE').toUpperCase();
+      const dayOfflineMaxHours =
+        workMode === 'FIELD'
+          ? Math.min(dayPolicy.fieldPolicy?.offlineFieldMaxAgeHours ?? dayPolicy.offlineMaxAgeHours ?? 72, platformMaxOffline)
+          : Math.min(dayPolicy.offlineMaxAgeHours ?? 72, platformMaxOffline);
+      if (now.getTime() - occurredAt.getTime() > dayOfflineMaxHours * 3600_000) {
+        outcomes.push({
+          idempotencyKey: evt.idempotencyKey,
+          eventType: evt.eventType,
+          outcome: 'REJECTED',
+          code: 'OFFLINE_EVENT_EXPIRED',
+          message: `Offline ${workMode.toLowerCase()} punch exceeded policy sync window of ${dayOfflineMaxHours} hours. Submit a regularization request.`,
+          dateKey: op.dateKey,
+        });
+        continue;
+      }
       if (!(VALID_WORK_MODES as readonly string[]).includes(workMode)) {
         outcomes.push({
           idempotencyKey: evt.idempotencyKey,
@@ -2798,8 +4062,39 @@ export class AttendanceService {
         continue;
       }
 
+      let qrVerifiedMeta: { terminalId: string; branchId: string | null; terminalName: string; terminalCode: string; locationId: string | null; nonce: string; exp: number } | null = null;
+      let selfieMeta: { id: string; duplicateChecksumDetected?: boolean; captureChallengeId?: string | null; livenessStatus?: string; accessibilityFallback?: boolean } | null = null;
       let capture: Awaited<ReturnType<AttendanceService['evaluateCaptureCoordinates']>>;
+      let orch: Awaited<ReturnType<AttendanceService['runPunchVerificationAndRisk']>>;
+
       try {
+        // Offline mode must NEVER allow expired QR tokens or reused/unowned selfies to pass
+        if (evt.qrToken && this.channels) {
+          if (typeof (this.channels as any).verifyQrTokenMetadata === 'function') {
+            qrVerifiedMeta = await (this.channels as any).verifyQrTokenMetadata(workspaceId, evt.qrToken, {
+              employeeBranchId: emp.branchId ?? null,
+              expectedAction: evt.eventType === 'CHECK_OUT' ? 'CHECK_OUT' : 'CHECK_IN',
+              latitude: evt.latitude,
+              longitude: evt.longitude,
+              accuracyMeters: evt.accuracyMeters,
+            });
+          } else {
+            const consumed = await this.channels.verifyAndConsumeQrToken(
+              workspaceId,
+              emp.id,
+              evt.qrToken,
+              evt.eventType === 'CHECK_OUT' ? 'CHECK_OUT' : 'CHECK_IN',
+            );
+            qrVerifiedMeta = { ...consumed, exp: Math.floor(Date.now() / 1000) + 60 };
+          }
+        }
+        if (evt.selfieAssetId && this.channels) {
+          selfieMeta = await (this.channels as any).verifySelfieOwnership(workspaceId, actorId, evt.selfieAssetId, {
+            idempotencyKey: evt.idempotencyKey,
+            requireUnused: true,
+          });
+        }
+
         capture = await this.evaluateCaptureCoordinates({
           workspaceId,
           actorId,
@@ -2807,30 +4102,57 @@ export class AttendanceService {
           policy: dayPolicy,
           wsSettings,
           method: 'OFFLINE_SYNC',
-          hasQr: Boolean(evt.qrToken),
+          hasQr: Boolean(qrVerifiedMeta),
+          hasSelfie: Boolean(selfieMeta),
           phase: evt.eventType === 'CHECK_OUT' ? 'CHECK_OUT' : 'CHECK_IN',
           isOffline: true,
           latitude: evt.latitude,
           longitude: evt.longitude,
           accuracyMeters: evt.accuracyMeters,
           isMocked: evt.isMocked,
+          employeeId: emp.id,
+          departmentId: emp.departmentId ?? null,
+          occurredAt,
         });
-        const verCheck = evaluateVerificationRequirements(dayPolicy, {
+
+        orch = await this.runPunchVerificationAndRisk({
+          workspaceId,
+          emp,
+          actorId,
+          policy: dayPolicy,
+          phase: evt.eventType === 'CHECK_OUT' ? 'CHECK_OUT' : 'CHECK_IN',
           workMode,
           method: 'OFFLINE_SYNC',
-          hasValidCoords: capture.hasCoords && !capture.privacy.consentMissing,
-          accuracyMeters: capture.accuracyMeters,
-          hasQr: Boolean(evt.qrToken),
-          hasSelfie: Boolean(evt.selfieAssetId),
-          matchedLocationId: capture.matchedLocationId,
+          occurredAt,
+          capture,
+          qrVerifiedMeta,
+          selfieMeta,
+          dto: {
+            workMode,
+            latitude: evt.latitude,
+            longitude: evt.longitude,
+            accuracyMeters: evt.accuracyMeters,
+            clientRecordedAt: evt.clientRecordedAt,
+            isMocked: evt.isMocked,
+            selfieAssetId: evt.selfieAssetId,
+            captureChallengeId: evt.captureChallengeId,
+            accessibilityFallback: evt.accessibilityFallback,
+            accessibilityReason: evt.accessibilityReason,
+            qrToken: evt.qrToken,
+            deviceId: evt.deviceId,
+            platform: evt.platform,
+            locationId: evt.locationId,
+          },
+          reqCtx,
+          isOffline: true,
         });
-        if (!verCheck.ok) {
+        if (!orch.ok) {
           outcomes.push({
             idempotencyKey: evt.idempotencyKey,
             eventType: evt.eventType,
             outcome: 'REJECTED',
-            code: verCheck.code,
-            message: verCheck.message,
+            code: orch.verCheck.code,
+            message: orch.verCheck.message,
             dateKey: op.dateKey,
           });
           continue;
@@ -2953,6 +4275,13 @@ export class AttendanceService {
             };
           }
 
+          if (qrVerifiedMeta && this.channels && typeof (this.channels as any).consumeQrNonce === 'function') {
+            await (this.channels as any).consumeQrNonce(workspaceId, emp.id, qrVerifiedMeta, 'CHECK_IN', txClient);
+          }
+
+          // Offline punches with deferred checks never mark as VERIFIED
+          const offlineVerStatus = orch.verificationStatus === 'VERIFIED' ? 'PENDING' : orch.verificationStatus;
+
           const rec = existing
             ? await txDb.attendanceRecord.update({
               where: { id: existing.id },
@@ -2962,6 +4291,20 @@ export class AttendanceService {
                 rawCheckInAt: existing.rawCheckInAt || occurredAt,
                 offlineSynced: true,
                 workMode,
+                selfieAssetId: evt.selfieAssetId || existing.selfieAssetId,
+                qrVerified: existing.qrVerified || Boolean(qrVerifiedMeta),
+                ...(evt.locationId || capture.matchedLocationId
+                  ? {
+                      activeLocationId: evt.locationId || capture.matchedLocationId,
+                      activeLocationName: capture.placeName || existing.activeLocationName,
+                    }
+                  : {}),
+                verificationStatus: offlineVerStatus,
+                riskLevel: orch.risk.riskLevel,
+                riskScore: orch.risk.riskScore,
+                riskFlags: orch.risk.signals.map((s) => s.code) as any,
+                deviceTrustStatus: orch.devRes.status,
+                networkStatus: orch.netRes.network.networkResultStatus,
                 idempotencyKey: evt.idempotencyKey,
               },
             })
@@ -2979,6 +4322,16 @@ export class AttendanceService {
                 source: 'TRACKER',
                 shiftId: op.shift.id,
                 offlineSynced: true,
+                selfieAssetId: evt.selfieAssetId || null,
+                qrVerified: Boolean(qrVerifiedMeta),
+                activeLocationId: evt.locationId || capture.matchedLocationId || null,
+                activeLocationName: capture.placeName || null,
+                verificationStatus: offlineVerStatus,
+                riskLevel: orch.risk.riskLevel,
+                riskScore: orch.risk.riskScore,
+                riskFlags: orch.risk.signals.map((s) => s.code) as any,
+                deviceTrustStatus: orch.devRes.status,
+                networkStatus: orch.netRes.network.networkResultStatus,
                 idempotencyKey: evt.idempotencyKey,
                 notes: evt.notes,
               },
@@ -2993,8 +4346,13 @@ export class AttendanceService {
               sessionType: workMode === 'REMOTE' ? 'REMOTE' : workMode === 'FIELD' ? 'FIELD' : 'WORK',
               startedAt: occurredAt,
               workMode,
+              locationId: evt.locationId || capture.matchedLocationId || null,
+              fieldVisitId: evt.fieldVisitId || null,
+              isPayableTravel: evt.isPayableTravel !== false,
               source: 'TRACKER',
               method: 'OFFLINE_SYNC',
+              selfieAssetId: evt.selfieAssetId || null,
+              qrTerminalId: qrVerifiedMeta?.terminalId || null,
               clientEventId: evt.clientEventId || null,
               idempotencyKey: evt.idempotencyKey,
               geofenceStatus:
@@ -3005,11 +4363,15 @@ export class AttendanceService {
                     : 'UNVERIFIED',
               distanceMeters: capture.distanceMeters,
               locationFlags: capture.effectiveFlags,
+              verificationResults: orch.verCheck.results as any,
+              deviceId: orch.devRes.deviceRecordId,
+              deviceTrustStatus: orch.devRes.status,
+              networkStatus: orch.netRes.network.networkResultStatus,
               notes: evt.notes || null,
             },
           });
 
-          await this.appendPunchEvent(
+          const punchEvt = await this.appendPunchEvent(
             {
               workspaceId,
               employeeId: emp.id,
@@ -3032,11 +4394,38 @@ export class AttendanceService {
                     ? 'OUTSIDE'
                     : 'UNVERIFIED',
               distanceMeters: capture.distanceMeters,
+              selfieAssetId: evt.selfieAssetId || null,
+              qrTerminalId: qrVerifiedMeta?.terminalId || null,
+              verificationResults: orch.verCheck.results,
+              riskLevel: orch.risk.riskLevel,
+              riskScore: orch.risk.riskScore,
+              riskSignals: orch.risk.signals,
+              deviceId: orch.devRes.deviceRecordId,
+              deviceTrustStatus: orch.devRes.status,
+              networkStatus: orch.netRes.network.networkResultStatus,
+              ipHash: orch.netRes.ipHash,
+              policyVersionId: dayPolicy.policyVersionId ?? null,
               createdById: actorId,
             },
             txDb,
             Boolean(txClient),
           );
+
+          if ((orch.queueCategory || offlineVerStatus === 'REVIEW_REQUIRED') && this.verification) {
+            await this.verification.createVerificationReviewTx(txDb, {
+              workspaceId,
+              employeeId: emp.id,
+              userId: actorId,
+              attendanceRecordId: rec.id,
+              punchEventId: punchEvt?.id ?? null,
+              dateKey: op.dateKey,
+              queueCategory: orch.queueCategory || 'PENDING_OFFLINE',
+              riskAssessment: orch.risk,
+              verificationResults: orch.verCheck.results,
+              actorId,
+              departmentId: emp.departmentId ?? null,
+            });
+          }
           const recalc = await this.reconciliation.recalculateEmployeeDay(workspaceId, emp.id, op.dateKey, {
             actorId,
             now,
@@ -3066,7 +4455,7 @@ export class AttendanceService {
             },
             txClient,
           );
-          return { outcome: 'SYNCED' as const };
+          return { outcome: 'SYNCED' as const, verificationStatus: offlineVerStatus };
         }
 
         if (evt.eventType === 'CHECK_OUT') {
@@ -3109,15 +4498,26 @@ export class AttendanceService {
               message: 'Cannot check out offline while a break session is active.',
             };
           }
+          if (qrVerifiedMeta && this.channels && typeof (this.channels as any).consumeQrNonce === 'function') {
+            await (this.channels as any).consumeQrNonce(workspaceId, emp.id, qrVerifiedMeta, 'CHECK_OUT', txClient);
+          }
           for (const s of openSess) {
             await txDb.attendanceSession.update({
               where: { id: s.id },
               data: { endedAt: occurredAt, durationMinutes: Math.max(0, Math.round((occurredAt.getTime() - s.startedAt.getTime()) / 60_000)) },
             });
           }
+          const offlineOutVer = orch.verificationStatus === 'VERIFIED' ? 'PENDING' : orch.verificationStatus;
           await txDb.attendanceRecord.update({
             where: { id: existing.id },
-            data: { checkOutAt: occurredAt, rawCheckOutAt: existing.rawCheckOutAt || occurredAt, offlineSynced: true },
+            data: {
+              checkOutAt: occurredAt,
+              rawCheckOutAt: existing.rawCheckOutAt || occurredAt,
+              offlineSynced: true,
+              selfieAssetId: existing.selfieAssetId || evt.selfieAssetId || null,
+              qrVerified: existing.qrVerified || Boolean(qrVerifiedMeta),
+              verificationStatus: offlineOutVer,
+            },
           });
           await this.appendPunchEvent(
             {
@@ -3142,6 +4542,17 @@ export class AttendanceService {
                     ? 'OUTSIDE'
                     : 'UNVERIFIED',
               distanceMeters: capture.distanceMeters,
+              selfieAssetId: evt.selfieAssetId || null,
+              qrTerminalId: qrVerifiedMeta?.terminalId || null,
+              verificationResults: orch.verCheck.results,
+              riskLevel: orch.risk.riskLevel,
+              riskScore: orch.risk.riskScore,
+              riskSignals: orch.risk.signals,
+              deviceId: orch.devRes.deviceRecordId,
+              deviceTrustStatus: orch.devRes.status,
+              networkStatus: orch.netRes.network.networkResultStatus,
+              ipHash: orch.netRes.ipHash,
+              policyVersionId: dayPolicy.policyVersionId ?? null,
               createdById: actorId,
             },
             txDb,
@@ -3176,7 +4587,7 @@ export class AttendanceService {
             },
             txClient,
           );
-          return { outcome: 'SYNCED' as const };
+          return { outcome: 'SYNCED' as const, verificationStatus: offlineOutVer };
         }
 
         if (evt.eventType === 'BREAK_START' && existing?.id && isCurrentlyOpen) {
@@ -3191,6 +4602,7 @@ export class AttendanceService {
               employeeId: emp.id,
               userId: actorId,
               sessionType: 'BREAK',
+              breakCategory: (evt as any).breakCategory || null,
               startedAt: occurredAt,
               workMode: existing.workMode,
               source: 'TRACKER',
@@ -3257,6 +4669,130 @@ export class AttendanceService {
           return { outcome: 'SYNCED' as const };
         }
 
+        if (
+          (evt.eventType === 'WORK_MODE_SWITCH' ||
+            evt.eventType === 'FIELD_VISIT_CHECK_IN' ||
+            evt.eventType === 'FIELD_VISIT_COMPLETE') &&
+          existing?.id &&
+          isCurrentlyOpen
+        ) {
+          const targetSessionType = evt.sessionType
+            ? evt.sessionType.toUpperCase()
+            : evt.eventType === 'FIELD_VISIT_CHECK_IN'
+              ? 'FIELD'
+              : workMode === 'REMOTE'
+                ? 'REMOTE'
+                : workMode === 'FIELD'
+                  ? 'FIELD'
+                  : 'WORK';
+          for (const os of existingSessions.filter((s: any) => s.sessionType !== 'BREAK' && !s.endedAt)) {
+            if (occurredAt.getTime() < new Date(os.startedAt).getTime()) {
+              return { outcome: 'CONFLICT' as const, code: 'CHRONOLOGICAL_CONFLICT', message: 'Offline field event precedes open session start time.' };
+            }
+            const mins = Math.max(0, Math.round((occurredAt.getTime() - new Date(os.startedAt).getTime()) / 60_000));
+            await txDb.attendanceSession.update({
+              where: { id: os.id },
+              data: { endedAt: occurredAt, durationMinutes: mins },
+            });
+          }
+          const createdSeg = await txDb.attendanceSession.create({
+            data: {
+              workspaceId,
+              attendanceRecordId: existing.id,
+              employeeId: emp.id,
+              userId: actorId,
+              sessionType: targetSessionType,
+              startedAt: occurredAt,
+              workMode,
+              locationId: evt.locationId || capture.matchedLocationId || null,
+              fieldVisitId: evt.fieldVisitId || null,
+              isPayableTravel: evt.isPayableTravel !== false,
+              source: 'TRACKER',
+              method: 'OFFLINE_SYNC',
+              idempotencyKey: evt.idempotencyKey,
+              geofenceStatus:
+                capture.effectiveInsidePlace === true
+                  ? 'INSIDE'
+                  : capture.effectiveInsidePlace === false
+                    ? 'OUTSIDE'
+                    : 'UNVERIFIED',
+              distanceMeters: capture.distanceMeters,
+              locationFlags: capture.effectiveFlags,
+              notes: evt.notes || null,
+            },
+          });
+          if (evt.fieldVisitId && evt.eventType === 'FIELD_VISIT_CHECK_IN') {
+            await txDb.fieldClientVisit
+              .updateMany({
+                where: { id: evt.fieldVisitId, workspaceId },
+                data: {
+                  status: 'CHECKED_IN',
+                  actualArrivalAt: occurredAt,
+                  checkInLatitude: capture.hasCoords && !capture.privacy.stripCoordinates ? capture.latitude : null,
+                  checkInLongitude: capture.hasCoords && !capture.privacy.stripCoordinates ? capture.longitude : null,
+                  checkInAccuracyMeters: capture.accuracyMeters ?? null,
+                  checkInInsideGeofence: capture.effectiveInsidePlace,
+                  attendanceRecordId: existing.id,
+                  attendanceSessionId: createdSeg.id,
+                },
+              })
+              .catch(() => null);
+          } else if (evt.fieldVisitId && evt.eventType === 'FIELD_VISIT_COMPLETE') {
+            await txDb.fieldClientVisit
+              .updateMany({
+                where: { id: evt.fieldVisitId, workspaceId },
+                data: {
+                  status: 'COMPLETED',
+                  actualDepartureAt: occurredAt,
+                  checkOutLatitude: capture.hasCoords && !capture.privacy.stripCoordinates ? capture.latitude : null,
+                  checkOutLongitude: capture.hasCoords && !capture.privacy.stripCoordinates ? capture.longitude : null,
+                  checkOutAccuracyMeters: capture.accuracyMeters ?? null,
+                  outcome: evt.visitOutcome || 'COMPLETED_OFFLINE',
+                  notes: evt.notes || undefined,
+                },
+              })
+              .catch(() => null);
+          }
+          await txDb.attendanceRecord.update({
+            where: { id: existing.id },
+            data: {
+              workMode,
+              offlineSynced: true,
+              ...(evt.locationId || capture.matchedLocationId
+                ? {
+                    activeLocationId: evt.locationId || capture.matchedLocationId,
+                    activeLocationName: capture.placeName || existing.activeLocationName,
+                  }
+                : {}),
+            },
+          });
+          await this.appendPunchEvent(
+            {
+              workspaceId,
+              employeeId: emp.id,
+              userId: actorId,
+              attendanceRecordId: existing.id,
+              eventType: evt.eventType,
+              method: 'OFFLINE_SYNC',
+              workMode,
+              occurredAt,
+              dateKey: op.dateKey,
+              idempotencyKey: evt.idempotencyKey,
+              isOffline: true,
+              locationData: punchLocationData,
+              createdById: actorId,
+            },
+            txDb,
+            Boolean(txClient),
+          );
+          await this.reconciliation.recalculateEmployeeDay(workspaceId, emp.id, op.dateKey, {
+            actorId,
+            now,
+            prismaTx: txClient,
+          });
+          return { outcome: 'SYNCED' as const };
+        }
+
         return { outcome: 'CONFLICT' as const, code: 'UNAPPLICABLE_EVENT', message: 'Event state mismatch against current server record.' };
       });
 
@@ -3268,10 +4804,25 @@ export class AttendanceService {
       });
     }
 
+    const syncedCount = outcomes.filter((o) => o.outcome === 'SYNCED' || o.outcome === 'DUPLICATE_IDEMPOTENT').length;
+    const conflictCount = outcomes.filter((o) => o.outcome === 'CONFLICT').length;
+
+    if (syncedCount > 0 || conflictCount > 0) {
+      await this.emitAttendanceOutbox('attendance.offline_synced', workspaceId, actorId, 'ATTENDANCE', emp.id, {
+        employeeId: emp.id,
+        userId: actorId,
+        departmentId: emp.departmentId ?? null,
+        branchId: emp.branchId ?? null,
+        syncedCount,
+        conflictCount,
+        total: sorted.length,
+      });
+    }
+
     return {
       total: sorted.length,
-      syncedCount: outcomes.filter((o) => o.outcome === 'SYNCED' || o.outcome === 'DUPLICATE_IDEMPOTENT').length,
-      conflictCount: outcomes.filter((o) => o.outcome === 'CONFLICT').length,
+      syncedCount,
+      conflictCount,
       outcomes,
     };
   }
@@ -3384,6 +4935,17 @@ export class AttendanceService {
         const resolvedAction =
           typeUpper === 'AUTO' ? (hasOpenWork ? 'CHECK_OUT' : 'CHECK_IN') : typeUpper;
 
+        const bioVerResults = [
+          {
+            method: 'BIOMETRIC',
+            status: 'PASSED',
+            reason: `Verified via signed biometric adapter webhook "${adapter.name}".`,
+            evidenceRef: adapter.id,
+            timestamp: occurredAt.toISOString(),
+            policyVersionId: null,
+          },
+        ];
+
         let rec: any = existingRec;
         if (resolvedAction === 'CHECK_IN') {
           if (!rec) {
@@ -3400,6 +4962,7 @@ export class AttendanceService {
                 rawSource: 'BIOMETRIC_WEBHOOK',
                 source: 'TRACKER',
                 shiftId: op.shift.id,
+                verificationStatus: 'VERIFIED',
               },
             });
           } else {
@@ -3410,6 +4973,7 @@ export class AttendanceService {
                 checkOutAt: null,
                 rawCheckInAt: rec.rawCheckInAt || occurredAt,
                 workMode,
+                verificationStatus: rec.verificationStatus === 'NONE' ? 'VERIFIED' : rec.verificationStatus,
               },
             });
           }
@@ -3424,6 +4988,7 @@ export class AttendanceService {
               workMode,
               source: 'BIOMETRIC_WEBHOOK',
               method: 'BIOMETRIC_WEBHOOK',
+              verificationResults: bioVerResults as any,
               idempotencyKey: `bio:${extId}`,
             },
           });
@@ -3439,7 +5004,11 @@ export class AttendanceService {
           }
           rec = await txDb.attendanceRecord.update({
             where: { id: rec.id },
-            data: { checkOutAt: occurredAt, rawCheckOutAt: rec.rawCheckOutAt || occurredAt },
+            data: {
+              checkOutAt: occurredAt,
+              rawCheckOutAt: rec.rawCheckOutAt || occurredAt,
+              verificationStatus: rec.verificationStatus === 'NONE' ? 'VERIFIED' : rec.verificationStatus,
+            },
           });
         } else if (resolvedAction === 'BREAK_START' && rec) {
           await txDb.attendanceSession.create({
@@ -3484,6 +5053,7 @@ export class AttendanceService {
             deviceAdapterId: adapter.id,
             externalEventId: extId,
             deviceMeta: ev.deviceMeta || null,
+            verificationResults: bioVerResults,
           },
           txDb,
           Boolean(txClient),

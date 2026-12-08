@@ -154,6 +154,19 @@ export class PlaceDto {
   @ApiPropertyOptional() @IsOptional() @IsUUID() projectId?: string | null;
   @ApiPropertyOptional() @IsOptional() @IsUUID() clientId?: string | null;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(300) googlePlaceId?: string | null;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(64) referenceCode?: string | null;
+  @ApiPropertyOptional({ enum: ['ACTIVE', 'SCHEDULED', 'INACTIVE', 'ARCHIVED'] })
+  @IsOptional()
+  @IsIn(['ACTIVE', 'SCHEDULED', 'INACTIVE', 'ARCHIVED'])
+  status?: string;
+  @ApiPropertyOptional() @IsOptional() @IsISO8601() effectiveFrom?: string | null;
+  @ApiPropertyOptional() @IsOptional() @IsISO8601() effectiveTo?: string | null;
+  @ApiPropertyOptional() @IsOptional() @IsArray() @ArrayMaxSize(20) permittedMethods?: string[] | null;
+  @ApiPropertyOptional() @IsOptional() @IsObject() verificationRules?: Record<string, unknown> | null;
+  @ApiPropertyOptional() @IsOptional() @IsArray() @ArrayMaxSize(200) assignedDepartmentIds?: string[];
+  @ApiPropertyOptional() @IsOptional() @IsArray() @ArrayMaxSize(1000) assignedEmployeeIds?: string[];
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() isTemporary?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() isRemoteAuthorized?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() archived?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsInt() version?: number;
 }

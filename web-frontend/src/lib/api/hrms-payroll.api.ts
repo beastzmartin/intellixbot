@@ -28,6 +28,10 @@ export interface PayrollSettings {
   requireStatutoryVerification: boolean;
   requireSeparateApprover: boolean;
   varianceAlertThresholdPct: string | number;
+  weekendOvertimeMultiplier?: string | number;
+  holidayOvertimeMultiplier?: string | number;
+  nightOvertimeMultiplier?: string | number;
+  overtimePayWithCompOffAllowed?: boolean;
   autoPublishPayslipsOnFinalize: boolean;
   bankExportFormat: string;
 }
@@ -322,6 +326,39 @@ export const hrmsPayrollApi = {
     downloadAuthFile(`${base(wsId)}/runs/${runId}/bank-export`, `bank-advice-${runId}.csv`, 'POST'),
   reconcilePayments: (wsId: string, runId: string, items: any[]) =>
     http.post<{ updatedCount: number }>(`${base(wsId)}/runs/${runId}/reconcile-payments`, { items }),
+
+  // Part 10 Readiness, Salary Impact Simulator & Retro Valuation
+  getReadiness: (wsId: string, params?: { periodKey?: string; departmentId?: string; branchId?: string }) => {
+    const q = new URLSearchParams();
+    if (params?.periodKey) q.set('periodKey', params.periodKey);
+    if (params?.departmentId) q.set('departmentId', params.departmentId);
+    if (params?.branchId) q.set('branchId', params.branchId);
+    const qs = q.toString();
+    return http.get<any>(`${base(wsId)}/readiness${qs ? `?${qs}` : ''}`);
+  },
+  previewSalaryImpact: (
+    wsId: string,
+    body: {
+      employeeId: string;
+      periodKey?: string;
+      payableDaysOverride?: number;
+      lopDaysOverride?: number;
+      approvedOvertimeHoursOverride?: number;
+      weekdayOvertimeHours?: number;
+      weekendOvertimeHours?: number;
+      holidayOvertimeHours?: number;
+      nightOvertimeHours?: number;
+      shiftAllowanceOverride?: number;
+      bonusAmount?: number;
+      incentiveAmount?: number;
+      adhocEarnings?: number;
+      adhocDeductions?: number;
+    },
+  ) => http.post<any>(`${base(wsId)}/salary-impact-preview`, body),
+  previewRetroAdjustment: (wsId: string, adjustmentId: string) =>
+    http.get<any>(`${base(wsId)}/retro-adjustments/${adjustmentId}/preview`),
+  reverseRetroAdjustment: (wsId: string, adjustmentId: string, reason: string) =>
+    http.post<any>(`${base(wsId)}/retro-adjustments/${adjustmentId}/reverse`, { reason }),
 
   // Payslips
   listPayslips: (wsId: string, params?: { employeeId?: string; periodKey?: string; mineOnly?: boolean }) => {

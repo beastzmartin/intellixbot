@@ -22,10 +22,37 @@ export interface FlagRules {
   planCodes?: string[];
   rolloutPercent?: number;
 }
+export type DeviceTrustFloorMode = 'OFF' | 'OPTIONAL_REGISTER' | 'REQUIRED_EXISTING' | 'REQUIRE_APPROVAL';
+
+export const DEVICE_TRUST_FLOOR_RANK: Record<DeviceTrustFloorMode, number> = {
+  OFF: 0,
+  OPTIONAL_REGISTER: 1,
+  REQUIRED_EXISTING: 2,
+  REQUIRE_APPROVAL: 3,
+};
+
+export interface AttendanceWorkspaceRestrictions {
+  suspended?: boolean;
+  suspensionReason?: string | null;
+  disallowedMethods?: string[];
+  offlineMaxHours?: number | null;
+  maxOfflineBatchSize?: number | null;
+  maxBulkOperationRecords?: number | null;
+  maxImportRows?: number | null;
+  maxLocationRetentionDays?: number | null;
+  maxSelfieRetentionDays?: number | null;
+  maxTrustedDevicesPerEmployee?: number | null;
+  forceMockLocationBlock?: boolean;
+  forceLocationConsentRequired?: boolean;
+  minDeviceTrustMode?: DeviceTrustFloorMode | null;
+  notes?: string | null;
+}
+
 export interface PlanOverrides {
   grant?: string[];
   revoke?: string[];
   limits?: Record<string, number | null>;
+  attendanceRestrictions?: AttendanceWorkspaceRestrictions;
 }
 
 export interface WorkspaceEntitlements {
@@ -193,6 +220,7 @@ export class EntitlementsService {
     this.subscriptions.onChange((id) => this.invalidate(id));
   }
 
+  private readonly attendanceSuspensions = new Map<string, string | null>();
   private readonly invalidated: Array<(workspaceId?: string) => void> = [];
 
   onInvalidate(fn: (workspaceId?: string) => void): void {
@@ -201,9 +229,12 @@ export class EntitlementsService {
 
   invalidate(workspaceId?: string): void {
     this.invalidated.forEach((fn) => fn(workspaceId));
-    if (workspaceId) this.cache.delete(workspaceId);
-    else {
+    if (workspaceId) {
+      this.cache.delete(workspaceId);
+      this.attendanceSuspensions.delete(workspaceId);
+    } else {
       this.cache.clear();
+      this.attendanceSuspensions.clear();
       this.flags = null;
     }
   }
@@ -257,6 +288,23 @@ export class EntitlementsService {
     const granted = new Set(terms.modules);
     (overrides.grant || []).forEach((k) => granted.add(k));
     (overrides.revoke || []).forEach((k) => granted.delete(k));
+    const revokedSet = new Set(overrides.revoke || []);
+    const autoInherited = new Set<string>();
+    if (!isPersonal && granted.has('attendance')) {
+      for (const k of [
+        'attendance_policies',
+        'attendance_shifts',
+        'attendance_calendar',
+        'attendance_manual',
+        'attendance_bulk_import',
+        'attendance_field',
+      ]) {
+        if (!revokedSet.has(k) && !granted.has(k)) {
+          granted.add(k);
+          autoInherited.add(k);
+        }
+      }
+    }
     if (isPersonal) {
       for (const k of [...granted]) {
         if (
@@ -285,13 +333,19 @@ export class EntitlementsService {
     const modules = new Set<string>();
     const flags = await this.loadFlags();
     const attendancePlatformEnabled = await this.settings.get('attendance.platform.enabled').catch(() => true);
+    const attendanceWorkspaceSuspended = Boolean(overrides.attendanceRestrictions?.suspended);
+    if (attendanceWorkspaceSuspended) {
+      this.attendanceSuspensions.set(workspaceId, overrides.attendanceRestrictions?.suspensionReason || null);
+    } else {
+      this.attendanceSuspensions.delete(workspaceId);
+    }
     for (const key of CATALOG_BY_KEY.keys()) {
       const def = CATALOG_BY_KEY.get(key)!;
       if (def.kind === 'LIMIT') continue;
       if (!def.available) denied[key] = 'NOT_AVAILABLE';
       else if (
-        attendancePlatformEnabled === false &&
-        (key === 'attendance' || key.startsWith('attendance_') || key === 'fingerprint_devices')
+        (attendancePlatformEnabled === false || attendanceWorkspaceSuspended) &&
+        (key === 'attendance' || key.startsWith('attendance_') || key === 'fingerprint_devices' || key === 'hr_reports')
       ) {
         denied[key] = 'PLATFORM_OFF';
       } else {
@@ -440,6 +494,24 @@ export class EntitlementsService {
   }
 
   private error(e: WorkspaceEntitlements, code: string, key: string | null): ForbiddenException {
+    const isAttKey =
+      key === 'attendance' ||
+      Boolean(key && key.startsWith('attendance_')) ||
+      key === 'fingerprint_devices' ||
+      key === 'hr_reports';
+    if (code === 'FEATURE_NOT_AVAILABLE' && isAttKey && this.attendanceSuspensions.has(e.workspaceId)) {
+      const suspReason = this.attendanceSuspensions.get(e.workspaceId);
+      return new ForbiddenException({
+        code: 'ATTENDANCE_WORKSPACE_SUSPENDED',
+        message:
+          suspReason ||
+          'Attendance module is temporarily suspended for this workspace by Platform Administration.',
+        workspaceId: e.workspaceId,
+        feature: key,
+        planCode: e.planCode,
+        upgradeRequired: false,
+      });
+    }
     const name = (key && CATALOG_BY_KEY.get(key)?.name) || 'This feature';
     const why = key ? e.denied[key] : undefined;
     const message =
@@ -472,45 +544,148 @@ export class EntitlementsService {
     return !e || e.modules.has(key);
   }
 
-  /** Effective Super Admin policy defaults for Attendance 2.0 across workspaces. */
+  /** Effective Super Admin policy defaults and floors for Attendance across workspaces. */
   async getAttendancePlatformPolicy() {
     const [
       enabled,
       allowedMethods,
       defaultOfflineMaxHours,
+      maxOfflineBatchSize,
       locationConsentRequired,
       maxLocationRetentionDays,
+      maxSelfieRetentionDays,
+      maxSelfieSizeKb,
+      maxTrustedDevicesPerEmployee,
+      maxPoliciesPerWorkspace,
+      maxShiftsPerWorkspace,
+      maxLocationsPerWorkspace,
+      maxBulkOperationRecords,
+      maxImportRows,
+      enforceMockLocationBlock,
+      minDeviceTrustMode,
+      requireSelfieChallenge,
+      trustedProxyCidrs,
       expiredAccess,
     ] = await Promise.all([
       this.settings.get('attendance.platform.enabled'),
       this.settings.get('attendance.platform.allowedMethods'),
       this.settings.get('attendance.platform.defaultOfflineMaxHours'),
+      this.settings.get('attendance.platform.maxOfflineBatchSize'),
       this.settings.get('attendance.platform.locationConsentRequired'),
       this.settings.get('attendance.platform.maxLocationRetentionDays'),
+      this.settings.get('attendance.platform.maxSelfieRetentionDays'),
+      this.settings.get('attendance.platform.maxSelfieSizeKb'),
+      this.settings.get('attendance.platform.maxTrustedDevicesPerEmployee'),
+      this.settings.get('attendance.platform.maxPoliciesPerWorkspace'),
+      this.settings.get('attendance.platform.maxShiftsPerWorkspace'),
+      this.settings.get('attendance.platform.maxLocationsPerWorkspace'),
+      this.settings.get('attendance.platform.maxBulkOperationRecords'),
+      this.settings.get('attendance.platform.maxImportRows'),
+      this.settings.get('attendance.platform.enforceMockLocationBlock'),
+      this.settings.get('attendance.platform.minDeviceTrustMode'),
+      this.settings.get('attendance.platform.requireSelfieChallenge'),
+      this.settings.get('attendance.platform.trustedProxyCidrs'),
       this.settings.get('attendance.platform.expiredAccess'),
     ]);
     return {
       enabled,
       allowedMethods: Array.isArray(allowedMethods) ? allowedMethods : [],
       defaultOfflineMaxHours,
+      maxOfflineBatchSize,
       locationConsentRequired,
       maxLocationRetentionDays,
+      maxSelfieRetentionDays,
+      maxSelfieSizeKb,
+      maxTrustedDevicesPerEmployee,
+      maxPoliciesPerWorkspace,
+      maxShiftsPerWorkspace,
+      maxLocationsPerWorkspace,
+      maxBulkOperationRecords,
+      maxImportRows,
+      enforceMockLocationBlock: Boolean(enforceMockLocationBlock),
+      minDeviceTrustMode: (minDeviceTrustMode || 'OFF') as DeviceTrustFloorMode,
+      requireSelfieChallenge: Boolean(requireSelfieChallenge),
+      trustedProxyCidrs: Array.isArray(trustedProxyCidrs) ? trustedProxyCidrs : [],
       expiredAccess,
     };
   }
 
+  /** Reads per-workspace Attendance overrides and restrictions directly from WorkspaceSubscription. */
+  async getWorkspaceAttendanceOverrides(workspaceId: string): Promise<PlanOverrides> {
+    const sub =
+      typeof this.prisma?.workspaceSubscription?.findUnique === 'function'
+        ? await this.prisma.workspaceSubscription
+            .findUnique({ where: { workspaceId }, select: { overrides: true } })
+            .catch(() => null)
+        : null;
+    return parseJson<PlanOverrides>(sub?.overrides ?? null, {});
+  }
+
+  /** Computes effective ceiling for an Attendance resource limit key combining plan limits, workspace restrictions, and platform caps. */
+  async getEffectiveAttendanceLimits(workspaceId: string) {
+    const [e, policy, overrides] = await Promise.all([
+      this.forWorkspace(workspaceId),
+      this.getAttendancePlatformPolicy(),
+      this.getWorkspaceAttendanceOverrides(workspaceId),
+    ]);
+    const restrictions = overrides.attendanceRestrictions || {};
+    const pickMin = (...vals: Array<number | null | undefined>): number | null => {
+      const nums = vals.filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0);
+      return nums.length ? Math.min(...nums) : null;
+    };
+
+    const subLimit = (key: string): number | null => {
+      const raw = e?.limits?.[key];
+      return typeof raw === 'number' && Number.isFinite(raw) ? raw : null;
+    };
+
+    return {
+      seats: subLimit('seats'),
+      employeesMax: subLimit('hrms_employees_max'),
+      policiesMax: pickMin(subLimit('attendance_policies_max'), policy.maxPoliciesPerWorkspace) ?? 50,
+      shiftsMax: pickMin(subLimit('attendance_shifts_max'), policy.maxShiftsPerWorkspace) ?? 100,
+      locationsMax: pickMin(subLimit('attendance_locations_max'), policy.maxLocationsPerWorkspace) ?? 200,
+      deviceAdaptersMax: subLimit('attendance_devices'),
+      trustedDevicesPerEmployeeMax:
+        pickMin(
+          subLimit('attendance_trusted_devices_per_employee_max'),
+          restrictions.maxTrustedDevicesPerEmployee,
+          policy.maxTrustedDevicesPerEmployee,
+        ) ?? 5,
+      offlineMaxHours: pickMin(restrictions.offlineMaxHours, policy.defaultOfflineMaxHours) ?? 72,
+      offlineBatchSizeMax: pickMin(restrictions.maxOfflineBatchSize, policy.maxOfflineBatchSize) ?? 200,
+      bulkRecordsMax:
+        pickMin(
+          subLimit('attendance_bulk_records_max'),
+          restrictions.maxBulkOperationRecords,
+          policy.maxBulkOperationRecords,
+        ) ?? 500,
+      importRowsMax:
+        pickMin(subLimit('attendance_import_rows_max'), restrictions.maxImportRows, policy.maxImportRows) ?? 2000,
+      locationRetentionDaysMax: pickMin(restrictions.maxLocationRetentionDays, policy.maxLocationRetentionDays) ?? 90,
+      selfieRetentionDaysMax: pickMin(restrictions.maxSelfieRetentionDays, policy.maxSelfieRetentionDays) ?? 90,
+      selfieSizeKbMax: policy.maxSelfieSizeKb ?? 2048,
+      storageMb: subLimit('storage_mb'),
+      restrictions,
+      platformPolicy: policy,
+    };
+  }
+
   /**
-   * Authoritative server-side Attendance access gate: enforces platform switch, expired subscription policy,
-   * base `attendance` module (or HRMS attendance sync), and an optional sub-feature key (e.g., `attendance_qr`).
+   * Authoritative server-side Attendance access gate: enforces platform switch, workspace suspension/restrictions,
+   * expired subscription policy, client channel (`WEB`/`MOBILE`), base `attendance` module (or HRMS attendance sync),
+   * and an optional sub-feature key (e.g., `attendance_qr`, `attendance_policies`, `attendance_manual`).
    */
   async assertAttendanceAccess(
     workspaceId: string,
     mode: 'READ' | 'WRITE',
     featureKey?: string,
+    opts?: { clientChannel?: 'WEB' | 'MOBILE'; method?: string },
   ): Promise<void> {
-    const [e, policy] = await Promise.all([
+    const [e, policy, overrides] = await Promise.all([
       this.forWorkspace(workspaceId),
       this.getAttendancePlatformPolicy(),
+      this.getWorkspaceAttendanceOverrides(workspaceId),
     ]);
     if (!e) return;
     if (e.isPersonal) {
@@ -518,6 +693,15 @@ export class EntitlementsService {
     }
     if (!policy.enabled) {
       throw this.error(e, 'FEATURE_NOT_AVAILABLE', featureKey || 'attendance');
+    }
+    if (overrides.attendanceRestrictions?.suspended) {
+      throw new ForbiddenException({
+        code: 'ATTENDANCE_WORKSPACE_SUSPENDED',
+        message:
+          overrides.attendanceRestrictions.suspensionReason ||
+          'Attendance module is temporarily suspended for this workspace by Platform Administration.',
+        feature: featureKey || 'attendance',
+      });
     }
     if (e.access === 'BLOCKED') {
       throw this.error(e, 'WORKSPACE_SUSPENDED', featureKey || 'attendance');
@@ -537,6 +721,31 @@ export class EntitlementsService {
     }
     if (featureKey && !e.modules.has(featureKey)) {
       throw this.error(e, 'FEATURE_NOT_AVAILABLE', featureKey);
+    }
+
+    const platformAllowed = new Set((policy.allowedMethods || []).map((m) => String(m).toUpperCase()));
+    const workspaceBlocked = new Set(
+      (overrides.attendanceRestrictions?.disallowedMethods || []).map((m) => String(m).toUpperCase()),
+    );
+    if (opts?.clientChannel) {
+      const ch = opts.clientChannel.toUpperCase();
+      if (!platformAllowed.has(ch) || workspaceBlocked.has(ch)) {
+        throw new ForbiddenException({
+          code: ch === 'MOBILE' ? 'MOBILE_ATTENDANCE_DISABLED' : 'WEB_ATTENDANCE_DISABLED',
+          message: `${ch === 'MOBILE' ? 'Mobile' : 'Web'} attendance is disabled by ${!platformAllowed.has(ch) ? 'platform' : 'workspace'} governance policy.`,
+          channel: ch,
+        });
+      }
+    }
+    if (opts?.method) {
+      const m = opts.method.toUpperCase();
+      if (!platformAllowed.has(m) || workspaceBlocked.has(m)) {
+        throw new ForbiddenException({
+          code: 'ATTENDANCE_METHOD_DISABLED',
+          message: `Attendance method ${m} is disabled by ${!platformAllowed.has(m) ? 'platform' : 'workspace'} governance policy.`,
+          method: m,
+        });
+      }
     }
   }
 
@@ -609,6 +818,20 @@ export class EntitlementsService {
         return 0;
       case 'attendance_devices':
         return p.attendanceDeviceAdapter.count({ where: { workspaceId, isActive: true } });
+      case 'attendance_policies_max':
+        return (p as any).attendancePolicy?.count
+          ? (p as any).attendancePolicy.count({ where: { workspaceId, status: { not: 'ARCHIVED' } } }).catch(() => 0)
+          : 0;
+      case 'attendance_shifts_max':
+        return (p as any).hrmsShiftDefinition?.count
+          ? (p as any).hrmsShiftDefinition
+              .count({ where: { workspaceId, deletedAt: null, status: { not: 'ARCHIVED' } } })
+              .catch(() => 0)
+          : 0;
+      case 'attendance_locations_max':
+        return p.workspaceLocation?.count
+          ? p.workspaceLocation.count({ where: { workspaceId, archivedAt: null } }).catch(() => 0)
+          : 0;
       default:
         return (
           (
@@ -623,7 +846,7 @@ export class EntitlementsService {
   }
 
   async storageBytes(workspaceId: string): Promise<number> {
-    const [t, pr] = await Promise.all([
+    const [t, pr, att] = await Promise.all([
       this.prisma.taskAttachment.aggregate({
         where: { workspaceId, deletedAt: null },
         _sum: { sizeBytes: true },
@@ -632,17 +855,357 @@ export class EntitlementsService {
         where: { workspaceId, deletedAt: null },
         _sum: { sizeBytes: true },
       }),
+      (this.prisma as any).storedFileAsset?.aggregate
+        ? (this.prisma as any).storedFileAsset
+            .aggregate({
+              where: { workspaceId, entityType: 'ATTENDANCE_SELFIE', deletedAt: null },
+              _sum: { sizeBytes: true },
+            })
+            .catch(() => ({ _sum: { sizeBytes: 0 } }))
+        : Promise.resolve({ _sum: { sizeBytes: 0 } }),
     ]);
-    return (t._sum.sizeBytes || 0) + (pr._sum.sizeBytes || 0);
+    return (t._sum.sizeBytes || 0) + (pr._sum.sizeBytes || 0) + (att?._sum?.sizeBytes || 0);
   }
 
+  /** Computes effective usage/limit pair, factoring in Attendance platform ceilings where applicable. */
   async remaining(workspaceId: string, key: string): Promise<{ limit: number | null; used: number }> {
     const e = await this.forWorkspace(workspaceId);
-    const limit = e ? (e.limits[key] ?? null) : null;
+    const planLimit = e ? (e.limits[key] ?? null) : null;
+
+    let platformCap: number | null = null;
+    if (
+      key === 'attendance_policies_max' ||
+      key === 'attendance_shifts_max' ||
+      key === 'attendance_locations_max' ||
+      key === 'attendance_trusted_devices_per_employee_max' ||
+      key === 'attendance_bulk_records_max' ||
+      key === 'attendance_import_rows_max'
+    ) {
+      const limits = await this.getEffectiveAttendanceLimits(workspaceId);
+      if (key === 'attendance_policies_max') platformCap = limits.policiesMax;
+      else if (key === 'attendance_shifts_max') platformCap = limits.shiftsMax;
+      else if (key === 'attendance_locations_max') platformCap = limits.locationsMax;
+      else if (key === 'attendance_trusted_devices_per_employee_max') platformCap = limits.trustedDevicesPerEmployeeMax;
+      else if (key === 'attendance_bulk_records_max') platformCap = limits.bulkRecordsMax;
+      else if (key === 'attendance_import_rows_max') platformCap = limits.importRowsMax;
+    }
+
+    const candidates = [planLimit, platformCap].filter(
+      (v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0,
+    );
+    const limit = candidates.length ? Math.min(...candidates) : null;
     return { limit, used: limit === null ? 0 : await this.currentUsage(workspaceId, key) };
   }
 
-  /** Refuses new usage above the plan. Existing records are never touched. */
+  /** Authoritative Attendance governance, feature breakdown (with denial reasons), limits, and integration health for a workspace. */
+  async getWorkspaceAttendanceGovernance(workspaceId: string) {
+    const [workspace, e, effLimits, subRow, hrmsEmpCount, linkedEmpCount, devicesCount, evidenceBytes, activeGeofences, consentCount, pendingApprovals, hrmsFlagRow, locFlagRow, locConfig] =
+      await Promise.all([
+        this.prisma.workspace.findUnique({
+          where: { id: workspaceId },
+          select: { id: true, name: true, type: true, createdAt: true },
+        }),
+        this.forWorkspace(workspaceId),
+        this.getEffectiveAttendanceLimits(workspaceId),
+        this.prisma.workspaceSubscription
+          .findUnique({
+            where: { workspaceId },
+            select: {
+              id: true,
+              status: true,
+              billingMode: true,
+              trialEndsAt: true,
+              currentPeriodStart: true,
+              currentPeriodEnd: true,
+              overrides: true,
+              plan: { select: { code: true, name: true } },
+            },
+          })
+          .catch(() => null),
+        this.prisma.employee
+          .count({
+            where: {
+              workspaceId,
+              deletedAt: null,
+              archivedAt: null,
+              status: { notIn: ['RESIGNED', 'TERMINATED', 'DEACTIVATED'] },
+            },
+          })
+          .catch(() => 0),
+        this.prisma.employee
+          .count({
+            where: { workspaceId, deletedAt: null, archivedAt: null, userId: { not: null } },
+          })
+          .catch(() => 0),
+        (this.prisma as any).attendanceTrustedDevice?.count
+          ? (this.prisma as any).attendanceTrustedDevice
+              .count({ where: { workspaceId, status: { in: ['TRUSTED', 'PENDING'] } } })
+              .catch(() => 0)
+          : Promise.resolve(0),
+        (this.prisma as any).storedFileAsset?.aggregate
+          ? (this.prisma as any).storedFileAsset
+              .aggregate({
+                where: { workspaceId, entityType: 'ATTENDANCE_SELFIE', deletedAt: null },
+                _sum: { sizeBytes: true },
+              })
+              .then((r: any) => Number(r?._sum?.sizeBytes || 0))
+              .catch(() => 0)
+          : Promise.resolve(0),
+        this.prisma.workspaceLocation
+          .count({ where: { workspaceId, archivedAt: null, geofenceEnabled: true } })
+          .catch(() => 0),
+        (this.prisma as any).locationConsent?.count
+          ? (this.prisma as any).locationConsent.count({ where: { workspaceId, status: 'GRANTED' } }).catch(() => 0)
+          : Promise.resolve(0),
+        (this.prisma as any).hrmsWorkforceRequest?.count
+          ? (this.prisma as any).hrmsWorkforceRequest
+              .count({ where: { workspaceId, status: { in: ['PENDING', 'SUBMITTED'] } } })
+              .catch(() => 0)
+          : Promise.resolve(0),
+        this.prisma.featureFlag.findUnique({ where: { key: 'hrms' } }).catch(() => null),
+        this.prisma.featureFlag.findUnique({ where: { key: 'location_intelligence' } }).catch(() => null),
+        (this.prisma as any).locationWorkspaceConfig?.findUnique
+          ? (this.prisma as any).locationWorkspaceConfig
+              .findUnique({ where: { workspaceId }, select: { trackingEnabled: true, disclosureVersion: true } })
+              .catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
+    const overrides = parseJson<PlanOverrides>(subRow?.overrides ?? null, {});
+    const restrictions = effLimits.restrictions;
+    const platformPolicy = effLimits.platformPolicy;
+    const isPersonal = workspace?.type === 'PERSONAL' || Boolean(e?.isPersonal);
+
+    const platformAllowed = new Set((platformPolicy.allowedMethods || []).map((m) => String(m).toUpperCase()));
+    const workspaceDisallowed = new Set((restrictions.disallowedMethods || []).map((m) => String(m).toUpperCase()));
+    const effectiveAllowedMethods = (platformPolicy.allowedMethods || []).filter(
+      (m) => !workspaceDisallowed.has(String(m).toUpperCase()),
+    );
+
+    const isExpiredSub = Boolean(e && (e.status === 'EXPIRED' || e.status === 'CANCELLED'));
+    const expiredReadOnly = Boolean(
+      isExpiredSub && platformPolicy.expiredAccess !== 'BLOCKED' && e?.access !== 'BLOCKED',
+    );
+    const expiredBlocked = Boolean(isExpiredSub && (platformPolicy.expiredAccess === 'BLOCKED' || e?.access === 'BLOCKED'));
+
+    let unavailableCode: string | null = null;
+    let unavailableReason: string | null = null;
+    if (isPersonal) {
+      unavailableCode = 'PERSONAL_WORKSPACE_EXCLUDED';
+      unavailableReason = 'Attendance and Workforce modules are available on organization/company workspaces only.';
+    } else if (!platformPolicy.enabled) {
+      unavailableCode = 'ATTENDANCE_PLATFORM_DISABLED';
+      unavailableReason = 'Attendance is globally disabled by the Platform Administrator.';
+    } else if (restrictions.suspended) {
+      unavailableCode = 'ATTENDANCE_WORKSPACE_SUSPENDED';
+      unavailableReason =
+        restrictions.suspensionReason || 'Attendance is suspended for this workspace by Platform Administration.';
+    } else if (e?.access === 'BLOCKED' || expiredBlocked) {
+      unavailableCode = 'WORKSPACE_SUSPENDED';
+      unavailableReason = 'Attendance writes and workspace access are suspended due to billing or admin status.';
+    } else if (!e?.modules.has('attendance') && !e?.modules.has('hrms_attendance_sync')) {
+      const deniedWhy = e?.denied?.['attendance'];
+      unavailableCode = deniedWhy || 'NOT_IN_PLAN';
+      unavailableReason =
+        deniedWhy === 'MAINTENANCE'
+          ? 'Attendance is currently in scheduled maintenance mode.'
+          : deniedWhy === 'PLATFORM_OFF'
+            ? 'Attendance feature flag is disabled on this platform.'
+            : 'The Attendance Management module is not included in the active plan or modular subscription.';
+    }
+
+    const grantedSet = new Set<string>(overrides.grant || []);
+    const revokedSet = new Set<string>(overrides.revoke || []);
+    const reasonTextFor = (key: string, denial: string | undefined): string | null => {
+      if (isPersonal) return 'Excluded on Personal workspaces';
+      if (!platformPolicy.enabled) return 'Disabled globally by Platform Administrator';
+      if (restrictions.suspended) return restrictions.suspensionReason || 'Suspended for this workspace';
+      if (!denial) return null;
+      if (denial === 'MAINTENANCE') return 'Temporarily under platform maintenance';
+      if (denial === 'PLATFORM_OFF') return revokedSet.has(key) ? 'Disabled via workspace override' : 'Disabled via platform feature flag';
+      if (denial === 'NOT_AVAILABLE') return 'Feature unavailable in this edition';
+      if (revokedSet.has(key)) return 'Explicitly revoked for this workspace';
+      return 'Not included in current subscription plan or Attendance module';
+    };
+
+    const featureKeys = [
+      'attendance',
+      'attendance_policies',
+      'attendance_shifts',
+      'attendance_calendar',
+      'attendance_manual',
+      'attendance_bulk_import',
+      'attendance_field',
+      'attendance_corrections',
+      'attendance_geofencing',
+      'attendance_qr',
+      'attendance_selfie',
+      'attendance_offline',
+      'attendance_overtime',
+      'attendance_automation',
+      'hr_reports',
+      'fingerprint_devices',
+    ];
+
+    const features = featureKeys.map((key) => {
+      const def = CATALOG_BY_KEY.get(key);
+      const enabled = Boolean(e?.modules.has(key) && !restrictions.suspended && platformPolicy.enabled && !isPersonal);
+      const denial = e?.denied?.[key];
+      let source: string = enabled ? 'PLAN' : denial || 'NOT_IN_PLAN';
+      if (enabled && subRow?.billingMode === 'MODULAR') source = 'MODULAR';
+      if (enabled && grantedSet.has(key)) source = 'OVERRIDE';
+      if (!enabled && revokedSet.has(key)) source = 'REVOKED';
+      return {
+        key,
+        name: def?.name || key,
+        enabled,
+        source,
+        reason: enabled ? null : reasonTextFor(key, denial),
+      };
+    });
+
+    const [seatsUsed, policiesUsed, shiftsUsed, locationsUsed, adaptersUsed, storageUsedMb] = await Promise.all([
+      this.currentUsage(workspaceId, 'seats'),
+      this.currentUsage(workspaceId, 'attendance_policies_max'),
+      this.currentUsage(workspaceId, 'attendance_shifts_max'),
+      this.currentUsage(workspaceId, 'attendance_locations_max'),
+      this.currentUsage(workspaceId, 'attendance_devices'),
+      this.currentUsage(workspaceId, 'storage_mb'),
+    ]);
+
+    const mkLimit = (
+      key: string,
+      label: string,
+      unit: string,
+      used: number | null,
+      limit: number | null,
+      source: string,
+    ) => ({
+      key,
+      label,
+      unit,
+      used,
+      limit,
+      source,
+      utilizationPct: used != null && limit != null && limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : null,
+    });
+
+    const limits = [
+      mkLimit('seats', 'Workspace Members / Seats', 'members', seatsUsed, effLimits.seats, effLimits.seats != null ? 'PLAN' : 'UNLIMITED'),
+      mkLimit('hrms_employees_max', 'Employee Profiles', 'employees', hrmsEmpCount, effLimits.employeesMax, effLimits.employeesMax != null ? 'PLAN' : 'UNLIMITED'),
+      mkLimit('attendance_policies_max', 'Attendance Policies', 'policies', policiesUsed, effLimits.policiesMax, 'PLATFORM_OR_PLAN'),
+      mkLimit('attendance_shifts_max', 'Shift Definitions', 'shifts', shiftsUsed, effLimits.shiftsMax, 'PLATFORM_OR_PLAN'),
+      mkLimit('attendance_locations_max', 'Authorized Locations', 'locations', locationsUsed, effLimits.locationsMax, 'PLATFORM_OR_PLAN'),
+      mkLimit('attendance_devices', 'Device / Biometric Adapters', 'adapters', adaptersUsed, effLimits.deviceAdaptersMax, effLimits.deviceAdaptersMax != null ? 'PLAN' : 'UNLIMITED'),
+      mkLimit('attendance_trusted_devices_per_employee_max', 'Trusted Devices / Employee', 'devices', null, effLimits.trustedDevicesPerEmployeeMax, restrictions.maxTrustedDevicesPerEmployee != null ? 'WORKSPACE_RESTRICTION' : 'PLATFORM_FLOOR'),
+      mkLimit('attendance_bulk_records_max', 'Bulk Action Batch Ceiling', 'records', null, effLimits.bulkRecordsMax, restrictions.maxBulkOperationRecords != null ? 'WORKSPACE_RESTRICTION' : 'PLATFORM_CEILING'),
+      mkLimit('attendance_import_rows_max', 'Import Rows Ceiling', 'rows', null, effLimits.importRowsMax, restrictions.maxImportRows != null ? 'WORKSPACE_RESTRICTION' : 'PLATFORM_CEILING'),
+      mkLimit('attendance_offline_max_hours', 'Offline Sync Max Window', 'hours', null, effLimits.offlineMaxHours, restrictions.offlineMaxHours != null ? 'WORKSPACE_RESTRICTION' : 'PLATFORM_CEILING'),
+      mkLimit('attendance_offline_batch_max', 'Offline Sync Batch Max', 'events', null, effLimits.offlineBatchSizeMax, restrictions.maxOfflineBatchSize != null ? 'WORKSPACE_RESTRICTION' : 'PLATFORM_CEILING'),
+      mkLimit('attendance_location_retention_days', 'Location Retention Ceiling', 'days', null, effLimits.locationRetentionDaysMax, restrictions.maxLocationRetentionDays != null ? 'WORKSPACE_RESTRICTION' : 'PLATFORM_CEILING'),
+      mkLimit('attendance_selfie_retention_days', 'Selfie Retention Ceiling', 'days', null, effLimits.selfieRetentionDaysMax, restrictions.maxSelfieRetentionDays != null ? 'WORKSPACE_RESTRICTION' : 'PLATFORM_CEILING'),
+      mkLimit('storage_mb', 'Total Workspace Storage', 'MB', storageUsedMb, effLimits.storageMb, effLimits.storageMb != null ? 'PLAN' : 'UNLIMITED'),
+    ];
+
+    const platformRank = DEVICE_TRUST_FLOOR_RANK[platformPolicy.minDeviceTrustMode] ?? 0;
+    const wsRank = restrictions.minDeviceTrustMode ? (DEVICE_TRUST_FLOOR_RANK[restrictions.minDeviceTrustMode] ?? 0) : 0;
+    const effectiveMinDeviceTrustMode = (
+      Object.entries(DEVICE_TRUST_FLOOR_RANK).find(([, r]) => r === Math.max(platformRank, wsRank))?.[0] || 'OFF'
+    ) as DeviceTrustFloorMode;
+
+    return {
+      workspaceId,
+      workspaceName: isPersonal ? 'Personal Workspace' : workspace?.name || 'Workspace',
+      workspaceType: workspace?.type || 'ORGANIZATION',
+      isPersonal,
+      available: !unavailableCode,
+      readOnly: Boolean(unavailableCode ? expiredReadOnly : e?.access === 'READ_ONLY' || expiredReadOnly),
+      unavailableCode,
+      unavailableReason,
+      subscription: {
+        status: e?.status || subRow?.status || 'NONE',
+        billingMode: subRow?.billingMode || 'PLAN',
+        access: e?.access || 'READ_ONLY',
+        planCode: e?.planCode || subRow?.plan?.code || null,
+        planName: e?.planName || subRow?.plan?.name || null,
+        trialEndsAt: subRow?.trialEndsAt || null,
+        currentPeriodEnd: subRow?.currentPeriodEnd || null,
+        expiredAccessPolicy: platformPolicy.expiredAccess,
+        expiredReadOnlyPreserved: expiredReadOnly,
+      },
+      channels: {
+        webEnabled: platformAllowed.has('WEB') && !workspaceDisallowed.has('WEB') && !unavailableCode,
+        mobileEnabled: platformAllowed.has('MOBILE') && !workspaceDisallowed.has('MOBILE') && !unavailableCode,
+        allowedMethods: platformPolicy.allowedMethods,
+        workspaceDisallowedMethods: restrictions.disallowedMethods || [],
+        effectiveAllowedMethods,
+      },
+      platformFloors: {
+        enabled: platformPolicy.enabled,
+        locationConsentRequired: Boolean(platformPolicy.locationConsentRequired || restrictions.forceLocationConsentRequired),
+        enforceMockLocationBlock: Boolean(platformPolicy.enforceMockLocationBlock || restrictions.forceMockLocationBlock),
+        minDeviceTrustMode: effectiveMinDeviceTrustMode,
+        requireSelfieChallenge: Boolean(platformPolicy.requireSelfieChallenge),
+        defaultOfflineMaxHours: effLimits.offlineMaxHours,
+        maxOfflineBatchSize: effLimits.offlineBatchSizeMax,
+        maxLocationRetentionDays: effLimits.locationRetentionDaysMax,
+        maxSelfieRetentionDays: effLimits.selfieRetentionDaysMax,
+        maxSelfieSizeKb: effLimits.selfieSizeKbMax,
+        maxTrustedDevicesPerEmployee: effLimits.trustedDevicesPerEmployeeMax,
+        maxPoliciesPerWorkspace: effLimits.policiesMax,
+        maxShiftsPerWorkspace: effLimits.shiftsMax,
+        maxLocationsPerWorkspace: effLimits.locationsMax,
+        maxBulkOperationRecords: effLimits.bulkRecordsMax,
+        maxImportRows: effLimits.importRowsMax,
+        trustedProxyCidrs: platformPolicy.trustedProxyCidrs,
+        expiredAccess: platformPolicy.expiredAccess,
+      },
+      overrides: {
+        grant: overrides.grant || [],
+        revoke: overrides.revoke || [],
+        limits: overrides.limits || {},
+        attendanceRestrictions: restrictions,
+      },
+      features,
+      limits,
+      usage: {
+        seatsUsed,
+        activeEmployees: hrmsEmpCount,
+        linkedEmployees: linkedEmpCount,
+        unlinkedEmployees: Math.max(0, hrmsEmpCount - linkedEmpCount),
+        policiesCount: policiesUsed,
+        shiftsCount: shiftsUsed,
+        locationsCount: locationsUsed,
+        deviceAdaptersCount: adaptersUsed,
+        trustedDevicesCount: devicesCount,
+        evidenceStorageBytes: evidenceBytes,
+        storageUsedMb,
+      },
+      integrationHealth: {
+        hrms: {
+          enabled: Boolean(e?.modules.has('hrms') && (!hrmsFlagRow || hrmsFlagRow.mode !== 'OFF')),
+          flagMode: hrmsFlagRow?.mode || 'ON',
+          activeEmployees: hrmsEmpCount,
+          linkedEmployees: linkedEmpCount,
+          unlinkedEmployees: Math.max(0, hrmsEmpCount - linkedEmpCount),
+        },
+        locationIntelligence: {
+          enabled: !locFlagRow || locFlagRow.mode !== 'OFF',
+          flagMode: locFlagRow?.mode || 'ON',
+          trackingEnabled: Boolean(locConfig?.trackingEnabled),
+          disclosureVersion: locConfig?.disclosureVersion ?? 1,
+          activeGeofences,
+          consentedEmployees: consentCount,
+        },
+        approvals: {
+          enabled: Boolean(e?.modules.has('approvals')),
+          pendingWorkforceRequests: pendingApprovals,
+        },
+      },
+    };
+  }
+
+  /** Refuses new usage above the plan or platform ceiling. Existing records are never touched. */
   async assertCapacity(workspaceId: string, key: string, adding = 1): Promise<void> {
     let r: { limit: number | null; used: number };
     try {
@@ -656,7 +1219,7 @@ export class EntitlementsService {
     const def = CATALOG_BY_KEY.get(key);
     throw new ForbiddenException({
       code: 'PLAN_LIMIT_REACHED',
-      message: `${def?.name || 'Plan'} limit reached: ${r.used} of ${r.limit} ${def?.unit || ''} used on the ${e?.planName} plan. Nothing was removed. Upgrade or free up space to add more.`,
+      message: `${def?.name || 'Plan'} limit reached: ${r.used} of ${r.limit} ${def?.unit || ''} used (${e?.planName || 'Workspace'} / platform governance). Nothing was removed. Upgrade plan limits or contact platform admin to add more.`,
       workspaceId,
       feature: key,
       limit: r.limit,

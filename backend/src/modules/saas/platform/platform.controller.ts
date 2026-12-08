@@ -3,17 +3,19 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { BillingService } from '../billing/billing.service';
 import { AnnouncementsService } from './announcements.service';
+import { AttendanceGovernanceService } from './attendance-governance.service';
 import { CommerceService } from './commerce.service';
 import { PlatformDirectoryService } from './directory.service';
 import { OperationsService } from './operations.service';
 import { Admin, AdminContext, Can, PlatformController, Sensitive } from './platform-admin.guard';
 import {
-  AdminCustomerDto, AdminDto, AdminUpdateDto, AffiliateUpdateDto, AnnouncementDto, AssignPlanDto, AuthLogQueryDto, CouponDto,
+  AdminCustomerDto, AdminDto, AdminUpdateDto, AffiliateUpdateDto, AnnouncementDto, AssignPlanDto, AttendanceAuditQueryDto,
+  AttendanceWorkspaceMaintenanceDto, AttendanceWorkspacesQueryDto, AuthLogQueryDto, CouponDto,
   CreateCustomerWorkspaceDto, CreateUserDto, ExtendTrialDto, FlagDto, ListQuery, NoteDto, OfflinePaymentDto,
   OverridesDto, PayoutUpdateDto, PlanDto, PlanStatusDto, PlatformRoleDto, ReasonDto, RefundDto, RollbackDto,
   SettingsDto, SupportAccessDto, TicketReplyDto, TicketUpdateDto, TogglePlatformIntegrationDto,
-  UpdateAttendancePlatformDto, UpdatePlanDto, UpdatePlatformIntegrationDto, IntegrationAuditQueryDto, UsageRateDto, WalletAdjustDto,
-  WalletAlertDto,
+  UpdateAttendancePlatformDto, UpdatePlanDto, UpdatePlatformIntegrationDto, UpdateWorkspaceAttendanceGovernanceDto,
+  IntegrationAuditQueryDto, UsageRateDto, WalletAdjustDto, WalletAlertDto,
 } from './platform.dto';
 import { PlatformIntegrationsService } from '../../integrations/platform-integrations.service';
 import { SupportService } from './support.service';
@@ -32,6 +34,7 @@ export class PlatformAdminController {
     private readonly announcements: AnnouncementsService,
     private readonly billing: BillingService,
     private readonly integrationsService: PlatformIntegrationsService,
+    private readonly attendanceGov: AttendanceGovernanceService,
   ) { }
 
   @Get('me') @ApiOperation({ summary: 'Current administrator and permissions' })
@@ -187,6 +190,12 @@ export class PlatformAdminController {
   @Get('settings') @Can('settings.read') settings() { return this.ops.getSettings(); }
   @Put('settings') @Can('settings.manage') @Sensitive() setSettings(@Admin() a: AdminContext, @Body() d: SettingsDto) { return this.ops.setSettings(a, d.values, d.reason, 'SETTINGS'); }
   @Put('maintenance') @Can('maintenance.manage') @Sensitive() setMaintenance(@Admin() a: AdminContext, @Body() d: SettingsDto) { return this.ops.setSettings(a, d.values, d.reason, 'MAINTENANCE'); }
-  @Get('attendance/overview') @Can('settings.read') @ApiOperation({ summary: 'Attendance 2.0 platform availability, billing module, flags, rates, and telemetry' }) attendanceOverview() { return this.ops.attendanceOverview(); }
-  @Put('attendance/config') @Can('settings.manage') @Sensitive() @ApiOperation({ summary: 'Update global Attendance 2.0 platform controls' }) updateAttendanceConfig(@Admin() a: AdminContext, @Body() d: UpdateAttendancePlatformDto) { return this.ops.updateAttendanceConfig(a, d); }
+  @Get('attendance/overview') @Can('settings.read') @ApiOperation({ summary: 'Attendance 3.0 platform availability, billing module, flags, rates, integrations, and telemetry' }) attendanceOverview() { return this.attendanceGov.overview(); }
+  @Put('attendance/config') @Can('settings.manage') @Sensitive() @ApiOperation({ summary: 'Update global Attendance platform controls and ceilings' }) async updateAttendanceConfig(@Admin() a: AdminContext, @Body() d: UpdateAttendancePlatformDto) { await this.ops.updateAttendanceConfig(a, d); return this.attendanceGov.overview(); }
+  @Get('attendance/workspaces') @Can('settings.read') @ApiOperation({ summary: 'List non-personal workspaces with Attendance health, limits, and overrides' }) attendanceWorkspaces(@Query() q: AttendanceWorkspacesQueryDto) { return this.attendanceGov.listWorkspaces(q); }
+  @Get('attendance/workspaces/:workspaceId') @Can('settings.read') @ApiOperation({ summary: 'Get detailed Attendance governance and diagnostics for a workspace' }) attendanceWorkspaceDetail(@Param('workspaceId') id: string) { return this.attendanceGov.workspaceDetail(id); }
+  @Put('attendance/workspaces/:workspaceId/governance') @Can('settings.manage') @Sensitive() @ApiOperation({ summary: 'Update per-workspace Attendance feature overrides, limits, and safety restrictions' }) updateAttendanceWorkspaceGovernance(@Admin() a: AdminContext, @Param('workspaceId') id: string, @Body() d: UpdateWorkspaceAttendanceGovernanceDto) { return this.attendanceGov.updateWorkspaceGovernance(a, id, d); }
+  @Post('attendance/workspaces/:workspaceId/maintenance') @Can('settings.manage') @Sensitive() @ApiOperation({ summary: 'Run safe non-destructive Attendance maintenance or cache recovery for a workspace' }) runAttendanceWorkspaceMaintenance(@Admin() a: AdminContext, @Param('workspaceId') id: string, @Body() d: AttendanceWorkspaceMaintenanceDto) { return this.attendanceGov.runWorkspaceMaintenance(a, id, d); }
+  @Get('attendance/audit-logs') @Can('audit.read') @ApiOperation({ summary: 'List Platform Audit Logs for Attendance governance changes' }) attendanceAuditLogs(@Query() q: AttendanceAuditQueryDto) { return this.attendanceGov.auditLogs(q); }
+  @Post('attendance/cache/invalidate') @Can('settings.manage') @Sensitive() @ApiOperation({ summary: 'Invalidate global Attendance and entitlement caches' }) invalidateAttendanceCaches(@Admin() a: AdminContext, @Body() d: ReasonDto) { return this.attendanceGov.invalidateAllCaches(a, d.reason); }
 }

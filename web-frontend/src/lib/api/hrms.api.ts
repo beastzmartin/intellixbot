@@ -1082,11 +1082,21 @@ export const hrmsApi = {
   getAttendancePeriodDetail: (workspaceId: string, periodKey: string) =>
     apiClient<any>(`/workspaces/${workspaceId}/hrms/attendance-periods/${encodeURIComponent(periodKey)}`),
 
-  prepareAttendancePeriod: (workspaceId: string, periodKey: string, notes?: string) =>
+  prepareAttendancePeriod: (
+    workspaceId: string,
+    periodKey: string,
+    notes?: string,
+    filters?: { employeeIds?: string[]; departmentId?: string; branchId?: string; teamId?: string },
+  ) =>
     apiClient<any>(`/workspaces/${workspaceId}/hrms/attendance-periods/prepare`, {
       method: 'POST',
-      body: JSON.stringify({ periodKey, notes }),
+      body: JSON.stringify({ periodKey, notes, ...filters }),
     }),
+
+  verifyAttendancePeriodSnapshots: (workspaceId: string, periodKey: string, version?: number) =>
+    apiClient<any>(
+      `/workspaces/${workspaceId}/hrms/attendance-periods/${encodeURIComponent(periodKey)}/verify-snapshots${version !== undefined ? `?version=${version}` : ''}`,
+    ),
 
   submitAttendancePeriod: (workspaceId: string, periodKey: string, comment?: string) =>
     apiClient<any>(`/workspaces/${workspaceId}/hrms/attendance-periods/${encodeURIComponent(periodKey)}/submit`, {
@@ -1111,4 +1121,124 @@ export const hrmsApi = {
       method: 'POST',
       body: JSON.stringify({ reason }),
     }),
+
+  // --- Part 10: Leave Conflicts, Comp-Off FIFO Ledger, Consistency & Task Utilization ---
+
+  listLeaveConflicts: (
+    workspaceId: string,
+    params?: {
+      from?: string;
+      to?: string;
+      severity?: string;
+      conflictType?: string;
+      status?: string;
+      employeeId?: string;
+      departmentId?: string;
+    },
+  ) => {
+    const q = new URLSearchParams();
+    if (params?.from) q.set('from', params.from);
+    if (params?.to) q.set('to', params.to);
+    if (params?.severity) q.set('severity', params.severity);
+    if (params?.conflictType) q.set('conflictType', params.conflictType);
+    if (params?.status) q.set('status', params.status);
+    if (params?.employeeId) q.set('employeeId', params.employeeId);
+    if (params?.departmentId) q.set('departmentId', params.departmentId);
+    const qs = q.toString();
+    return apiClient<any>(`/workspaces/${workspaceId}/hrms/leave/conflicts${qs ? `?${qs}` : ''}`);
+  },
+
+  resolveLeaveConflict: (
+    workspaceId: string,
+    body: {
+      conflictId?: string;
+      employeeId: string;
+      dateKey: string;
+      conflictType: string;
+      leaveRequestId?: string;
+      attendanceRecordId?: string;
+      action: 'WAIVE_CONFLICT' | 'MARK_RESOLVED' | 'RECONCILE_RECORD';
+      note?: string;
+    },
+  ) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/leave/conflicts/resolve`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  getCompOffLedger: (workspaceId: string, params?: { employeeId?: string; mineOnly?: boolean }) => {
+    const q = new URLSearchParams();
+    if (params?.employeeId) q.set('employeeId', params.employeeId);
+    if (params?.mineOnly) q.set('mineOnly', 'true');
+    const qs = q.toString();
+    return apiClient<any>(`/workspaces/${workspaceId}/hrms/leave/comp-off/ledger${qs ? `?${qs}` : ''}`);
+  },
+
+  sweepCompOffExpiry: (
+    workspaceId: string,
+    body?: { dryRun?: boolean; asOfDate?: string; employeeId?: string },
+  ) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/leave/comp-off/sweep-expiry`, {
+      method: 'POST',
+      body: JSON.stringify(body || {}),
+    }),
+
+  adjustCompOffLedger: (
+    workspaceId: string,
+    body: {
+      employeeId: string;
+      action: 'CREDIT' | 'REVOKE' | 'EXPIRE';
+      days: number;
+      effectiveDate?: string;
+      expiresAt?: string;
+      reason: string;
+    },
+  ) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/leave/comp-off/adjust`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  getConsistencyDiagnostics: (workspaceId: string, params?: { from?: string; to?: string }) => {
+    const q = new URLSearchParams();
+    if (params?.from) q.set('from', params.from);
+    if (params?.to) q.set('to', params.to);
+    const qs = q.toString();
+    return apiClient<any>(`/workspaces/${workspaceId}/hrms/integration/consistency${qs ? `?${qs}` : ''}`);
+  },
+
+  repairConsistency: (
+    workspaceId: string,
+    body: { dryRun?: boolean; from?: string; to?: string; categories?: string[] },
+  ) =>
+    apiClient<any>(`/workspaces/${workspaceId}/hrms/integration/consistency/repair`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  getAttendanceTaskUtilization: (
+    workspaceId: string,
+    params?: { from?: string; to?: string; departmentId?: string; branchId?: string },
+  ) => {
+    const q = new URLSearchParams();
+    if (params?.from) q.set('from', params.from);
+    if (params?.to) q.set('to', params.to);
+    if (params?.departmentId) q.set('departmentId', params.departmentId);
+    if (params?.branchId) q.set('branchId', params.branchId);
+    const qs = q.toString();
+    return apiClient<any>(`/workspaces/${workspaceId}/hrms/analytics/attendance-utilization${qs ? `?${qs}` : ''}`);
+  },
+
+  getTaskAvailability: (
+    workspaceId: string,
+    params?: { from?: string; to?: string; userIds?: string; employeeIds?: string },
+  ) => {
+    const q = new URLSearchParams();
+    if (params?.from) q.set('from', params.from);
+    if (params?.to) q.set('to', params.to);
+    if (params?.userIds) q.set('userIds', params.userIds);
+    if (params?.employeeIds) q.set('employeeIds', params.employeeIds);
+    const qs = q.toString();
+    return apiClient<any>(`/workspaces/${workspaceId}/hrms/tasks/availability${qs ? `?${qs}` : ''}`);
+  },
 };

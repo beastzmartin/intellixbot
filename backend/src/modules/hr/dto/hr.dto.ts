@@ -14,7 +14,10 @@ import {
   MaxLength,
   Min,
   Max,
+  ValidateIf,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreateEmployeeDto {
@@ -205,12 +208,94 @@ export class CheckInDto {
   @IsBoolean()
   @IsOptional()
   isWfh?: boolean;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(128)
+  @IsOptional()
+  deviceId?: string;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(120)
+  @IsOptional()
+  deviceLabel?: string;
+
+  @ApiPropertyOptional({ enum: ['WEB', 'ANDROID', 'IOS', 'API'] })
+  @IsString()
+  @IsOptional()
+  platform?: string;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(40)
+  @IsOptional()
+  appVersion?: string;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(60)
+  @IsOptional()
+  osVersion?: string;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(40)
+  @IsOptional()
+  attestationStatus?: string;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(60)
+  @IsOptional()
+  attestationProvider?: string;
+
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
+  captureChallengeId?: string;
+
+  @ApiPropertyOptional()
+  @IsBoolean()
+  @IsOptional()
+  accessibilityFallback?: boolean;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(300)
+  @IsOptional()
+  accessibilityReason?: string;
+
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
+  locationId?: string;
+
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
+  fieldVisitId?: string;
+
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
+  taskId?: string;
+
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
+  projectId?: string;
+
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
+  clientId?: string;
 }
 
 export class OfflineAttendanceEventDto {
-  @ApiProperty({ enum: ['CHECK_IN', 'CHECK_OUT', 'BREAK_START', 'BREAK_END'] })
-  @IsEnum(['CHECK_IN', 'CHECK_OUT', 'BREAK_START', 'BREAK_END'])
-  eventType!: 'CHECK_IN' | 'CHECK_OUT' | 'BREAK_START' | 'BREAK_END';
+  @ApiProperty({ enum: ['CHECK_IN', 'CHECK_OUT', 'BREAK_START', 'BREAK_END', 'WORK_MODE_SWITCH', 'FIELD_VISIT_CHECK_IN', 'FIELD_VISIT_COMPLETE'] })
+  @IsEnum(['CHECK_IN', 'CHECK_OUT', 'BREAK_START', 'BREAK_END', 'WORK_MODE_SWITCH', 'FIELD_VISIT_CHECK_IN', 'FIELD_VISIT_COMPLETE'])
+  eventType!: 'CHECK_IN' | 'CHECK_OUT' | 'BREAK_START' | 'BREAK_END' | 'WORK_MODE_SWITCH' | 'FIELD_VISIT_CHECK_IN' | 'FIELD_VISIT_COMPLETE';
 
   @ApiProperty()
   @IsDateString()
@@ -271,11 +356,78 @@ export class OfflineAttendanceEventDto {
   @IsString()
   @IsOptional()
   qrToken?: string;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(128)
+  @IsOptional()
+  deviceId?: string;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(20)
+  @IsOptional()
+  platform?: string;
+
+  @ApiPropertyOptional()
+  @IsDateString()
+  @IsOptional()
+  clientRecordedAt?: string;
+
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
+  locationId?: string;
+
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
+  fieldVisitId?: string;
+
+  @ApiPropertyOptional({ enum: ['WORK', 'REMOTE', 'FIELD', 'TRAVEL', 'WAITING'] })
+  @IsString()
+  @IsOptional()
+  sessionType?: string;
+
+  @ApiPropertyOptional()
+  @IsBoolean()
+  @IsOptional()
+  isPayableTravel?: boolean;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(200)
+  @IsOptional()
+  visitOutcome?: string;
+
+  @ApiPropertyOptional({ enum: ['LUNCH', 'TEA', 'PERSONAL', 'REST'] })
+  @IsString()
+  @MaxLength(32)
+  @IsOptional()
+  breakCategory?: string;
+
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
+  captureChallengeId?: string;
+
+  @ApiPropertyOptional()
+  @IsBoolean()
+  @IsOptional()
+  accessibilityFallback?: boolean;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(300)
+  @IsOptional()
+  accessibilityReason?: string;
 }
 
 export class OfflineAttendanceSyncDto {
   @ApiProperty({ type: [OfflineAttendanceEventDto] })
   @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => OfflineAttendanceEventDto)
   events!: OfflineAttendanceEventDto[];
 }
 
@@ -663,6 +815,291 @@ export class UpdateAttendanceSettingsDto {
   @Max(720)
   @IsOptional()
   implicitBreakMinWorkedMinutes?: number;
+
+  @ApiPropertyOptional({ enum: ['OFF', 'OPTIONAL', 'REQUIRED_ON_SITE', 'REQUIRED_ALL'] })
+  @IsIn(['OFF', 'OPTIONAL', 'REQUIRED_ON_SITE', 'REQUIRED_ALL'])
+  @IsOptional()
+  networkVerificationMode?: 'OFF' | 'OPTIONAL' | 'REQUIRED_ON_SITE' | 'REQUIRED_ALL';
+
+  @ApiPropertyOptional({ isArray: true })
+  @IsArray()
+  @IsString({ each: true })
+  @IsOptional()
+  allowedNetworkCidrs?: string[];
+
+  @ApiPropertyOptional()
+  @IsObject()
+  @IsOptional()
+  branchNetworkCidrs?: Record<string, string[]>;
+
+  @ApiPropertyOptional({ isArray: true })
+  @IsArray()
+  @IsString({ each: true })
+  @IsOptional()
+  networkVpnExceptionModes?: string[];
+
+  @ApiPropertyOptional({ enum: ['ALLOW_LOG', 'WARN', 'REQUIRE_ADDITIONAL_VERIFICATION', 'FLAG_REVIEW', 'BLOCK'] })
+  @IsIn(['ALLOW_LOG', 'WARN', 'REQUIRE_ADDITIONAL_VERIFICATION', 'FLAG_REVIEW', 'BLOCK'])
+  @IsOptional()
+  networkFailurePolicy?: 'ALLOW_LOG' | 'WARN' | 'REQUIRE_ADDITIONAL_VERIFICATION' | 'FLAG_REVIEW' | 'BLOCK';
+
+  @ApiPropertyOptional({ enum: ['OFF', 'OPTIONAL_REGISTER', 'REQUIRED_EXISTING', 'REQUIRE_APPROVAL'] })
+  @IsIn(['OFF', 'OPTIONAL_REGISTER', 'REQUIRED_EXISTING', 'REQUIRE_APPROVAL'])
+  @IsOptional()
+  deviceTrustMode?: 'OFF' | 'OPTIONAL_REGISTER' | 'REQUIRED_EXISTING' | 'REQUIRE_APPROVAL';
+
+  @ApiPropertyOptional()
+  @IsInt()
+  @Min(1)
+  @Max(20)
+  @IsOptional()
+  maxRegisteredDevicesPerEmployee?: number;
+
+  @ApiPropertyOptional()
+  @IsBoolean()
+  @IsOptional()
+  autoTrustFirstDevice?: boolean;
+
+  @ApiPropertyOptional()
+  @IsBoolean()
+  @IsOptional()
+  requireApprovalForNewDevice?: boolean;
+
+  @ApiPropertyOptional()
+  @IsInt()
+  @Min(1)
+  @Max(365)
+  @IsOptional()
+  selfieRetentionDays?: number;
+
+  @ApiPropertyOptional()
+  @IsBoolean()
+  @IsOptional()
+  selfieChallengeRequired?: boolean;
+
+  @ApiPropertyOptional()
+  @IsBoolean()
+  @IsOptional()
+  selfieRequireLiveCapture?: boolean;
+
+  @ApiPropertyOptional({ enum: ['OFF', 'RANDOMIZED_PROMPT', 'PROVIDER'] })
+  @IsIn(['OFF', 'RANDOMIZED_PROMPT', 'PROVIDER'])
+  @IsOptional()
+  livenessMode?: 'OFF' | 'RANDOMIZED_PROMPT' | 'PROVIDER';
+
+  @ApiPropertyOptional({ enum: ['ALLOW_LOG', 'WARN', 'REQUIRE_ADDITIONAL_VERIFICATION', 'FLAG_REVIEW', 'BLOCK'] })
+  @IsIn(['ALLOW_LOG', 'WARN', 'REQUIRE_ADDITIONAL_VERIFICATION', 'FLAG_REVIEW', 'BLOCK'])
+  @IsOptional()
+  mockLocationPolicy?: 'ALLOW_LOG' | 'WARN' | 'REQUIRE_ADDITIONAL_VERIFICATION' | 'FLAG_REVIEW' | 'BLOCK';
+
+  @ApiPropertyOptional({ enum: ['INHERIT', 'GPS_ONLY', 'CUSTOM'] })
+  @IsIn(['INHERIT', 'GPS_ONLY', 'CUSTOM'])
+  @IsOptional()
+  checkOutVerificationPolicy?: 'INHERIT' | 'GPS_ONLY' | 'CUSTOM';
+
+  @ApiPropertyOptional()
+  @IsObject()
+  @IsOptional()
+  verificationCombinations?: Record<string, string[][]>;
+
+  @ApiPropertyOptional()
+  @IsObject()
+  @IsOptional()
+  checkOutVerificationCombinations?: Record<string, string[][]>;
+
+  @ApiPropertyOptional()
+  @IsInt()
+  @Min(30)
+  @Max(86400)
+  @IsOptional()
+  gpsMaxAgeSeconds?: number;
+
+  @ApiPropertyOptional()
+  @IsInt()
+  @Min(30)
+  @Max(3600)
+  @IsOptional()
+  gpsFutureSkewSeconds?: number;
+
+  @ApiPropertyOptional()
+  @IsInt()
+  @Min(30)
+  @Max(900)
+  @IsOptional()
+  selfieChallengeTtlSeconds?: number;
+
+  @ApiPropertyOptional()
+  @IsBoolean()
+  @IsOptional()
+  selfieAllowAccessibilityFallback?: boolean;
+
+  @ApiPropertyOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(1)
+  @IsOptional()
+  livenessMinConfidence?: number;
+
+  @ApiPropertyOptional({ enum: ['FLAG_REVIEW', 'BLOCK'] })
+  @IsIn(['FLAG_REVIEW', 'BLOCK'])
+  @IsOptional()
+  livenessInconclusivePolicy?: 'FLAG_REVIEW' | 'BLOCK';
+
+  @ApiPropertyOptional()
+  @IsInt()
+  @Min(0)
+  @Max(250)
+  @IsOptional()
+  geofenceBoundaryToleranceMeters?: number;
+
+  @ApiPropertyOptional()
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @IsInt()
+  @Min(1)
+  @Max(365)
+  @IsOptional()
+  deviceTrustExpiryDays?: number | null;
+
+  @ApiPropertyOptional()
+  @IsObject()
+  @IsOptional()
+  riskPolicy?: Record<string, unknown>;
+
+  @ApiPropertyOptional()
+  @IsObject()
+  @IsOptional()
+  makerChecker?: Record<string, unknown>;
+}
+
+export class IssueCaptureChallengeDto {
+  @ApiPropertyOptional({ enum: ['SELFIE', 'LIVENESS'] })
+  @IsIn(['SELFIE', 'LIVENESS'])
+  @IsOptional()
+  purpose?: 'SELFIE' | 'LIVENESS';
+
+  @ApiPropertyOptional()
+  @IsBoolean()
+  @IsOptional()
+  accessibilityFallback?: boolean;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(300)
+  @IsOptional()
+  accessibilityReason?: string;
+
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
+  locationId?: string;
+
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
+  fieldVisitId?: string;
+
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
+  taskId?: string;
+
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
+  projectId?: string;
+
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
+  clientId?: string;
+}
+
+export class RegisterTrustedDeviceDto {
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
+  installationId!: string;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(120)
+  @IsOptional()
+  deviceLabel?: string;
+
+  @ApiPropertyOptional({ enum: ['WEB', 'ANDROID', 'IOS', 'API'] })
+  @IsIn(['WEB', 'ANDROID', 'IOS', 'API'])
+  @IsOptional()
+  platform?: 'WEB' | 'ANDROID' | 'IOS' | 'API';
+
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(40)
+  @IsOptional()
+  appVersion?: string;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(60)
+  @IsOptional()
+  osVersion?: string;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(40)
+  @IsOptional()
+  attestationStatus?: string;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(60)
+  @IsOptional()
+  attestationProvider?: string;
+
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
+  replaceDeviceId?: string;
+}
+
+export class RevokeOwnDeviceDto {
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(300)
+  @IsOptional()
+  reason?: string;
+}
+
+export class DecideDeviceTrustDto {
+  @ApiProperty({ enum: ['APPROVE', 'REVOKE', 'BLOCK'] })
+  @IsIn(['APPROVE', 'REVOKE', 'BLOCK'])
+  decision!: 'APPROVE' | 'REVOKE' | 'BLOCK';
+
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(300)
+  @IsOptional()
+  reason?: string;
+}
+
+export class DecideVerificationReviewDto {
+  @ApiProperty({ enum: ['APPROVE', 'REJECT', 'REQUEST_MORE_EVIDENCE'] })
+  @IsIn(['APPROVE', 'REJECT', 'REQUEST_MORE_EVIDENCE'])
+  decision!: 'APPROVE' | 'REJECT' | 'REQUEST_MORE_EVIDENCE';
+
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(500)
+  reason!: string;
+}
+
+export class AppealVerificationReviewDto {
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(1000)
+  reason!: string;
 }
 
 export class UpdateLocationConsentDto {
@@ -722,12 +1159,18 @@ export class CreateAttendanceCorrectionDto {
   @IsString()
   @IsOptional()
   proofUrl?: string;
+
+  @ApiPropertyOptional({ description: 'Optional correction category (MISSING_CHECK_IN, MISSING_CHECK_OUT, INCORRECT_PUNCH, WORKING_HOURS, STATUS_REVIEW, WORK_MODE, OTHER).' })
+  @IsString()
+  @MaxLength(40)
+  @IsOptional()
+  correctionCategory?: string;
 }
 
 export class DecideAttendanceCorrectionDto {
-  @ApiProperty({ enum: ['APPROVE', 'REJECT'] })
-  @IsEnum(['APPROVE', 'REJECT'])
-  decision!: 'APPROVE' | 'REJECT';
+  @ApiProperty({ enum: ['APPROVE', 'REJECT', 'REQUEST_CHANGES', 'REQUEST_PROOF'] })
+  @IsEnum(['APPROVE', 'REJECT', 'REQUEST_CHANGES', 'REQUEST_PROOF'])
+  decision!: 'APPROVE' | 'REJECT' | 'REQUEST_CHANGES' | 'REQUEST_PROOF';
 
   @ApiPropertyOptional()
   @IsString()

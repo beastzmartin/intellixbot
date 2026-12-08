@@ -10,7 +10,6 @@
  * RFC 7807 field-level errors surfaced inline from fieldIssues[].
  */
 
-import {LocationPanel} from './LocationPanel';
 import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useState} from 'react';
 import {
@@ -66,6 +65,7 @@ import {CommentsTab} from './CommentsTab';
 import {CompletionSheet} from './CompletionSheet';
 import {FilesTab} from './FilesTab';
 import {LabelManagerSheet} from './LabelManagerSheet';
+import {LocationPanel} from './LocationPanel';
 import {ScheduleSection} from './ScheduleSection';
 
 type Props = NativeStackScreenProps<TasksStackParamList, 'TaskDetail'>;

@@ -18,6 +18,9 @@ export interface RouteAccessRule {
 
 const ROUTE_PERMISSIONS: RouteAccessRule[] = [
   // Specific nested routes first (longest-prefix specificity)
+  { prefix: '/attendance/calendar', permission: 'attendance.view', requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, section: 'Attendance Calendar & Matrix' },
+  { prefix: '/attendance/field', permission: 'attendance.view', requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, section: 'Field Workforce & Locations' },
+  { prefix: '/attendance/operations', permission: 'attendance.view', requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, section: 'Attendance Operations & Approval Center' },
   { prefix: '/attendance/leave', permission: 'leave.view', requiredModule: 'leave', excludeInPersonal: true, excludeForGuest: true, section: 'Leave Management' },
   { prefix: '/attendance/devices', permission: 'attendance.manage', requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, section: 'Attendance Devices' },
   { prefix: '/attendance/settings', permission: 'attendance.manage', requiredModule: 'attendance', excludeInPersonal: true, excludeForGuest: true, section: 'Attendance Settings' },

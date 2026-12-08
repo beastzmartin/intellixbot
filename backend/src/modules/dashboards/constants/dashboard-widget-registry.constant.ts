@@ -3,6 +3,9 @@ import type {
   DashboardResourceScope,
 } from './dashboard-registry.constant';
 import type { UserWorkspaceSecurityContext } from '../../rbac/services/authorization.service';
+import { resolveAttendanceExperienceMode } from '../../hr/domain/attendance-command-center.domain';
+
+export type WidgetDashboardKey = DashboardPerspectiveKey | 'ATTENDANCE_COMMAND_CENTER';
 
 export type WidgetCategory =
   | 'PERSONAL'
@@ -33,7 +36,7 @@ export interface WidgetRegistryEntry {
   description: string;
   category: WidgetCategory;
   componentKey: string;
-  supportedDashboards: DashboardPerspectiveKey[];
+  supportedDashboards: WidgetDashboardKey[];
   supportedWorkspaceTypes: Array<'PERSONAL' | 'TEAM' | 'ORGANIZATION' | 'BUSINESS' | 'EXTERNAL_CLIENT'>;
   requiredPermissions: string[];
   requiredAnyPermissions?: string[];
@@ -1206,12 +1209,272 @@ export const PART3_WIDGET_REGISTRY: Record<string, WidgetRegistryEntry> = {
     mobileBehavior: 'STACK',
     accessibility: { ariaRole: 'region', ariaLabel: 'Guest shared workspace resources' },
   },
+
+  // -------------------------------------------------------------------------
+  // ATTENDANCE 3.0 PART 05: COMMAND CENTER WIDGETS
+  // -------------------------------------------------------------------------
+  att_self_service_hero: {
+    id: 'att_self_service_hero',
+    name: 'My Attendance & Shift Action',
+    title: 'My Attendance & Shift Control',
+    description: 'Live session timer, shift schedule, policy allowances, and direct check-in/break/check-out actions.',
+    category: 'HR',
+    componentKey: 'att_self_service_hero',
+    supportedDashboards: ['ATTENDANCE_COMMAND_CENTER', 'MY_WORK'],
+    supportedWorkspaceTypes: ALL_BIZ_TYPES,
+    requiredPermissions: ['attendance.view'],
+    requiredModules: ['attendance'],
+    supportedScopes: ['OWN', 'WORKSPACE', 'DEPARTMENT', 'TEAM'],
+    dataProvider: 'commandCenter.selfService',
+    supportedFilters: [],
+    defaultSize: 'FULL',
+    sizePresets: ['STANDARD', 'WIDE', 'FULL'],
+    defaultColSpan: 12,
+    minColSpan: 6,
+    maxColSpan: 12,
+    allowMultiple: false,
+    refreshPolicy: { intervalMs: 30000, realtimeEvents: ['attendance.*', 'leave.*', 'hrms.shift.*', 'hrms.roster.*'] },
+    cachePolicy: { tier: 'REALTIME_SHORT', ttlSeconds: 15 },
+    configSchema: { version: 1, fields: [] },
+    mobileBehavior: 'STACK',
+    accessibility: { ariaRole: 'region', ariaLabel: 'My attendance command hero' },
+  },
+
+  att_command_kpis: {
+    id: 'att_command_kpis',
+    name: 'Command Center KPIs',
+    title: 'Workforce Attendance KPIs',
+    description: 'Real-time mutually exclusive headcounts, attendance rate, schedule adherence, hours & overtime.',
+    category: 'HR',
+    componentKey: 'att_command_kpis',
+    supportedDashboards: ['ATTENDANCE_COMMAND_CENTER', 'HR_ATTENDANCE_OVERVIEW', 'MANAGER_OVERVIEW', 'DEPARTMENT_HEAD_OVERVIEW', 'OWNER_OVERVIEW'],
+    supportedWorkspaceTypes: ALL_BIZ_TYPES,
+    requiredPermissions: ['attendance.view'],
+    requiredModules: ['attendance'],
+    supportedScopes: ['WORKSPACE', 'DEPARTMENT', 'TEAM', 'OWN'],
+    dataProvider: 'commandCenter.overview',
+    supportedFilters: ['period', 'startDate', 'endDate', 'branchId', 'departmentId', 'teamId', 'shiftId', 'workMode'],
+    defaultSize: 'FULL',
+    sizePresets: ['WIDE', 'FULL'],
+    defaultColSpan: 12,
+    minColSpan: 6,
+    maxColSpan: 12,
+    allowMultiple: false,
+    refreshPolicy: { intervalMs: 30000, realtimeEvents: ['attendance.*', 'leave.*'] },
+    cachePolicy: { tier: 'REALTIME_SHORT', ttlSeconds: 15 },
+    configSchema: {
+      version: 1,
+      fields: [{ key: 'showSecondaryHours', label: 'Show Hours & Overtime', type: 'boolean', defaultValue: true }],
+    },
+    mobileBehavior: 'STACK',
+    accessibility: { ariaRole: 'region', ariaLabel: 'Attendance command KPIs' },
+  },
+
+  att_live_workforce_board: {
+    id: 'att_live_workforce_board',
+    name: 'Live Workforce Board',
+    title: 'Live Workforce Presence',
+    description: 'Live active status directory grouped by Working, On Break, Checked Out, Awaiting Shift, Remote, and Exceptions.',
+    category: 'HR',
+    componentKey: 'att_live_workforce_board',
+    supportedDashboards: ['ATTENDANCE_COMMAND_CENTER', 'HR_ATTENDANCE_OVERVIEW', 'MANAGER_OVERVIEW', 'DEPARTMENT_HEAD_OVERVIEW', 'OWNER_OVERVIEW'],
+    supportedWorkspaceTypes: ALL_BIZ_TYPES,
+    requiredPermissions: ['attendance.view'],
+    requiredAnyPermissions: ['attendance.approve', 'attendance.manage', 'attendance.edit', 'employees.view', 'employees.manage', 'departments.manage'],
+    requiredModules: ['attendance'],
+    supportedScopes: ['WORKSPACE', 'DEPARTMENT', 'TEAM'],
+    dataProvider: 'commandCenter.liveBoard',
+    supportedFilters: ['date', 'branchId', 'departmentId', 'teamId', 'shiftId', 'workMode', 'liveStatus', 'search'],
+    defaultSize: 'WIDE',
+    sizePresets: ['STANDARD', 'WIDE', 'FULL'],
+    defaultColSpan: 8,
+    minColSpan: 4,
+    maxColSpan: 12,
+    allowMultiple: false,
+    refreshPolicy: { intervalMs: 20000, realtimeEvents: ['attendance.*', 'leave.*'] },
+    cachePolicy: { tier: 'REALTIME_SHORT', ttlSeconds: 15 },
+    configSchema: {
+      version: 1,
+      fields: [{ key: 'defaultFilter', label: 'Initial Status Filter', type: 'select', defaultValue: 'ALL', options: [{ value: 'ALL', label: 'All' }, { value: 'WORKING', label: 'Working' }, { value: 'ON_BREAK', label: 'On Break' }, { value: 'LATE', label: 'Late' }, { value: 'NOT_CHECKED_IN', label: 'Not Checked In' }] }],
+    },
+    mobileBehavior: 'STACK',
+    accessibility: { ariaRole: 'region', ariaLabel: 'Live workforce presence board' },
+  },
+
+  att_realtime_activity_feed: {
+    id: 'att_realtime_activity_feed',
+    name: 'Live Activity Stream',
+    title: 'Real-Time Attendance Stream',
+    description: 'Chronological stream of scoped punches, breaks, geofence events, and verification reviews.',
+    category: 'HR',
+    componentKey: 'att_realtime_activity_feed',
+    supportedDashboards: ['ATTENDANCE_COMMAND_CENTER', 'HR_ATTENDANCE_OVERVIEW', 'MANAGER_OVERVIEW'],
+    supportedWorkspaceTypes: ALL_BIZ_TYPES,
+    requiredPermissions: ['attendance.view'],
+    requiredAnyPermissions: ['attendance.approve', 'attendance.manage', 'attendance.edit', 'employees.view', 'employees.manage', 'departments.manage'],
+    requiredModules: ['attendance'],
+    supportedScopes: ['WORKSPACE', 'DEPARTMENT', 'TEAM'],
+    dataProvider: 'commandCenter.activityFeed',
+    supportedFilters: ['branchId', 'departmentId', 'teamId', 'workMode', 'verificationMethod'],
+    defaultSize: 'COMPACT',
+    sizePresets: ['COMPACT', 'STANDARD', 'FULL'],
+    defaultColSpan: 4,
+    minColSpan: 4,
+    maxColSpan: 12,
+    allowMultiple: false,
+    refreshPolicy: { intervalMs: 20000, realtimeEvents: ['attendance.*'] },
+    cachePolicy: { tier: 'REALTIME_SHORT', ttlSeconds: 15 },
+    configSchema: { version: 1, fields: [] },
+    mobileBehavior: 'STACK',
+    accessibility: { ariaRole: 'log', ariaLabel: 'Real-time attendance activity stream' },
+  },
+
+  att_exception_inbox: {
+    id: 'att_exception_inbox',
+    name: 'Exception & Action Inbox',
+    title: 'Attendance Exceptions & Approvals',
+    description: 'Prioritized queue for verification flags, missing punches, late alerts, and regularizations.',
+    category: 'HR',
+    componentKey: 'att_exception_inbox',
+    supportedDashboards: ['ATTENDANCE_COMMAND_CENTER', 'HR_ATTENDANCE_OVERVIEW', 'MANAGER_OVERVIEW', 'DEPARTMENT_HEAD_OVERVIEW'],
+    supportedWorkspaceTypes: ALL_BIZ_TYPES,
+    requiredPermissions: ['attendance.view'],
+    requiredAnyPermissions: ['attendance.approve', 'attendance.manage', 'attendance.edit', 'employees.view', 'employees.manage', 'departments.manage'],
+    requiredModules: ['attendance'],
+    supportedScopes: ['WORKSPACE', 'DEPARTMENT', 'TEAM'],
+    dataProvider: 'commandCenter.exceptions',
+    supportedFilters: ['branchId', 'departmentId', 'teamId', 'category', 'severity'],
+    defaultSize: 'STANDARD',
+    sizePresets: ['COMPACT', 'STANDARD', 'WIDE', 'FULL'],
+    defaultColSpan: 6,
+    minColSpan: 4,
+    maxColSpan: 12,
+    allowMultiple: false,
+    refreshPolicy: { intervalMs: 30000, realtimeEvents: ['attendance.*', 'hrms.workforce_request.*'] },
+    cachePolicy: { tier: 'REALTIME_SHORT', ttlSeconds: 15 },
+    configSchema: { version: 1, fields: [] },
+    mobileBehavior: 'STACK',
+    accessibility: { ariaRole: 'region', ariaLabel: 'Attendance exception and approval inbox' },
+  },
+
+  att_org_breakdown: {
+    id: 'att_org_breakdown',
+    name: 'Org Unit Comparison',
+    title: 'Department & Branch Breakdown',
+    description: 'Side-by-side attendance, punctuality, work hours, and staffing coverage by department, branch, or team.',
+    category: 'HR',
+    componentKey: 'att_org_breakdown',
+    supportedDashboards: ['ATTENDANCE_COMMAND_CENTER', 'HR_ATTENDANCE_OVERVIEW', 'OWNER_OVERVIEW', 'DEPARTMENT_HEAD_OVERVIEW'],
+    supportedWorkspaceTypes: ALL_BIZ_TYPES,
+    requiredPermissions: ['attendance.view'],
+    requiredAnyPermissions: ['attendance.approve', 'attendance.manage', 'attendance.edit', 'employees.view', 'employees.manage', 'departments.manage'],
+    requiredModules: ['attendance'],
+    supportedScopes: ['WORKSPACE', 'DEPARTMENT', 'TEAM'],
+    dataProvider: 'commandCenter.orgBreakdown',
+    supportedFilters: ['date', 'groupBy', 'branchId', 'departmentId', 'teamId'],
+    defaultSize: 'STANDARD',
+    sizePresets: ['COMPACT', 'STANDARD', 'WIDE', 'FULL'],
+    defaultColSpan: 6,
+    minColSpan: 4,
+    maxColSpan: 12,
+    allowMultiple: false,
+    refreshPolicy: { intervalMs: 45000, realtimeEvents: ['attendance.*', 'leave.*'] },
+    cachePolicy: { tier: 'STANDARD', ttlSeconds: 30 },
+    configSchema: {
+      version: 1,
+      fields: [{ key: 'groupBy', label: 'Default Grouping', type: 'select', defaultValue: 'DEPARTMENT', options: [{ value: 'DEPARTMENT', label: 'Department' }, { value: 'BRANCH', label: 'Branch' }, { value: 'TEAM', label: 'Team' }] }],
+    },
+    mobileBehavior: 'HORIZONTAL_SCROLL',
+    accessibility: { ariaRole: 'region', ariaLabel: 'Organization unit attendance breakdown' },
+  },
+
+  att_analytics_suite: {
+    id: 'att_analytics_suite',
+    name: 'Attendance Analytics Charts',
+    title: 'Attendance Analytics & Trends',
+    description: '14-chart operational suite covering attendance trends, check-in timing, hours vs target, overtime, and verification.',
+    category: 'HR',
+    componentKey: 'att_analytics_suite',
+    supportedDashboards: ['ATTENDANCE_COMMAND_CENTER', 'HR_ATTENDANCE_OVERVIEW', 'OWNER_OVERVIEW'],
+    supportedWorkspaceTypes: ALL_BIZ_TYPES,
+    requiredPermissions: ['attendance.view'],
+    requiredModules: ['attendance'],
+    supportedScopes: ['WORKSPACE', 'DEPARTMENT', 'TEAM', 'OWN'],
+    dataProvider: 'commandCenter.analytics',
+    supportedFilters: ['period', 'startDate', 'endDate', 'branchId', 'departmentId', 'teamId', 'shiftId', 'workMode'],
+    defaultSize: 'FULL',
+    sizePresets: ['STANDARD', 'WIDE', 'FULL'],
+    defaultColSpan: 12,
+    minColSpan: 6,
+    maxColSpan: 12,
+    allowMultiple: false,
+    refreshPolicy: { intervalMs: 60000, realtimeEvents: ['attendance.*', 'leave.*'] },
+    cachePolicy: { tier: 'ANALYTICAL', ttlSeconds: 30 },
+    configSchema: { version: 1, fields: [] },
+    mobileBehavior: 'STACK',
+    accessibility: { ariaRole: 'region', ariaLabel: 'Attendance analytics visualizations' },
+  },
+
+  att_device_sync_health: {
+    id: 'att_device_sync_health',
+    name: 'Channel & Payroll Health',
+    title: 'Channels, Devices & Payroll Readiness',
+    description: 'QR terminal readiness, hardware adapter sync status, offline conflicts, and payroll lock blockers.',
+    category: 'HR',
+    componentKey: 'att_device_sync_health',
+    supportedDashboards: ['ATTENDANCE_COMMAND_CENTER', 'HR_ATTENDANCE_OVERVIEW'],
+    supportedWorkspaceTypes: ALL_BIZ_TYPES,
+    requiredPermissions: ['attendance.view'],
+    requiredAnyPermissions: ['attendance.manage', 'payroll.view', 'hrms.payroll.view', 'payroll.manage', 'hrms.payroll.manage'],
+    requiredModules: ['attendance'],
+    supportedScopes: ['WORKSPACE'],
+    dataProvider: 'commandCenter.overview',
+    supportedFilters: [],
+    defaultSize: 'STANDARD',
+    sizePresets: ['COMPACT', 'STANDARD', 'WIDE', 'FULL'],
+    defaultColSpan: 6,
+    minColSpan: 4,
+    maxColSpan: 12,
+    allowMultiple: false,
+    refreshPolicy: { intervalMs: 60000, realtimeEvents: ['attendance.offline_synced', 'attendance.verification.decided'] },
+    cachePolicy: { tier: 'STANDARD', ttlSeconds: 30 },
+    configSchema: { version: 1, fields: [] },
+    mobileBehavior: 'STACK',
+    accessibility: { ariaRole: 'region', ariaLabel: 'Device sync and payroll readiness health' },
+  },
+
+  att_records_table: {
+    id: 'att_records_table',
+    name: 'Attendance Records Grid',
+    title: 'Detailed Attendance Records',
+    description: 'Server-paginated, sortable, exportable attendance log with drill-down evidence drawer.',
+    category: 'HR',
+    componentKey: 'att_records_table',
+    supportedDashboards: ['ATTENDANCE_COMMAND_CENTER', 'HR_ATTENDANCE_OVERVIEW'],
+    supportedWorkspaceTypes: ALL_BIZ_TYPES,
+    requiredPermissions: ['attendance.view'],
+    requiredModules: ['attendance'],
+    supportedScopes: ['WORKSPACE', 'DEPARTMENT', 'TEAM', 'OWN'],
+    dataProvider: 'commandCenter.records',
+    supportedFilters: ['period', 'startDate', 'endDate', 'branchId', 'departmentId', 'teamId', 'employeeId', 'shiftId', 'status', 'verificationStatus', 'workMode', 'search'],
+    defaultSize: 'FULL',
+    sizePresets: ['WIDE', 'FULL'],
+    defaultColSpan: 12,
+    minColSpan: 8,
+    maxColSpan: 12,
+    allowMultiple: false,
+    refreshPolicy: { intervalMs: null, realtimeEvents: ['attendance.*'] },
+    cachePolicy: { tier: 'REALTIME_SHORT', ttlSeconds: 15 },
+    configSchema: { version: 1, fields: [] },
+    mobileBehavior: 'HORIZONTAL_SCROLL',
+    accessibility: { ariaRole: 'region', ariaLabel: 'Paginated attendance records table' },
+  },
 };
 
 export function isWidgetAuthorizedForContext(
   widget: WidgetRegistryEntry,
   secCtx: UserWorkspaceSecurityContext,
-  perspective: DashboardPerspectiveKey,
+  perspective: WidgetDashboardKey,
 ): boolean {
   const wsType = (secCtx.workspaceType || '').toUpperCase() as any;
   const isExternalClientOnly =
@@ -1265,12 +1528,25 @@ export function isWidgetAuthorizedForContext(
     }
   }
 
+  // Command Center multi-employee operational widgets require manager/HR/admin scope, not OWN-only employee mode
+  if (
+    [
+      'att_live_workforce_board',
+      'att_realtime_activity_feed',
+      'att_exception_inbox',
+      'att_org_breakdown',
+    ].includes(widget.id)
+  ) {
+    const mode = resolveAttendanceExperienceMode(secCtx);
+    if (mode.isSelfServiceOnly) return false;
+  }
+
   return true;
 }
 
 export function resolveAuthorizedWidgetsForContext(
   secCtx: UserWorkspaceSecurityContext,
-  perspective: DashboardPerspectiveKey,
+  perspective: WidgetDashboardKey,
 ): WidgetRegistryEntry[] {
   return Object.values(PART3_WIDGET_REGISTRY).filter((w) =>
     isWidgetAuthorizedForContext(w, secCtx, perspective),
@@ -1282,12 +1558,56 @@ export function resolveAuthorizedWidgetsForContext(
  */
 export function buildDynamicDefaultLayoutForContext(
   secCtx: UserWorkspaceSecurityContext,
-  perspective: DashboardPerspectiveKey,
+  perspective: WidgetDashboardKey,
 ): DashboardWidgetPlacement[] {
   const authorized = resolveAuthorizedWidgetsForContext(secCtx, perspective);
   const byId = new Map(authorized.map((w) => [w.id, w]));
 
-  const desiredByPerspective: Record<DashboardPerspectiveKey, Array<{ widgetId: string; colSpan?: WidgetColSpan }>> = {
+  const attMode = resolveAttendanceExperienceMode(secCtx);
+  const attCommandDefault: Array<{ widgetId: string; colSpan?: WidgetColSpan }> =
+    attMode.isSelfServiceOnly
+      ? [
+          { widgetId: 'att_self_service_hero', colSpan: 12 },
+          { widgetId: 'att_command_kpis', colSpan: 12 },
+          { widgetId: 'att_analytics_suite', colSpan: 12 },
+          { widgetId: 'att_records_table', colSpan: 12 },
+        ]
+      : attMode.experienceMode === 'EXECUTIVE'
+        ? [
+            { widgetId: 'att_command_kpis', colSpan: 12 },
+            { widgetId: 'att_org_breakdown', colSpan: 6 },
+            { widgetId: 'att_device_sync_health', colSpan: 6 },
+            { widgetId: 'att_live_workforce_board', colSpan: 8 },
+            { widgetId: 'att_realtime_activity_feed', colSpan: 4 },
+            { widgetId: 'att_exception_inbox', colSpan: 12 },
+            { widgetId: 'att_analytics_suite', colSpan: 12 },
+            { widgetId: 'att_self_service_hero', colSpan: 12 },
+            { widgetId: 'att_records_table', colSpan: 12 },
+          ]
+        : attMode.experienceMode === 'HR_ADMIN'
+          ? [
+              { widgetId: 'att_command_kpis', colSpan: 12 },
+              { widgetId: 'att_live_workforce_board', colSpan: 8 },
+              { widgetId: 'att_realtime_activity_feed', colSpan: 4 },
+              { widgetId: 'att_exception_inbox', colSpan: 6 },
+              { widgetId: 'att_device_sync_health', colSpan: 6 },
+              { widgetId: 'att_org_breakdown', colSpan: 12 },
+              { widgetId: 'att_analytics_suite', colSpan: 12 },
+              { widgetId: 'att_records_table', colSpan: 12 },
+              { widgetId: 'att_self_service_hero', colSpan: 12 },
+            ]
+          : [
+              { widgetId: 'att_self_service_hero', colSpan: 12 },
+              { widgetId: 'att_command_kpis', colSpan: 12 },
+              { widgetId: 'att_live_workforce_board', colSpan: 8 },
+              { widgetId: 'att_realtime_activity_feed', colSpan: 4 },
+              { widgetId: 'att_exception_inbox', colSpan: 6 },
+              { widgetId: 'att_org_breakdown', colSpan: 6 },
+              { widgetId: 'att_analytics_suite', colSpan: 12 },
+              { widgetId: 'att_records_table', colSpan: 12 },
+            ];
+
+  const desiredByPerspective: Record<WidgetDashboardKey, Array<{ widgetId: string; colSpan?: WidgetColSpan }>> = {
     OWNER_OVERVIEW: [
       { widgetId: 'workspace_kpis', colSpan: 12 },
       { widgetId: 'smart_action_center', colSpan: 12 },
@@ -1374,6 +1694,7 @@ export function buildDynamicDefaultLayoutForContext(
     GUEST_WORKSPACE: [
       { widgetId: 'guest_shared_scope', colSpan: 12 },
     ],
+    ATTENDANCE_COMMAND_CENTER: attCommandDefault,
   };
 
   const presetList = desiredByPerspective[perspective] || [];

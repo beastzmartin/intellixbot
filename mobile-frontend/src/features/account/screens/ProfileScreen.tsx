@@ -15,6 +15,7 @@ import {Button} from '../../../design/components/Button';
 import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
 import {spacing} from '../../../design/theme';
+import {displayPrefsStore} from '../../../i18n';
 import {getFilePicker} from '../../../infrastructure/files/filePicker';
 import {deviceTimezone} from '../../onboarding/wizard';
 import {workspaceContext} from '../../workspaces';
@@ -73,6 +74,7 @@ export function ProfileScreen(): React.JSX.Element {
       () => updateProfile({displayName: form.displayName.trim(), timezone: form.timezone, locale: form.locale}),
       async next => {
         apply(next);
+        displayPrefsStore.update({locale: next.locale ?? form.locale, timeFormat: next.timeFormat});
         action.setNotice({tone: 'success', text: 'Profile saved.'});
         await Promise.all([profile.reload(), workspaceContext.revalidate()]);
       },
@@ -109,7 +111,7 @@ export function ProfileScreen(): React.JSX.Element {
 
       <Field label="Full name" value={form.displayName} onChangeText={t => setForm({...form, displayName: t})} autoComplete="name" maxLength={50} error={invalid} />
 
-      <Group footer="Your language choice is saved to your profile. The app is currently shown in English.">
+      <Group footer="Your language choice is saved to your profile (English & Hindi localized for Attendance & Workforce; other locales use regional date/number formatting).">
         <Row label="Time zone" detail={form.timezone.replace(/_/g, ' ')} chevron onPress={() => setPicker('timezone')} />
         <Row label="Preferred language" detail={languageLabel(form.locale)} chevron onPress={() => setPicker('locale')} />
       </Group>

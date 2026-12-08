@@ -41,8 +41,25 @@ export type DeepLinkTarget =
       readonly tab?: 'milestones' | 'files' | 'discussion' | undefined;
     }
   | {readonly kind: 'workload_home'; readonly workspaceId?: string | undefined}
-  | {readonly kind: 'attendance_home'; readonly workspaceId?: string | undefined}
-  | {readonly kind: 'leave_home'; readonly workspaceId?: string | undefined; readonly tab?: 'approvals' | undefined}
+  | {
+      readonly kind: 'attendance_home';
+      readonly workspaceId?: string | undefined;
+      readonly tab?: 'home' | 'history' | 'calendar' | 'team' | 'approvals' | 'crew' | 'field' | 'policy' | 'requests' | 'sync' | undefined;
+      readonly recordId?: string | undefined;
+      readonly requestId?: string | undefined;
+    }
+  | {
+      readonly kind: 'leave_home';
+      readonly workspaceId?: string | undefined;
+      readonly tab?: 'approvals' | 'conflicts' | 'comp_off' | undefined;
+    }
+  | {
+      readonly kind: 'hrms_home';
+      readonly workspaceId?: string | undefined;
+      readonly tab?: 'shifts' | 'leave' | 'policies' | 'payslips' | 'self_service' | 'manager_hub' | undefined;
+    }
+  | {readonly kind: 'tracking_self'; readonly workspaceId?: string | undefined}
+  | {readonly kind: 'tracking_team'; readonly workspaceId?: string | undefined}
   | {readonly kind: 'reports_home'; readonly workspaceId?: string | undefined}
   | {readonly kind: 'report'; readonly workspaceId?: string | undefined; readonly reportId: string}
   // Repo units 13–14
@@ -67,6 +84,8 @@ const ALLOWED_HOSTS = new Set([
   'workload',
   'attendance',
   'leave',
+  'hrms',
+  'location',
   'reports',
   'notifications',
   'search',
@@ -154,11 +173,80 @@ function parseSectionSegments(
   if (section === 'workload') {
     return {kind: 'workload_home', workspaceId};
   }
-  if (section === 'attendance') {
+  if (section === 'attendance' || section === 'team-attendance') {
+    const queryTab = new URLSearchParams(query).get('tab')?.toLowerCase() ?? null;
+    const resolvedTab =
+      entityId === 'history' ||
+      entityId === 'calendar' ||
+      entityId === 'team' ||
+      entityId === 'approvals' ||
+      entityId === 'crew' ||
+      entityId === 'field' ||
+      entityId === 'policy' ||
+      entityId === 'requests' ||
+      entityId === 'sync'
+        ? entityId
+        : queryTab === 'history' ||
+            queryTab === 'calendar' ||
+            queryTab === 'team' ||
+            queryTab === 'approvals' ||
+            queryTab === 'crew' ||
+            queryTab === 'field' ||
+            queryTab === 'policy' ||
+            queryTab === 'requests' ||
+            queryTab === 'sync'
+          ? queryTab
+          : section === 'team-attendance'
+            ? 'team'
+            : undefined;
+    if (resolvedTab != null) {
+      return {
+        kind: 'attendance_home',
+        workspaceId,
+        tab: resolvedTab,
+        ...(sub != null ? {requestId: decodeURIComponent(sub)} : {}),
+      };
+    }
+    if (entityId === 'operations') {
+      return {kind: 'attendance_home', workspaceId, tab: 'approvals'};
+    }
+    if (entityId != null) {
+      return {kind: 'attendance_home', workspaceId, tab: 'history', recordId: entityId};
+    }
     return {kind: 'attendance_home', workspaceId};
   }
   if (section === 'leave') {
-    return entityId === 'approvals' ? {kind: 'leave_home', workspaceId, tab: 'approvals'} : {kind: 'leave_home', workspaceId};
+    if (entityId === 'approvals' || entityId === 'conflicts' || entityId === 'comp_off') {
+      return {kind: 'leave_home', workspaceId, tab: entityId};
+    }
+    if (entityId === 'comp-off') {
+      return {kind: 'leave_home', workspaceId, tab: 'comp_off'};
+    }
+    return {kind: 'leave_home', workspaceId};
+  }
+  if (section === 'hrms') {
+    if (entityId === 'shifts') {
+      return {kind: 'hrms_home', workspaceId, tab: 'shifts'};
+    }
+    if (entityId === 'leave') {
+      return {kind: 'hrms_home', workspaceId, tab: 'leave'};
+    }
+    if (entityId === 'policies') {
+      return {kind: 'hrms_home', workspaceId, tab: 'policies'};
+    }
+    if (entityId === 'payslips' || entityId === 'payroll') {
+      return {kind: 'hrms_home', workspaceId, tab: 'payslips'};
+    }
+    if (entityId === 'me' || entityId === 'self-service') {
+      return {kind: 'hrms_home', workspaceId, tab: 'self_service'};
+    }
+    if (entityId === 'manager' || entityId === 'team') {
+      return {kind: 'hrms_home', workspaceId, tab: 'manager_hub'};
+    }
+    return {kind: 'hrms_home', workspaceId};
+  }
+  if (section === 'location' || section === 'location-intelligence') {
+    return entityId === 'team' ? {kind: 'tracking_team', workspaceId} : {kind: 'tracking_self', workspaceId};
   }
   if (section === 'reports') {
     if (entityId != null) {

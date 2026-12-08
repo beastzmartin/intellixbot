@@ -11,7 +11,7 @@ export interface PolicyRuleEditorProps {
   rules: Record<string, any>;
   onChange: (nextRules: Record<string, any>) => void;
   locations: Array<{ id: string; name: string }>;
-  platformPolicy?: { allowedMethods?: string[]; defaultOfflineMaxHours?: number } | null;
+  platformPolicy?: { allowedMethods?: string[]; defaultOfflineMaxHours?: number; maxSelfieRetentionDays?: number } | null;
   disabled?: boolean;
 }
 
@@ -23,7 +23,9 @@ const RULE_SECTIONS = [
   { key: 'breaks', label: 'Break Management' },
   { key: 'overtime', label: 'Overtime & Comp-Off' },
   { key: 'verification', label: 'Verification & Geofence' },
+  { key: 'field', label: 'Field & Travel' },
   { key: 'absence', label: 'Absence & Regularization' },
+  { key: 'governance', label: 'Maker-Checker & SLA' },
 ] as const;
 
 export function PolicyRuleEditor({
@@ -58,6 +60,8 @@ export function PolicyRuleEditor({
       : ALL_METHODS,
   );
   const maxPlatformOffline = platformPolicy?.defaultOfflineMaxHours ?? 336;
+  const maxPlatformSelfieRetention = platformPolicy?.maxSelfieRetentionDays ?? 90;
+  const VERIFICATION_FACTOR_OPTIONS = ['GPS', 'QR', 'SELFIE', 'DEVICE_TRUST', 'NETWORK', 'BIOMETRIC'] as const;
 
   const breakCategories: any[] = Array.isArray(rules.breakCategories) ? rules.breakCategories : [];
   const lateDeduction = rules.lateDeduction || {};
@@ -977,6 +981,18 @@ export function PolicyRuleEditor({
               </select>
             </div>
             <div>
+              <label htmlFor="pol-geo-tol" className="block font-medium mb-1">Boundary Tolerance (0–250m)</label>
+              <Input
+                id="pol-geo-tol"
+                type="number"
+                min={0}
+                max={250}
+                disabled={disabled}
+                value={rules.geofenceBoundaryToleranceMeters ?? 0}
+                onChange={(e) => setField('geofenceBoundaryToleranceMeters', Number(e.target.value))}
+              />
+            </div>
+            <div>
               <label htmlFor="pol-gps-acc" className="block font-medium mb-1">Max GPS Accuracy (m)</label>
               <Input
                 id="pol-gps-acc"
@@ -1026,41 +1042,375 @@ export function PolicyRuleEditor({
               />
               <span>Allow Offline Check-In Sync</span>
             </label>
+            <div>
+              <label htmlFor="pol-checkout-policy" className="block font-medium mb-1">Check-Out Verification Policy</label>
+              <select
+                id="pol-checkout-policy"
+                disabled={disabled}
+                value={rules.checkOutVerificationPolicy || 'GPS_ONLY'}
+                onChange={(e) => setField('checkOutVerificationPolicy', e.target.value)}
+                className="w-full h-9 rounded-md border border-border bg-input px-2 text-xs"
+              >
+                <option value="GPS_ONLY">GPS / Geofence Check Only</option>
+                <option value="INHERIT">Same Full Rules as Check-In</option>
+                <option value="CUSTOM">Custom Check-Out Mode Combos</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="pol-gps-age" className="block font-medium mb-1">Max GPS Fix Age (sec)</label>
+              <Input
+                id="pol-gps-age"
+                type="number"
+                min={30}
+                max={3600}
+                disabled={disabled}
+                value={rules.gpsMaxAgeSeconds ?? 900}
+                onChange={(e) => setField('gpsMaxAgeSeconds', Number(e.target.value))}
+              />
+            </div>
+            <div>
+              <label htmlFor="pol-mock-loc" className="block font-medium mb-1">Mock GPS / Spoof Policy</label>
+              <select
+                id="pol-mock-loc"
+                disabled={disabled}
+                value={rules.mockLocationPolicy || 'FLAG_REVIEW'}
+                onChange={(e) => setField('mockLocationPolicy', e.target.value)}
+                className="w-full h-9 rounded-md border border-border bg-input px-2 text-xs"
+              >
+                <option value="ALLOW_LOG">Allow & Log Signal</option>
+                <option value="WARN">Warn Only</option>
+                <option value="REQUIRE_ADDITIONAL_VERIFICATION">Require Extra Factor (QR / Selfie)</option>
+                <option value="FLAG_REVIEW">Hold for Review</option>
+                <option value="BLOCK">Block Punch</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 border-t border-border pt-3">
+            <div>
+              <label htmlFor="pol-dev-trust" className="block font-medium mb-1">Device Trust Policy</label>
+              <select
+                id="pol-dev-trust"
+                disabled={disabled}
+                value={rules.deviceTrustMode || 'OFF'}
+                onChange={(e) => setField('deviceTrustMode', e.target.value)}
+                className="w-full h-9 rounded-md border border-border bg-input px-2 text-xs"
+              >
+                <option value="OFF">Off</option>
+                <option value="OPTIONAL_REGISTER">Optional Register (Log Device)</option>
+                <option value="REQUIRED_EXISTING">Require Registered Device</option>
+                <option value="REQUIRE_APPROVAL">Require Approved Device</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="pol-max-dev" className="block font-medium mb-1">Max Trusted Devices / Employee</label>
+              <Input
+                id="pol-max-dev"
+                type="number"
+                min={1}
+                max={20}
+                disabled={disabled}
+                value={rules.maxRegisteredDevicesPerEmployee ?? 3}
+                onChange={(e) => setField('maxRegisteredDevicesPerEmployee', Number(e.target.value))}
+              />
+            </div>
+            <div>
+              <label htmlFor="pol-dev-exp" className="block font-medium mb-1">Device Trust Expiry (days, empty = never)</label>
+              <Input
+                id="pol-dev-exp"
+                type="number"
+                min={1}
+                max={365}
+                disabled={disabled}
+                placeholder="Never expires"
+                value={rules.deviceTrustExpiryDays ?? ''}
+                onChange={(e) => setField('deviceTrustExpiryDays', e.target.value ? Number(e.target.value) : null)}
+              />
+            </div>
+            <label className="inline-flex items-center gap-2 self-end pb-2 cursor-pointer">
+              <input
+                type="checkbox"
+                disabled={disabled}
+                checked={Boolean(rules.requireApprovalForNewDevice)}
+                onChange={(e) => setField('requireApprovalForNewDevice', e.target.checked)}
+              />
+              <span>Require Admin Approval for New Devices</span>
+            </label>
+
+            <div>
+              <label htmlFor="pol-net-mode" className="block font-medium mb-1">Office Network / IP CIDR Check</label>
+              <select
+                id="pol-net-mode"
+                disabled={disabled}
+                value={rules.networkVerificationMode || 'OFF'}
+                onChange={(e) => setField('networkVerificationMode', e.target.value)}
+                className="w-full h-9 rounded-md border border-border bg-input px-2 text-xs"
+              >
+                <option value="OFF">Off</option>
+                <option value="OPTIONAL">Optional Signal</option>
+                <option value="REQUIRED_ON_SITE">Required On-Site</option>
+                <option value="REQUIRED_ALL">Required Always</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="pol-net-fail" className="block font-medium mb-1">Outside Network / VPN Policy</label>
+              <select
+                id="pol-net-fail"
+                disabled={disabled}
+                value={rules.networkFailurePolicy || 'REQUIRE_ADDITIONAL_VERIFICATION'}
+                onChange={(e) => setField('networkFailurePolicy', e.target.value)}
+                className="w-full h-9 rounded-md border border-border bg-input px-2 text-xs"
+              >
+                <option value="ALLOW_LOG">Allow & Log</option>
+                <option value="WARN">Warn Only</option>
+                <option value="REQUIRE_ADDITIONAL_VERIFICATION">Require QR / Selfie Step-Up</option>
+                <option value="FLAG_REVIEW">Hold for Review</option>
+                <option value="BLOCK">Block Punch</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="pol-net-cidrs" className="block font-medium mb-1">Allowed IPv4 / IPv6 CIDRs (comma separated)</label>
+              <Input
+                id="pol-net-cidrs"
+                disabled={disabled}
+                placeholder="203.0.113.0/24, 10.20.0.0/16"
+                value={Array.isArray(rules.allowedNetworkCidrs) ? rules.allowedNetworkCidrs.join(', ') : ''}
+                onChange={(e) =>
+                  setField(
+                    'allowedNetworkCidrs',
+                    e.target.value
+                      .split(/[\s,]+/)
+                      .map((x) => x.trim())
+                      .filter(Boolean),
+                  )
+                }
+              />
+            </div>
+
+            <div>
+              <label htmlFor="pol-liveness" className="block font-medium mb-1">Liveness & Challenge Mode</label>
+              <select
+                id="pol-liveness"
+                disabled={disabled}
+                value={rules.livenessMode || 'OFF'}
+                onChange={(e) => setField('livenessMode', e.target.value)}
+                className="w-full h-9 rounded-md border border-border bg-input px-2 text-xs"
+              >
+                <option value="OFF">Off (Challenge Optional)</option>
+                <option value="RANDOMIZED_PROMPT">Randomized Prompt (On-Device / Human)</option>
+                <option value="PROVIDER">External Liveness Provider (If Configured)</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="pol-selfie-ret" className="block font-medium mb-1">
+                Selfie Retention Days (max {maxPlatformSelfieRetention}d)
+              </label>
+              <Input
+                id="pol-selfie-ret"
+                type="number"
+                min={1}
+                max={maxPlatformSelfieRetention}
+                disabled={disabled}
+                value={Math.min(maxPlatformSelfieRetention, rules.selfieRetentionDays ?? 30)}
+                onChange={(e) => setField('selfieRetentionDays', Number(e.target.value))}
+              />
+            </div>
+            <div className="flex flex-col justify-end gap-1.5 pb-1">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={disabled}
+                  checked={Boolean(rules.selfieChallengeRequired)}
+                  onChange={(e) => setField('selfieChallengeRequired', e.target.checked)}
+                />
+                <span>Require Fresh Capture Challenge</span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={disabled}
+                  checked={Boolean(rules.selfieRequireLiveCapture)}
+                  onChange={(e) => setField('selfieRequireLiveCapture', e.target.checked)}
+                />
+                <span>Disallow Gallery File Uploads</span>
+              </label>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 border-t border-border pt-3">
+            <div>
+              <label htmlFor="pol-risk-low-max" className="block font-medium mb-1">Low Risk Max Score (&le;)</label>
+              <Input
+                id="pol-risk-low-max"
+                type="number"
+                min={1}
+                max={80}
+                disabled={disabled}
+                value={rules.riskPolicy?.lowMaxScore ?? 19}
+                onChange={(e) => setNested('riskPolicy', 'lowMaxScore', Number(e.target.value))}
+              />
+            </div>
+            <div>
+              <label htmlFor="pol-risk-med-max" className="block font-medium mb-1">Medium Risk Max Score (&le;)</label>
+              <Input
+                id="pol-risk-med-max"
+                type="number"
+                min={5}
+                max={90}
+                disabled={disabled}
+                value={rules.riskPolicy?.mediumMaxScore ?? 44}
+                onChange={(e) => setNested('riskPolicy', 'mediumMaxScore', Number(e.target.value))}
+              />
+            </div>
+            <div>
+              <label htmlFor="pol-risk-high-max" className="block font-medium mb-1">High Risk Max Score (&le;)</label>
+              <Input
+                id="pol-risk-high-max"
+                type="number"
+                min={10}
+                max={99}
+                disabled={disabled}
+                value={rules.riskPolicy?.highMaxScore ?? 69}
+                onChange={(e) => setNested('riskPolicy', 'highMaxScore', Number(e.target.value))}
+              />
+            </div>
+            <div>
+              <label htmlFor="pol-risk-med-act" className="block font-medium mb-1">Medium Risk Action</label>
+              <select
+                id="pol-risk-med-act"
+                disabled={disabled}
+                value={rules.riskPolicy?.mediumAction || 'WARN_EMPLOYEE'}
+                onChange={(e) => setNested('riskPolicy', 'mediumAction', e.target.value)}
+                className="w-full h-9 rounded-md border border-border bg-input px-2 text-xs"
+              >
+                <option value="PERMIT_AND_LOG">Permit & Log</option>
+                <option value="WARN_EMPLOYEE">Warn Employee</option>
+                <option value="REQUIRE_ADDITIONAL_VERIFICATION">Step-Up Verification</option>
+                <option value="FLAG_FOR_REVIEW">Flag for Review</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="pol-risk-high-act" className="block font-medium mb-1">High Risk Action</label>
+              <select
+                id="pol-risk-high-act"
+                disabled={disabled}
+                value={rules.riskPolicy?.highAction || 'FLAG_FOR_REVIEW'}
+                onChange={(e) => setNested('riskPolicy', 'highAction', e.target.value)}
+                className="w-full h-9 rounded-md border border-border bg-input px-2 text-xs"
+              >
+                <option value="WARN_EMPLOYEE">Warn Employee</option>
+                <option value="REQUIRE_ADDITIONAL_VERIFICATION">Step-Up Verification</option>
+                <option value="FLAG_FOR_REVIEW">Flag for Review</option>
+                <option value="BLOCK_BY_POLICY">Block by Policy</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="pol-risk-crit-act" className="block font-medium mb-1">Critical Risk Action</label>
+              <select
+                id="pol-risk-crit-act"
+                disabled={disabled}
+                value={rules.riskPolicy?.criticalAction || 'FLAG_FOR_REVIEW'}
+                onChange={(e) => setNested('riskPolicy', 'criticalAction', e.target.value)}
+                className="w-full h-9 rounded-md border border-border bg-input px-2 text-xs"
+              >
+                <option value="FLAG_FOR_REVIEW">Flag for Review</option>
+                <option value="REQUIRE_ADDITIONAL_VERIFICATION">Step-Up Verification</option>
+                <option value="BLOCK_BY_POLICY">Block by Policy</option>
+              </select>
+            </div>
           </div>
 
           <div className="space-y-2 border-t border-border pt-3">
-            <span className="block font-medium">Multi-Factor Combination Rules (e.g. Field: GPS + SELFIE)</span>
+            <span className="block font-medium">Multi-Factor AND / OR Verification Combinations per Work Mode</span>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
               {WORK_MODES.map((m) => {
-                const modeCombos = combos[m] || [];
-                const activeComboStr = modeCombos.map((c) => c.join('+')).join(', ');
+                const modeCombos: string[][] = Array.isArray(combos[m]) ? combos[m] : [];
+                const activeComboStr = modeCombos.map((c) => c.join(' + ')).join('  OR  ');
                 return (
-                  <div key={m} className="rounded border border-border p-2 flex flex-col gap-1.5">
-                    <div className="flex items-center justify-between">
+                  <div key={m} className="rounded border border-border p-2.5 flex flex-col gap-2">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="font-medium">{m}</span>
-                      <span className="text-[11px] font-mono text-muted-foreground">{activeComboStr || 'Any enabled'}</span>
+                      <span className="text-[11px] font-mono text-muted-foreground">{activeComboStr || 'Mode defaults'}</span>
                     </div>
                     {!disabled && (
-                      <div className="flex flex-wrap gap-1">
-                        {[
-                          { label: 'Clear', val: [] as string[][] },
-                          { label: 'GPS + Selfie', val: [['GPS', 'SELFIE']] },
-                          { label: 'QR + GPS', val: [['QR', 'GPS']] },
-                          { label: 'GPS or QR', val: [['GPS'], ['QR']] },
-                        ].map((preset) => (
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap gap-1">
+                          {[
+                            { label: 'Clear', val: [] as string[][] },
+                            { label: 'GPS + Selfie', val: [['GPS', 'SELFIE']] },
+                            { label: 'QR + GPS', val: [['QR', 'GPS']] },
+                            { label: 'GPS or QR', val: [['GPS'], ['QR']] },
+                            { label: 'Network or QR+GPS', val: [['NETWORK'], ['QR', 'GPS']] },
+                          ].map((preset) => (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              onClick={() => {
+                                const next = { ...combos };
+                                if (preset.val.length === 0) delete next[m];
+                                else next[m] = preset.val;
+                                setField('verificationCombinations', next);
+                              }}
+                              className="px-2 py-0.5 rounded border border-border text-[10px] hover:bg-muted"
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
                           <button
-                            key={preset.label}
                             type="button"
                             onClick={() => {
-                              const next = { ...combos };
-                              if (preset.val.length === 0) delete next[m];
-                              else next[m] = preset.val;
+                              const next = { ...combos, [m]: [...modeCombos, ['GPS']] };
                               setField('verificationCombinations', next);
                             }}
-                            className="px-2 py-0.5 rounded border border-border text-[10px] hover:bg-muted"
+                            className="px-2 py-0.5 rounded border border-border text-[10px] hover:bg-muted inline-flex items-center gap-0.5"
                           >
-                            {preset.label}
+                            <Plus className="w-2.5 h-2.5" /> Add OR Group
                           </button>
+                        </div>
+                        {modeCombos.map((group, gIdx) => (
+                          <div key={`${m}-grp-${gIdx}`} className="flex flex-wrap items-center gap-1 rounded bg-muted/30 p-1.5">
+                            <span className="text-[10px] font-mono text-muted-foreground mr-1">
+                              {gIdx === 0 ? 'IF' : 'OR'}
+                            </span>
+                            {VERIFICATION_FACTOR_OPTIONS.map((factor) => {
+                              const checked = group.includes(factor);
+                              return (
+                                <button
+                                  key={factor}
+                                  type="button"
+                                  onClick={() => {
+                                    const updatedGroup = checked ? group.filter((x) => x !== factor) : [...group, factor];
+                                    const updatedMode = modeCombos
+                                      .map((g, i) => (i === gIdx ? updatedGroup : g))
+                                      .filter((g) => g.length > 0);
+                                    const next = { ...combos };
+                                    if (updatedMode.length === 0) delete next[m];
+                                    else next[m] = updatedMode;
+                                    setField('verificationCombinations', next);
+                                  }}
+                                  className={`px-1.5 py-0.5 rounded text-[10px] border ${
+                                    checked ? 'bg-foreground text-background border-foreground' : 'border-border text-muted-foreground'
+                                  }`}
+                                >
+                                  {factor}
+                                </button>
+                              );
+                            })}
+                            <button
+                              type="button"
+                              aria-label={`Remove OR group ${gIdx + 1}`}
+                              onClick={() => {
+                                const updatedMode = modeCombos.filter((_, i) => i !== gIdx);
+                                const next = { ...combos };
+                                if (updatedMode.length === 0) delete next[m];
+                                else next[m] = updatedMode;
+                                setField('verificationCombinations', next);
+                              }}
+                              className="ml-auto text-destructive p-0.5"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
                         ))}
                       </div>
                     )}
@@ -1189,6 +1539,344 @@ export function PolicyRuleEditor({
               <span>Require Approval Workflow for Regularizations</span>
             </label>
           </div>
+        </fieldset>
+      )}
+
+      {section === 'governance' && (
+        <fieldset className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+          <div className="md:col-span-3 flex flex-wrap gap-5 pb-2 border-b border-border">
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                disabled={disabled}
+                checked={rules.makerChecker?.enabled !== false}
+                onChange={(e) => setNested('makerChecker', 'enabled', e.target.checked)}
+              />
+              <span className="font-medium">Enable Maker-Checker Governance</span>
+            </label>
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                disabled={disabled}
+                checked={rules.makerChecker?.blockSelfApproval !== false}
+                onChange={(e) => setNested('makerChecker', 'blockSelfApproval', e.target.checked)}
+              />
+              <span>Block Self-Approval (Maker ≠ Checker)</span>
+            </label>
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                disabled={disabled}
+                checked={Boolean(rules.makerChecker?.manualEntryRequiresApproval)}
+                onChange={(e) => setNested('makerChecker', 'manualEntryRequiresApproval', e.target.checked)}
+              />
+              <span>Manual Adjustments Require Approval</span>
+            </label>
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                disabled={disabled}
+                checked={Boolean(rules.makerChecker?.bulkActionRequiresApproval)}
+                onChange={(e) => setNested('makerChecker', 'bulkActionRequiresApproval', e.target.checked)}
+              />
+              <span>All Bulk Operations Require Approval</span>
+            </label>
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                disabled={disabled}
+                checked={Boolean(rules.makerChecker?.importRequiresApproval)}
+                onChange={(e) => setNested('makerChecker', 'importRequiresApproval', e.target.checked)}
+              />
+              <span>All File Imports Require Approval</span>
+            </label>
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                disabled={disabled}
+                checked={Boolean(rules.makerChecker?.requireReasonForManualAndBulk)}
+                onChange={(e) => setNested('makerChecker', 'requireReasonForManualAndBulk', e.target.checked)}
+              />
+              <span>Mandate Audit Reason on Manual/Bulk Edits</span>
+            </label>
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                disabled={disabled}
+                checked={Boolean(rules.makerChecker?.requireEvidenceForDisputes)}
+                onChange={(e) => setNested('makerChecker', 'requireEvidenceForDisputes', e.target.checked)}
+              />
+              <span>Mandate Proof Attachment on Disputes</span>
+            </label>
+          </div>
+
+          <div>
+            <label htmlFor="mc-hist-days" className="block font-medium mb-1">Historical Edit Approval Threshold (days)</label>
+            <Input
+              id="mc-hist-days"
+              type="number"
+              min={1}
+              max={3650}
+              disabled={disabled}
+              placeholder="No threshold"
+              value={rules.makerChecker?.historicalCorrectionRequiresApprovalDays ?? ''}
+              onChange={(e) =>
+                setNested(
+                  'makerChecker',
+                  'historicalCorrectionRequiresApprovalDays',
+                  e.target.value !== '' ? Number(e.target.value) : null,
+                )
+              }
+            />
+          </div>
+          <div>
+            <label htmlFor="mc-bulk-rows" className="block font-medium mb-1">Bulk Record Approval Threshold</label>
+            <Input
+              id="mc-bulk-rows"
+              type="number"
+              min={1}
+              max={5000}
+              disabled={disabled}
+              placeholder="No threshold"
+              value={rules.makerChecker?.bulkThresholdRecords ?? ''}
+              onChange={(e) =>
+                setNested('makerChecker', 'bulkThresholdRecords', e.target.value !== '' ? Number(e.target.value) : null)
+              }
+            />
+          </div>
+          <div>
+            <label htmlFor="mc-bulk-emps" className="block font-medium mb-1">Bulk Employee Approval Threshold</label>
+            <Input
+              id="mc-bulk-emps"
+              type="number"
+              min={1}
+              max={2000}
+              disabled={disabled}
+              placeholder="No threshold"
+              value={rules.makerChecker?.bulkThresholdEmployees ?? ''}
+              onChange={(e) =>
+                setNested('makerChecker', 'bulkThresholdEmployees', e.target.value !== '' ? Number(e.target.value) : null)
+              }
+            />
+          </div>
+          <div>
+            <label htmlFor="mc-import-rows" className="block font-medium mb-1">Import Row Approval Threshold</label>
+            <Input
+              id="mc-import-rows"
+              type="number"
+              min={1}
+              max={10000}
+              disabled={disabled}
+              placeholder="No threshold"
+              value={rules.makerChecker?.importThresholdRows ?? ''}
+              onChange={(e) =>
+                setNested('makerChecker', 'importThresholdRows', e.target.value !== '' ? Number(e.target.value) : null)
+              }
+            />
+          </div>
+          <div>
+            <label htmlFor="mc-work-delta" className="block font-medium mb-1">Working-Minute Delta Threshold</label>
+            <Input
+              id="mc-work-delta"
+              type="number"
+              min={1}
+              max={1440}
+              disabled={disabled}
+              placeholder="Any change"
+              value={rules.makerChecker?.workMinutesDeltaApprovalThreshold ?? ''}
+              onChange={(e) =>
+                setNested(
+                  'makerChecker',
+                  'workMinutesDeltaApprovalThreshold',
+                  e.target.value !== '' ? Number(e.target.value) : null,
+                )
+              }
+            />
+          </div>
+          <div>
+            <label htmlFor="mc-sla-due" className="block font-medium mb-1">Approval SLA Deadline (hours)</label>
+            <Input
+              id="mc-sla-due"
+              type="number"
+              min={1}
+              max={720}
+              disabled={disabled}
+              value={rules.makerChecker?.slaDeadlineHours ?? 48}
+              onChange={(e) => setNested('makerChecker', 'slaDeadlineHours', Number(e.target.value) || 48)}
+            />
+          </div>
+          <div>
+            <label htmlFor="mc-sla-rem" className="block font-medium mb-1">Reminder Lead Window (hours)</label>
+            <Input
+              id="mc-sla-rem"
+              type="number"
+              min={1}
+              max={720}
+              disabled={disabled}
+              value={rules.makerChecker?.slaReminderHours ?? 24}
+              onChange={(e) => setNested('makerChecker', 'slaReminderHours', Number(e.target.value) || 24)}
+            />
+          </div>
+          <div>
+            <label htmlFor="mc-sla-esc" className="block font-medium mb-1">Escalation Window (hours)</label>
+            <Input
+              id="mc-sla-esc"
+              type="number"
+              min={1}
+              max={720}
+              disabled={disabled}
+              value={rules.makerChecker?.slaEscalationHours ?? 72}
+              onChange={(e) => setNested('makerChecker', 'slaEscalationHours', Number(e.target.value) || 72)}
+            />
+          </div>
+          <div>
+            <label htmlFor="mc-esc-target" className="block font-medium mb-1">Escalation Target</label>
+            <select
+              id="mc-esc-target"
+              disabled={disabled}
+              value={rules.makerChecker?.escalationTarget || 'HR_ADMIN'}
+              onChange={(e) => setNested('makerChecker', 'escalationTarget', e.target.value)}
+              className="w-full h-9 rounded-md border border-input bg-background px-2 text-xs"
+            >
+              <option value="MANAGERS_MANAGER">Manager&apos;s Manager</option>
+              <option value="DEPARTMENT_HEAD">Department Head</option>
+              <option value="HR_ADMIN">HR Operations Admin</option>
+              <option value="WORKSPACE_OWNER">Workspace Owner</option>
+            </select>
+          </div>
+        </fieldset>
+      )}
+
+      {section === 'field' && (
+        <fieldset className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs pt-2 border-t border-border">
+          <legend className="text-xs font-semibold text-foreground px-1">
+            Field Workforce, Travel Pay &amp; Remote Privacy Rules
+          </legend>
+          <div>
+            <label htmlFor="fp-travel-mode" className="block font-medium mb-1">Travel time payability</label>
+            <select
+              id="fp-travel-mode"
+              disabled={disabled}
+              value={rules.fieldPolicy?.travelTimePayableMode || 'BETWEEN_SITES_ONLY'}
+              onChange={(e) => setNested('fieldPolicy', 'travelTimePayableMode', e.target.value)}
+              className="w-full h-9 rounded-md border border-input bg-background px-2 text-xs"
+            >
+              <option value="BETWEEN_SITES_ONLY">Between client/project sites only (exclude commute)</option>
+              <option value="ALL_APPROVED">All approved field transit segments</option>
+              <option value="CAPPED_MINUTES">Capped up to daily travel limit</option>
+              <option value="NON_PAYABLE">Non-payable (track separately)</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="fp-max-travel" className="block font-medium mb-1">Daily payable travel cap (minutes)</label>
+            <Input
+              id="fp-max-travel"
+              type="number"
+              min={0}
+              max={720}
+              disabled={disabled}
+              placeholder="180"
+              value={rules.fieldPolicy?.maxDailyTravelMinutes ?? 180}
+              onChange={(e) =>
+                setNested(
+                  'fieldPolicy',
+                  'maxDailyTravelMinutes',
+                  e.target.value !== '' ? Number(e.target.value) : null,
+                )
+              }
+            />
+          </div>
+          <div>
+            <label htmlFor="fp-hybrid-days" className="block font-medium mb-1">Hybrid minimum office days per week</label>
+            <Input
+              id="fp-hybrid-days"
+              type="number"
+              min={0}
+              max={7}
+              disabled={disabled}
+              value={rules.fieldPolicy?.hybridOfficeDaysRequiredPerWeek ?? 2}
+              onChange={(e) =>
+                setNested('fieldPolicy', 'hybridOfficeDaysRequiredPerWeek', Math.max(0, Math.min(7, Number(e.target.value) || 0)))
+              }
+            />
+          </div>
+          <div>
+            <label htmlFor="fp-offline-hours" className="block font-medium mb-1">Offline field sync window (hours)</label>
+            <Input
+              id="fp-offline-hours"
+              type="number"
+              min={1}
+              max={maxPlatformOffline}
+              disabled={disabled}
+              value={rules.fieldPolicy?.offlineFieldMaxAgeHours ?? 72}
+              onChange={(e) =>
+                setNested('fieldPolicy', 'offlineFieldMaxAgeHours', Math.max(1, Math.min(maxPlatformOffline, Number(e.target.value) || 72)))
+              }
+            />
+          </div>
+          <label className="flex items-center gap-2 font-medium">
+            <input
+              type="checkbox"
+              disabled={disabled}
+              checked={rules.fieldPolicy?.autoExcludeCommute !== false}
+              onChange={(e) => setNested('fieldPolicy', 'autoExcludeCommute', e.target.checked)}
+            />
+            Exclude home-to-first-site commute automatically
+          </label>
+          <label className="flex items-center gap-2 font-medium">
+            <input
+              type="checkbox"
+              disabled={disabled}
+              checked={rules.fieldPolicy?.waitingTimePayable !== false}
+              onChange={(e) => setNested('fieldPolicy', 'waitingTimePayable', e.target.checked)}
+            />
+            Count on-site waiting time toward payable hours
+          </label>
+          <label className="flex items-center gap-2 font-medium">
+            <input
+              type="checkbox"
+              disabled={disabled}
+              checked={Boolean(rules.fieldPolicy?.travelOvertimeEligible)}
+              onChange={(e) => setNested('fieldPolicy', 'travelOvertimeEligible', e.target.checked)}
+            />
+            Include payable transit time in overtime thresholds
+          </label>
+          <label className="flex items-center gap-2 font-medium">
+            <input
+              type="checkbox"
+              disabled={disabled}
+              checked={rules.fieldPolicy?.requireVisitOutcomeOnComplete !== false}
+              onChange={(e) => setNested('fieldPolicy', 'requireVisitOutcomeOnComplete', e.target.checked)}
+            />
+            Require outcome or notes when completing client visits
+          </label>
+          <label className="flex items-center gap-2 font-medium">
+            <input
+              type="checkbox"
+              disabled={disabled}
+              checked={Boolean(rules.fieldPolicy?.requireSelfieOnFieldCheckIn)}
+              onChange={(e) => setNested('fieldPolicy', 'requireSelfieOnFieldCheckIn', e.target.checked)}
+            />
+            Require selfie verification on client visit arrival
+          </label>
+          <label className="flex items-center gap-2 font-medium">
+            <input
+              type="checkbox"
+              disabled={disabled}
+              checked={rules.fieldPolicy?.tempGeofenceRequireApproval !== false}
+              onChange={(e) => setNested('fieldPolicy', 'tempGeofenceRequireApproval', e.target.checked)}
+            />
+            Require supervisor approval for employee temp locations
+          </label>
+          <label className="flex items-center gap-2 font-medium md:col-span-2">
+            <input
+              type="checkbox"
+              disabled={disabled}
+              checked={Boolean(rules.fieldPolicy?.remoteTrackingRequired)}
+              onChange={(e) => setNested('fieldPolicy', 'remoteTrackingRequired', e.target.checked)}
+            />
+            Allow continuous tracking while checked in remotely (disabled by default for privacy)
+          </label>
         </fieldset>
       )}
     </div>

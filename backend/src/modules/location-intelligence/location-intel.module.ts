@@ -1,4 +1,4 @@
-import { Module, OnModuleInit, Optional } from '@nestjs/common';
+import { Module, OnModuleInit, Optional, forwardRef } from '@nestjs/common';
 import { HrModule } from '../hr/hr.module';
 import { PlatformIntegrationsModule } from '../integrations/integrations.module';
 import { NotificationRegistryService } from '../notifications/services/notification-registry.service';
@@ -27,7 +27,7 @@ import { TrackingPolicyService } from './services/tracking-policy.service';
  * See docs/product/LOCATION_INTELLIGENCE_REPORT.md.
  */
 @Module({
-  imports: [HrModule, TasksModule, PlatformIntegrationsModule],
+  imports: [forwardRef(() => HrModule), TasksModule, PlatformIntegrationsModule],
   controllers: [LocationIntelController, TaskLocationIntelController, PlatformLocationIntelController],
   providers: [
     LocationAccessService,
@@ -42,7 +42,13 @@ import { TrackingPolicyService } from './services/tracking-policy.service';
     LocationPlatformService,
     LocationRetentionService,
   ],
-  exports: [LocationAccessService, TrackingPolicyService],
+  exports: [
+    LocationAccessService,
+    TrackingPolicyService,
+    LocationAdminService,
+    LocationInsightsService,
+    LocationOperationsService,
+  ],
 })
 export class LocationIntelligenceModule implements OnModuleInit {
   constructor(@Optional() private readonly registry?: NotificationRegistryService) {}

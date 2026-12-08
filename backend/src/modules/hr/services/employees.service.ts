@@ -35,6 +35,33 @@ export class EmployeesService {
     @Optional() private readonly outboxService?: OutboxService,
   ) {}
 
+  async resolveEmployeeForActor(workspaceId: string, userId: string) {
+    if (!userId || !this.prisma?.employee?.findFirst) return null;
+    return this.prisma.employee.findFirst({
+      where: { workspaceId, userId, deletedAt: null, archivedAt: null },
+      select: {
+        id: true,
+        workspaceId: true,
+        userId: true,
+        employeeCode: true,
+        fullName: true,
+        firstName: true,
+        lastName: true,
+        departmentId: true,
+        branchId: true,
+        teamId: true,
+        designationId: true,
+        designation: true,
+        categoryId: true,
+        employmentType: true,
+        workMode: true,
+        workLocation: true,
+        reportingManagerId: true,
+        status: true,
+      },
+    });
+  }
+
   async generateUniqueEmployeeCode(workspaceId: string): Promise<string> {
     const count = await this.prisma.employee.count({ where: { workspaceId } });
     let seq = count + 1;
@@ -77,17 +104,16 @@ export class EmployeesService {
     const scope = await this.authz.getEffectiveScope(actorId, PermissionKey.EMPLOYEES_VIEW, {
       workspaceId,
     });
-    let visibleUserIds: string[] | null = null;
     try {
-      visibleUserIds = await this.getVisibleUserIdsForScope(actorId, workspaceId, scope);
-      if (visibleUserIds && visibleUserIds.length === 0) {
+      const visibleEmpIds = await this.getVisibleEmployeeIdsForScope(actorId, workspaceId, scope);
+      if (visibleEmpIds && visibleEmpIds.length === 0) {
         return [];
       }
 
       const where: any = {
         workspaceId,
         deletedAt: null,
-        ...(visibleUserIds ? { userId: { in: visibleUserIds } } : {}),
+        ...(visibleEmpIds ? { id: { in: visibleEmpIds } } : {}),
       };
       if (query?.status && query.status !== 'ALL') {
         where.status = query.status;
@@ -135,10 +161,10 @@ export class EmployeesService {
           (e) => e.workspaceId === workspaceId && !e.deletedAt,
         );
         if (scope === PermissionScope.NO_ACCESS) return [];
-        const visibleInDev = await this.getVisibleUserIdsForScope(actorId, workspaceId, scope);
+        const visibleInDev = await this.getVisibleEmployeeIdsForScope(actorId, workspaceId, scope);
         if (visibleInDev !== null) {
           const allowedSet = new Set(visibleInDev);
-          list = list.filter((e) => allowedSet.has(e.userId));
+          list = list.filter((e) => allowedSet.has(e.id));
         }
         if (query?.status && query.status !== 'ALL') {
           list = list.filter((e) => e.status === query.status);
@@ -178,6 +204,8 @@ export class EmployeesService {
     if (existing) {
       throw new BadRequestException('An employee profile already exists for this member.');
     }
+
+    await this.entitlements?.assertCapacity?.(workspaceId, 'hrms_employees_max', 1);
 
     const employeeCode = dto.employeeCode || (await this.generateUniqueEmployeeCode(workspaceId));
 
@@ -284,7 +312,7 @@ export class EmployeesService {
     const scope = await this.authz.getEffectiveScope(actorId, PermissionKey.EMPLOYEES_EDIT, {
       workspaceId,
     });
-    const visibleUserIds = await this.getVisibleUserIdsForScope(actorId, workspaceId, scope);
+    const visibleEmpIds = await this.getVisibleEmployeeIdsForScope(actorId, workspaceId, scope);
 
     const employee = await this.prisma.employee.findFirst({
       where: { id: employeeId, workspaceId, deletedAt: null },
@@ -294,7 +322,7 @@ export class EmployeesService {
       throw new NotFoundException('Employee profile not found in this workspace.');
     }
 
-    if (visibleUserIds && (!employee.userId || !visibleUserIds.includes(employee.userId))) {
+    if (visibleEmpIds !== null && !visibleEmpIds.includes(employee.id)) {
       throw new ForbiddenException('You do not have scope authority to edit this employee.');
     }
     let preAncestors: string[] = [];
@@ -445,12 +473,13 @@ export class EmployeesService {
       typeof (this.authz as any).getEffectiveScope === 'function'
         ? await this.authz.getEffectiveScope(actorId, PermissionKey.EMPLOYEES_VIEW, { workspaceId })
         : PermissionScope.NO_ACCESS;
-    const visibleUserIds = await this.getVisibleUserIdsForScope(actorId, workspaceId, scope);
-    assertUserInVisibleScope(
-      visibleUserIds,
-      emp.userId,
-      'You cannot view employee documents outside your authorized reporting or department scope.',
-    );
+    const visibleEmpIds = await this.getVisibleEmployeeIdsForScope(actorId, workspaceId, scope);
+    if (visibleEmpIds !== null && !visibleEmpIds.includes(emp.id)) {
+      throw new ForbiddenException({
+        code: 'EMPLOYEE_SCOPE_FORBIDDEN',
+        message: 'You cannot view employee documents outside your authorized reporting or department scope.',
+      });
+    }
   }
 
   async listEmployeeDocuments(actorId: string, workspaceId: string, employeeId: string) {

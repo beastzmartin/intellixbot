@@ -963,6 +963,76 @@ export default function HrmsEmployeeProfilePage() {
                 ))}
               </div>
 
+              {attendanceSummary.currentPeriodProjection && (
+                <div className="rounded-lg border border-border bg-muted/20 p-4 space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="font-semibold text-foreground">
+                        Current Cycle Projection ({attendanceSummary.currentPeriodProjection.periodKey})
+                      </span>
+                      <span className="ml-2 rounded border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                        {attendanceSummary.currentPeriodProjection.closingStatus}
+                        {attendanceSummary.currentPeriodProjection.snapshotLocked ? ' · LOCKED' : ''}
+                      </span>
+                    </div>
+                    <span className="font-mono text-[11px] text-muted-foreground">
+                      Basis: {String(attendanceSummary.currentPeriodProjection.lopDayBasis || '').replace(/_/g, ' ')}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                    <div>
+                      <p className="text-muted-foreground">Payable / LOP</p>
+                      <p className="font-mono font-semibold text-foreground tabular-nums">
+                        {attendanceSummary.currentPeriodProjection.payableDays}d / {attendanceSummary.currentPeriodProjection.lopDays}d
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-muted-foreground">Late deduction</p>
+                      <p className="font-mono font-medium tabular-nums">
+                        {attendanceSummary.currentPeriodProjection.lateDeductionDays ?? 0}d
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-muted-foreground">OT (WD / WK / HL / NG)</p>
+                      <p className="font-mono font-medium tabular-nums">
+                        {Math.round(((attendanceSummary.currentPeriodProjection.overtimeBreakdown?.weekdayMinutes ?? 0) / 60) * 10) / 10} /{' '}
+                        {Math.round(((attendanceSummary.currentPeriodProjection.overtimeBreakdown?.weekendMinutes ?? 0) / 60) * 10) / 10} /{' '}
+                        {Math.round(((attendanceSummary.currentPeriodProjection.overtimeBreakdown?.holidayMinutes ?? 0) / 60) * 10) / 10} /{' '}
+                        {Math.round(((attendanceSummary.currentPeriodProjection.overtimeBreakdown?.nightMinutes ?? 0) / 60) * 10) / 10}h
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-muted-foreground">Shift / night / field allow.</p>
+                      <p className="font-mono font-medium tabular-nums">
+                        {Number(attendanceSummary.currentPeriodProjection.allowances?.totalAmount ?? 0).toLocaleString()}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-muted-foreground">Comp-Off FIFO active</p>
+                      <p className="font-mono font-medium tabular-nums">
+                        {attendanceSummary.compOffSummary?.activeDays ?? 0}d
+                        {attendanceSummary.compOffSummary?.nextExpiryDate ? (
+                          <span className="ml-1 text-[10px] text-muted-foreground">
+                            (exp {attendanceSummary.compOffSummary.nextExpiryDate})
+                          </span>
+                        ) : null}
+                      </p>
+                    </div>
+                  </div>
+                  {attendanceSummary.taskUtilizationSummary && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5 text-[11px] text-muted-foreground">
+                      <span>
+                        Advisory Task Utilization ({attendanceSummary.taskUtilizationSummary.periodKey}):{' '}
+                        {attendanceSummary.taskUtilizationSummary.taskTimeEnabled
+                          ? `${Math.round((attendanceSummary.taskUtilizationSummary.loggedTaskMinutes / 60) * 10) / 10}h logged vs ${Math.round((attendanceSummary.taskUtilizationSummary.attendanceWorkMinutes / 60) * 10) / 10}h attended (${attendanceSummary.taskUtilizationSummary.utilizationPct}%)`
+                          : 'Tasks & Time Tracking module not subscribed'}
+                      </span>
+                      <span className="font-mono uppercase">Payroll impact: NONE</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {attendanceSummary.currentPeriod && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/20 px-4 py-2.5 text-xs">
                   <span className="text-muted-foreground">

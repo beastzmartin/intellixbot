@@ -11,10 +11,15 @@ import { PrismaService } from '../../../core/database/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 import { OutboxService } from '../../events/services/outbox.service';
 import { dateKeyToUtcDate, eachDateKey, formatDateKeyInTz } from '../../hrms/domain/workforce-calculator';
+import { evaluateCompOffLotsFifo } from '../../hrms/domain/hrms-attendance-integration.domain';
 import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
-import { EntitlementsService } from '../../saas/core/entitlements.service';
+import {
+  DEVICE_TRUST_FLOOR_RANK,
+  DeviceTrustFloorMode,
+  EntitlementsService,
+} from '../../saas/core/entitlements.service';
 import { ATTENDANCE_PLATFORM_METHODS } from '../../saas/platform/platform.dto';
 import {
   ATTENDANCE_POLICY_TEMPLATES,
@@ -152,7 +157,7 @@ export class AttendancePoliciesService {
   ) {
     await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_VIEW, { workspaceId });
     if (this.entitlements) {
-      await this.entitlements.assertAttendanceAccess(workspaceId, 'READ');
+      await this.entitlements.assertAttendanceAccess(workspaceId, 'READ', 'attendance_policies');
     }
     await this.ensureDefaultPolicyForWorkspace(workspaceId, actorId);
 
@@ -377,15 +382,24 @@ export class AttendancePoliciesService {
         errors,
       });
     }
-    const platformPolicy = this.entitlements
-      ? await this.entitlements.getAttendancePlatformPolicy().catch(() => null)
-      : null;
+    const effLimits =
+      typeof (this.entitlements as any)?.getEffectiveAttendanceLimits === 'function'
+        ? await this.entitlements!.getEffectiveAttendanceLimits(workspaceId).catch(() => null)
+        : null;
+    const platformPolicy =
+      effLimits?.platformPolicy ??
+      (typeof (this.entitlements as any)?.getAttendancePlatformPolicy === 'function'
+        ? await this.entitlements!.getAttendancePlatformPolicy().catch(() => null)
+        : null);
     if (platformPolicy) {
+      const wsBlocked = new Set((effLimits?.restrictions?.disallowedMethods || []).map((m: string) => String(m).toUpperCase()));
       const platformAllowed = new Set(
         (Array.isArray(platformPolicy.allowedMethods) && platformPolicy.allowedMethods.length
           ? platformPolicy.allowedMethods
           : [...ATTENDANCE_PLATFORM_METHODS]
-        ).map((m) => String(m).toUpperCase()),
+        )
+          .map((m) => String(m).toUpperCase())
+          .filter((m) => !wsBlocked.has(m)),
       );
       const disallowed = (rules.allowedMethods || []).filter((m) => !platformAllowed.has(String(m).toUpperCase()));
       if (disallowed.length > 0) {
@@ -395,11 +409,66 @@ export class AttendancePoliciesService {
           disallowedMethods: disallowed,
         });
       }
-      if (platformPolicy.defaultOfflineMaxHours && rules.offlineMaxAgeHours > platformPolicy.defaultOfflineMaxHours) {
+      const maxOffline = effLimits?.offlineMaxHours ?? platformPolicy.defaultOfflineMaxHours;
+      if (maxOffline && rules.offlineMaxAgeHours > maxOffline) {
         throw new BadRequestException({
           code: 'OFFLINE_WINDOW_EXCEEDS_PLATFORM_MAX',
-          message: `Offline sync max age (${rules.offlineMaxAgeHours}h) cannot exceed platform limit (${platformPolicy.defaultOfflineMaxHours}h).`,
+          message: `Offline sync max age (${rules.offlineMaxAgeHours}h) cannot exceed platform limit (${maxOffline}h).`,
         });
+      }
+      const maxSelfieRet = effLimits?.selfieRetentionDaysMax ?? platformPolicy.maxSelfieRetentionDays;
+      if (maxSelfieRet && rules.selfieRetentionDays != null && rules.selfieRetentionDays > maxSelfieRet) {
+        throw new BadRequestException({
+          code: 'SELFIE_RETENTION_EXCEEDS_PLATFORM_MAX',
+          message: `Selfie retention duration (${rules.selfieRetentionDays}d) cannot exceed platform maximum (${maxSelfieRet}d).`,
+        });
+      }
+      const maxDevices = effLimits?.trustedDevicesPerEmployeeMax ?? (platformPolicy as any).maxTrustedDevicesPerEmployee;
+      if (maxDevices && (rules as any).maxRegisteredDevicesPerEmployee > maxDevices) {
+        throw new BadRequestException({
+          code: 'DEVICE_LIMIT_EXCEEDS_PLATFORM_MAX',
+          message: `Max registered trusted devices per employee (${(rules as any).maxRegisteredDevicesPerEmployee}) exceeds ceiling (${maxDevices}).`,
+        });
+      }
+      if (((platformPolicy as any).enforceMockLocationBlock || effLimits?.restrictions?.forceMockLocationBlock) && rules.mockLocationPolicy && rules.mockLocationPolicy !== 'BLOCK') {
+        throw new BadRequestException({
+          code: 'MOCK_LOCATION_POLICY_LOCKED_BY_PLATFORM',
+          message: 'Blocking mocked GPS locations is mandatory under current Platform security policy.',
+        });
+      }
+      const dtFloor = ((effLimits?.restrictions?.minDeviceTrustMode || (platformPolicy as any).minDeviceTrustMode || 'OFF') as DeviceTrustFloorMode);
+      if (rules.deviceTrustMode) {
+        const reqRank = DEVICE_TRUST_FLOOR_RANK[rules.deviceTrustMode as DeviceTrustFloorMode] ?? 0;
+        const floorRank = DEVICE_TRUST_FLOOR_RANK[dtFloor] ?? 0;
+        if (reqRank < floorRank) {
+          throw new BadRequestException({
+            code: 'DEVICE_TRUST_FLOOR_VIOLATION',
+            message: `Device trust mode "${rules.deviceTrustMode}" cannot be weaker than platform floor "${dtFloor}".`,
+          });
+        }
+      }
+      if ((platformPolicy as any).requireSelfieChallenge && rules.selfieChallengeRequired === false) {
+        throw new BadRequestException({
+          code: 'SELFIE_CHALLENGE_LOCKED_BY_PLATFORM',
+          message: 'Live selfie capture challenge is mandatory under Platform security policy.',
+        });
+      }
+      // Also verify that mandatory verificationCombinations cannot rely solely on restricted methods
+      for (const [mode, combos] of Object.entries(rules.verificationCombinations || {})) {
+        for (const combo of combos || []) {
+          const disallowedInCombo = combo.filter((f) => {
+            const up = String(f).toUpperCase();
+            if (['NETWORK', 'DEVICE_TRUST'].includes(up)) return false;
+            const mapped = up === 'BIOMETRIC' ? 'BIOMETRIC_WEBHOOK' : up;
+            return !platformAllowed.has(mapped) && !platformAllowed.has(up);
+          });
+          if (disallowedInCombo.length > 0) {
+            throw new BadRequestException({
+              code: 'METHOD_DISALLOWED_BY_PLATFORM',
+              message: `Verification combination for ${mode} includes platform-restricted method(s): ${disallowedInCombo.join(', ')}.`,
+            });
+          }
+        }
       }
     }
   }
@@ -407,7 +476,10 @@ export class AttendancePoliciesService {
   async createPolicy(actorId: string, workspaceId: string, dto: CreateAttendancePolicyDto) {
     await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
     if (this.entitlements) {
-      await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE');
+      await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE', 'attendance_policies');
+      if (typeof (this.entitlements as any).assertCapacity === 'function') {
+        await (this.entitlements as any).assertCapacity(workspaceId, 'attendance_policies_max', 1);
+      }
     }
     const normalizedCode = dto.code.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '_');
     const tpl = dto.templateKey ? ATTENDANCE_POLICY_TEMPLATES.find((t) => t.key === dto.templateKey) : undefined;
@@ -1112,7 +1184,15 @@ export class AttendancePoliciesService {
       },
     });
     if (!emp) {
-      return { employee: null, effectivePolicy: null, shift: null, allowances: null };
+      return {
+        workspaceTimezone: null,
+        employee: null,
+        effectivePolicy: null,
+        policyMeta: null,
+        authorizedLocations: [],
+        shift: null,
+        allowances: null,
+      };
     }
 
     const wsMeta = await this.reconciliation.getWorkspaceMeta(workspaceId);
@@ -1122,7 +1202,7 @@ export class AttendancePoliciesService {
     const monthStart = dateKeyToUtcDate(`${todayKey.slice(0, 7)}-01`);
     const weekAgo = new Date(todayUtc.getTime() - 6 * 86_400_000);
 
-    const [policy, shiftRes, monthRecords, monthRegCount, todayBreaks, compOffLedgers] = await Promise.all([
+    const [policy, shiftRes, monthRecords, monthRegCount, todayBreaks, compOffLedgers, workspaceLocations] = await Promise.all([
       this.reconciliation.resolveEffectivePolicyForEmployee(workspaceId, emp, todayUtc, wsMeta),
       this.reconciliation.resolveEffectiveShift(workspaceId, emp, todayKey, wsMeta),
       this.prisma.attendanceRecord.findMany({
@@ -1152,13 +1232,60 @@ export class AttendancePoliciesService {
           where: {
             workspaceId,
             employeeId: emp.id,
-            entryType: 'COMP_OFF_CREDIT',
-            OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+            leaveType: { code: 'COMPENSATORY' },
           },
-          select: { deltaDays: true, expiresAt: true, effectiveDate: true },
+          select: {
+            id: true,
+            entryType: true,
+            deltaDays: true,
+            effectiveDate: true,
+            expiresAt: true,
+            expiredAt: true,
+            attendanceRecordId: true,
+            workforceRequestId: true,
+          },
+          orderBy: [{ effectiveDate: 'asc' }, { createdAt: 'asc' }],
         })
         .catch(() => []),
+      (this.prisma as any).workspaceLocation
+        ?.findMany?.({
+          where: { workspaceId, archivedAt: null, status: 'ACTIVE', isRemoteAuthorized: false },
+          select: {
+            id: true,
+            name: true,
+            kind: true,
+            defaultRadiusMeters: true,
+            geofenceEnabled: true,
+            address: true,
+          },
+          orderBy: [{ geofenceEnabled: 'desc' }, { name: 'asc' }],
+          take: 50,
+        })
+        ?.catch(() => []) ?? Promise.resolve([]),
     ]);
+
+    const policyRecord = policy.policyId
+      ? await (this.prisma as any).attendancePolicy
+          ?.findUnique?.({
+            where: { id: policy.policyId },
+            select: {
+              id: true,
+              name: true,
+              description: true,
+              effectiveFrom: true,
+              effectiveTo: true,
+              templateKey: true,
+            },
+          })
+          ?.catch(() => null)
+      : null;
+
+    const allowedIds = Array.isArray((policy as any).allowedLocationIds)
+      ? new Set(((policy as any).allowedLocationIds as string[]).filter(Boolean))
+      : null;
+    const authorizedLocations = (Array.isArray(workspaceLocations) ? workspaceLocations : []).filter(
+      (loc: any) => !allowedIds || allowedIds.size === 0 || allowedIds.has(loc.id),
+    );
 
     const lateCountThisMonth = monthRecords.filter((r) => (r.lateMinutes || 0) > 0 || r.status === 'LATE').length;
     const cumulativeLateMinutesThisMonth = monthRecords.reduce((s, r) => s + (r.lateMinutes || 0), 0);
@@ -1171,19 +1298,34 @@ export class AttendancePoliciesService {
       .sort((a, b) => b.countThreshold - a.countThreshold)
       .find((w) => lateCountThisMonth >= w.countThreshold);
 
-    const compOffDaysActive = Number(
-      compOffLedgers.reduce((sum, l) => sum + Math.max(0, Number(l.deltaDays || 0)), 0).toFixed(2),
-    );
-    const nextCompOffExpiry =
-      compOffLedgers
-        .filter((l) => l.expiresAt)
-        .sort((a, b) => new Date(a.expiresAt!).getTime() - new Date(b.expiresAt!).getTime())[0]?.expiresAt ?? null;
+    const compOffFifo = evaluateCompOffLotsFifo({ entries: compOffLedgers as any[], asOfDate: now });
+    const compOffDaysActive = compOffFifo.activeDays;
+    const nextCompOffExpiry = compOffFifo.nextExpiryDate;
 
     return {
       dateKey: todayKey,
+      workspaceTimezone: wsMeta.timezone,
       employee: emp,
       shift: shiftRes.shift,
       effectivePolicy: policy,
+      policyMeta: policyRecord
+        ? {
+            id: policyRecord.id,
+            name: policyRecord.name,
+            description: policyRecord.description ?? null,
+            templateKey: policyRecord.templateKey ?? null,
+            effectiveFrom: policyRecord.effectiveFrom ?? null,
+            effectiveTo: policyRecord.effectiveTo ?? null,
+          }
+        : null,
+      authorizedLocations: authorizedLocations.map((loc: any) => ({
+        id: loc.id,
+        name: loc.name,
+        kind: loc.kind,
+        radiusMeters: loc.defaultRadiusMeters ?? 150,
+        geofenceEnabled: Boolean(loc.geofenceEnabled),
+        address: loc.address ?? null,
+      })),
       allowances: {
         lateCountThisMonth,
         allowedLateOccurrencesPerPeriod: policy.allowedLateOccurrencesPerPeriod ?? null,
@@ -1210,6 +1352,8 @@ export class AttendancePoliciesService {
         maxMonthlyOvertimeMinutes: policy.maxMonthlyOvertimeMinutes ?? null,
         compOffDaysActive,
         nextCompOffExpiry,
+        compOffNextExpiringDays: compOffFifo.nextExpiringDays,
+        compOffExpiredUnprocessedDays: compOffFifo.expiredUnprocessedDays,
         todayBreaksUsedCount: todayBreaks.length,
         maxBreakCountPerDay: policy.maxBreakCountPerDay ?? null,
         paidBreakMinutesAllowance: policy.paidBreakMinutes ?? 0,

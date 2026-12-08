@@ -38,6 +38,8 @@ import {registerApprovalSyncHandlers} from '../features/approvals/services/appro
 import {registerAttendanceSyncHandlers} from '../features/attendance/attendanceOfflineService';
 import {AttendanceHistoryScreen} from '../features/attendance/screens/AttendanceHistoryScreen';
 import {AttendanceHomeScreen} from '../features/attendance/screens/AttendanceHomeScreen';
+import {AttendancePolicyScreen} from '../features/attendance/screens/AttendancePolicyScreen';
+import {AttendanceRequestsScreen} from '../features/attendance/screens/AttendanceRequestsScreen';
 import {TeamAttendanceScreen} from '../features/attendance/screens/TeamAttendanceScreen';
 import {parseAccountLink} from '../features/auth/accountFlows/logic';
 import {AutomationDetailScreen} from '../features/automations/screens/AutomationDetailScreen';
@@ -183,7 +185,9 @@ function WorkspaceTabStack(): React.JSX.Element {
       <WorkspaceStack.Screen name="Workload" component={WorkloadScreen} options={{title: 'Team workload'}} />
       <WorkspaceStack.Screen name="WorkloadMember" component={WorkloadMemberScreen} options={({route}) => ({title: route.params.name})} />
       <WorkspaceStack.Screen name="Attendance" component={AttendanceHomeScreen} options={{title: 'Attendance'}} />
-      <WorkspaceStack.Screen name="AttendanceHistory" component={AttendanceHistoryScreen} options={{title: 'Attendance history'}} />
+      <WorkspaceStack.Screen name="AttendanceHistory" component={AttendanceHistoryScreen} options={{title: 'Attendance calendar'}} />
+      <WorkspaceStack.Screen name="AttendancePolicy" component={AttendancePolicyScreen} options={{title: 'My policy & rules'}} />
+      <WorkspaceStack.Screen name="AttendanceRequests" component={AttendanceRequestsScreen} options={{title: 'Attendance requests'}} />
       <WorkspaceStack.Screen name="TeamAttendance" component={TeamAttendanceScreen} options={{title: 'Team attendance'}} />
       <WorkspaceStack.Screen name="MyTracking" component={MyTrackingScreen} options={{title: 'My location tracking'}} />
       <WorkspaceStack.Screen name="TeamLocation" component={TeamLocationScreen} options={{title: 'Team locations'}} />
@@ -465,9 +469,25 @@ export function TenantNavigator(): React.JSX.Element {
         case 'workload_home':
           return 'workload.read';
         case 'attendance_home':
-          return 'attendance.view';
+          return target.tab === 'team' || target.tab === 'approvals' || target.tab === 'crew'
+            ? 'attendance.team'
+            : 'attendance.view';
         case 'leave_home':
           return target.tab === 'approvals' ? 'leave.approve' : 'leave.view';
+        case 'hrms_home':
+          return target.tab === 'shifts'
+            ? 'hrms.shifts'
+            : target.tab === 'leave'
+              ? 'hrms.leave'
+              : target.tab === 'policies'
+                ? 'hrms.policies'
+                : target.tab === 'payslips'
+                  ? 'hrms.payslipsSelf'
+                  : 'hrms.view';
+        case 'tracking_self':
+          return 'locationIntel.self';
+        case 'tracking_team':
+          return 'locationIntel.live';
         case 'reports_home':
         case 'report':
           return 'reports.access';
@@ -558,12 +578,66 @@ export function TenantNavigator(): React.JSX.Element {
       } else if (target.kind === 'workload_home') {
         rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'Workload'}});
       } else if (target.kind === 'attendance_home') {
-        rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'Attendance'}});
+        if (target.tab === 'history' || target.tab === 'calendar') {
+          rootNavigation.navigate('Tenant', {
+            screen: 'WorkspaceTab',
+            params: {screen: 'AttendanceHistory', params: {initialTab: 'CALENDAR'}},
+          });
+        } else if (target.tab === 'policy') {
+          rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'AttendancePolicy'}});
+        } else if (target.tab === 'requests') {
+          rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'AttendanceRequests'}});
+        } else if (
+          target.tab === 'team' ||
+          target.tab === 'approvals' ||
+          target.tab === 'crew' ||
+          target.tab === 'field'
+        ) {
+          const teamTab =
+            target.tab === 'approvals'
+              ? 'OPS'
+              : target.tab === 'crew'
+                ? 'CREW'
+                : target.tab === 'field'
+                  ? 'FIELD'
+                  : 'DAILY';
+          rootNavigation.navigate('Tenant', {
+            screen: 'WorkspaceTab',
+            params: {screen: 'TeamAttendance', params: {initialTab: teamTab}},
+          });
+        } else {
+          rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'Attendance'}});
+        }
       } else if (target.kind === 'leave_home') {
         rootNavigation.navigate('Tenant', {
           screen: 'WorkspaceTab',
-          params: {screen: target.tab === 'approvals' ? 'LeaveApprovals' : 'Leave'},
+          params: {
+            screen:
+              target.tab === 'approvals'
+                ? 'LeaveApprovals'
+                : target.tab === 'comp_off' || target.tab === 'conflicts'
+                  ? 'HrmsLeave'
+                  : 'Leave',
+          },
         });
+      } else if (target.kind === 'hrms_home') {
+        const screenMap = {
+          shifts: 'HrmsShifts',
+          leave: 'HrmsLeave',
+          policies: 'HrmsPolicies',
+          payslips: 'HrmsPayslips',
+          self_service: 'HrmsSelfService',
+          manager_hub: 'HrmsManagerHub',
+        } as const;
+        const targetScreen = target.tab != null ? screenMap[target.tab] : 'HrmsHome';
+        rootNavigation.navigate('Tenant', {
+          screen: 'WorkspaceTab',
+          params: {screen: targetScreen},
+        });
+      } else if (target.kind === 'tracking_self') {
+        rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'MyTracking'}});
+      } else if (target.kind === 'tracking_team') {
+        rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'TeamLocation'}});
       } else if (target.kind === 'notifications') {
         rootNavigation.navigate('Tenant', {screen: 'WorkspaceTab', params: {screen: 'Inbox'}});
       } else if (target.kind === 'search') {

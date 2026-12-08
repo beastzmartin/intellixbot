@@ -2,9 +2,9 @@
  * Location Intelligence tracking engine: records only while the server authorises it, buffers offline,
  * drops only readings the server settled, adapts its interval and reports why recording stops.
  */
-import type {LocationAdapter, LocationCapture} from '../../../src/infrastructure/location/locationAdapter';
 import type {IngestResult, OutgoingPoint, TrackingDecision} from '../../../src/features/location-intel/api';
 import {mergeBuffer, TrackingEngine} from '../../../src/features/location-intel/trackingEngine';
+import type {LocationAdapter, LocationCapture} from '../../../src/infrastructure/location/locationAdapter';
 
 const decision = (over: Partial<TrackingDecision> = {}): TrackingDecision => ({
   moduleActive: true,

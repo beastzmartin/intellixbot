@@ -18,6 +18,7 @@
 
 import type {ApiError, ApiResult} from '../../api/client';
 import type {MeContext, SwitchWorkspaceResponse} from '../../api/responses';
+import {displayPrefsStore} from '../../i18n';
 
 import type {WorkspaceHintStore} from './hint';
 import {
@@ -52,6 +53,10 @@ export function isLostResponse(error: ApiError): boolean {
 }
 
 function snapshotOf(ctx: MeContext, accountId: string): ContextSnapshot {
+  displayPrefsStore.update({
+    locale: ctx.user?.locale ?? undefined,
+    timeFormat: ctx.user?.timeFormat ?? undefined,
+  });
   return {
     accountId,
     displayName: ctx.user?.displayName ?? null,
@@ -437,6 +442,7 @@ export class WorkspaceContextStore {
       confirmedAt: Date.now(),
     };
     this._lastConfirmed = scope;
+    displayPrefsStore.update({workspaceTimezone: ws?.timezone ?? null});
     void this.deps.hints.write(snapshot.accountId, workspaceId);
     this._emit({phase: 'ready', scope, snapshot});
     this.deps.announce(`Now in ${name}`);
@@ -515,6 +521,7 @@ export class WorkspaceContextStore {
     this._loadAttempt += 1;
     this._desired = null;
     this._lastConfirmed = null;
+    displayPrefsStore.update({workspaceTimezone: null});
     this._invalidateScope();
   }
 

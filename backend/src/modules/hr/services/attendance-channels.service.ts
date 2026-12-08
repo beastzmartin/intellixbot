@@ -17,6 +17,8 @@ import { containment, haversineMeters, isLat, isLng, LatLng } from '../../locati
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { EntitlementsService } from '../../saas/core/entitlements.service';
+import { evaluateLivenessChallengeState, inspectImageBuffer } from '../domain/attendance-verification.domain';
+import { evaluateTemporaryGeofenceAuthorizations } from '../domain/field-workforce.domain';
 import {
   CreateDeviceAdapterDto,
   CreateQrTerminalDto,
@@ -26,6 +28,7 @@ import { EmployeesService } from './employees.service';
 
 const ALLOWED_SELFIE_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
 const MAX_SELFIE_BYTES = 5 * 1024 * 1024;
+const RANDOMIZED_LIVENESS_PROMPTS = ['BLINK', 'TURN_LEFT', 'TURN_RIGHT', 'SMILE'] as const;
 
 export interface VerifiedQrResult {
   terminalId: string;
@@ -34,6 +37,7 @@ export interface VerifiedQrResult {
   branchId: string | null;
   locationId: string | null;
   nonce: string;
+  actionConstraint?: 'CHECK_IN' | 'CHECK_OUT' | null;
 }
 
 export interface GeofenceEvaluationResult {
@@ -44,8 +48,11 @@ export interface GeofenceEvaluationResult {
   radiusMeters?: number | null;
   placeId: string | null;
   placeName: string | null;
+  temporaryAuthorizationId?: string | null;
+  authorizationDeniedReason?: string | null;
   flags: string | null;
   accuracyMeters?: number | null;
+  accuracyProvided?: boolean;
   maxAccuracyMeters?: number;
 }
 
@@ -168,7 +175,12 @@ export class AttendanceChannelsService {
     });
   }
 
-  async issueQrToken(actorId: string, workspaceId: string, terminalId: string) {
+  async issueQrToken(
+    actorId: string,
+    workspaceId: string,
+    terminalId: string,
+    options?: { rotationSecondsOverride?: number; action?: 'CHECK_IN' | 'CHECK_OUT' | null },
+  ) {
     await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_MANAGE, { workspaceId });
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE', 'attendance_qr');
@@ -182,17 +194,19 @@ export class AttendanceChannelsService {
 
     const secret = this.openSecret(terminal.hmacSecretSealed, `qr:${workspaceId}:${terminal.code}`);
     const nowSec = Math.floor(Date.now() / 1000);
-    const rotationSeconds = Math.max(15, Math.min(900, terminal.rotationSeconds || 60));
+    const configuredRot = options?.rotationSecondsOverride ?? terminal.rotationSeconds ?? 60;
+    const rotationSeconds = Math.max(15, Math.min(900, configuredRot));
     const expSec = nowSec + rotationSeconds;
     const nonce = crypto.randomBytes(12).toString('hex');
 
-    const payloadObj = {
+    const payloadObj: Record<string, unknown> = {
       v: 1,
       wid: workspaceId,
       tid: terminal.id,
       iat: nowSec,
       exp: expSec,
       nonce,
+      ...(options?.action ? { act: options.action } : {}),
     };
     const payloadB64 = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
     const sigHex = crypto.createHmac('sha256', secret).update(payloadB64).digest('hex');
@@ -207,6 +221,8 @@ export class AttendanceChannelsService {
       terminalId: terminal.id,
       terminalName: terminal.name,
       terminalCode: terminal.code,
+      branchId: terminal.branchId ?? null,
+      locationId: terminal.locationId ?? null,
       token,
       expiresAt: new Date(expSec * 1000).toISOString(),
       expiresInSeconds: rotationSeconds,
@@ -217,6 +233,13 @@ export class AttendanceChannelsService {
   async verifyQrTokenMetadata(
     workspaceId: string,
     token: string,
+    options?: {
+      employeeBranchId?: string | null;
+      expectedAction?: 'CHECK_IN' | 'CHECK_OUT';
+      latitude?: number;
+      longitude?: number;
+      accuracyMeters?: number;
+    },
   ): Promise<VerifiedQrResult & { exp: number }> {
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE', 'attendance_qr');
@@ -226,7 +249,7 @@ export class AttendanceChannelsService {
       throw new BadRequestException({ code: 'INVALID_QR_TOKEN', message: 'Malformed office QR attendance token.' });
     }
     const [payloadB64, sigHex] = parts;
-    let payload: { v?: number; wid?: string; tid?: string; iat?: number; exp?: number; nonce?: string };
+    let payload: { v?: number; wid?: string; tid?: string; iat?: number; exp?: number; nonce?: string; act?: string };
     try {
       payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
     } catch {
@@ -238,10 +261,13 @@ export class AttendanceChannelsService {
     }
 
     const terminal = await this.prisma.attendanceQrTerminal.findFirst({
-      where: { id: payload.tid, workspaceId, isActive: true },
+      where: { id: payload.tid, workspaceId },
     });
     if (!terminal) {
-      throw new ForbiddenException({ code: 'QR_TERMINAL_INACTIVE', message: 'This QR terminal is inactive or removed.' });
+      throw new ForbiddenException({ code: 'INVALID_QR_TOKEN', message: 'QR terminal not found in this workspace.' });
+    }
+    if (!terminal.isActive) {
+      throw new ForbiddenException({ code: 'QR_TERMINAL_INACTIVE', message: 'This QR terminal is inactive or revoked.' });
     }
 
     const secret = this.openSecret(terminal.hmacSecretSealed, `qr:${workspaceId}:${terminal.code}`);
@@ -260,6 +286,53 @@ export class AttendanceChannelsService {
       });
     }
 
+    if (
+      options?.expectedAction &&
+      payload.act &&
+      String(payload.act).toUpperCase() !== options.expectedAction
+    ) {
+      throw new ForbiddenException({
+        code: 'QR_ACTION_MISMATCH',
+        message: `This QR code is restricted to ${payload.act} punches and cannot be used for ${options.expectedAction}.`,
+      });
+    }
+
+    if (terminal.branchId && options?.employeeBranchId !== undefined && options.employeeBranchId !== terminal.branchId) {
+      throw new ForbiddenException({
+        code: 'QR_TERMINAL_BRANCH_MISMATCH',
+        message: 'This QR terminal belongs to a different office branch than your employee assignment.',
+      });
+    }
+
+    if (terminal.locationId && isLat(options?.latitude) && isLng(options?.longitude)) {
+      const boundLoc = await this.prisma.workspaceLocation
+        .findFirst({
+          where: { id: terminal.locationId, workspaceId, archivedAt: null },
+          select: { id: true, name: true, latitude: true, longitude: true, defaultRadiusMeters: true, shape: true, polygon: true },
+        })
+        .catch(() => null);
+      if (boundLoc) {
+        const c = containment(
+          {
+            shape: boundLoc.shape === 'POLYGON' ? 'POLYGON' : 'CIRCLE',
+            latitude: boundLoc.latitude,
+            longitude: boundLoc.longitude,
+            radiusMeters: boundLoc.defaultRadiusMeters || 100,
+            polygon: Array.isArray(boundLoc.polygon) ? (boundLoc.polygon as LatLng[]) : null,
+          },
+          options!.latitude!,
+          options!.longitude!,
+          typeof options?.accuracyMeters === 'number' && Number.isFinite(options.accuracyMeters) ? options.accuracyMeters : 50,
+        );
+        if (c === 'OUTSIDE') {
+          throw new ForbiddenException({
+            code: 'QR_LOCATION_MISMATCH',
+            message: `Your location does not match the office bound to QR terminal "${terminal.name}".`,
+          });
+        }
+      }
+    }
+
     return {
       terminalId: terminal.id,
       terminalName: terminal.name,
@@ -267,6 +340,7 @@ export class AttendanceChannelsService {
       branchId: terminal.branchId ?? null,
       locationId: terminal.locationId ?? null,
       nonce: payload.nonce,
+      actionConstraint: (payload.act as 'CHECK_IN' | 'CHECK_OUT' | undefined) ?? null,
       exp: payload.exp,
     };
   }
@@ -294,11 +368,73 @@ export class AttendanceChannelsService {
       if (err?.code === 'P2002') {
         throw new ConflictException({
           code: 'QR_TOKEN_REPLAYED',
-          message: 'This QR token has already been used. Please scan the next rotating code.',
+          message: 'You have already used this QR code frame. Please scan the next rotating QR code.',
         });
       }
       throw err;
     }
+  }
+
+  async purgeExpiredQrNonces(workspaceId?: string) {
+    if (typeof (this.prisma as any).attendanceQrNonce?.deleteMany !== 'function') return { purged: 0 };
+    const cutoff = new Date(Date.now() - 24 * 3600_000);
+    const res = await this.prisma.attendanceQrNonce
+      .deleteMany({
+        where: {
+          ...(workspaceId ? { workspaceId } : {}),
+          expiresAt: { lt: cutoff },
+        },
+      })
+      .catch(() => ({ count: 0 }));
+    return { purged: res.count };
+  }
+
+  async listQrVerificationHistory(
+    actorId: string,
+    workspaceId: string,
+    options?: { terminalId?: string; limit?: number },
+  ) {
+    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_VIEW, { workspaceId });
+    if (this.entitlements) {
+      await this.entitlements.assertAttendanceAccess(workspaceId, 'READ');
+    }
+    const scope = await this.authz.getEffectiveScope(actorId, PermissionKey.ATTENDANCE_VIEW, { workspaceId });
+    const visibleEmployeeIds = await this.employeesService.getVisibleEmployeeIdsForScope(actorId, workspaceId, scope);
+    const take = Math.min(200, Math.max(10, Number(options?.limit ?? 50)));
+
+    const rows = await this.prisma.attendanceQrNonce.findMany({
+      where: {
+        workspaceId,
+        ...(options?.terminalId ? { terminalId: options.terminalId } : {}),
+        ...(visibleEmployeeIds !== null ? { employeeId: { in: visibleEmployeeIds } } : {}),
+      },
+      include: {
+        terminal: { select: { id: true, name: true, code: true, branchId: true, locationId: true } },
+      },
+      orderBy: { consumedAt: 'desc' },
+      take,
+    });
+
+    const empIds = Array.from(new Set(rows.map((r) => r.employeeId).filter(Boolean)));
+    const employees = empIds.length
+      ? await this.prisma.employee.findMany({
+          where: { workspaceId, id: { in: empIds } },
+          select: { id: true, employeeCode: true, firstName: true, lastName: true, fullName: true },
+        })
+      : [];
+    const empMap = new Map(employees.map((e) => [e.id, e]));
+
+    return rows.map((r) => ({
+      id: r.id,
+      terminalId: r.terminalId,
+      terminal: r.terminal,
+      employeeId: r.employeeId,
+      employee: empMap.get(r.employeeId) || null,
+      action: r.action,
+      noncePrefix: `${r.nonce.slice(0, 6)}...`,
+      consumedAt: r.consumedAt,
+      expiresAt: r.expiresAt,
+    }));
   }
 
   async verifyAndConsumeQrToken(
@@ -307,18 +443,103 @@ export class AttendanceChannelsService {
     token: string,
     action: 'CHECK_IN' | 'CHECK_OUT',
     prismaTx?: Prisma.TransactionClient,
+    options?: {
+      employeeBranchId?: string | null;
+      latitude?: number;
+      longitude?: number;
+      accuracyMeters?: number;
+    },
   ): Promise<VerifiedQrResult> {
-    const verified = await this.verifyQrTokenMetadata(workspaceId, token);
+    const verified = await this.verifyQrTokenMetadata(workspaceId, token, {
+      ...options,
+      expectedAction: action,
+    });
     await this.consumeQrNonce(workspaceId, employeeId, verified, action, prismaTx);
     const { exp: _exp, ...res } = verified;
     return res;
   }
 
   // ---------------------------------------------------------------------------
-  // 2. Selfie Verification Upload & Private Access
+  // 2. Selfie Capture Challenges, Liveness Interface, Upload & Private Access
   // ---------------------------------------------------------------------------
 
-  async uploadSelfie(actorId: string, workspaceId: string, file: { originalname?: string; mimetype?: string; size?: number; buffer: Buffer }) {
+  async issueCaptureChallenge(
+    actorId: string,
+    workspaceId: string,
+    options?: {
+      purpose?: 'SELFIE' | 'LIVENESS';
+      ttlSeconds?: number;
+      livenessMode?: 'OFF' | 'RANDOMIZED_PROMPT' | 'PROVIDER';
+      accessibilityFallback?: boolean;
+      accessibilityReason?: string;
+    },
+  ) {
+    await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_CREATE, { workspaceId });
+    if (this.entitlements) {
+      await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE', 'attendance_selfie');
+    }
+    const emp = await this.employeesService.resolveEmployeeForActor(workspaceId, actorId).catch(() => null);
+    if (!emp) {
+      throw new ForbiddenException({ code: 'EMPLOYEE_PROFILE_REQUIRED', message: 'Active employee profile required for verification challenges.' });
+    }
+    const ttl = Math.max(30, Math.min(900, Math.round(options?.ttlSeconds ?? 180)));
+    const expiresAt = new Date(Date.now() + ttl * 1000);
+    const nonce = crypto.randomBytes(16).toString('hex');
+    const livenessMode = options?.livenessMode && options.livenessMode !== 'OFF' ? options.livenessMode : 'NONE';
+    const prompt =
+      livenessMode === 'RANDOMIZED_PROMPT' || livenessMode === 'PROVIDER'
+        ? RANDOMIZED_LIVENESS_PROMPTS[crypto.randomInt(0, RANDOMIZED_LIVENESS_PROMPTS.length)]
+        : null;
+
+    const challenge = await this.prisma.attendanceCaptureChallenge.create({
+      data: {
+        workspaceId,
+        employeeId: emp.id,
+        userId: actorId,
+        purpose: options?.purpose || (livenessMode !== 'NONE' ? 'LIVENESS' : 'SELFIE'),
+        nonce,
+        livenessMode,
+        challengePrompt: prompt,
+        expiresAt,
+        livenessStatus: options?.accessibilityFallback ? 'REVIEW_REQUIRED' : 'NOT_APPLICABLE',
+        accessibilityFallback: Boolean(options?.accessibilityFallback),
+        accessibilityReason: options?.accessibilityReason?.trim().slice(0, 300) || null,
+      },
+    });
+
+    return {
+      challengeId: challenge.id,
+      nonce: challenge.nonce,
+      purpose: challenge.purpose,
+      livenessMode: challenge.livenessMode,
+      challengePrompt: challenge.challengePrompt,
+      expiresAt: challenge.expiresAt.toISOString(),
+      ttlSeconds: ttl,
+      accessibilityFallback: challenge.accessibilityFallback,
+    };
+  }
+
+  async uploadSelfie(
+    actorId: string,
+    workspaceId: string,
+    file: { originalname?: string; mimetype?: string; size?: number; buffer: Buffer },
+    options?: {
+      challengeId?: string;
+      challengeNonce?: string;
+      captureSource?: 'LIVE_CAMERA' | 'GALLERY' | 'ACCESSIBILITY_FALLBACK';
+      livenessProviderToken?: string;
+      livenessScore?: number;
+      accessibilityFallback?: boolean;
+      accessibilityReason?: string;
+      requireChallenge?: boolean;
+      requireLiveCapture?: boolean;
+      livenessMode?: 'OFF' | 'RANDOMIZED_PROMPT' | 'PROVIDER';
+      livenessMinConfidence?: number;
+      livenessInconclusivePolicy?: 'FLAG_REVIEW' | 'BLOCK';
+      retentionDays?: number | null;
+      platformMaxRetentionDays?: number | null;
+    },
+  ) {
     await this.authz.assertPermission(actorId, PermissionKey.ATTENDANCE_CREATE, { workspaceId });
     if (this.entitlements) {
       await this.entitlements.assertAttendanceAccess(workspaceId, 'WRITE', 'attendance_selfie');
@@ -326,6 +547,13 @@ export class AttendanceChannelsService {
     if (!this.storage) {
       throw new BadRequestException({ code: 'STORAGE_UNAVAILABLE', message: 'Private storage service is unavailable.' });
     }
+    if (options?.requireLiveCapture && options.captureSource === 'GALLERY' && !options.accessibilityFallback) {
+      throw new ForbiddenException({
+        code: 'LIVE_CAPTURE_REQUIRED',
+        message: 'Gallery uploads are disabled by policy. Capture a live camera selfie or submit an authorized accessibility fallback.',
+      });
+    }
+
     const mime = (file.mimetype || '').toLowerCase();
     if (!ALLOWED_SELFIE_MIMES.has(mime)) {
       throw new BadRequestException({
@@ -333,13 +561,103 @@ export class AttendanceChannelsService {
         message: 'Selfie verification accepts JPEG, PNG, or WebP images only.',
       });
     }
+    const effLimits =
+      typeof (this.entitlements as any)?.getEffectiveAttendanceLimits === 'function'
+        ? await (this.entitlements as any).getEffectiveAttendanceLimits(workspaceId).catch(() => null)
+        : null;
+    const maxSelfieBytes = effLimits?.selfieSizeKbMax ? effLimits.selfieSizeKbMax * 1024 : MAX_SELFIE_BYTES;
     const size = file.size ?? file.buffer.byteLength;
-    if (!size || size > MAX_SELFIE_BYTES) {
+    if (!size || size > maxSelfieBytes) {
       throw new BadRequestException({
         code: 'SELFIE_TOO_LARGE',
-        message: 'Selfie image must be 5 MB or smaller.',
+        message: `Selfie image must be ${effLimits?.selfieSizeKbMax ? `${effLimits.selfieSizeKbMax} KB` : '5 MB'} or smaller.`,
       });
     }
+    const effectiveRequireChallenge = Boolean(options?.requireChallenge || effLimits?.platformPolicy?.requireSelfieChallenge);
+
+    const inspected = inspectImageBuffer(file.buffer, mime);
+    if (!inspected.valid || !inspected.detectedMime) {
+      throw new BadRequestException({
+        code: inspected.errorCode || 'INVALID_SELFIE_IMAGE',
+        message: inspected.errorMessage || 'Invalid selfie image file contents.',
+      });
+    }
+
+    // Validate challenge when supplied or required
+    let challenge: any = null;
+    if (options?.challengeId || options?.challengeNonce) {
+      challenge = await this.prisma.attendanceCaptureChallenge.findFirst({
+        where: {
+          workspaceId,
+          userId: actorId,
+          ...(options.challengeId ? { id: options.challengeId } : {}),
+          ...(options.challengeNonce ? { nonce: options.challengeNonce } : {}),
+        },
+      });
+      if (!challenge) {
+        throw new BadRequestException({
+          code: 'INVALID_CAPTURE_CHALLENGE',
+          message: 'Selfie capture challenge was not found for your session.',
+        });
+      }
+      if (challenge.consumedAt) {
+        throw new ConflictException({
+          code: 'CAPTURE_CHALLENGE_REUSED',
+          message: 'This selfie capture challenge has already been consumed. Please initiate a new capture.',
+        });
+      }
+      if (new Date(challenge.expiresAt).getTime() < Date.now()) {
+        throw new BadRequestException({
+          code: 'EXPIRED_CAPTURE_CHALLENGE',
+          message: 'Your selfie capture challenge expired. Please take a new live photo.',
+        });
+      }
+    } else if (effectiveRequireChallenge && !options?.accessibilityFallback) {
+      throw new BadRequestException({
+        code: 'CAPTURE_CHALLENGE_REQUIRED',
+        message: 'A short-lived live capture challenge is required before uploading a verification selfie.',
+      });
+    }
+
+    // Detect if exact image SHA-256 checksum has previously been submitted on an attendance record
+    const existingDuplicateAsset = await this.prisma.storedFileAsset
+      .findFirst({
+        where: {
+          workspaceId,
+          entityType: 'ATTENDANCE_SELFIE',
+          checksum: inspected.sha256,
+          deletedAt: null,
+        },
+        select: { id: true, ownerUserId: true, createdAt: true },
+      })
+      .catch(() => null);
+
+    // Optional liveness interface evaluation (never fakes verified biometric liveness)
+    const livenessMode = options?.livenessMode || 'OFF';
+    const livenessEval = evaluateLivenessChallengeState({
+      livenessMode,
+      minConfidence: options?.livenessMinConfidence ?? 0.8,
+      inconclusivePolicy: options?.livenessInconclusivePolicy ?? 'FLAG_REVIEW',
+      challengeFound: Boolean(challenge),
+      challengeExpired: challenge ? new Date(challenge.expiresAt).getTime() < Date.now() : false,
+      challengeConsumed: Boolean(challenge?.consumedAt),
+      accessibilityFallback: Boolean(options?.accessibilityFallback),
+      providerConfigured: false, // No built-in fake liveness engine enabled by default
+      providerStatus: null,
+      providerConfidence: options?.livenessScore ?? null,
+    });
+    if (livenessMode !== 'OFF' && livenessEval.verificationStatus === 'FAILED') {
+      throw new BadRequestException({
+        code: 'LIVENESS_VERIFICATION_FAILED',
+        message: livenessEval.reason,
+      });
+    }
+
+    const effectiveRetDays =
+      options?.platformMaxRetentionDays != null && options.retentionDays != null
+        ? Math.min(options.platformMaxRetentionDays, options.retentionDays)
+        : options?.retentionDays ?? options?.platformMaxRetentionDays ?? 90;
+    const expiresAt = effectiveRetDays && effectiveRetDays > 0 ? new Date(Date.now() + effectiveRetDays * 86_400_000) : null;
 
     const uploaded = await this.storage.uploadFile({
       workspaceId,
@@ -347,16 +665,50 @@ export class AttendanceChannelsService {
       entityType: 'ATTENDANCE_SELFIE',
       entityId: actorId,
       originalFileName: file.originalname || `selfie-${Date.now()}.jpg`,
-      mimeType: mime,
+      mimeType: inspected.detectedMime,
       buffer: file.buffer,
       visibility: 'PRIVATE',
       isPrivate: true,
+      expiresAt,
     });
 
-    return uploaded;
+    if (challenge) {
+      await this.prisma.attendanceCaptureChallenge.update({
+        where: { id: challenge.id },
+        data: {
+          consumedAt: new Date(),
+          selfieAssetId: uploaded.assetId,
+          livenessStatus: livenessEval.status,
+          livenessConfidence: typeof options?.livenessScore === 'number' ? options.livenessScore : null,
+          accessibilityFallback: Boolean(options?.accessibilityFallback),
+          accessibilityReason: options?.accessibilityReason?.trim().slice(0, 300) || challenge.accessibilityReason,
+        },
+      });
+    }
+
+    return {
+      ...uploaded,
+      width: inspected.width,
+      height: inspected.height,
+      challengeId: challenge?.id ?? null,
+      livenessStatus: livenessEval.status,
+      duplicateImageDetected: Boolean(existingDuplicateAsset),
+      captureSource: options?.captureSource || 'LIVE_CAMERA',
+      expiresAt: expiresAt ? expiresAt.toISOString() : null,
+    };
   }
 
-  async verifySelfieOwnership(workspaceId: string, actorId: string, selfieAssetId: string) {
+  async verifySelfieOwnership(
+    workspaceId: string,
+    actorId: string,
+    selfieAssetId: string,
+    options?: {
+      idempotencyKey?: string;
+      requireUnused?: boolean;
+      maxAgeMinutes?: number;
+      requireChallenge?: boolean;
+    },
+  ) {
     const asset = await this.prisma.storedFileAsset.findFirst({
       where: {
         id: selfieAssetId,
@@ -365,7 +717,7 @@ export class AttendanceChannelsService {
         ownerUserId: actorId,
         deletedAt: null,
       },
-      select: { id: true, mimeType: true, sizeBytes: true },
+      select: { id: true, mimeType: true, sizeBytes: true, checksum: true, createdAt: true, expiresAt: true },
     });
     if (!asset) {
       throw new BadRequestException({
@@ -373,7 +725,82 @@ export class AttendanceChannelsService {
         message: 'Selfie verification asset was not found or does not belong to your workspace session.',
       });
     }
-    return asset;
+    if (asset.expiresAt && new Date(asset.expiresAt).getTime() < Date.now()) {
+      throw new BadRequestException({
+        code: 'SELFIE_EXPIRED',
+        message: 'Selfie verification photo has expired under workspace retention policy. Capture a fresh photo.',
+      });
+    }
+    if (options?.maxAgeMinutes && Date.now() - new Date(asset.createdAt).getTime() > options.maxAgeMinutes * 60_000) {
+      throw new BadRequestException({
+        code: 'SELFIE_STALE',
+        message: 'Selfie verification photo is too old for live verification. Please capture a fresh photo.',
+      });
+    }
+
+    // Prevent reusing previously submitted selfieAssetId across separate attendance punches
+    const priorPunch =
+      typeof (this.prisma as any).attendancePunchEvent?.findFirst === 'function'
+        ? await this.prisma.attendancePunchEvent
+            .findFirst({
+              where: {
+                workspaceId,
+                selfieAssetId,
+                ...(options?.idempotencyKey ? { NOT: { idempotencyKey: options.idempotencyKey } } : {}),
+              },
+              select: { id: true, idempotencyKey: true },
+            })
+            .catch(() => null)
+        : null;
+    if (priorPunch && options?.requireUnused !== false) {
+      throw new ConflictException({
+        code: 'SELFIE_ALREADY_USED',
+        message: 'This selfie photo was already submitted for an attendance punch and cannot be reused.',
+      });
+    }
+
+    // Detect if same binary checksum appeared on an earlier asset by any employee
+    let duplicateChecksumDetected = false;
+    if (asset.checksum) {
+      const olderDup = await this.prisma.storedFileAsset
+        .findFirst({
+          where: {
+            workspaceId,
+            entityType: 'ATTENDANCE_SELFIE',
+            checksum: asset.checksum,
+            id: { not: asset.id },
+            deletedAt: null,
+            createdAt: { lt: asset.createdAt },
+          },
+          select: { id: true },
+        })
+        .catch(() => null);
+      duplicateChecksumDetected = Boolean(olderDup);
+    }
+
+    const linkedChallenge =
+      typeof (this.prisma as any).attendanceCaptureChallenge?.findFirst === 'function'
+        ? await this.prisma.attendanceCaptureChallenge
+            .findFirst({
+              where: { workspaceId, selfieAssetId },
+              select: { id: true, livenessStatus: true, accessibilityFallback: true, createdAt: true },
+            })
+            .catch(() => null)
+        : null;
+    if (options?.requireChallenge && !linkedChallenge) {
+      throw new BadRequestException({
+        code: 'CAPTURE_CHALLENGE_REQUIRED',
+        message: 'Effective policy requires live capture challenge binding for selfie verification.',
+      });
+    }
+
+    return {
+      ...asset,
+      duplicateChecksumDetected,
+      captureChallengeId: linkedChallenge?.id ?? null,
+      livenessStatus: linkedChallenge?.livenessStatus ?? 'NOT_APPLICABLE',
+      accessibilityFallback: Boolean(linkedChallenge?.accessibilityFallback),
+    };
   }
 
   async openSelfieStream(actorId: string, workspaceId: string, assetId: string) {
@@ -396,6 +823,14 @@ export class AttendanceChannelsService {
           message: 'You are not authorized to inspect this attendance selfie.',
         });
       }
+      await this.audit.logEvent({
+        userId: actorId,
+        workspaceId,
+        action: 'attendance.selfie_viewed',
+        resourceType: 'stored_file_asset',
+        resourceId: asset.id,
+        newValues: { ownerUserId: asset.ownerUserId },
+      });
     }
     const obj = await this.storage.openObject({
       providerKey: asset.providerKey,
@@ -418,7 +853,19 @@ export class AttendanceChannelsService {
     longitude?: number,
     accuracyMeters?: number,
     isMocked?: boolean,
+    options?: {
+      allowedLocationIds?: string[] | null;
+      boundaryToleranceMeters?: number | null;
+      employeeId?: string | null;
+      departmentId?: string | null;
+      workMode?: string | null;
+      at?: Date;
+      timeZone?: string | null;
+    },
   ): Promise<GeofenceEvaluationResult> {
+    const accuracyProvided = typeof accuracyMeters === 'number' && Number.isFinite(accuracyMeters) && accuracyMeters >= 0;
+    const rawAcc = accuracyProvided ? accuracyMeters! : null;
+    const evalAt = options?.at || new Date();
     if (!isLat(latitude) || !isLng(longitude)) {
       return {
         evaluated: false,
@@ -429,13 +876,23 @@ export class AttendanceChannelsService {
         placeId: null,
         placeName: null,
         flags: isMocked ? 'MOCKED' : null,
-        accuracyMeters: typeof accuracyMeters === 'number' && Number.isFinite(accuracyMeters) ? accuracyMeters : null,
+        accuracyMeters: rawAcc,
+        accuracyProvided,
       };
     }
 
-    const [places, locConfig] = await Promise.all([
+    const allowedIds = Array.isArray(options?.allowedLocationIds)
+      ? Array.from(new Set(options!.allowedLocationIds!.map(String).filter(Boolean)))
+      : [];
+
+    const [placesAll, tempAuthRows, locConfig] = await Promise.all([
       this.prisma.workspaceLocation.findMany({
-        where: { workspaceId, archivedAt: null, geofenceEnabled: true },
+        where: {
+          workspaceId,
+          archivedAt: null,
+          geofenceEnabled: true,
+          ...(allowedIds.length > 0 ? { id: { in: allowedIds } } : {}),
+        },
         select: {
           id: true,
           name: true,
@@ -445,8 +902,25 @@ export class AttendanceChannelsService {
           defaultRadiusMeters: true,
           minAccuracyMeters: true,
           polygon: true,
+          status: true,
+          effectiveFrom: true,
+          effectiveTo: true,
+          assignedDepartmentIds: true,
+          assignedEmployeeIds: true,
         },
       }),
+      typeof (this.prisma as any).fieldLocationAuthorization?.findMany === 'function'
+        ? (this.prisma as any).fieldLocationAuthorization
+            .findMany({
+              where: {
+                workspaceId,
+                OR: [{ employeeId: null }, ...(options?.employeeId ? [{ employeeId: options.employeeId }] : [])],
+              },
+              orderBy: { createdAt: 'desc' },
+              take: 100,
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
       typeof (this.prisma as any).locationWorkspaceConfig?.findUnique === 'function'
         ? (this.prisma as any).locationWorkspaceConfig
             .findUnique({ where: { workspaceId }, select: { maxAccuracyMeters: true } })
@@ -454,21 +928,58 @@ export class AttendanceChannelsService {
         : Promise.resolve(null),
     ]);
 
-    const workspaceMaxAcc = Math.max(10, Number(locConfig?.maxAccuracyMeters || 150));
-    const acc = typeof accuracyMeters === 'number' && Number.isFinite(accuracyMeters) ? Math.max(0, accuracyMeters) : 20;
+    const placesRaw = placesAll.filter((p) => {
+      if (p.status && String(p.status).toUpperCase() !== 'ACTIVE') return false;
+      if (p.effectiveFrom && evalAt.getTime() < new Date(p.effectiveFrom).getTime()) return false;
+      if (p.effectiveTo && evalAt.getTime() > new Date(p.effectiveTo).getTime()) return false;
+      const empScope = Array.isArray(p.assignedEmployeeIds) ? p.assignedEmployeeIds : [];
+      const deptScope = Array.isArray(p.assignedDepartmentIds) ? p.assignedDepartmentIds : [];
+      if ((empScope.length > 0 || deptScope.length > 0) && options?.employeeId) {
+        const empMatch = empScope.includes(options.employeeId);
+        const deptMatch = Boolean(options.departmentId && deptScope.includes(options.departmentId));
+        if (!empMatch && !deptMatch) return false;
+      }
+      return true;
+    });
 
-    if (!places.length) {
-      const flagList = [acc > workspaceMaxAcc ? 'LOW_ACCURACY' : null, isMocked ? 'MOCKED' : null].filter(Boolean);
+    const workspaceMaxAcc = Math.max(10, Number(locConfig?.maxAccuracyMeters || 150));
+    const effectiveAcc = rawAcc !== null ? Math.max(0, rawAcc) : 100;
+    const toleranceMeters = Math.max(0, Math.min(250, Number(options?.boundaryToleranceMeters ?? 0)));
+    const tempEval = evaluateTemporaryGeofenceAuthorizations({
+      latitude,
+      longitude,
+      at: evalAt,
+      timeZone: options?.timeZone || 'UTC',
+      toleranceMeters,
+      candidates: tempAuthRows || [],
+    });
+
+    if (!placesRaw.length && !tempEval.matched) {
+      const flagList = [
+        !accuracyProvided ? 'MISSING_ACCURACY' : null,
+        effectiveAcc > workspaceMaxAcc ? 'LOW_ACCURACY' : null,
+        isMocked ? 'MOCKED' : null,
+        tempEval.deniedReason ? `TEMP_AUTH_${tempEval.deniedReason}` : null,
+        allowedIds.length > 0 ? 'NO_PERMITTED_GEOFENCES' : null,
+      ].filter(Boolean);
+      const hasDeniedTemp =
+        tempEval.deniedReason === 'PENDING_APPROVAL' ||
+        tempEval.deniedReason === 'EXPIRED' ||
+        tempEval.deniedReason === 'REVOKED' ||
+        tempEval.deniedReason === 'OUTSIDE_TIME_WINDOW';
       return {
         evaluated: true,
-        insidePlace: null,
-        containment: 'NO_GEOFENCES',
-        distanceMeters: null,
+        insidePlace: allowedIds.length > 0 || hasDeniedTemp ? false : null,
+        containment: allowedIds.length > 0 || hasDeniedTemp ? 'OUTSIDE' : 'NO_GEOFENCES',
+        distanceMeters: tempEval.distanceMeters ?? null,
         radiusMeters: null,
         placeId: null,
         placeName: null,
+        temporaryAuthorizationId: null,
+        authorizationDeniedReason: hasDeniedTemp ? tempEval.deniedReason : null,
         flags: flagList.length ? flagList.join(',') : null,
-        accuracyMeters: acc,
+        accuracyMeters: rawAcc,
+        accuracyProvided,
         maxAccuracyMeters: workspaceMaxAcc,
       };
     }
@@ -483,10 +994,10 @@ export class AttendanceChannelsService {
       placeName: string;
     } | null = null;
 
-    for (const p of places) {
+    for (const p of placesRaw) {
       const shape = p.shape === 'POLYGON' ? 'POLYGON' : 'CIRCLE';
       const poly = Array.isArray(p.polygon) ? (p.polygon as LatLng[]) : null;
-      const radiusMeters = p.defaultRadiusMeters || 100;
+      const radiusMeters = (p.defaultRadiusMeters || 100) + toleranceMeters;
       const placeMaxAcc = Math.max(10, Number(p.minAccuracyMeters ?? workspaceMaxAcc));
       const c = containment(
         {
@@ -498,7 +1009,7 @@ export class AttendanceChannelsService {
         },
         latitude,
         longitude,
-        acc,
+        effectiveAcc,
       );
       const d = Math.round(haversineMeters(latitude, longitude, p.latitude, p.longitude));
       const inside = c === 'INSIDE';
@@ -522,7 +1033,36 @@ export class AttendanceChannelsService {
     }
 
     const effMaxAcc = best?.maxAccuracyMeters ?? workspaceMaxAcc;
-    const flagList = [acc > effMaxAcc ? 'LOW_ACCURACY' : null, isMocked ? 'MOCKED' : null].filter(Boolean);
+    if ((!best || !best.inside) && tempEval.matched) {
+      const flagList = [
+        !accuracyProvided ? 'MISSING_ACCURACY' : null,
+        accuracyProvided && effectiveAcc > effMaxAcc ? 'LOW_ACCURACY' : null,
+        isMocked ? 'MOCKED' : null,
+        'TEMP_AUTH_ACTIVE',
+      ].filter(Boolean);
+      return {
+        evaluated: true,
+        insidePlace: true,
+        containment: 'INSIDE',
+        distanceMeters: tempEval.distanceMeters,
+        radiusMeters: null,
+        placeId: tempEval.locationId,
+        placeName: tempEval.label,
+        temporaryAuthorizationId: tempEval.authorizationId,
+        authorizationDeniedReason: null,
+        flags: flagList.length ? flagList.join(',') : null,
+        accuracyMeters: rawAcc,
+        accuracyProvided,
+        maxAccuracyMeters: effMaxAcc,
+      };
+    }
+
+    const flagList = [
+      !accuracyProvided ? 'MISSING_ACCURACY' : null,
+      accuracyProvided && effectiveAcc > effMaxAcc ? 'LOW_ACCURACY' : null,
+      isMocked ? 'MOCKED' : null,
+      !best?.inside && tempEval.deniedReason ? `TEMP_AUTH_${tempEval.deniedReason}` : null,
+    ].filter(Boolean);
 
     return {
       evaluated: true,
@@ -532,8 +1072,11 @@ export class AttendanceChannelsService {
       radiusMeters: best?.radiusMeters ?? null,
       placeId: best?.placeId ?? null,
       placeName: best?.placeName ?? null,
+      temporaryAuthorizationId: null,
+      authorizationDeniedReason: !best?.inside ? tempEval.deniedReason : null,
       flags: flagList.length ? flagList.join(',') : null,
-      accuracyMeters: acc,
+      accuracyMeters: rawAcc,
+      accuracyProvided,
       maxAccuracyMeters: effMaxAcc,
     };
   }

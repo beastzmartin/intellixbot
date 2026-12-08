@@ -49,6 +49,8 @@ export const PLATFORM_PERMISSIONS = {
   'notifications.retry': 'Retry, bulk-retry, and cancel queued or failed notification deliveries',
   'automations.read': 'View automation controls, queues, usage and global templates across workspaces',
   'automations.manage': 'Change automation availability, limits, retention, global templates and emergency pauses',
+  'databases.read': 'View registered PostgreSQL databases, their health and audit history',
+  'databases.manage': 'Register databases, change their settings, rotate credentials and set maintenance or disabled',
   'automations.finance': 'View automation customer charges, provider cost, margin and reconciliation',
 } as const;
 export type PlatformPermission = keyof typeof PLATFORM_PERMISSIONS;
@@ -108,6 +110,7 @@ export const SYSTEM_PLATFORM_ROLES: Array<{
       'notifications.read', 'notifications.manage', 'notifications.providers.manage', 'notifications.templates.manage', 'notifications.retry',
       'automations.read', 'automations.manage',
       'support.read', 'support.access',
+      'databases.read',
     ],
   },
   {

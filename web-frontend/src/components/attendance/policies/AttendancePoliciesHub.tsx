@@ -107,6 +107,7 @@ export function AttendancePoliciesHub({
   const [waiverType, setWaiverType] = useState('GRACE_OVERRIDE');
   const [waiverGraceMins, setWaiverGraceMins] = useState(45);
   const [waiverAllowWfh, setWaiverAllowWfh] = useState(true);
+  const [waiverLocationIds, setWaiverLocationIds] = useState<string[]>([]);
   const [waiverFrom, setWaiverFrom] = useState(() => new Date().toISOString().slice(0, 10));
   const [waiverTo, setWaiverTo] = useState('');
   const [waiverReason, setWaiverReason] = useState('');
@@ -414,9 +415,14 @@ export function AttendancePoliciesHub({
           ? { graceMinutes: Number(waiverGraceMins) }
           : waiverType === 'WORK_MODE_OVERRIDE'
             ? { allowRemoteCheckIn: waiverAllowWfh, allowWfh: waiverAllowWfh }
-            : waiverType === 'VERIFICATION_EXEMPTION'
-              ? { selfieVerificationMode: 'OFF', qrVerificationMode: 'OFF', gpsMode: 'OPTIONAL' }
-              : { maxRegularizationRequestsPerMonth: 20 };
+            : waiverType === 'LOCATION_EXCEPTION'
+              ? {
+                  geofenceEnforcement: 'WARN',
+                  ...(waiverLocationIds.length > 0 ? { allowedLocationIds: waiverLocationIds } : { gpsMode: 'OPTIONAL' }),
+                }
+              : waiverType === 'VERIFICATION_EXEMPTION'
+                ? { selfieVerificationMode: 'OFF', qrVerificationMode: 'OFF', gpsMode: 'OPTIONAL' }
+                : { maxRegularizationRequestsPerMonth: 20 };
 
       await hrApi.createPolicyWaiver(workspaceId, {
         employeeId: waiverEmpId,
@@ -978,6 +984,10 @@ export function AttendancePoliciesHub({
                     <label htmlFor="assign-from" className="block font-medium mb-1">Effective From</label>
                     <Input id="assign-from" type="date" disabled={!canManage} value={assignEffFrom} onChange={(e) => setAssignEffFrom(e.target.value)} />
                   </div>
+                  <div>
+                    <label htmlFor="assign-to" className="block font-medium mb-1">Effective To</label>
+                    <Input id="assign-to" type="date" disabled={!canManage} value={assignEffTo} onChange={(e) => setAssignEffTo(e.target.value)} />
+                  </div>
                   <div className="flex items-end">
                     <Button type="submit" size="sm" disabled={!canManage || busy} className="w-full h-9 text-xs">
                       Assign Policy
@@ -1090,6 +1100,19 @@ export function AttendancePoliciesHub({
                     <div>Max Reg/Mo: <strong>{inspectResult.effectivePolicy.maxRegularizationRequestsPerMonth ?? 'Unlimited'}</strong></div>
                     <div>Comp-Off Half/Full: <strong>{inspectResult.effectivePolicy.compOffHalfDayThresholdMinutes}m / {inspectResult.effectivePolicy.compOffFullDayThresholdMinutes}m</strong></div>
                   </div>
+                  <div className="rounded-md border border-border bg-card p-2.5 space-y-1.5 text-[11px]">
+                    <div className="font-semibold text-foreground">Effective Verification Preview</div>
+                    <div className="grid grid-cols-2 gap-1.5 text-muted-foreground">
+                      <div>GPS: <strong className="text-foreground">{inspectResult.effectivePolicy.gpsMode || 'OPTIONAL'}</strong> ({inspectResult.effectivePolicy.geofenceEnforcement || 'FLAG_DISCREPANCY'}{inspectResult.effectivePolicy.geofenceBoundaryToleranceMeters ? ` ±${inspectResult.effectivePolicy.geofenceBoundaryToleranceMeters}m` : ''})</div>
+                      <div>Check-Out Rule: <strong className="text-foreground">{inspectResult.effectivePolicy.checkOutVerificationPolicy || 'GPS_ONLY'}</strong></div>
+                      <div>QR: <strong className="text-foreground">{inspectResult.effectivePolicy.qrVerificationMode || 'OFF'}</strong> · Mock GPS: <strong className="text-foreground">{inspectResult.effectivePolicy.mockLocationPolicy || 'BLOCK'}</strong></div>
+                      <div>Selfie: <strong className="text-foreground">{inspectResult.effectivePolicy.selfieVerificationMode || 'OFF'}</strong> ({inspectResult.effectivePolicy.selfieRequireLiveCapture ? 'Live Only' : 'Any'}, Liveness {inspectResult.effectivePolicy.livenessMode || 'OFF'})</div>
+                      <div>Device Trust: <strong className="text-foreground">{inspectResult.effectivePolicy.deviceTrustMode || 'OFF'}</strong>{inspectResult.effectivePolicy.deviceTrustExpiryDays ? ` (${inspectResult.effectivePolicy.deviceTrustExpiryDays}d expiry)` : ''}</div>
+                      <div>Network: <strong className="text-foreground">{inspectResult.effectivePolicy.networkVerificationMode || 'OFF'}</strong> ({Array.isArray(inspectResult.effectivePolicy.allowedNetworkCidrs) ? inspectResult.effectivePolicy.allowedNetworkCidrs.length : 0} CIDRs)</div>
+                      <div>Allowed Locations: <strong className="text-foreground">{Array.isArray(inspectResult.effectivePolicy.allowedLocationIds) && inspectResult.effectivePolicy.allowedLocationIds.length > 0 ? `${inspectResult.effectivePolicy.allowedLocationIds.length} scoped` : 'All workspace locations'}</strong></div>
+                      <div>Offline Limit: <strong className="text-foreground">{inspectResult.effectivePolicy.allowOfflineCheckIn === false ? 'Disabled' : `${inspectResult.effectivePolicy.offlineMaxAgeHours ?? 72}h`}</strong></div>
+                    </div>
+                  </div>
                   <div className="space-y-1 border-t border-border pt-2">
                     <div className="font-semibold">Resolution Trace:</div>
                     {(inspectResult.effectivePolicy.resolutionTrace || []).map((t: any, i: number) => (
@@ -1136,6 +1159,7 @@ export function AttendancePoliciesHub({
                       >
                         <option value="GRACE_OVERRIDE">Extended Grace Period</option>
                         <option value="WORK_MODE_OVERRIDE">Remote / WFH Allowance</option>
+                        <option value="LOCATION_EXCEPTION">Temporary Authorized Location Exception</option>
                         <option value="VERIFICATION_EXEMPTION">QR/Selfie Exemption</option>
                         <option value="REGULARIZATION_QUOTA_BOOST">Boost Regularization Quota (20/mo)</option>
                       </select>
@@ -1153,6 +1177,30 @@ export function AttendancePoliciesHub({
                         <input type="checkbox" checked={waiverAllowWfh} onChange={(e) => setWaiverAllowWfh(e.target.checked)} />
                         <span>Allow WFH</span>
                       </label>
+                    )}
+                    {waiverType === 'LOCATION_EXCEPTION' && (meta?.locations?.length ?? 0) > 0 && (
+                      <div className="col-span-3 space-y-1">
+                        <span className="block font-medium">Authorized Exception Locations (optional; leave empty to relax geofence)</span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {meta!.locations.map((loc) => {
+                            const checked = waiverLocationIds.includes(loc.id);
+                            return (
+                              <label key={loc.id} className="inline-flex items-center gap-1 rounded border border-border px-2 py-0.5 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setWaiverLocationIds((prev) =>
+                                      checked ? prev.filter((x) => x !== loc.id) : [...prev, loc.id],
+                                    )
+                                  }
+                                />
+                                <span>{loc.name}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
                     )}
                     <div>
                       <label htmlFor="waiver-from" className="block font-medium mb-1">From</label>

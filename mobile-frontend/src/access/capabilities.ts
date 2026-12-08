@@ -275,6 +275,25 @@ export const CAPABILITIES = {
     notInPersonal: true,
     source: 'attendance.service.ts listAttendance() scoped by getEffectiveScope()',
   },
+  'attendance.approve': {
+    scope: 'workspace',
+    all: ['attendance.view', 'attendance.approve'],
+    notInPersonal: true,
+    source: 'attendance-verification.service.ts decideVerificationReview(), attendance.service.ts approveAttendance()',
+  },
+  'attendance.manage': {
+    scope: 'workspace',
+    all: ['attendance.view', 'attendance.manage'],
+    notInPersonal: true,
+    source: 'attendance-verification.service.ts decideDeviceTrust()',
+  },
+  'attendance.reviews': {
+    scope: 'workspace',
+    all: ['attendance.view'],
+    any: ['attendance.approve', 'attendance.manage'],
+    notInPersonal: true,
+    source: 'attendance-verification.service.ts listVerificationReviews()',
+  },
   // ---------------------------------------------------------------- Location Intelligence
   /** Own tracking status/history: any member; the module's own on/off gate is checked by the server (location-access.service.ts). */
   'locationIntel.self': {

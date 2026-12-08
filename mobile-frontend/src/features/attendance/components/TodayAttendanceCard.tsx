@@ -1,53 +1,588 @@
-import React, {useEffect, useState} from 'react';
-import {StyleSheet, View} from 'react-native';
+import React, {useEffect, useMemo, useState} from 'react';
+import {Pressable, StyleSheet, View} from 'react-native';
 
-import {formatClock, formatDayKey, formatMinutes, formatTime, serverDayKey, toDayKey} from '../../../components/dates';
+import {ProgressBar} from '../../../components/charts';
+import {formatDayKey, formatTime, serverDayKey} from '../../../components/dates';
 import {Button} from '../../../design/components/Button';
 import {Chip} from '../../../design/components/Chip';
+import {Icon} from '../../../design/components/Icon';
+import {Sheet} from '../../../design/components/Sheet';
 import {StatusTag} from '../../../design/components/StatusTag';
 import {Text} from '../../../design/components/Text';
 import {TextField} from '../../../design/components/TextField';
-import {spacing, useTheme} from '../../../design/theme';
+import {hairlineWidth, radius, sizes, spacing, useTheme} from '../../../design/theme';
 import {fontFamilies} from '../../../design/typography';
-import {attendanceStatusLabel, attendanceStatusSemantic} from '../api';
+import {useDisplayPrefs, useT} from '../../../i18n';
+import {scanOfficeQrCode} from '../../../infrastructure/camera/attendanceCaptureAdapter';
+import {
+  captureSelfieWithGuidance,
+  captureVerifiedGpsWithGuidance,
+  openAppPermissionSettings,
+  type PermissionGuidance,
+  type PermissionState,
+} from '../../../infrastructure/permissions/attendancePermissions';
+import type {ConfirmedScope} from '../../workspaces/types';
+import {
+  attendanceStatusLabel,
+  attendanceStatusSemantic,
+  issueCaptureChallenge,
+  uploadAttendanceSelfie,
+  type AttendanceCommandCenterOverview,
+  type MyAttendancePolicyAllowances,
+  type PunchRequestOptions,
+} from '../api';
+import {
+  computeLiveWorkTimers,
+  formatHoursMinutes,
+  formatTimerDuration,
+  getAnchoredNowMs,
+} from '../timer';
 import type {TodayAttendance} from '../useTodayAttendance';
+import {evaluateVerificationRequirements, type VerificationMethodKey} from '../verification';
 
-const WORK_MODES = ['ON_SITE', 'HYBRID', 'REMOTE', 'FIELD'] as const;
+const DEFAULT_WORK_MODES = ['ON_SITE', 'HYBRID', 'REMOTE', 'FIELD'] as const;
+const BREAK_CATEGORIES = ['LUNCH', 'TEA', 'PERSONAL', 'REST'] as const;
+
+export interface AttendancePolicyHints {
+  readonly gpsMode?: string | null | undefined;
+  readonly qrVerificationMode?: string | null | undefined;
+  readonly selfieVerificationMode?: string | null | undefined;
+  readonly livenessMode?: string | null | undefined;
+  readonly deviceTrustMode?: string | null | undefined;
+  readonly networkVerificationMode?: string | null | undefined;
+  readonly checkOutVerificationPolicy?: string | null | undefined;
+  readonly verificationCombinations?: Record<string, string[][]> | undefined;
+  readonly checkOutVerificationCombinations?: Record<string, string[][]> | undefined;
+  readonly allowedWorkModes?: ReadonlyArray<string> | undefined;
+  readonly allowOfflineCheckIn?: boolean | undefined;
+  readonly offlineMaxAgeHours?: number | null | undefined;
+}
+
+function normalizeWorkMode(mode: string): 'ON_SITE' | 'HYBRID' | 'REMOTE' | 'FIELD' {
+  if (mode === 'HYBRID' || mode === 'REMOTE' || mode === 'FIELD') {
+    return mode;
+  }
+  return 'ON_SITE';
+}
 
 /**
- * Today's attendance with check-in / check-out (online + offline outbox queue),
- * work mode selector, optional office QR verification, and break/expected breakdown.
+ * Today's attendance card with server-anchored multi-session & break timers,
+ * AND/OR verification combinations checklist, contextual permission guidance,
+ * online/offline break toggles, and interactive Pending Sync Queue sheet.
  */
 export function TodayAttendanceCard({
+  scope,
   today,
   canAct,
   online,
   compact = false,
   allowedMethods,
+  policyHints,
+  policyAllowances,
+  selfServiceOverview,
+  locationConsentRequired,
+  locationConsentStatus,
+  deviceTrusted,
+  governanceRestrictionReason,
+  readOnlyMode,
+  maxOfflineBatchSize,
+  onRequestConsent,
+  onRegularizeExpired,
 }: {
+  scope?: ConfirmedScope | undefined;
   today: TodayAttendance;
   canAct: boolean;
   online: boolean;
   compact?: boolean;
   allowedMethods?: ReadonlyArray<string> | undefined;
+  policyHints?: AttendancePolicyHints | undefined;
+  policyAllowances?: MyAttendancePolicyAllowances | null | undefined;
+  selfServiceOverview?: AttendanceCommandCenterOverview['selfService'] | null | undefined;
+  locationConsentRequired?: boolean | undefined;
+  locationConsentStatus?: string | undefined;
+  deviceTrusted?: boolean | undefined;
+  governanceRestrictionReason?: string | null | undefined;
+  readOnlyMode?: boolean | undefined;
+  maxOfflineBatchSize?: number | null | undefined;
+  onRequestConsent?: (() => void) | undefined;
+  onRegularizeExpired?: ((occurredAtIso: string) => void) | undefined;
 }): React.JSX.Element {
-  const allowQr = allowedMethods == null || allowedMethods.includes('QR');
-  const allowOffline = allowedMethods == null || allowedMethods.includes('OFFLINE_SYNC');
   const tokens = useTheme();
+  const t = useT();
+  const prefs = useDisplayPrefs();
+
+  const resolvedPolicy = useMemo<AttendancePolicyHints>(() => {
+    const p = policyAllowances?.effectivePolicy;
+    return {
+      gpsMode: policyHints?.gpsMode ?? p?.gpsMode ?? 'OPTIONAL',
+      qrVerificationMode: policyHints?.qrVerificationMode ?? p?.qrVerificationMode ?? 'OFF',
+      selfieVerificationMode: policyHints?.selfieVerificationMode ?? p?.selfieVerificationMode ?? 'OFF',
+      livenessMode: policyHints?.livenessMode ?? p?.livenessMode ?? 'OFF',
+      deviceTrustMode: policyHints?.deviceTrustMode ?? p?.deviceTrustMode ?? 'OFF',
+      networkVerificationMode: policyHints?.networkVerificationMode ?? p?.networkVerificationMode ?? 'OFF',
+      checkOutVerificationPolicy:
+        policyHints?.checkOutVerificationPolicy ?? p?.checkOutVerificationPolicy ?? 'INHERIT',
+      verificationCombinations: policyHints?.verificationCombinations ?? p?.verificationCombinations,
+      checkOutVerificationCombinations:
+        policyHints?.checkOutVerificationCombinations ?? p?.checkOutVerificationCombinations,
+      allowedWorkModes: policyHints?.allowedWorkModes ?? p?.allowedWorkModes,
+      allowOfflineCheckIn: policyHints?.allowOfflineCheckIn ?? p?.allowOfflineCheckIn ?? true,
+      offlineMaxAgeHours: policyHints?.offlineMaxAgeHours ?? p?.offlineMaxAgeHours ?? 24,
+    };
+  }, [policyHints, policyAllowances]);
+
+  const effectiveAllowedMethods =
+    allowedMethods ?? policyAllowances?.effectivePolicy?.allowedMethods ?? undefined;
+  const allowQr = effectiveAllowedMethods == null || effectiveAllowedMethods.includes('QR');
+  const allowGps = effectiveAllowedMethods == null || effectiveAllowedMethods.includes('GPS');
+  const allowSelfie = effectiveAllowedMethods == null || effectiveAllowedMethods.includes('SELFIE');
+  const allowOffline =
+    resolvedPolicy.allowOfflineCheckIn !== false &&
+    (!resolvedPolicy.qrVerificationMode || resolvedPolicy.qrVerificationMode === 'OFF') &&
+    (!resolvedPolicy.selfieVerificationMode || resolvedPolicy.selfieVerificationMode === 'OFF');
+
+  const effectiveCanAct = canAct && governanceRestrictionReason == null && !readOnlyMode;
+
+  const workModeOptions = useMemo<ReadonlyArray<string>>(() => {
+    const allowed = resolvedPolicy.allowedWorkModes;
+    if (allowed != null && allowed.length > 0) {
+      const filtered = DEFAULT_WORK_MODES.filter(m => allowed.includes(m));
+      if (filtered.length > 0) {
+        return filtered;
+      }
+    }
+    return DEFAULT_WORK_MODES;
+  }, [resolvedPolicy.allowedWorkModes]);
+
   const state = today.state;
-  const checkInAt = state != null && state.kind !== 'not-checked-in' ? state.record.checkInAt ?? null : null;
-  const running = state?.kind === 'checked-in' && checkInAt != null;
+  const activeRecord = state != null && state.kind !== 'not-checked-in' ? state.record : null;
+
   const [workMode, setWorkMode] = useState<'ON_SITE' | 'HYBRID' | 'REMOTE' | 'FIELD'>('ON_SITE');
+  const [breakCategory, setBreakCategory] = useState<(typeof BREAK_CATEGORIES)[number]>('LUNCH');
   const [qrToken, setQrToken] = useState('');
   const [showQrInput, setShowQrInput] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
+  const [gpsReading, setGpsReading] = useState<{
+    latitude: number;
+    longitude: number;
+    accuracyMeters: number;
+    isMocked?: boolean | undefined;
+    capturedAt: string;
+  } | null>(null);
+  const [gpsPermState, setGpsPermState] = useState<PermissionState>('prompt');
+  const [selfiePermState, setSelfiePermState] = useState<PermissionState>('prompt');
+  const [permissionBanner, setPermissionBanner] = useState<PermissionGuidance | null>(null);
+  const [gpsBusy, setGpsBusy] = useState(false);
+  const [selfieAssetId, setSelfieAssetId] = useState<string | null>(null);
+  const [captureChallengeId, setCaptureChallengeId] = useState<string | null>(null);
+  const [selfieStatus, setSelfieStatus] = useState<string | null>(null);
+  const [selfieBusy, setSelfieBusy] = useState(false);
+  const [showFallback, setShowFallback] = useState(false);
+  const [fallbackReason, setFallbackReason] = useState('');
+  const [fallbackConfirmed, setFallbackConfirmed] = useState(false);
+  const [syncSheetOpen, setSyncSheetOpen] = useState(false);
+  const [tickNowMs, setTickNowMs] = useState(() => Date.now());
+
+  const anchoredNowMs = getAnchoredNowMs(today.clockAnchor, tickNowMs);
+  const timers = useMemo(
+    () =>
+      computeLiveWorkTimers({
+        record: activeRecord,
+        nowMs: anchoredNowMs,
+        shiftExpectedMinutes:
+          selfServiceOverview?.schedule?.shift.expectedMinutes ??
+          policyAllowances?.shift?.expectedMinutes ??
+          480,
+        optimisticBreakStartedAt: today.optimisticBreakStartedAt,
+        forceBreakEnded: today.forceBreakEnded,
+      }),
+    [
+      activeRecord,
+      anchoredNowMs,
+      selfServiceOverview?.schedule?.shift.expectedMinutes,
+      policyAllowances?.shift?.expectedMinutes,
+      today.optimisticBreakStartedAt,
+      today.forceBreakEnded,
+    ],
+  );
+
+  const timerActive = timers.liveState === 'WORKING' || timers.liveState === 'ON_BREAK';
   useEffect(() => {
-    if (!running) {
+    if (!timerActive) {
+      return undefined;
+    }
+    const id = setInterval(() => setTickNowMs(Date.now()), 1_000);
+    return () => clearInterval(id);
+  }, [timerActive]);
+
+  const currentAction: 'CHECK_IN' | 'CHECK_OUT' =
+    state?.kind === 'checked-in' ? 'CHECK_OUT' : 'CHECK_IN';
+
+  const verificationEval = useMemo(
+    () =>
+      evaluateVerificationRequirements({
+        workMode,
+        action: currentAction,
+        online,
+        allowedMethods: effectiveAllowedMethods,
+        gpsMode: resolvedPolicy.gpsMode,
+        qrVerificationMode: resolvedPolicy.qrVerificationMode,
+        selfieVerificationMode: resolvedPolicy.selfieVerificationMode,
+        checkOutVerificationPolicy: resolvedPolicy.checkOutVerificationPolicy,
+        deviceTrustMode: resolvedPolicy.deviceTrustMode,
+        networkVerificationMode: resolvedPolicy.networkVerificationMode,
+        verificationCombinations: resolvedPolicy.verificationCombinations,
+        checkOutVerificationCombinations: resolvedPolicy.checkOutVerificationCombinations,
+        allowOfflineCheckIn: allowOffline,
+        locationConsentRequired: locationConsentRequired ?? false,
+        locationConsentGranted: locationConsentStatus === 'GRANTED',
+        gpsStatus: gpsPermState,
+        gpsCaptured: gpsReading != null,
+        gpsAccuracyMeters: gpsReading?.accuracyMeters ?? null,
+        gpsMocked: gpsReading?.isMocked ?? false,
+        selfieStatus: selfiePermState,
+        selfieUploaded: selfieAssetId != null || (fallbackConfirmed && fallbackReason.trim().length >= 5),
+        qrScanned: qrToken.trim().length > 0,
+        deviceTrusted: deviceTrusted ?? true,
+        networkAllowed: true,
+      }),
+    [
+      workMode,
+      currentAction,
+      online,
+      effectiveAllowedMethods,
+      resolvedPolicy,
+      allowOffline,
+      locationConsentRequired,
+      locationConsentStatus,
+      gpsPermState,
+      gpsReading,
+      selfiePermState,
+      selfieAssetId,
+      fallbackConfirmed,
+      fallbackReason,
+      qrToken,
+      deviceTrusted,
+    ],
+  );
+
+  const handleCaptureGps = async (): Promise<{
+    latitude: number;
+    longitude: number;
+    accuracyMeters: number;
+    isMocked?: boolean | undefined;
+    capturedAt: string;
+  } | null> => {
+    setGpsBusy(true);
+    setPermissionBanner(null);
+    try {
+      const assessment = await captureVerifiedGpsWithGuidance(10_000, 120);
+      setGpsPermState(assessment.permissionState);
+      if (assessment.guidance != null) {
+        setPermissionBanner(assessment.guidance);
+      }
+      if (assessment.capture.kind === 'reading') {
+        const cap = {
+          latitude: assessment.capture.latitude,
+          longitude: assessment.capture.longitude,
+          accuracyMeters: assessment.capture.accuracyMeters,
+          isMocked: assessment.capture.isMocked,
+          capturedAt: assessment.capture.capturedAt,
+        };
+        setGpsReading(cap);
+        return cap;
+      }
+      return null;
+    } finally {
+      setGpsBusy(false);
+    }
+  };
+
+  const handleCaptureSelfie = async (): Promise<boolean> => {
+    if (scope == null) {
+      return false;
+    }
+    setSelfieBusy(true);
+    setPermissionBanner(null);
+    setSelfieStatus('Requesting verification challenge…');
+    try {
+      const chPurpose =
+        resolvedPolicy.livenessMode && resolvedPolicy.livenessMode !== 'OFF' ? 'LIVENESS' : 'SELFIE';
+      const chRes = await issueCaptureChallenge(scope, {purpose: chPurpose});
+      const challenge = chRes.result.ok ? chRes.result.data : null;
+      if (challenge != null) {
+        setCaptureChallengeId(challenge.challengeId);
+      }
+      setSelfieStatus('Capturing live selfie…');
+      const {result: cap, guidance} = await captureSelfieWithGuidance();
+      if (guidance != null) {
+        setSelfiePermState(guidance.state);
+        setPermissionBanner(guidance);
+      }
+      if (cap.kind !== 'captured') {
+        setSelfieStatus(cap.reason);
+        setShowFallback(true);
+        return false;
+      }
+      setSelfiePermState('granted');
+      setSelfieStatus('Uploading selfie evidence…');
+      const uploaded = await uploadAttendanceSelfie(scope, cap.file, {
+        challengeId: challenge?.challengeId,
+        challengeNonce: challenge?.nonce,
+        captureSource: cap.captureSource,
+      });
+      if (!uploaded.result.ok) {
+        setSelfieStatus(uploaded.result.problem.detail ?? 'Selfie upload failed.');
+        return false;
+      }
+      setSelfieAssetId(uploaded.result.data.assetId);
+      setSelfieStatus('Selfie verified and ready.');
+      return true;
+    } finally {
+      setSelfieBusy(false);
+    }
+  };
+
+  const handleScanQr = async (): Promise<void> => {
+    setShowQrInput(true);
+    const scanned = await scanOfficeQrCode();
+    if (scanned.kind === 'scanned') {
+      setQrToken(scanned.token);
+    }
+  };
+
+  const handleChecklistFix = (method: VerificationMethodKey, fixAction: VerificationRequirementItemFix): void => {
+    if (fixAction === 'CONSENT_PROMPT' && onRequestConsent != null) {
+      onRequestConsent();
       return;
     }
-    const id = setInterval(() => setNow(Date.now()), 1_000);
-    return (): void => clearInterval(id);
-  }, [running]);
+    if (fixAction === 'OPEN_SETTINGS') {
+      void openAppPermissionSettings();
+      return;
+    }
+    if (method === 'GPS') {
+      void handleCaptureGps();
+      return;
+    }
+    if (method === 'SELFIE') {
+      void handleCaptureSelfie();
+      return;
+    }
+    if (method === 'QR') {
+      void handleScanQr();
+    }
+  };
+
+  const performPunch = async (kind: 'in' | 'out'): Promise<void> => {
+    let reading = gpsReading;
+    if (allowGps && reading == null && !compact && resolvedPolicy.gpsMode !== 'OFF') {
+      reading = await handleCaptureGps();
+    }
+    const useFallback = fallbackConfirmed && fallbackReason.trim().length >= 5;
+    if (useFallback && scope != null && captureChallengeId == null) {
+      const ch = await issueCaptureChallenge(scope, {
+        purpose: 'SELFIE',
+        accessibilityFallback: true,
+        accessibilityReason: fallbackReason.trim(),
+      });
+      if (ch.result.ok) {
+        setCaptureChallengeId(ch.result.data.challengeId);
+      }
+    }
+
+    const primaryMethod = qrToken.trim() ? 'QR' : reading != null ? 'GPS' : 'MOBILE';
+    const opts: PunchRequestOptions & {readonly allowOffline?: boolean | undefined} = {
+      workMode,
+      method: primaryMethod,
+      allowOffline,
+      ...(qrToken.trim() ? {qrToken: qrToken.trim()} : {}),
+      ...(reading != null
+        ? {
+            latitude: reading.latitude,
+            longitude: reading.longitude,
+            accuracyMeters: reading.accuracyMeters,
+            isMocked: reading.isMocked,
+            clientRecordedAt: reading.capturedAt,
+          }
+        : {}),
+      ...(selfieAssetId != null ? {selfieAssetId} : {}),
+      ...(captureChallengeId != null ? {captureChallengeId} : {}),
+      ...(useFallback
+        ? {accessibilityFallback: true, accessibilityReason: fallbackReason.trim()}
+        : {}),
+    };
+
+    await today.act(kind, opts);
+    setQrToken('');
+    setSelfieAssetId(null);
+    setCaptureChallengeId(null);
+    setSelfieStatus(null);
+    setFallbackConfirmed(false);
+    setFallbackReason('');
+    setShowFallback(false);
+  };
+
+  const totalPendingAttention =
+    today.queuedOfflineCount +
+    today.conflictCount +
+    today.rejectedOfflineCount +
+    today.expiredOfflineCount;
+
+  const renderSyncPill = (): React.JSX.Element | null => {
+    if (totalPendingAttention === 0 && today.syncedReceipts.length === 0) {
+      return null;
+    }
+    const hasProblem =
+      today.conflictCount > 0 || today.rejectedOfflineCount > 0 || today.expiredOfflineCount > 0;
+    return (
+      <Pressable
+        onPress={() => setSyncSheetOpen(true)}
+        accessibilityRole="button"
+        accessibilityLabel="Inspect offline attendance sync queue"
+        style={[
+          styles.syncBanner,
+          {
+            backgroundColor: hasProblem ? tokens.semanticDangerSurface : tokens.semanticInfoSurface,
+            borderColor: hasProblem ? tokens.semanticDanger : tokens.borderDefault,
+          },
+        ]}
+      >
+        <View style={styles.rowGap}>
+          <Icon
+            name={hasProblem ? 'alert' : 'clock'}
+            size={16}
+            color={hasProblem ? tokens.semanticDanger : tokens.semanticInfo}
+          />
+          <View style={styles.flex1}>
+            <Text variant="labelSm" color={hasProblem ? 'danger' : 'primary'}>
+              {totalPendingAttention > 0
+                ? `${totalPendingAttention} item(s) in attendance sync queue`
+                : `${today.syncedReceipts.length} recent offline punch(es) synced`}
+            </Text>
+            {today.offlineFailureMessage != null && (
+              <Text variant="caption" color="danger" numberOfLines={2}>
+                {today.offlineFailureMessage}
+              </Text>
+            )}
+          </View>
+          <Text variant="caption" color="secondary">
+            Manage ›
+          </Text>
+        </View>
+      </Pressable>
+    );
+  };
+
+  const renderSyncSheet = (): React.JSX.Element | null => {
+    if (!syncSheetOpen) {
+      return null;
+    }
+    return (
+      <Sheet title={t('attendance.pendingSync')} onClose={() => setSyncSheetOpen(false)}>
+        <View style={styles.sheetBody}>
+          {today.queuedOfflineCount > 0 && online && (
+            <Button
+              label="Sync all queued punches now"
+              size="sm"
+              onPress={() => void today.syncNow()}
+            />
+          )}
+
+          {today.offlinePunches.map(item => {
+            const stateTone =
+              item.status === 'conflict' || item.status === 'failed' || item.status === 'expired'
+                ? 'danger'
+                : 'info';
+            const stateText =
+              item.status === 'queued'
+                ? t('sync.queued')
+                : item.status === 'syncing'
+                  ? t('sync.syncing')
+                  : item.status === 'conflict'
+                    ? t('sync.conflict')
+                    : item.status === 'expired'
+                      ? t('sync.expired')
+                      : t('sync.rejected');
+            return (
+              <View
+                key={item.localMutationId}
+                style={[styles.queueCard, {borderColor: tokens.borderDefault, backgroundColor: tokens.surfaceElevated}]}
+              >
+                <View style={styles.spaceBetween}>
+                  <Text variant="labelSm">
+                    {item.payload.eventType.replace(/_/g, ' ')}
+                  </Text>
+                  <StatusTag label={stateText} semantic={stateTone} />
+                </View>
+                <Text variant="caption" color="secondary" style={styles.mono}>
+                  Recorded{' '}
+                  {formatTime(item.payload.occurredAt, {
+                    timeZone: prefs.workspaceTimezone,
+                    hour12: prefs.timeFormat !== '24H',
+                  })}{' '}
+                  ({item.payload.workMode ?? 'ON_SITE'})
+                </Text>
+                {item.lastError != null && (
+                  <Text variant="caption" color="danger">
+                    {item.lastError}
+                  </Text>
+                )}
+                <View style={styles.rowWrap}>
+                  {item.status !== 'expired' && (
+                    <Button
+                      label="Retry sync"
+                      size="sm"
+                      variant="secondary"
+                      onPress={() => void today.retryOfflinePunch(item.localMutationId)}
+                    />
+                  )}
+                  {item.status === 'expired' && onRegularizeExpired != null && (
+                    <Button
+                      label="Regularize"
+                      size="sm"
+                      variant="secondary"
+                      onPress={() => {
+                        setSyncSheetOpen(false);
+                        onRegularizeExpired(item.payload.occurredAt);
+                      }}
+                    />
+                  )}
+                  <Button
+                    label="Discard"
+                    size="sm"
+                    variant="ghost"
+                    onPress={() => void today.discardOfflinePunch(item.localMutationId)}
+                  />
+                </View>
+              </View>
+            );
+          })}
+
+          {today.syncedReceipts.length > 0 && (
+            <View style={styles.receiptSection}>
+              <Text variant="labelSm" color="secondary">
+                Recent server sync receipts
+              </Text>
+              {today.syncedReceipts.slice(0, 6).map(r => (
+                <View
+                  key={r.idempotencyKey}
+                  style={[styles.queueCard, {borderColor: tokens.hairline, backgroundColor: tokens.surface}]}
+                >
+                  <View style={styles.spaceBetween}>
+                    <Text variant="labelSm">{r.eventType.replace(/_/g, ' ')}</Text>
+                    <StatusTag label={t('sync.synced')} semantic="success" />
+                  </View>
+                  <Text variant="caption" color="muted" style={styles.mono}>
+                    Punch {formatTime(r.occurredAt, {timeZone: prefs.workspaceTimezone, hour12: prefs.timeFormat !== '24H'})} ·
+                    Synced {formatTime(r.syncedAt, {timeZone: prefs.workspaceTimezone, hour12: prefs.timeFormat !== '24H'})}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          )}
+        </View>
+      </Sheet>
+    );
+  };
 
   if (today.status === 'loading') {
     return (
@@ -56,214 +591,491 @@ export function TodayAttendanceCard({
       </Text>
     );
   }
+
   if (today.status !== 'ready' || state == null) {
     if (today.status === 'offline' && canAct) {
       return (
         <View style={styles.wrap}>
-          <Text variant="headingSm" accessibilityRole="header">
-            Offline mode
-          </Text>
-          <Text variant="bodySm" color="muted">
-            You can check in or check out offline; punches are timestamped now and synced automatically when online.
+          <StatusTag label={t('sync.offline')} semantic="warning" />
+          <Text variant="bodySm" color="secondary">
+            {allowOffline
+              ? 'You are offline and no saved snapshot is available yet. Punches queue safely for server verification once online.'
+              : 'You are offline and workspace policy requires live connectivity for check-in.'}
           </Text>
           {!compact && (
-            <View style={styles.modeRow}>
-              {WORK_MODES.map(m => (
+            <View style={styles.rowWrap}>
+              {workModeOptions.map(m => (
                 <Chip
                   key={m}
                   label={m.replace('_', ' ')}
                   selected={workMode === m}
-                  onPress={() => setWorkMode(m)}
+                  onPress={() => setWorkMode(normalizeWorkMode(m))}
                 />
               ))}
             </View>
           )}
-          {allowOffline ? (
-            <View style={styles.offlineBtns}>
-              <Button
-                label="Queue check-in offline"
-                variant="primary"
-                loading={today.busy === 'in'}
-                disabled={today.busy != null}
-                onPress={() => void today.act('in', {workMode})}
-              />
-              <Button
-                label="Queue check-out offline"
-                variant="secondary"
-                loading={today.busy === 'out'}
-                disabled={today.busy != null}
-                onPress={() => void today.act('out', {workMode})}
-              />
-            </View>
-          ) : (
-            <Text variant="caption" color="muted">
-              Offline check-in queue is disabled by your workspace attendance policy.
-            </Text>
-          )}
-          {today.queuedOfflineCount > 0 && (
-            <Text variant="caption" color="muted">
-              {today.queuedOfflineCount} punch(es) queued for sync.
-            </Text>
-          )}
-          {today.conflictCount > 0 && (
-            <Text variant="caption" color="danger">
-              {today.conflictCount} offline punch conflict(s) require manual review.
-            </Text>
-          )}
-          {today.rejectedOfflineCount > 0 && (
-            <Text variant="caption" color="danger">
-              {today.rejectedOfflineCount} offline punch(es) rejected by server{today.offlineFailureMessage ? `: ${today.offlineFailureMessage}` : '.'}
-            </Text>
-          )}
-          {today.notice != null && (
-            <Text variant="bodySm" color={today.notice.kind === 'error' ? 'danger' : 'secondary'}>
-              {today.notice.text}
-            </Text>
-          )}
+          <View style={styles.rowWrap}>
+            <Button
+              label={t('attendance.queueCheckIn')}
+              loading={today.busy === 'in'}
+              disabled={today.busy != null || !allowOffline || !effectiveCanAct}
+              onPress={() => void today.act('in', {workMode, allowOffline})}
+            />
+            <Button
+              label={t('attendance.queueCheckOut')}
+              variant="secondary"
+              loading={today.busy === 'out'}
+              disabled={today.busy != null || !allowOffline || !effectiveCanAct}
+              onPress={() => void today.act('out', {workMode, allowOffline})}
+            />
+          </View>
+          {renderSyncPill()}
+          {renderSyncSheet()}
         </View>
       );
     }
+
     return (
       <Text variant="bodySm" color="muted">
         {today.status === 'offline'
-          ? 'Offline. Showing cached attendance.'
+          ? 'Offline, and today’s attendance was not saved on this device.'
           : today.status === 'denied'
-            ? 'You don’t have access to attendance here.'
+            ? 'You don’t have permission to view attendance.'
             : today.error ?? 'Attendance couldn’t be loaded.'}
       </Text>
     );
   }
 
   const record = state.kind === 'not-checked-in' ? null : state.record;
-  const activeBreak = record?.sessions?.find(s => s.sessionType === 'BREAK' && s.endedAt == null) ?? null;
-  const isOnBreak = Boolean(activeBreak) || record?.liveState === 'ON_BREAK';
-  const canStartAnotherSession = state.kind === 'checked-out' && (record?.canCheckIn ?? true);
-  const recordDay = record != null ? serverDayKey(record.date) : null;
-  const headline =
-    state.kind === 'not-checked-in'
-      ? 'Not checked in'
-      : isOnBreak
-        ? 'On break'
-        : state.kind === 'checked-in'
-          ? record?.liveState === 'PENDING_VERIFICATION'
-            ? 'Pending verification'
-            : 'Checked in'
-          : state.kind === 'checked-out'
-            ? 'Checked out'
-            : attendanceStatusLabel(record?.status ?? '');
-  const elapsed = running && checkInAt != null ? (now - new Date(checkInAt).getTime()) / 1000 : 0;
+  const checkInAt = record?.checkInAt ?? null;
+  const checkOutAt = record?.checkOutAt ?? null;
+  const hasQueuedCheckIn = today.offlinePunches.some(
+    p => (p.status === 'queued' || p.status === 'syncing') && p.payload.eventType === 'CHECK_IN',
+  );
+  const canBreakNow =
+    canAct &&
+    (state.kind === 'checked-in' ||
+      (hasQueuedCheckIn && !today.offlinePunches.some(p => p.payload.eventType === 'CHECK_OUT')));
+
+  const primaryLabel =
+    today.onBreak
+      ? 'Checked in · On break'
+      : state.kind === 'checked-in'
+        ? t('attendance.checkedIn')
+        : state.kind === 'checked-out'
+          ? t('attendance.checkedOut')
+          : state.kind === 'recorded'
+            ? attendanceStatusLabel(state.record.status)
+            : t('attendance.notCheckedIn');
+
+  const primarySemantic =
+    today.onBreak
+      ? 'warning'
+      : state.kind === 'checked-in'
+        ? 'success'
+        : state.kind === 'checked-out'
+          ? 'neutral'
+          : state.kind === 'recorded'
+            ? attendanceStatusSemantic(state.record.status)
+            : 'info';
+
+  const shiftLabel = selfServiceOverview?.schedule
+    ? `${selfServiceOverview.schedule.shift.name} · ${formatTime(selfServiceOverview.schedule.shift.startTime, {
+        timeZone: prefs.workspaceTimezone,
+        hour12: prefs.timeFormat !== '24H',
+      })} – ${formatTime(selfServiceOverview.schedule.shift.endTime, {
+        timeZone: prefs.workspaceTimezone,
+        hour12: prefs.timeFormat !== '24H',
+      })}`
+    : policyAllowances?.shift?.name != null
+      ? `${policyAllowances.shift.name}${
+          policyAllowances.shift.startTime ? ` · ${policyAllowances.shift.startTime}–${policyAllowances.shift.endTime ?? ''}` : ''
+        }`
+      : null;
+
+  const isMultiSession = timers.sessionCount > 1;
+  const rawOvertimeMins = Math.floor(timers.rawOvertimeMs / 60_000);
+  const inTime =
+    checkInAt != null
+      ? formatTime(checkInAt, {timeZone: prefs.workspaceTimezone, hour12: prefs.timeFormat !== '24H'})
+      : null;
+  const outTime =
+    checkOutAt != null
+      ? formatTime(checkOutAt, {timeZone: prefs.workspaceTimezone, hour12: prefs.timeFormat !== '24H'})
+      : null;
 
   return (
     <View style={styles.wrap}>
-      <View style={styles.row}>
-        <Text variant="headingSm" style={styles.flex} accessibilityRole="header">
-          {headline}
+      <View style={styles.head}>
+        <View style={styles.rowGap}>
+          <StatusTag label={primaryLabel} semantic={primarySemantic} />
+          {today.pendingPunchAction != null && (
+            <StatusTag label={`Queued: ${today.pendingPunchAction.replace(/_/g, ' ')}`} semantic="info" />
+          )}
+          {record?.verificationPending && (
+            <StatusTag label={t('attendance.pendingVerification')} semantic="warning" />
+          )}
+          {record?.verificationFlagged && <StatusTag label="Flagged" semantic="danger" />}
+        </View>
+
+        <Text
+          variant="headingMd"
+          style={[
+            styles.mono,
+            {color: timers.liveState === 'ON_BREAK' ? tokens.semanticWarning : tokens.textPrimary},
+          ]}
+          accessibilityLabel={`Worked ${formatTimerDuration(timers.workedMs)}`}
+        >
+          {timers.workedMs > 0 || timers.liveState === 'WORKING' || timers.liveState === 'ON_BREAK'
+            ? formatTimerDuration(timers.workedMs)
+            : '00:00:00'}
         </Text>
-        {record != null && <StatusTag label={attendanceStatusLabel(record.status)} semantic={attendanceStatusSemantic(record.status)} />}
       </View>
-      {recordDay != null && recordDay !== toDayKey(new Date()) && (
-        <Text variant="caption" color="muted">
-          Workspace day: {formatDayKey(recordDay)}
-        </Text>
-      )}
-      {running && !compact && (
-        <View style={styles.clock} accessible accessibilityLabel={`Working time estimate ${formatClock(elapsed)}`}>
-          <Text style={[styles.clockText, {color: tokens.textPrimary}]}>{formatClock(elapsed)}</Text>
-          <Text variant="caption" color="muted">
-            Working time (estimate; the server records the final hours)
+
+      {governanceRestrictionReason != null && (
+        <View style={[styles.permBanner, {borderColor: tokens.semanticWarning, backgroundColor: tokens.semanticWarningSurface}]}>
+          <Text variant="labelSm" color="primary">
+            {readOnlyMode ? 'Read-Only Attendance Mode' : 'Mobile Action Restricted'}
+          </Text>
+          <Text variant="caption" color="secondary">
+            {governanceRestrictionReason}
           </Text>
         </View>
       )}
-      {record != null && (
-        <View style={styles.times}>
-          <TimeCell label="Check-in" value={formatTime(record.checkInAt)} />
-          <TimeCell label="Check-out" value={formatTime(record.checkOutAt)} />
-          <TimeCell label="Worked" value={record.checkOutAt != null ? formatMinutes(record.workMinutes) : '—'} />
-        </View>
-      )}
-      {record != null && !compact && ((record.expectedMinutes ?? 0) > 0 || (record.breakMinutes ?? 0) > 0) && (
-        <Text variant="caption" color="muted">
-          {(record.expectedMinutes ?? 0) > 0 ? `Expected ${formatMinutes(record.expectedMinutes ?? 0)}` : ''}
-          {(record.expectedMinutes ?? 0) > 0 && (record.breakMinutes ?? 0) > 0 ? ' · ' : ''}
-          {(record.breakMinutes ?? 0) > 0
-            ? `Break ${record.breakMinutes}m (${record.paidBreakMinutes ?? 0}m paid)`
-            : ''}
-          {(record.undertimeMinutes ?? 0) > 0 ? ` · -${record.undertimeMinutes}m undertime` : ''}
+
+      {maxOfflineBatchSize != null && today.offlinePunches.length > maxOfflineBatchSize && (
+        <Text variant="caption" color="danger">
+          Queued offline punches ({today.offlinePunches.length}) exceed platform batch limit ({maxOfflineBatchSize}). Sync when online.
         </Text>
       )}
-      {canAct && (state.kind === 'not-checked-in' || canStartAnotherSession) && !compact && (
-        <View style={styles.modeRow}>
-          {WORK_MODES.map(m => (
-            <Chip key={m} label={m.replace('_', ' ')} selected={workMode === m} onPress={() => setWorkMode(m)} />
-          ))}
+
+      {shiftLabel != null && (
+        <Text variant="bodySm" color="secondary">
+          Shift: {shiftLabel}
+        </Text>
+      )}
+
+      {(timers.liveState === 'WORKING' || timers.liveState === 'ON_BREAK') && (
+        <View style={styles.timerPanel}>
+          <ProgressBar
+            label={
+              timers.liveState === 'ON_BREAK'
+                ? `${t('attendance.breakTimer')}: ${formatTimerDuration(timers.currentBreakElapsedMs)}`
+                : isMultiSession
+                  ? `Session #${timers.sessionCount}: ${formatTimerDuration(timers.currentSessionElapsedMs)}`
+                  : t('attendance.workingEstimate')
+            }
+            value={timers.workedMinutes}
+            max={timers.targetMinutes}
+            valueLabel={
+              timers.remainingMs > 0
+                ? `${formatHoursMinutes(Math.ceil(timers.remainingMs / 60_000))} left`
+                : 'Shift target met'
+            }
+            tone={timers.liveState === 'ON_BREAK' ? 'warning' : 'brand'}
+          />
+          <View style={styles.rowWrap}>
+            {timers.breakMinutes > 0 && (
+              <Text variant="caption" color="muted" style={styles.mono}>
+                Break total: {formatHoursMinutes(timers.breakMinutes)}
+              </Text>
+            )}
+            {rawOvertimeMins > 0 && (
+              <Text variant="caption" color="secondary" style={styles.mono}>
+                {t('attendance.overtimeRaw')}: {formatHoursMinutes(rawOvertimeMins)} ·{' '}
+                {t('attendance.overtimeApproved')}: {formatHoursMinutes(timers.approvedOvertimeMinutes)}
+              </Text>
+            )}
+          </View>
         </View>
       )}
-      {canAct && !compact && online && allowQr && (state.kind === 'not-checked-in' || state.kind === 'checked-in' || canStartAnotherSession) && (
-        <View style={styles.qrSection}>
+
+      {record != null && (
+        <View style={styles.summaryBlock}>
+          {record.status !== 'NOT_CHECKED_IN' && (
+            <Text variant="caption" color="muted">
+              {formatDayKey(serverDayKey(record.date))}
+              {inTime != null ? ` · In ${inTime}` : ''}
+              {outTime != null ? ` · Out ${outTime}` : ''}
+              {record.workMode != null ? ` · ${record.workMode.replace('_', ' ')}` : ''}
+            </Text>
+          )}
+          {record.verificationStatus != null && record.verificationStatus !== 'NONE' && (
+            <Text variant="caption" color="secondary">
+              Verification: {record.verificationStatus.replace(/_/g, ' ')}
+              {record.riskLevel != null && record.riskLevel !== 'LOW' ? ` (${record.riskLevel} risk)` : ''}
+            </Text>
+          )}
+        </View>
+      )}
+
+      {canBreakNow && (
+        <View style={styles.breakBlock}>
+          {!compact && !today.onBreak && (
+            <View style={styles.rowWrap}>
+              {BREAK_CATEGORIES.map(cat => (
+                <Chip
+                  key={cat}
+                  label={cat}
+                  selected={breakCategory === cat}
+                  onPress={() => setBreakCategory(cat)}
+                />
+              ))}
+            </View>
+          )}
           <Button
-            label={showQrInput ? 'Hide office QR token' : 'Use office QR token'}
-            variant="ghost"
-            onPress={() => setShowQrInput(v => !v)}
+            label={
+              today.onBreak
+                ? online
+                  ? t('attendance.endBreak')
+                  : t('attendance.queueEndBreak')
+                : online
+                  ? t('attendance.startBreak')
+                  : t('attendance.queueStartBreak')
+            }
+            variant="secondary"
+            size="sm"
+            loading={today.busy === 'break-start' || today.busy === 'break-end'}
+            disabled={today.busy != null || !effectiveCanAct}
+            onPress={() =>
+              void today.toggleBreak(today.onBreak ? 'end' : 'start', {
+                breakCategory,
+                workMode,
+                allowOffline,
+              })
+            }
           />
+        </View>
+      )}
+
+      {!compact && effectiveCanAct && (
+        <View style={[styles.panelBox, {borderColor: tokens.hairline, backgroundColor: tokens.surfaceElevated}]}>
+          <Text variant="labelSm" color="secondary">
+            Work mode
+          </Text>
+          <View style={styles.rowWrap}>
+            {workModeOptions.map(mode => (
+              <Chip
+                key={mode}
+                label={mode.replace('_', ' ')}
+                selected={workMode === mode}
+                onPress={() => setWorkMode(normalizeWorkMode(mode))}
+              />
+            ))}
+          </View>
+
+          {verificationEval.items.length > 0 && (
+            <>
+              <Text variant="labelSm" color="secondary" style={styles.sectionTop}>
+                {t('attendance.verificationChecklist')} ({currentAction === 'CHECK_OUT' ? 'Check out' : 'Check in'})
+              </Text>
+              {verificationEval.combinations.length > 1 && (
+                <Text variant="caption" color="muted">
+                  Complete any option:{' '}
+                  {verificationEval.combinations.map(c => c.methods.join(' + ')).join('  OR  ')}
+                </Text>
+              )}
+              <View style={styles.checklist}>
+                {verificationEval.items.map(item => (
+                  <View key={item.method} style={styles.checkItemRow}>
+                    <View style={styles.flex1}>
+                      <Text variant="bodySm" color="primary">
+                        {item.label} {item.required ? '(Required)' : '(Optional)'}
+                      </Text>
+                      <Text
+                        variant="caption"
+                        color={item.hardwareBlocked ? 'danger' : item.satisfied ? 'secondary' : 'muted'}
+                      >
+                        {item.statusLabel} — {item.detail}
+                      </Text>
+                    </View>
+                    {item.fixAction !== 'NONE' && (
+                      <Button
+                        label={
+                          item.fixAction === 'OPEN_SETTINGS'
+                            ? t('permissions.openSettings')
+                            : item.fixAction === 'CONSENT_PROMPT'
+                              ? 'Grant'
+                              : 'Verify'
+                        }
+                        size="sm"
+                        variant={item.hardwareBlocked ? 'secondary' : 'ghost'}
+                        disabled={gpsBusy || selfieBusy}
+                        onPress={() => handleChecklistFix(item.method, item.fixAction)}
+                      />
+                    )}
+                  </View>
+                ))}
+              </View>
+            </>
+          )}
+
+          <View style={styles.rowWrap}>
+            {allowGps && (
+              <Button
+                label={gpsReading ? 'Refresh GPS' : 'Capture GPS'}
+                size="sm"
+                variant="secondary"
+                loading={gpsBusy}
+                disabled={gpsBusy || selfieBusy}
+                onPress={() => void handleCaptureGps()}
+              />
+            )}
+            {allowQr && (
+              <Button
+                label={qrToken.trim() ? 'QR attached' : 'Office QR'}
+                size="sm"
+                variant="secondary"
+                disabled={gpsBusy || selfieBusy}
+                onPress={() => void handleScanQr()}
+              />
+            )}
+            {allowSelfie && online && (
+              <Button
+                label={selfieAssetId ? 'Retake selfie' : 'Capture selfie'}
+                size="sm"
+                variant="secondary"
+                loading={selfieBusy}
+                disabled={selfieBusy || gpsBusy}
+                onPress={() => void handleCaptureSelfie()}
+              />
+            )}
+            {allowSelfie && (
+              <Button
+                label={showFallback ? 'Hide fallback' : 'Camera unavailable'}
+                size="sm"
+                variant="ghost"
+                onPress={() => setShowFallback(v => !v)}
+              />
+            )}
+          </View>
+
+          {selfieStatus != null && (
+            <Text variant="caption" color={selfieAssetId != null ? 'success' : 'secondary'}>
+              {selfieStatus}
+            </Text>
+          )}
+
           {showQrInput && (
             <TextField
+              label="Office QR code"
               value={qrToken}
               onChangeText={setQrToken}
-              placeholder="Paste office kiosk QR token..."
-              accessibilityLabel="Office kiosk QR token"
+              placeholder="Scan or paste workplace terminal code"
+              autoCapitalize="none"
+            />
+          )}
+
+          {showFallback && (
+            <View style={styles.fallbackBox}>
+              <Text variant="caption" color="secondary">
+                Policy exception notice: this punch will be flagged for supervisor verification.
+              </Text>
+              <TextField
+                label="Camera exception reason (min 5 characters)"
+                value={fallbackReason}
+                onChangeText={setFallbackReason}
+                placeholder="Explain why front camera could not be used"
+              />
+              <Button
+                label={fallbackConfirmed ? 'Exception attached' : 'Attach camera exception'}
+                size="sm"
+                variant={fallbackConfirmed ? 'secondary' : 'ghost'}
+                disabled={fallbackReason.trim().length < 5}
+                onPress={() => setFallbackConfirmed(true)}
+              />
+            </View>
+          )}
+        </View>
+      )}
+
+      {permissionBanner != null && (
+        <View style={[styles.permBanner, {borderColor: tokens.semanticWarning, backgroundColor: tokens.semanticWarningSurface}]}>
+          <Text variant="labelSm" color="primary">
+            {permissionBanner.title}
+          </Text>
+          <Text variant="caption" color="secondary">
+            {permissionBanner.message}
+          </Text>
+          {permissionBanner.fallbackHint != null && (
+            <Text variant="caption" color="muted">
+              {permissionBanner.fallbackHint}
+            </Text>
+          )}
+          <View style={styles.rowWrap}>
+            {permissionBanner.canOpenSettings && (
+              <Button
+                label={t('permissions.openSettings')}
+                size="sm"
+                variant="secondary"
+                onPress={() => void openAppPermissionSettings()}
+              />
+            )}
+            <Button
+              label="Dismiss"
+              size="sm"
+              variant="ghost"
+              onPress={() => setPermissionBanner(null)}
+            />
+          </View>
+        </View>
+      )}
+
+      {verificationEval.blockingReasons.length > 0 && !compact && (
+        <Text variant="caption" color="danger">
+          {verificationEval.blockingReasons[0]}
+        </Text>
+      )}
+
+      {effectiveCanAct && (
+        <View style={styles.rowWrap}>
+          {(state.kind === 'not-checked-in' ||
+            state.kind === 'recorded' ||
+            state.kind === 'checked-out' ||
+            record?.canCheckIn) && (
+            <Button
+              label={
+                state.kind === 'checked-out'
+                  ? t('attendance.checkInNewSession')
+                  : online
+                    ? t('attendance.checkIn')
+                    : t('attendance.queueCheckIn')
+              }
+              loading={today.busy === 'in'}
+              disabled={
+                today.busy != null ||
+                gpsBusy ||
+                selfieBusy ||
+                !verificationEval.canInitiatePunch
+              }
+              onPress={() => void performPunch('in')}
+            />
+          )}
+          {(state.kind === 'checked-in' || record?.canCheckOut) && (
+            <Button
+              label={online ? t('attendance.checkOut') : t('attendance.queueCheckOut')}
+              variant="secondary"
+              loading={today.busy === 'out'}
+              disabled={today.busy != null || gpsBusy || selfieBusy}
+              onPress={() => void performPunch('out')}
             />
           )}
         </View>
       )}
-      {canAct && (state.kind === 'not-checked-in' || state.kind === 'checked-in' || canStartAnotherSession) && (
-        <Button
-          label={
-            !online
-              ? state.kind === 'checked-in'
-                ? 'Queue check-out offline'
-                : 'Queue check-in offline'
-              : state.kind === 'checked-in'
-                ? 'Check out'
-                : canStartAnotherSession
-                  ? 'Check in (New session)'
-                  : 'Check in'
-          }
-          variant={state.kind === 'checked-in' ? 'secondary' : 'primary'}
-          loading={today.busy != null}
-          disabled={today.busy != null || (state.kind === 'checked-in' && record?.canCheckOut === false)}
-          onPress={() => {
-            const trimmedQr = qrToken.trim();
-            void today
-              .act(state.kind === 'checked-in' ? 'out' : 'in', {
-                workMode,
-                qrToken: trimmedQr.length > 0 ? trimmedQr : undefined,
-              })
-              .then(() => {
-                setQrToken('');
-                setShowQrInput(false);
-              });
-          }}
-        />
-      )}
-      {today.queuedOfflineCount > 0 && (
-        <Text variant="caption" color="muted">
-          {today.queuedOfflineCount} queued offline punch(es) waiting to sync.
-        </Text>
-      )}
-      {today.conflictCount > 0 && (
-        <Text variant="caption" color="danger">
-          {today.conflictCount} offline punch conflict(s) require manual review.
-        </Text>
-      )}
-      {today.rejectedOfflineCount > 0 && (
-        <Text variant="caption" color="danger">
-          {today.rejectedOfflineCount} offline punch(es) rejected by server{today.offlineFailureMessage ? `: ${today.offlineFailureMessage}` : '.'}
-        </Text>
-      )}
+
+      {renderSyncPill()}
+      {renderSyncSheet()}
+
       {today.notice != null && (
         <Text
           variant="bodySm"
-          color={today.notice.kind === 'error' ? 'danger' : today.notice.kind === 'success' ? 'success' : 'secondary'}
+          color={
+            today.notice.kind === 'error'
+              ? 'danger'
+              : today.notice.kind === 'success'
+                ? 'success'
+                : 'secondary'
+          }
           accessibilityLiveRegion="polite"
         >
           {today.notice.text}
@@ -273,29 +1085,61 @@ export function TodayAttendanceCard({
   );
 }
 
-function TimeCell({label, value}: {label: string; value: string}): React.JSX.Element {
-  return (
-    <View style={styles.cell} accessible accessibilityLabel={`${label} ${value}`}>
-      <Text variant="caption" color="muted">
-        {label}
-      </Text>
-      <Text variant="bodyMd" style={styles.mono}>
-        {value}
-      </Text>
-    </View>
-  );
-}
+type VerificationRequirementItemFix = ReturnType<
+  typeof evaluateVerificationRequirements
+>['items'][number]['fixAction'];
 
 const styles = StyleSheet.create({
   wrap: {gap: spacing.sm},
-  row: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
-  flex: {flex: 1},
-  clock: {alignItems: 'center', paddingVertical: spacing.sm, gap: 2},
-  clockText: {fontFamily: fontFamilies.monoMedium, fontSize: 36, fontVariant: ['tabular-nums']},
-  times: {flexDirection: 'row', gap: spacing.sm},
-  cell: {flex: 1, gap: 2},
+  head: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.md,
+    flexWrap: 'wrap',
+  },
+  rowGap: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flexWrap: 'wrap'},
+  rowWrap: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center'},
+  spaceBetween: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm},
+  flex1: {flex: 1, gap: 2},
   mono: {fontFamily: fontFamilies.monoRegular, fontVariant: ['tabular-nums']},
-  modeRow: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
-  offlineBtns: {gap: spacing.xs},
-  qrSection: {gap: spacing.xs},
+  timerPanel: {gap: spacing.xs, paddingTop: spacing.xs},
+  summaryBlock: {gap: 2},
+  breakBlock: {gap: spacing.xs, paddingTop: spacing.xs},
+  panelBox: {
+    borderWidth: hairlineWidth,
+    borderRadius: radius.md,
+    padding: spacing.sm,
+    gap: spacing.xs,
+  },
+  sectionTop: {marginTop: spacing.xs},
+  checklist: {gap: spacing.xs},
+  checkItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    paddingVertical: 4,
+  },
+  fallbackBox: {gap: spacing.xs, paddingTop: spacing.xs},
+  permBanner: {
+    borderWidth: hairlineWidth,
+    borderRadius: radius.md,
+    padding: spacing.sm,
+    gap: spacing.xs,
+  },
+  syncBanner: {
+    borderWidth: hairlineWidth,
+    borderRadius: radius.md,
+    padding: spacing.sm,
+  },
+  sheetBody: {padding: spacing.base, gap: spacing.sm},
+  queueCard: {
+    borderWidth: hairlineWidth,
+    borderRadius: radius.md,
+    padding: spacing.sm,
+    gap: spacing.xs,
+  },
+  receiptSection: {gap: spacing.xs, marginTop: spacing.sm},
+  touchMin: {minHeight: sizes.control.md},
 });

@@ -33,6 +33,7 @@ import { HrmsSettingsService } from './services/hrms-settings.service';
 import { HrmsShiftsHolidaysService } from './services/hrms-shifts-holidays.service';
 import { HrmsStatutoryService } from './services/hrms-statutory.service';
 import { HrmsWorkforceCoordinatorService } from './services/hrms-workforce-coordinator.service';
+import { HrmsWorkforceIntegrationService } from './services/hrms-workforce-integration.service';
 
 @Module({
   imports: [AuthModule, HrModule, forwardRef(() => ApprovalsModule)],
@@ -70,6 +71,7 @@ import { HrmsWorkforceCoordinatorService } from './services/hrms-workforce-coord
     HrmsAttendancePeriodService,
     HrmsSchedulingService,
     HrmsWorkforceCoordinatorService,
+    HrmsWorkforceIntegrationService,
   ],
   exports: [
     HrmsAccessService,
@@ -97,6 +99,7 @@ import { HrmsWorkforceCoordinatorService } from './services/hrms-workforce-coord
     HrmsAnalyticsService,
     HrmsAutomationService,
     HrmsAttendancePeriodService,
+    HrmsWorkforceIntegrationService,
   ],
 })
 export class HrmsModule {}

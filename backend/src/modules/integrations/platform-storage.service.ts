@@ -48,6 +48,7 @@ export interface UploadStoredFileInput {
   visibility?: string;
   isPrivate?: boolean;
   customKey?: string;
+  expiresAt?: Date | null;
 }
 
 export interface UploadedStoredFileResult {
@@ -59,6 +60,7 @@ export interface UploadedStoredFileResult {
   mimeType: string;
   sizeBytes: number;
   checksumSha256: string;
+  expiresAt?: string | null;
 }
 
 const BLOCKED_EXTENSIONS = new Set(['.exe', '.bat', '.cmd', '.msi', '.com', '.scr', '.ps1', '.sh', '.vbs']);
@@ -233,6 +235,7 @@ export class PlatformStorageService {
       checksum: uploaded.checksumSha256,
       isPrivate: input.isPrivate ?? true,
       visibility: input.visibility || 'INTERNAL_ONLY',
+      expiresAt: input.expiresAt ?? null,
     });
 
     return {
@@ -244,6 +247,7 @@ export class PlatformStorageService {
       mimeType: input.mimeType || 'application/octet-stream',
       sizeBytes: uploaded.sizeBytes,
       checksumSha256: uploaded.checksumSha256,
+      expiresAt: assetRecord.expiresAt ? new Date(assetRecord.expiresAt).toISOString() : null,
     };
   }
 
@@ -347,6 +351,7 @@ export class PlatformStorageService {
     checksum?: string | null;
     isPrivate?: boolean;
     visibility?: string;
+    expiresAt?: Date | null;
   }) {
     const providerKey = this.normalizeProviderKey(data.providerKey);
     try {
@@ -365,6 +370,7 @@ export class PlatformStorageService {
           checksum: data.checksum || null,
           isPrivate: data.isPrivate ?? true,
           visibility: data.visibility || 'INTERNAL_ONLY',
+          expiresAt: data.expiresAt ?? null,
         },
       });
     } catch (err) {
@@ -384,6 +390,7 @@ export class PlatformStorageService {
           checksum: data.checksum || null,
           isPrivate: data.isPrivate ?? true,
           visibility: data.visibility || 'INTERNAL_ONLY',
+          expiresAt: data.expiresAt ?? null,
           createdAt: new Date(),
           deletedAt: null,
         };

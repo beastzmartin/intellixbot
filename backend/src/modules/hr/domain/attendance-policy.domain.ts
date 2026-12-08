@@ -5,6 +5,20 @@ import {
   calculateAttendanceOutcome,
   buildShiftWindowAnchors,
 } from './attendance-calculator';
+import {
+  DEFAULT_FIELD_POLICY_CONFIG,
+  FieldPolicyConfig,
+  normalizeFieldPolicyConfig,
+} from './field-workforce.domain';
+import {
+  DEFAULT_RISK_POLICY_CONFIG,
+  PolicyRiskAction,
+  RiskPolicyConfig,
+  VerificationFactorResult,
+  VerificationFactorStatus,
+  isIpInCidr,
+} from './attendance-verification.domain';
+import { categorizeOvertimeMinutes } from '../../hrms/domain/hrms-attendance-integration.domain';
 
 /**
  * Attendance 3.0 Part 02 — Pure Attendance Policy Domain Engine
@@ -144,10 +158,37 @@ export interface AttendancePolicyRuleSet {
   /** Per work mode list of acceptable proof combinations (inner array = AND, outer array = OR). */
   verificationCombinations: Record<string, string[][]>;
   geofenceEnforcement: 'WARN' | 'BLOCK' | 'FLAG_DISCREPANCY';
+  geofenceBoundaryToleranceMeters: number;
   maxGpsAccuracyMeters: number | null;
   allowedLocationIds: string[];
   allowOfflineCheckIn: boolean;
   offlineMaxAgeHours: number;
+
+  // Part 04 verification, network, device trust, liveness & risk governance
+  gpsMaxAgeSeconds: number;
+  gpsFutureSkewSeconds: number;
+  mockLocationPolicy: 'ALLOW_LOG' | 'WARN' | 'REQUIRE_ADDITIONAL_VERIFICATION' | 'FLAG_REVIEW' | 'BLOCK';
+  checkOutVerificationPolicy: 'INHERIT' | 'GPS_ONLY' | 'CUSTOM';
+  checkOutVerificationCombinations: Record<string, string[][]>;
+  networkVerificationMode: 'OFF' | 'OPTIONAL' | 'REQUIRED_ON_SITE' | 'REQUIRED_ALL';
+  allowedNetworkCidrs: string[];
+  branchNetworkCidrs: Record<string, string[]>;
+  networkVpnExceptionModes: string[];
+  networkFailurePolicy: 'ALLOW_LOG' | 'WARN' | 'REQUIRE_ADDITIONAL_VERIFICATION' | 'FLAG_REVIEW' | 'BLOCK';
+  deviceTrustMode: 'OFF' | 'OPTIONAL_REGISTER' | 'REQUIRED_EXISTING' | 'REQUIRE_APPROVAL';
+  maxRegisteredDevicesPerEmployee: number;
+  autoTrustFirstDevice: boolean;
+  requireApprovalForNewDevice: boolean;
+  deviceTrustExpiryDays: number | null;
+  selfieChallengeRequired: boolean;
+  selfieChallengeTtlSeconds: number;
+  selfieRequireLiveCapture: boolean;
+  selfieAllowAccessibilityFallback: boolean;
+  selfieRetentionDays: number | null;
+  livenessMode: 'OFF' | 'RANDOMIZED_PROMPT' | 'PROVIDER';
+  livenessMinConfidence: number;
+  livenessInconclusivePolicy: 'FLAG_REVIEW' | 'BLOCK';
+  riskPolicy: RiskPolicyConfig;
 
   // Absence, missing punch & regularization
   absencePolicy: 'AUTO_ABSENT_LOP' | 'FLAG_FOR_REVIEW';
@@ -161,6 +202,148 @@ export interface AttendancePolicyRuleSet {
   regularizationRequiresApproval: boolean;
   repeatedViolationThreshold: number;
   repeatedViolationWindowDays: number;
+  makerChecker: MakerCheckerPolicyConfig;
+  fieldPolicy: FieldPolicyConfig;
+}
+
+export type MakerCheckerApproverNode =
+  | 'REPORTING_MANAGER'
+  | 'BRANCH_HEAD'
+  | 'DEPARTMENT_HEAD'
+  | 'HR_MANAGER'
+  | 'WORKSPACE_OWNER';
+
+export interface MakerCheckerPolicyConfig {
+  enabled: boolean;
+  manualEntryRequiresApproval: boolean;
+  manualEntryRequiresApprovalOnLockedOrClosingPeriod: boolean;
+  bulkActionRequiresApproval: boolean;
+  bulkThresholdRecords: number | null;
+  bulkThresholdEmployees: number | null;
+  importRequiresApproval: boolean;
+  importThresholdRows: number | null;
+  historicalCorrectionRequiresApprovalDays: number | null;
+  workMinutesDeltaApprovalThreshold: number | null;
+  overtimeMinutesDeltaApprovalThreshold: number | null;
+  payableUnitsDeltaApprovalThreshold: number | null;
+  blockSelfApproval: boolean;
+  requireReasonForManualAndBulk: boolean;
+  requireEvidenceForDisputes: boolean;
+  slaDeadlineHours: number;
+  slaReminderHours: number;
+  slaEscalationHours: number;
+  escalationTarget: 'MANAGERS_MANAGER' | 'DEPARTMENT_HEAD' | 'HR_ADMIN' | 'WORKSPACE_OWNER';
+  defaultChain: MakerCheckerApproverNode[];
+}
+
+export const DEFAULT_MAKER_CHECKER_CONFIG: MakerCheckerPolicyConfig = {
+  enabled: true,
+  manualEntryRequiresApproval: false,
+  manualEntryRequiresApprovalOnLockedOrClosingPeriod: true,
+  bulkActionRequiresApproval: false,
+  bulkThresholdRecords: null,
+  bulkThresholdEmployees: null,
+  importRequiresApproval: false,
+  importThresholdRows: null,
+  historicalCorrectionRequiresApprovalDays: null,
+  workMinutesDeltaApprovalThreshold: null,
+  overtimeMinutesDeltaApprovalThreshold: null,
+  payableUnitsDeltaApprovalThreshold: null,
+  blockSelfApproval: true,
+  requireReasonForManualAndBulk: false,
+  requireEvidenceForDisputes: false,
+  slaDeadlineHours: 48,
+  slaReminderHours: 24,
+  slaEscalationHours: 72,
+  escalationTarget: 'HR_ADMIN',
+  defaultChain: ['REPORTING_MANAGER', 'HR_MANAGER'],
+};
+
+const VALID_MC_NODES: MakerCheckerApproverNode[] = [
+  'REPORTING_MANAGER',
+  'BRANCH_HEAD',
+  'DEPARTMENT_HEAD',
+  'HR_MANAGER',
+  'WORKSPACE_OWNER',
+];
+
+export function normalizeMakerCheckerConfig(
+  raw: Record<string, any> | null | undefined,
+  base: MakerCheckerPolicyConfig = DEFAULT_MAKER_CHECKER_CONFIG,
+): MakerCheckerPolicyConfig {
+  const m = raw || {};
+  const chainRaw = Array.isArray(m.defaultChain)
+    ? m.defaultChain
+        .map((x: any) => String(x || '').toUpperCase())
+        .filter((x: string): x is MakerCheckerApproverNode => VALID_MC_NODES.includes(x as MakerCheckerApproverNode))
+    : [];
+  const escTarget = ['MANAGERS_MANAGER', 'DEPARTMENT_HEAD', 'HR_ADMIN', 'WORKSPACE_OWNER'].includes(
+    String(m.escalationTarget || '').toUpperCase(),
+  )
+    ? (String(m.escalationTarget).toUpperCase() as MakerCheckerPolicyConfig['escalationTarget'])
+    : base.escalationTarget;
+
+  return {
+    enabled: m.enabled !== undefined ? Boolean(m.enabled) : base.enabled,
+    manualEntryRequiresApproval:
+      m.manualEntryRequiresApproval !== undefined
+        ? Boolean(m.manualEntryRequiresApproval)
+        : base.manualEntryRequiresApproval,
+    manualEntryRequiresApprovalOnLockedOrClosingPeriod:
+      m.manualEntryRequiresApprovalOnLockedOrClosingPeriod !== undefined
+        ? Boolean(m.manualEntryRequiresApprovalOnLockedOrClosingPeriod)
+        : base.manualEntryRequiresApprovalOnLockedOrClosingPeriod,
+    bulkActionRequiresApproval:
+      m.bulkActionRequiresApproval !== undefined
+        ? Boolean(m.bulkActionRequiresApproval)
+        : base.bulkActionRequiresApproval,
+    bulkThresholdRecords: numOrNull(m.bulkThresholdRecords, base.bulkThresholdRecords, 1, 5000),
+    bulkThresholdEmployees: numOrNull(m.bulkThresholdEmployees, base.bulkThresholdEmployees, 1, 2000),
+    importRequiresApproval:
+      m.importRequiresApproval !== undefined ? Boolean(m.importRequiresApproval) : base.importRequiresApproval,
+    importThresholdRows: numOrNull(m.importThresholdRows, base.importThresholdRows, 1, 10000),
+    historicalCorrectionRequiresApprovalDays: numOrNull(
+      m.historicalCorrectionRequiresApprovalDays,
+      base.historicalCorrectionRequiresApprovalDays,
+      1,
+      3650,
+    ),
+    workMinutesDeltaApprovalThreshold: numOrNull(
+      m.workMinutesDeltaApprovalThreshold,
+      base.workMinutesDeltaApprovalThreshold,
+      1,
+      1440,
+    ),
+    overtimeMinutesDeltaApprovalThreshold: numOrNull(
+      m.overtimeMinutesDeltaApprovalThreshold,
+      base.overtimeMinutesDeltaApprovalThreshold,
+      1,
+      1440,
+    ),
+    payableUnitsDeltaApprovalThreshold:
+      m.payableUnitsDeltaApprovalThreshold === null
+        ? null
+        : m.payableUnitsDeltaApprovalThreshold !== undefined
+          ? clampNum(m.payableUnitsDeltaApprovalThreshold, 0.1, 31)
+          : base.payableUnitsDeltaApprovalThreshold,
+    blockSelfApproval: m.blockSelfApproval !== undefined ? Boolean(m.blockSelfApproval) : base.blockSelfApproval,
+    requireReasonForManualAndBulk:
+      m.requireReasonForManualAndBulk !== undefined
+        ? Boolean(m.requireReasonForManualAndBulk)
+        : base.requireReasonForManualAndBulk,
+    requireEvidenceForDisputes:
+      m.requireEvidenceForDisputes !== undefined
+        ? Boolean(m.requireEvidenceForDisputes)
+        : base.requireEvidenceForDisputes,
+    slaDeadlineHours: Math.max(1, Math.min(720, Math.round(Number(m.slaDeadlineHours ?? base.slaDeadlineHours) || 48))),
+    slaReminderHours: Math.max(1, Math.min(720, Math.round(Number(m.slaReminderHours ?? base.slaReminderHours) || 24))),
+    slaEscalationHours: Math.max(
+      1,
+      Math.min(720, Math.round(Number(m.slaEscalationHours ?? base.slaEscalationHours) || 72)),
+    ),
+    escalationTarget: escTarget,
+    defaultChain: chainRaw.length > 0 ? chainRaw : base.defaultChain,
+  };
 }
 
 export const DEFAULT_BREAK_CATEGORIES: PolicyBreakCategoryRule[] = [
@@ -285,10 +468,36 @@ export const DEFAULT_ATTENDANCE_POLICY_RULESET: AttendancePolicyRuleSet = {
   manualEntryMode: 'APPROVAL_REQUIRED',
   verificationCombinations: {},
   geofenceEnforcement: 'FLAG_DISCREPANCY',
+  geofenceBoundaryToleranceMeters: 0,
   maxGpsAccuracyMeters: null,
   allowedLocationIds: [],
   allowOfflineCheckIn: true,
   offlineMaxAgeHours: 72,
+
+  gpsMaxAgeSeconds: 900,
+  gpsFutureSkewSeconds: 300,
+  mockLocationPolicy: 'BLOCK',
+  checkOutVerificationPolicy: 'GPS_ONLY',
+  checkOutVerificationCombinations: {},
+  networkVerificationMode: 'OFF',
+  allowedNetworkCidrs: [],
+  branchNetworkCidrs: {},
+  networkVpnExceptionModes: ['REMOTE', 'WFH', 'FIELD'],
+  networkFailurePolicy: 'REQUIRE_ADDITIONAL_VERIFICATION',
+  deviceTrustMode: 'OFF',
+  maxRegisteredDevicesPerEmployee: 3,
+  autoTrustFirstDevice: true,
+  requireApprovalForNewDevice: false,
+  deviceTrustExpiryDays: null,
+  selfieChallengeRequired: false,
+  selfieChallengeTtlSeconds: 180,
+  selfieRequireLiveCapture: false,
+  selfieAllowAccessibilityFallback: true,
+  selfieRetentionDays: 90,
+  livenessMode: 'OFF',
+  livenessMinConfidence: 0.8,
+  livenessInconclusivePolicy: 'FLAG_REVIEW',
+  riskPolicy: DEFAULT_RISK_POLICY_CONFIG,
 
   absencePolicy: 'AUTO_ABSENT_LOP',
   requireCheckoutAfterHours: 14,
@@ -301,6 +510,8 @@ export const DEFAULT_ATTENDANCE_POLICY_RULESET: AttendancePolicyRuleSet = {
   regularizationRequiresApproval: true,
   repeatedViolationThreshold: 3,
   repeatedViolationWindowDays: 7,
+  makerChecker: DEFAULT_MAKER_CHECKER_CONFIG,
+  fieldPolicy: DEFAULT_FIELD_POLICY_CONFIG,
 };
 
 export interface PolicyTemplateDescriptor {
@@ -448,12 +659,87 @@ export function normalizePolicyRuleSet(
     geofenceEnforcement: ['WARN', 'BLOCK', 'FLAG_DISCREPANCY'].includes(String(r.geofenceEnforcement || '').toUpperCase())
       ? (String(r.geofenceEnforcement).toUpperCase() as AttendancePolicyRuleSet['geofenceEnforcement'])
       : base.geofenceEnforcement,
+    geofenceBoundaryToleranceMeters: Math.max(
+      0,
+      Math.min(250, Math.round(Number(r.geofenceBoundaryToleranceMeters ?? base.geofenceBoundaryToleranceMeters) || 0)),
+    ),
     maxGpsAccuracyMeters: numOrNull(r.maxGpsAccuracyMeters, base.maxGpsAccuracyMeters, 10, 5000),
     allowedLocationIds: Array.isArray(r.allowedLocationIds)
       ? Array.from(new Set(r.allowedLocationIds.map(String).filter(Boolean)))
       : base.allowedLocationIds,
     allowOfflineCheckIn: r.allowOfflineCheckIn !== undefined ? Boolean(r.allowOfflineCheckIn) : base.allowOfflineCheckIn,
     offlineMaxAgeHours: Math.max(1, Math.min(336, Math.round(Number(r.offlineMaxAgeHours ?? base.offlineMaxAgeHours) || 72))),
+
+    gpsMaxAgeSeconds: Math.max(30, Math.min(3600, Math.round(Number(r.gpsMaxAgeSeconds ?? base.gpsMaxAgeSeconds) || 900))),
+    gpsFutureSkewSeconds: Math.max(30, Math.min(900, Math.round(Number(r.gpsFutureSkewSeconds ?? base.gpsFutureSkewSeconds) || 300))),
+    mockLocationPolicy: (['ALLOW_LOG', 'WARN', 'REQUIRE_ADDITIONAL_VERIFICATION', 'FLAG_REVIEW', 'BLOCK'].includes(
+      String(r.mockLocationPolicy || '').toUpperCase(),
+    )
+      ? String(r.mockLocationPolicy).toUpperCase()
+      : base.mockLocationPolicy) as AttendancePolicyRuleSet['mockLocationPolicy'],
+    checkOutVerificationPolicy: (['INHERIT', 'GPS_ONLY', 'CUSTOM'].includes(
+      String(r.checkOutVerificationPolicy || '').toUpperCase(),
+    )
+      ? String(r.checkOutVerificationPolicy).toUpperCase()
+      : base.checkOutVerificationPolicy) as AttendancePolicyRuleSet['checkOutVerificationPolicy'],
+    checkOutVerificationCombinations: normalizeCombinations(
+      r.checkOutVerificationCombinations,
+      base.checkOutVerificationCombinations,
+    ),
+    networkVerificationMode: (['OFF', 'OPTIONAL', 'REQUIRED_ON_SITE', 'REQUIRED_ALL'].includes(
+      String(r.networkVerificationMode || '').toUpperCase(),
+    )
+      ? String(r.networkVerificationMode).toUpperCase()
+      : base.networkVerificationMode) as AttendancePolicyRuleSet['networkVerificationMode'],
+    allowedNetworkCidrs: Array.isArray(r.allowedNetworkCidrs)
+      ? Array.from(new Set(r.allowedNetworkCidrs.map((s: any) => String(s).trim()).filter(Boolean)))
+      : base.allowedNetworkCidrs,
+    branchNetworkCidrs: normalizeBranchCidrMap(r.branchNetworkCidrs, base.branchNetworkCidrs),
+    networkVpnExceptionModes: Array.isArray(r.networkVpnExceptionModes)
+      ? Array.from(new Set(r.networkVpnExceptionModes.map((m: any) => String(m).toUpperCase()).filter(Boolean)))
+      : base.networkVpnExceptionModes,
+    networkFailurePolicy: (['ALLOW_LOG', 'WARN', 'REQUIRE_ADDITIONAL_VERIFICATION', 'FLAG_REVIEW', 'BLOCK'].includes(
+      String(r.networkFailurePolicy || '').toUpperCase(),
+    )
+      ? String(r.networkFailurePolicy).toUpperCase()
+      : base.networkFailurePolicy) as AttendancePolicyRuleSet['networkFailurePolicy'],
+    deviceTrustMode: (['OFF', 'OPTIONAL_REGISTER', 'REQUIRED_EXISTING', 'REQUIRE_APPROVAL'].includes(
+      String(r.deviceTrustMode || '').toUpperCase(),
+    )
+      ? String(r.deviceTrustMode).toUpperCase()
+      : base.deviceTrustMode) as AttendancePolicyRuleSet['deviceTrustMode'],
+    maxRegisteredDevicesPerEmployee: Math.max(
+      1,
+      Math.min(20, Math.round(Number(r.maxRegisteredDevicesPerEmployee ?? base.maxRegisteredDevicesPerEmployee) || 3)),
+    ),
+    autoTrustFirstDevice: r.autoTrustFirstDevice !== undefined ? Boolean(r.autoTrustFirstDevice) : base.autoTrustFirstDevice,
+    requireApprovalForNewDevice:
+      r.requireApprovalForNewDevice !== undefined ? Boolean(r.requireApprovalForNewDevice) : base.requireApprovalForNewDevice,
+    deviceTrustExpiryDays: numOrNull(r.deviceTrustExpiryDays, base.deviceTrustExpiryDays, 1, 365),
+    selfieChallengeRequired:
+      r.selfieChallengeRequired !== undefined ? Boolean(r.selfieChallengeRequired) : base.selfieChallengeRequired,
+    selfieChallengeTtlSeconds: Math.max(
+      30,
+      Math.min(900, Math.round(Number(r.selfieChallengeTtlSeconds ?? base.selfieChallengeTtlSeconds) || 180)),
+    ),
+    selfieRequireLiveCapture:
+      r.selfieRequireLiveCapture !== undefined ? Boolean(r.selfieRequireLiveCapture) : base.selfieRequireLiveCapture,
+    selfieAllowAccessibilityFallback:
+      r.selfieAllowAccessibilityFallback !== undefined
+        ? Boolean(r.selfieAllowAccessibilityFallback)
+        : base.selfieAllowAccessibilityFallback,
+    selfieRetentionDays: numOrNull(r.selfieRetentionDays, base.selfieRetentionDays, 1, 365),
+    livenessMode: (['OFF', 'RANDOMIZED_PROMPT', 'PROVIDER'].includes(String(r.livenessMode || '').toUpperCase())
+      ? String(r.livenessMode).toUpperCase()
+      : base.livenessMode) as AttendancePolicyRuleSet['livenessMode'],
+    livenessMinConfidence: clampNum(r.livenessMinConfidence ?? base.livenessMinConfidence, 0.1, 1.0),
+    livenessInconclusivePolicy:
+      String(r.livenessInconclusivePolicy || '').toUpperCase() === 'BLOCK'
+        ? 'BLOCK'
+        : String(r.livenessInconclusivePolicy || '').toUpperCase() === 'FLAG_REVIEW'
+          ? 'FLAG_REVIEW'
+          : base.livenessInconclusivePolicy,
+    riskPolicy: normalizeRiskPolicy(r.riskPolicy, base.riskPolicy),
 
     absencePolicy: r.absencePolicy === 'FLAG_FOR_REVIEW' ? 'FLAG_FOR_REVIEW' : r.absencePolicy === 'AUTO_ABSENT_LOP' ? 'AUTO_ABSENT_LOP' : base.absencePolicy,
     requireCheckoutAfterHours: Math.max(4, Math.min(24, Math.round(Number(r.requireCheckoutAfterHours ?? base.requireCheckoutAfterHours) || 14))),
@@ -466,6 +752,8 @@ export function normalizePolicyRuleSet(
     regularizationRequiresApproval: r.regularizationRequiresApproval !== undefined ? Boolean(r.regularizationRequiresApproval) : base.regularizationRequiresApproval,
     repeatedViolationThreshold: Math.max(2, Math.min(30, Math.round(Number(r.repeatedViolationThreshold ?? base.repeatedViolationThreshold) || 3))),
     repeatedViolationWindowDays: Math.max(3, Math.min(31, Math.round(Number(r.repeatedViolationWindowDays ?? base.repeatedViolationWindowDays) || 7))),
+    makerChecker: normalizeMakerCheckerConfig(r.makerChecker, base.makerChecker),
+    fieldPolicy: normalizeFieldPolicyConfig(r.fieldPolicy, base.fieldPolicy),
   };
 }
 
@@ -529,6 +817,22 @@ export const ATTENDANCE_POLICY_TEMPLATES: PolicyTemplateDescriptor[] = [
       compOffEnabled: true,
       compOffHalfDayThresholdMinutes: 180,
       compOffFullDayThresholdMinutes: 360,
+      fieldPolicy: {
+        travelTimePayableMode: 'BETWEEN_SITES_ONLY',
+        maxDailyTravelMinutes: 180,
+        autoExcludeCommute: true,
+        waitingTimePayable: true,
+        travelOvertimeEligible: false,
+        requireClientVisitCheckIn: true,
+        requireVisitOutcomeOnComplete: true,
+        requireSelfieOnFieldCheckIn: true,
+        allowEmployeeTempGeofenceRequest: true,
+        tempGeofenceRequireApproval: true,
+        remoteTrackingRequired: false,
+        hybridOfficeDaysRequiredPerWeek: 1,
+        offlineFieldMaxAgeHours: 72,
+        clientSiteDwellAlertMinutes: 240,
+      },
     }),
   },
   {
@@ -813,7 +1117,79 @@ export function validatePolicyRuleSet(rules: AttendancePolicyRuleSet): string[] 
   if (rules.lateDeduction.enabled && rules.lateDeduction.latesPerFullDay < rules.lateDeduction.latesPerHalfDay) {
     errors.push('latesPerFullDay must be greater than or equal to latesPerHalfDay.');
   }
+  for (const cidr of rules.allowedNetworkCidrs || []) {
+    if (!isValidCidrToken(cidr)) {
+      errors.push(`Invalid IPv4/IPv6 CIDR entry: "${cidr}".`);
+    }
+  }
+  for (const [branchId, cidrs] of Object.entries(rules.branchNetworkCidrs || {})) {
+    for (const cidr of cidrs || []) {
+      if (!isValidCidrToken(cidr)) {
+        errors.push(`Invalid branch (${branchId}) IPv4/IPv6 CIDR entry: "${cidr}".`);
+      }
+    }
+  }
+  if (rules.riskPolicy) {
+    if (rules.riskPolicy.lowMaxScore >= rules.riskPolicy.mediumMaxScore || rules.riskPolicy.mediumMaxScore >= rules.riskPolicy.highMaxScore) {
+      errors.push('Risk thresholds must satisfy lowMaxScore < mediumMaxScore < highMaxScore.');
+    }
+  }
   return errors;
+}
+
+function isValidCidrToken(cidr: string): boolean {
+  const [ipPart, prefixPart] = String(cidr || '').trim().split('/');
+  if (!ipPart) return false;
+  if (!isIpInCidr(ipPart, cidr)) return false;
+  if (prefixPart !== undefined && !/^\d+$/.test(prefixPart)) return false;
+  return true;
+}
+
+function normalizeBranchCidrMap(
+  raw: unknown,
+  fallback: Record<string, string[]>,
+): Record<string, string[]> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return fallback;
+  const out: Record<string, string[]> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!k.trim() || !Array.isArray(v)) continue;
+    const cleaned = Array.from(new Set(v.map((x) => String(x).trim()).filter(Boolean)));
+    if (cleaned.length > 0) out[k.trim()] = cleaned;
+  }
+  return out;
+}
+
+function normalizeRiskPolicy(raw: unknown, fallback: RiskPolicyConfig): RiskPolicyConfig {
+  const validActions: PolicyRiskAction[] = [
+    'PERMIT_AND_LOG',
+    'WARN_EMPLOYEE',
+    'REQUIRE_ADDITIONAL_VERIFICATION',
+    'FLAG_FOR_REVIEW',
+    'BLOCK_BY_POLICY',
+  ];
+  const r = raw && typeof raw === 'object' ? (raw as Record<string, any>) : {};
+  const pickAction = (v: unknown, def: PolicyRiskAction): PolicyRiskAction => {
+    const s = String(v || '').toUpperCase() as PolicyRiskAction;
+    return validActions.includes(s) ? s : def;
+  };
+  return {
+    enabled: r.enabled !== undefined ? Boolean(r.enabled) : fallback.enabled,
+    lowMaxScore: Math.max(5, Math.min(50, Math.round(Number(r.lowMaxScore ?? fallback.lowMaxScore) || 19))),
+    mediumMaxScore: Math.max(15, Math.min(75, Math.round(Number(r.mediumMaxScore ?? fallback.mediumMaxScore) || 44))),
+    highMaxScore: Math.max(25, Math.min(95, Math.round(Number(r.highMaxScore ?? fallback.highMaxScore) || 69))),
+    impossibleTravelSpeedKmh: Math.max(50, Math.min(1500, Math.round(Number(r.impossibleTravelSpeedKmh ?? fallback.impossibleTravelSpeedKmh) || 250))),
+    impossibleTravelMinDistanceMeters: Math.max(
+      500,
+      Math.min(500_000, Math.round(Number(r.impossibleTravelMinDistanceMeters ?? fallback.impossibleTravelMinDistanceMeters) || 10_000)),
+    ),
+    repeatedCoordThreshold: Math.max(2, Math.min(30, Math.round(Number(r.repeatedCoordThreshold ?? fallback.repeatedCoordThreshold) || 5))),
+    deviceChangeWindowDays: Math.max(1, Math.min(90, Math.round(Number(r.deviceChangeWindowDays ?? fallback.deviceChangeWindowDays) || 14))),
+    deviceChangeAlertThreshold: Math.max(2, Math.min(20, Math.round(Number(r.deviceChangeAlertThreshold ?? fallback.deviceChangeAlertThreshold) || 3))),
+    lowAction: pickAction(r.lowAction, fallback.lowAction),
+    mediumAction: pickAction(r.mediumAction, fallback.mediumAction),
+    highAction: pickAction(r.highAction, fallback.highAction),
+    criticalAction: pickAction(r.criticalAction, fallback.criticalAction),
+  };
 }
 
 function numOrNull(v: unknown, fallback: number | null, min: number, max: number): number | null {
@@ -886,6 +1262,7 @@ export function resolveUnifiedAttendancePolicy(params: {
     defaultOfflineMaxHours?: number | null;
     locationConsentRequired?: boolean;
     maxLocationRetentionDays?: number | null;
+    maxSelfieRetentionDays?: number | null;
   } | null;
   explicitOverride?: {
     policyId: string;
@@ -1092,8 +1469,15 @@ export function resolveUnifiedAttendancePolicy(params: {
     maxPlatformOffline != null && maxPlatformOffline > 0
       ? Math.min(mergedRules.offlineMaxAgeHours, maxPlatformOffline)
       : mergedRules.offlineMaxAgeHours;
+  const maxPlatformSelfieDays = params.platformPolicy?.maxSelfieRetentionDays ?? null;
+  const finalSelfieRetentionDays =
+    maxPlatformSelfieDays != null && maxPlatformSelfieDays > 0
+      ? mergedRules.selfieRetentionDays != null
+        ? Math.min(mergedRules.selfieRetentionDays, maxPlatformSelfieDays)
+        : maxPlatformSelfieDays
+      : mergedRules.selfieRetentionDays;
 
-  if (platformAllowed.length > 0 || maxPlatformOffline != null) {
+  if (platformAllowed.length > 0 || maxPlatformOffline != null || maxPlatformSelfieDays != null) {
     trace.push({
       layer: 'PLATFORM_GUARD',
       scopeType: 'PLATFORM',
@@ -1101,7 +1485,7 @@ export function resolveUnifiedAttendancePolicy(params: {
       policyName: 'Platform Governance',
       version: null,
       matched: true,
-      reason: 'Enforced non-overridable platform method and offline window limits.',
+      reason: 'Enforced non-overridable platform method, retention, and offline window limits.',
     });
   }
 
@@ -1156,6 +1540,7 @@ export function resolveUnifiedAttendancePolicy(params: {
     missingPunchGraceHours: mergedRules.missingPunchGraceHours,
     autoCheckoutAfterHours: mergedRules.autoCheckoutAfterHours,
     geofenceEnforcement: mergedRules.geofenceEnforcement,
+    geofenceBoundaryToleranceMeters: mergedRules.geofenceBoundaryToleranceMeters,
     maxGpsAccuracyMeters: mergedRules.maxGpsAccuracyMeters,
     allowedLocationIds: mergedRules.allowedLocationIds,
     allowRemoteCheckIn: mergedRules.allowRemoteCheckIn,
@@ -1166,6 +1551,37 @@ export function resolveUnifiedAttendancePolicy(params: {
     biometricMode: mergedRules.biometricMode,
     manualEntryMode: mergedRules.manualEntryMode,
     verificationCombinations: mergedRules.verificationCombinations,
+    gpsMaxAgeSeconds: mergedRules.gpsMaxAgeSeconds,
+    gpsFutureSkewSeconds: mergedRules.gpsFutureSkewSeconds,
+    mockLocationPolicy: mergedRules.mockLocationPolicy,
+    checkOutVerificationPolicy: mergedRules.checkOutVerificationPolicy,
+    checkOutVerificationCombinations: mergedRules.checkOutVerificationCombinations,
+    networkVerificationMode: mergedRules.networkVerificationMode,
+    allowedNetworkCidrs: mergedRules.allowedNetworkCidrs,
+    branchNetworkCidrs: mergedRules.branchNetworkCidrs,
+    networkVpnExceptionModes: mergedRules.networkVpnExceptionModes,
+    networkFailurePolicy: mergedRules.networkFailurePolicy,
+    deviceTrustMode: mergedRules.deviceTrustMode,
+    maxRegisteredDevicesPerEmployee: mergedRules.maxRegisteredDevicesPerEmployee,
+    autoTrustFirstDevice: mergedRules.autoTrustFirstDevice,
+    requireApprovalForNewDevice: mergedRules.requireApprovalForNewDevice,
+    deviceTrustExpiryDays: mergedRules.deviceTrustExpiryDays,
+    selfieChallengeRequired: mergedRules.selfieChallengeRequired,
+    selfieChallengeTtlSeconds: mergedRules.selfieChallengeTtlSeconds,
+    selfieRequireLiveCapture: mergedRules.selfieRequireLiveCapture,
+    selfieAllowAccessibilityFallback: mergedRules.selfieAllowAccessibilityFallback,
+    selfieRetentionDays: finalSelfieRetentionDays,
+    livenessMode: mergedRules.livenessMode,
+    livenessMinConfidence: mergedRules.livenessMinConfidence,
+    livenessInconclusivePolicy: mergedRules.livenessInconclusivePolicy,
+    riskPolicy: mergedRules.riskPolicy,
+    platformRestrictions: {
+      allowedMethods: platformAllowed.length > 0 ? platformAllowed : undefined,
+      locationConsentRequired: params.platformPolicy?.locationConsentRequired,
+      maxLocationRetentionDays: params.platformPolicy?.maxLocationRetentionDays ?? null,
+      maxSelfieRetentionDays: maxPlatformSelfieDays,
+      defaultOfflineMaxHours: maxPlatformOffline,
+    },
     allowedWorkModes: mergedRules.allowedWorkModes,
     allowedMethods: finalAllowedMethods,
     allowOfflineCheckIn: mergedRules.allowOfflineCheckIn,
@@ -1185,6 +1601,8 @@ export function resolveUnifiedAttendancePolicy(params: {
     regularizationRequiresApproval: mergedRules.regularizationRequiresApproval,
     repeatedViolationThreshold: mergedRules.repeatedViolationThreshold,
     repeatedViolationWindowDays: mergedRules.repeatedViolationWindowDays,
+    makerChecker: mergedRules.makerChecker,
+    fieldPolicy: mergedRules.fieldPolicy,
     waiverIds,
     resolutionTrace: trace,
     rulesSnapshot: mergedRules as unknown as Record<string, unknown>,
@@ -1193,40 +1611,209 @@ export function resolveUnifiedAttendancePolicy(params: {
 }
 
 /**
- * Evaluates verification requirements & multi-method combinations (e.g. GPS+SELFIE or QR+GPS) without bypassing RBAC/Platform rules.
+ * Centralized verification orchestrator evaluating multi-factor AND/OR combinations,
+ * mandatory methods, platform restrictions (non-bypassable), network, device trust,
+ * location, QR, selfie, and optional liveness into structured `VerificationFactorResult[]`.
  */
 export function evaluateVerificationRequirements(
   policy: EffectiveAttendancePolicy,
   ctx: {
+    phase?: 'CHECK_IN' | 'CHECK_OUT';
     workMode: string;
     method: string;
     hasValidCoords: boolean;
     accuracyMeters?: number | null;
+    geofenceInside?: boolean | null;
     hasQr: boolean;
+    qrStatus?: VerificationFactorStatus;
+    qrEvidenceRef?: string | null;
     hasSelfie: boolean;
+    selfieStatus?: VerificationFactorStatus;
+    selfieEvidenceRef?: string | null;
+    livenessStatus?: VerificationFactorStatus;
+    livenessEvidenceRef?: string | null;
     hasBiometric?: boolean;
+    networkStatus?: VerificationFactorStatus;
+    networkReason?: string;
+    networkEvidenceRef?: string | null;
+    deviceTrustStatus?: string | null;
+    deviceFactorStatus?: VerificationFactorStatus;
+    deviceEvidenceRef?: string | null;
+    isOffline?: boolean;
     matchedLocationId?: string | null;
     shiftRequiredMethods?: Record<string, unknown> | null;
+    nowIso?: string;
   },
-): { ok: true; flags: string[] } | { ok: false; code: string; message: string; missingFactors?: string[] } {
+):
+  | { ok: true; flags: string[]; results: VerificationFactorResult[]; summaryStatus: VerificationFactorStatus }
+  | {
+      ok: false;
+      code: string;
+      message: string;
+      missingFactors?: string[];
+      results: VerificationFactorResult[];
+    } {
+  const phase = ctx.phase || 'CHECK_IN';
   const mode = ctx.workMode.toUpperCase();
   const method = ctx.method.toUpperCase();
   const flags: string[] = [];
+  const nowIso = ctx.nowIso || new Date().toISOString();
+  const policyVersionId = policy.policyVersionId ?? null;
+  const platformAllowed = Array.isArray(policy.platformRestrictions?.allowedMethods)
+    ? policy.platformRestrictions!.allowedMethods!.map((m) => String(m).toUpperCase())
+    : [];
+
+  const results: VerificationFactorResult[] = [];
+  const pushFactor = (
+    factorMethod: VerificationFactorResult['method'],
+    status: VerificationFactorStatus,
+    reason: string,
+    evidenceRef: string | null = null,
+    details?: Record<string, unknown>,
+  ) => {
+    results.push({
+      method: factorMethod,
+      status,
+      reason,
+      evidenceRef,
+      timestamp: nowIso,
+      policyVersionId,
+      ...(details ? { details } : {}),
+    });
+  };
+
+  // Non-bypassable Platform restriction check on submission method
+  if (platformAllowed.length > 0 && !platformAllowed.includes(method)) {
+    pushFactor(
+      method === 'OFFLINE_SYNC' ? 'OFFLINE_SYNC' : method === 'MANUAL' ? 'MANUAL' : 'GPS',
+      'FAILED',
+      `Capture method ${method} is blocked by Platform Settings.`,
+    );
+    return {
+      ok: false,
+      code: 'PLATFORM_METHOD_RESTRICTED',
+      message: `Capture method ${method} is restricted at the platform level and cannot be enabled by workspace policy.`,
+      results,
+    };
+  }
 
   if (Array.isArray(policy.allowedMethods) && policy.allowedMethods.length > 0 && !policy.allowedMethods.includes(method)) {
+    pushFactor(
+      method === 'OFFLINE_SYNC' ? 'OFFLINE_SYNC' : method === 'MANUAL' ? 'MANUAL' : 'GPS',
+      'FAILED',
+      `Capture method ${method} is disabled under policy.`,
+    );
     return {
       ok: false,
       code: 'ATTENDANCE_METHOD_DISABLED_BY_POLICY',
       message: `Capture method ${method} is not allowed under policy "${policy.policyName || policy.policyCode || 'Default'}".`,
+      results,
     };
   }
   if (method === 'MANUAL' && policy.manualEntryMode === 'PROHIBITED') {
+    pushFactor('MANUAL', 'FAILED', 'Manual attendance punches are prohibited by policy.');
     return {
       ok: false,
       code: 'MANUAL_ENTRY_PROHIBITED_BY_POLICY',
       message: 'Manual attendance punches are prohibited under your effective attendance policy.',
+      results,
     };
   }
+
+  // Record GPS & Geofence structured results
+  if (ctx.hasValidCoords) {
+    const lowAcc =
+      policy.maxGpsAccuracyMeters != null &&
+      ctx.accuracyMeters != null &&
+      ctx.accuracyMeters > policy.maxGpsAccuracyMeters;
+    pushFactor(
+      'GPS',
+      lowAcc ? (policy.geofenceEnforcement === 'BLOCK' ? 'FAILED' : 'REVIEW_REQUIRED') : 'PASSED',
+      lowAcc
+        ? `GPS accuracy (${Math.round(ctx.accuracyMeters!)}m) exceeds ${policy.maxGpsAccuracyMeters}m threshold.`
+        : 'Validated GPS coordinates within timestamp/accuracy bounds.',
+      ctx.matchedLocationId ?? null,
+      ctx.accuracyMeters != null ? { accuracyMeters: Math.round(ctx.accuracyMeters) } : undefined,
+    );
+  } else {
+    pushFactor('GPS', 'UNAVAILABLE', 'No valid GPS coordinates submitted.');
+  }
+
+  if (ctx.geofenceInside === true) {
+    pushFactor('GEOFENCE', 'PASSED', 'Coordinates verified inside permitted workspace geofence.', ctx.matchedLocationId ?? null);
+  } else if (ctx.geofenceInside === false) {
+    pushFactor(
+      'GEOFENCE',
+      policy.geofenceEnforcement === 'BLOCK' ? 'FAILED' : 'REVIEW_REQUIRED',
+      'Coordinates fell outside permitted workspace geofence.',
+      ctx.matchedLocationId ?? null,
+    );
+  } else {
+    pushFactor('GEOFENCE', 'UNAVAILABLE', 'Geofence containment not verified.');
+  }
+
+  // Record QR, Selfie, Liveness, Network, Device, Biometric, Offline factors
+  if (ctx.hasQr || ctx.qrStatus) {
+    pushFactor(
+      'QR',
+      ctx.qrStatus || (ctx.hasQr ? 'PASSED' : 'UNAVAILABLE'),
+      ctx.qrStatus === 'EXPIRED'
+        ? 'Dynamic QR token expired.'
+        : ctx.qrStatus === 'FAILED'
+          ? 'QR verification failed.'
+          : ctx.hasQr
+            ? 'Dynamic HMAC QR terminal token verified.'
+            : 'QR token not provided.',
+      ctx.qrEvidenceRef ?? null,
+    );
+  }
+  if (ctx.hasSelfie || ctx.selfieStatus) {
+    pushFactor(
+      'SELFIE',
+      ctx.selfieStatus || (ctx.hasSelfie ? 'PASSED' : 'UNAVAILABLE'),
+      ctx.selfieStatus === 'REVIEW_REQUIRED'
+        ? 'Selfie/camera accessibility fallback queued for authorized review.'
+        : ctx.hasSelfie
+          ? 'Private selfie image evidence validated.'
+          : 'Selfie evidence not provided.',
+      ctx.selfieEvidenceRef ?? null,
+    );
+  }
+  if (ctx.livenessStatus && ctx.livenessStatus !== 'UNAVAILABLE') {
+    pushFactor(
+      'LIVENESS',
+      ctx.livenessStatus,
+      ctx.livenessStatus === 'PASSED'
+        ? 'Liveness verification threshold satisfied.'
+        : ctx.livenessStatus === 'REVIEW_REQUIRED'
+          ? 'Liveness verification requires manual review.'
+          : 'Liveness verification did not pass.',
+      ctx.livenessEvidenceRef ?? null,
+    );
+  }
+  if (ctx.networkStatus && ctx.networkStatus !== 'UNAVAILABLE') {
+    pushFactor('NETWORK', ctx.networkStatus, ctx.networkReason || `Network check: ${ctx.networkStatus}.`, ctx.networkEvidenceRef ?? null);
+  }
+  if (ctx.deviceFactorStatus && ctx.deviceFactorStatus !== 'UNAVAILABLE') {
+    pushFactor(
+      'DEVICE_TRUST',
+      ctx.deviceFactorStatus,
+      `Device trust state: ${ctx.deviceTrustStatus || ctx.deviceFactorStatus}.`,
+      ctx.deviceEvidenceRef ?? null,
+    );
+  }
+  if (ctx.hasBiometric) {
+    pushFactor('BIOMETRIC', 'PASSED', 'Authenticated biometric device webhook event verified.');
+  }
+  if (ctx.isOffline || method === 'OFFLINE_SYNC') {
+    pushFactor(
+      'OFFLINE_SYNC',
+      'PENDING',
+      'Captured offline; server-side real-time proof validation deferred until review/reconciliation.',
+    );
+  }
+
+  // Permitted location list check
   if (
     mode === 'ON_SITE' &&
     policy.allowedLocationIds &&
@@ -1239,6 +1826,7 @@ export function evaluateVerificationRequirements(
         ok: false,
         code: 'LOCATION_NOT_PERMITTED_BY_POLICY',
         message: 'Check-in office location is outside the permitted locations assigned to your attendance policy.',
+        results,
       };
     }
     flags.push('LOCATION_OUTSIDE_POLICY_LIST');
@@ -1254,34 +1842,141 @@ export function evaluateVerificationRequirements(
         ok: false,
         code: 'GPS_ACCURACY_INSUFFICIENT',
         message: `GPS accuracy (${Math.round(ctx.accuracyMeters)}m) exceeds policy threshold (${policy.maxGpsAccuracyMeters}m).`,
+        results,
       };
     }
     flags.push('LOW_GPS_ACCURACY');
   }
 
-  // Multi-method combinations & shift requiredMethods (unless ADMIN MANUAL/SYSTEM exemption)
+  // Device trust mandatory gating (never bypassed by combinations)
   if (method !== 'MANUAL' && method !== 'BIOMETRIC_WEBHOOK') {
-    const satisfied = new Set<string>();
-    if (ctx.hasValidCoords) satisfied.add('GPS');
-    if (ctx.hasQr || method === 'QR') satisfied.add('QR');
-    if (ctx.hasSelfie || method === 'SELFIE') satisfied.add('SELFIE');
-    if (ctx.hasBiometric) satisfied.add('BIOMETRIC');
+    if (ctx.deviceTrustStatus === 'REVOKED' || ctx.deviceTrustStatus === 'BLOCKED') {
+      return {
+        ok: false,
+        code: 'TRUSTED_DEVICE_REVOKED',
+        message: `Your registered device is ${ctx.deviceTrustStatus.toLowerCase()} and cannot be used for attendance punches.`,
+        results,
+      };
+    }
+    const dtMode = policy.deviceTrustMode || 'OFF';
+    if (
+      (dtMode === 'REQUIRED_EXISTING' || dtMode === 'REQUIRE_APPROVAL') &&
+      (ctx.deviceFactorStatus === 'EXPIRED' || ctx.deviceTrustStatus === 'EXPIRED')
+    ) {
+      return {
+        ok: false,
+        code: 'TRUSTED_DEVICE_EXPIRED',
+        message: 'Device trust approval has expired. Please request trust renewal or re-verify your device.',
+        missingFactors: ['DEVICE_TRUST'],
+        results,
+      };
+    }
+    if (
+      (dtMode === 'REQUIRED_EXISTING' || dtMode === 'REQUIRE_APPROVAL') &&
+      ctx.deviceTrustStatus &&
+      !['TRUSTED', 'NOT_REQUIRED'].includes(ctx.deviceTrustStatus)
+    ) {
+      return {
+        ok: false,
+        code: 'DEVICE_NOT_TRUSTED',
+        message:
+          ctx.deviceTrustStatus === 'PENDING'
+            ? 'This device is awaiting manager/HR approval before attendance can be marked.'
+            : 'Attendance requires an approved trusted device.',
+        missingFactors: ['DEVICE_TRUST'],
+        results,
+      };
+    }
 
-    const combos = policy.verificationCombinations?.[mode];
-    if (Array.isArray(combos) && combos.length > 0) {
-      const matched = combos.some((combo) => combo.every((factor) => satisfied.has(factor.toUpperCase())));
+    // Network IP/CIDR policy enforcement
+    const netMode = policy.networkVerificationMode || 'OFF';
+    const netExceptions = (policy.networkVpnExceptionModes || ['REMOTE', 'WFH', 'FIELD']).map((m) => m.toUpperCase());
+    const netMustRun =
+      netMode === 'REQUIRED_ALL' ||
+      (netMode === 'REQUIRED_ON_SITE' && mode === 'ON_SITE' && !netExceptions.includes(mode));
+    if (netMustRun && ctx.networkStatus !== 'PASSED') {
+      const failPolicy = policy.networkFailurePolicy || 'REQUIRE_ADDITIONAL_VERIFICATION';
+      if (failPolicy === 'BLOCK') {
+        return {
+          ok: false,
+          code: 'NETWORK_NOT_PERMITTED',
+          message: ctx.networkReason || 'Current network IP is not in the approved office network range.',
+          missingFactors: ['NETWORK'],
+          results,
+        };
+      }
+      if (failPolicy === 'REQUIRE_ADDITIONAL_VERIFICATION' && !(ctx.hasQr || ctx.hasSelfie)) {
+        return {
+          ok: false,
+          code: 'ADDITIONAL_VERIFICATION_REQUIRED',
+          message: 'Off-network check-in requires additional verification (QR code or selfie).',
+          missingFactors: ['QR', 'SELFIE'],
+          results,
+        };
+      }
+      if (failPolicy === 'FLAG_REVIEW' || failPolicy === 'WARN') {
+        flags.push('NETWORK_OUTSIDE_ALLOWLIST');
+      }
+    }
+  }
+
+  // Multi-method combinations & shift requiredMethods (checked on CHECK_IN, or on CHECK_OUT when configured)
+  const checkOutRule = policy.checkOutVerificationPolicy || 'GPS_ONLY';
+  const enforceCombosThisPhase = phase === 'CHECK_IN' || checkOutRule !== 'GPS_ONLY';
+
+  if (enforceCombosThisPhase && method !== 'MANUAL' && method !== 'BIOMETRIC_WEBHOOK') {
+    const satisfied = new Set<string>();
+    const platformCanUse = (factor: string) =>
+      platformAllowed.length === 0 ||
+      platformAllowed.includes(factor) ||
+      (factor === 'BIOMETRIC' && platformAllowed.includes('BIOMETRIC_WEBHOOK'));
+
+    if (ctx.hasValidCoords && platformCanUse('GPS')) satisfied.add('GPS');
+    if ((ctx.hasQr || method === 'QR') && ctx.qrStatus !== 'FAILED' && ctx.qrStatus !== 'EXPIRED' && platformCanUse('QR')) {
+      satisfied.add('QR');
+    }
+    if ((ctx.hasSelfie || method === 'SELFIE') && ctx.selfieStatus !== 'FAILED' && platformCanUse('SELFIE')) {
+      satisfied.add('SELFIE');
+    }
+    if (ctx.hasBiometric && platformCanUse('BIOMETRIC')) satisfied.add('BIOMETRIC');
+    if (ctx.networkStatus === 'PASSED') satisfied.add('NETWORK');
+    if (ctx.deviceTrustStatus === 'TRUSTED') satisfied.add('DEVICE_TRUST');
+
+    const combosSource =
+      phase === 'CHECK_OUT' && checkOutRule === 'CUSTOM'
+        ? policy.checkOutVerificationCombinations?.[mode]
+        : policy.verificationCombinations?.[mode];
+
+    if (Array.isArray(combosSource) && combosSource.length > 0) {
+      // Check if an alternative combination is legally satisfiable under Platform Restrictions
+      const validCombinations = combosSource.filter((combo) =>
+        combo.every((f) => {
+          const upper = f.toUpperCase();
+          return ['NETWORK', 'DEVICE_TRUST'].includes(upper) ? true : platformCanUse(upper);
+        }),
+      );
+      if (validCombinations.length === 0) {
+        return {
+          ok: false,
+          code: 'PLATFORM_METHOD_RESTRICTED',
+          message: `All verification combinations configured for ${mode} rely on methods restricted by the platform.`,
+          results,
+        };
+      }
+      const matched = validCombinations.some((combo) => combo.every((factor) => satisfied.has(factor.toUpperCase())));
       if (!matched) {
-        const expectedDesc = combos.map((c) => c.join(' + ')).join(' or ');
+        const expectedDesc = validCombinations.map((c) => c.join(' + ')).join(' or ');
         return {
           ok: false,
           code: 'VERIFICATION_COMBINATION_REQUIRED',
           message: `Work mode ${mode} requires verification combination: ${expectedDesc}.`,
-          missingFactors: combos[0].filter((f) => !satisfied.has(f.toUpperCase())),
+          missingFactors: validCombinations[0].filter((f) => !satisfied.has(f.toUpperCase())),
+          results,
         };
       }
     }
 
-    if (ctx.shiftRequiredMethods && typeof ctx.shiftRequiredMethods === 'object') {
+    if (phase === 'CHECK_IN' && ctx.shiftRequiredMethods && typeof ctx.shiftRequiredMethods === 'object') {
       const rm = ctx.shiftRequiredMethods as Record<string, unknown>;
       const reqList = new Set<string>();
       if (Array.isArray(rm.methods)) {
@@ -1290,20 +1985,29 @@ export function evaluateVerificationRequirements(
       if (rm.gpsRequired === true && mode === 'ON_SITE') reqList.add('GPS');
       if (rm.qrRequired === true && mode === 'ON_SITE') reqList.add('QR');
       if (rm.selfieRequired === true) reqList.add('SELFIE');
-      const allowedSet = new Set((policy.allowedMethods || ['WEB', 'MOBILE', 'GPS', 'QR', 'SELFIE', 'BIOMETRIC']).map((m) => m.toUpperCase()));
-      const missingShiftFactors = Array.from(reqList).filter((f) => allowedSet.has(f) && ['GPS', 'QR', 'SELFIE', 'BIOMETRIC'].includes(f) && !satisfied.has(f));
+      const allowedSet = new Set(
+        (policy.allowedMethods || ['WEB', 'MOBILE', 'GPS', 'QR', 'SELFIE', 'BIOMETRIC']).map((m) => m.toUpperCase()),
+      );
+      const missingShiftFactors = Array.from(reqList).filter(
+        (f) => allowedSet.has(f) && ['GPS', 'QR', 'SELFIE', 'BIOMETRIC'].includes(f) && !satisfied.has(f),
+      );
       if (missingShiftFactors.length > 0) {
         return {
           ok: false,
           code: 'SHIFT_VERIFICATION_METHOD_REQUIRED',
           message: `Assigned shift requires verification method(s): ${missingShiftFactors.join(', ')}.`,
           missingFactors: missingShiftFactors,
+          results,
         };
       }
     }
   }
 
-  return { ok: true, flags };
+  const hasReview = results.some((r) => r.status === 'REVIEW_REQUIRED');
+  const hasPending = results.some((r) => r.status === 'PENDING');
+  const summaryStatus: VerificationFactorStatus = hasReview ? 'REVIEW_REQUIRED' : hasPending ? 'PENDING' : 'PASSED';
+
+  return { ok: true, flags, results, summaryStatus };
 }
 
 /**
@@ -1319,6 +2023,10 @@ export function calculateAttendanceOutcomeWithPolicy(
       startedAt: Date;
       endedAt: Date | null;
       workMode?: string | null;
+      locationId?: string | null;
+      fieldVisitId?: string | null;
+      isPayableTravel?: boolean;
+      notes?: string | null;
       geofenceStatus?: string | null;
       distanceMeters?: number | null;
       locationFlags?: string | null;
@@ -1569,29 +2277,28 @@ export function calculateAttendanceOutcomeWithPolicy(
   base.overtimeMinutes =
     policy.overtimePreApprovalRequired && input.approvedOvertimeMinutes == null ? 0 : qualifiedRawOt;
 
-  const isNightWork = (() => {
-    if (!roundedCheckOutAt) return false;
-    const outHour = Number(
-      new Intl.DateTimeFormat('en-GB', { timeZone: input.timeZone || 'UTC', hour: '2-digit', hour12: false }).format(roundedCheckOutAt),
-    );
-    return Number.isFinite(outHour) && (outHour >= 22 || outHour < 6);
-  })();
-  const otCategory = input.isHoliday
-    ? 'HOLIDAY'
-    : input.isWeeklyOff
-      ? 'WEEKEND'
-      : isNightWork
-        ? 'NIGHT'
-        : 'WEEKDAY';
+  const otForBreakdown = base.approvedOvertimeMinutes > 0 ? base.approvedOvertimeMinutes : base.rawOvertimeMinutes;
   const multTable = policy.overtimeMultipliers || { weekday: 1.5, weekend: 2.0, holiday: 2.5, night: 1.75 };
-  const otMultiplier =
-    otCategory === 'HOLIDAY'
-      ? multTable.holiday
-      : otCategory === 'WEEKEND'
-        ? multTable.weekend
-        : otCategory === 'NIGHT'
-          ? multTable.night
-          : multTable.weekday;
+  const categorizedOt = categorizeOvertimeMinutes({
+    overtimeMinutes: otForBreakdown,
+    workStart: roundedCheckInAt || base.checkInAt,
+    workEnd: roundedCheckOutAt || base.checkOutAt,
+    isHoliday: input.isHoliday,
+    isWeeklyOff: input.isWeeklyOff,
+    nightWindowStart: policy.nightWindowStart,
+    nightWindowEnd: policy.nightWindowEnd,
+    timeZone: input.timeZone,
+    multipliers: multTable,
+  });
+  const otCategory = categorizedOt.category || (input.isHoliday ? 'HOLIDAY' : input.isWeeklyOff ? 'WEEKEND' : 'WEEKDAY');
+  const otMultiplier = categorizedOt.effectiveMultiplier;
+
+  base.overtimeCategory = categorizedOt.category;
+  base.weekdayOvertimeMinutes = categorizedOt.weekdayMinutes;
+  base.weekendOvertimeMinutes = categorizedOt.weekendMinutes;
+  base.holidayOvertimeMinutes = categorizedOt.holidayMinutes;
+  base.nightOvertimeMinutes = categorizedOt.nightMinutes;
+  base.nightWorkMinutes = categorizedOt.nightWorkMinutes;
 
   const compOffHalf = policy.compOffHalfDayThresholdMinutes ?? 180;
   const compOffFull = policy.compOffFullDayThresholdMinutes ?? 360;
@@ -1636,6 +2343,13 @@ export function calculateAttendanceOutcomeWithPolicy(
       uncappedRawMinutes: uncappedRawOt,
       cappedRawMinutes: base.rawOvertimeMinutes,
       approvedMinutes: base.approvedOvertimeMinutes,
+      weekdayMinutes: categorizedOt.weekdayMinutes,
+      weekendMinutes: categorizedOt.weekendMinutes,
+      holidayMinutes: categorizedOt.holidayMinutes,
+      nightMinutes: categorizedOt.nightMinutes,
+      nightWorkMinutes: categorizedOt.nightWorkMinutes,
+      nightWindowStart: policy.nightWindowStart || '22:00',
+      nightWindowEnd: policy.nightWindowEnd || '06:00',
       compOffEligibleDays,
       compensationPreference: policy.compOffCompensationPreference || 'EMPLOYEE_CHOICE',
     },
@@ -1668,6 +2382,11 @@ function sanitizeWaiverOverrides(raw: Record<string, any> | null | undefined): R
     'qrVerificationMode',
     'gpsMode',
     'geofenceEnforcement',
+    'geofenceBoundaryToleranceMeters',
+    'allowedLocationIds',
+    'networkVerificationMode',
+    'networkVpnExceptionModes',
+    'deviceTrustMode',
     'allowOfflineCheckIn',
     'overtimeEnabled',
     'overtimeRequiresApproval',

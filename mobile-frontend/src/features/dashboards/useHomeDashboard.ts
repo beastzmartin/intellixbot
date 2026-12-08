@@ -15,7 +15,16 @@ import {useRealtimeEventSubscription} from '../../infrastructure/realtime';
 import {PersonalAnalyticsSchema, fetchPersonalAnalytics, type PersonalAnalytics} from '../analytics/api';
 import {fetchApprovalDashboard} from '../approvals/api/approvalsApi';
 import {ApprovalDashboardSchema, type ApprovalDashboard} from '../approvals/types';
-import {countByStatus, fetchAttendance} from '../attendance/api';
+import {
+  AttendanceCommandCenterOverviewSchema,
+  MyAttendancePolicyAllowancesSchema,
+  countByStatus,
+  fetchAttendance,
+  fetchAttendanceCommandCenterOverview,
+  fetchMyAttendancePolicyAllowances,
+  type AttendanceCommandCenterOverview,
+  type MyAttendancePolicyAllowances,
+} from '../attendance/api';
 import {useTodayAttendance, type TodayAttendance} from '../attendance/useTodayAttendance';
 import {MyTasksResponseSchema, type TaskRow} from '../tasks/api/schemas';
 import type {ConfirmedScope} from '../workspaces/types';
@@ -34,7 +43,14 @@ import {
 } from './api';
 
 /** Events that can change the figures on this screen (verified backend event types). */
-export const HOME_REALTIME_PREFIXES: ReadonlyArray<string> = ['task.', 'approval.', 'project.', 'milestone.'];
+export const HOME_REALTIME_PREFIXES: ReadonlyArray<string> = [
+  'task.',
+  'approval.',
+  'project.',
+  'milestone.',
+  'attendance.',
+  'leave.',
+];
 
 const CustomDashboardSchema = z.object({
   dashboard: z.object({id: z.string(), name: z.string(), widgets: z.array(z.object({id: z.string(), widgetType: z.string(), title: z.string()}))}),
@@ -50,6 +66,8 @@ export interface HomeDashboardData {
   readonly approvals: CachedQueryState<ApprovalDashboard>;
   readonly attendance: TodayAttendance;
   readonly teamAttendance: QueryState<{total: number; byStatus: Record<string, number>}>;
+  readonly commandCenterOverview: CachedQueryState<AttendanceCommandCenterOverview>;
+  readonly policyAllowances: CachedQueryState<MyAttendancePolicyAllowances>;
   readonly custom: CachedQueryState<CustomDashboard | null>;
   readonly refreshing: boolean;
   readonly refreshAll: () => void;
@@ -100,9 +118,32 @@ export function useHomeDashboard(scope: ConfirmedScope): HomeDashboardData {
     load: useCallback((signal: AbortSignal) => fetchApprovalDashboard(scope, signal), [scope]),
   });
 
-  const attendance = useTodayAttendance(scope, canAttendance);
-
   const todayKey = toDayKey(new Date());
+
+  const commandCenterOverview = useCachedScopedQuery<AttendanceCommandCenterOverview>({
+    scope,
+    key: ['home', 'attendance-command-center', todayKey],
+    enabled: canAttendance,
+    namespace: 'home.attendance.overview',
+    schema: AttendanceCommandCenterOverviewSchema,
+    load: useCallback((signal: AbortSignal) => fetchAttendanceCommandCenterOverview(scope, {period: 'TODAY'}, signal), [scope]),
+  });
+
+  const policyAllowances = useCachedScopedQuery<MyAttendancePolicyAllowances>({
+    scope,
+    key: ['home', 'attendance-policy-allowances'],
+    enabled: canAttendance,
+    namespace: 'home.attendance.policyAllowances',
+    schema: MyAttendancePolicyAllowancesSchema,
+    load: useCallback((signal: AbortSignal) => fetchMyAttendancePolicyAllowances(scope, signal), [scope]),
+  });
+
+  const attendance = useTodayAttendance(scope, canAttendance, {
+    timezone: policyAllowances.data?.workspaceTimezone ?? commandCenterOverview.data?.selfService?.timezone ?? null,
+    serverTimestamp: commandCenterOverview.data?.serverTimestamp ?? null,
+    offlineMaxAgeHours: policyAllowances.data?.effectivePolicy?.offlineMaxAgeHours ?? 24,
+  });
+
   const teamAttendance = useScopedQuery({
     scope,
     key: ['home', 'team-attendance', todayKey],
@@ -156,6 +197,8 @@ export function useHomeDashboard(scope: ConfirmedScope): HomeDashboardData {
     approvals.refresh,
     attendance.refresh,
     teamAttendance.refresh,
+    commandCenterOverview.refresh,
+    policyAllowances.refresh,
     custom.refresh,
   ];
   const refreshAll = useCallback(() => {
@@ -204,6 +247,8 @@ export function useHomeDashboard(scope: ConfirmedScope): HomeDashboardData {
       approvals,
       attendance,
       teamAttendance,
+      commandCenterOverview,
+      policyAllowances,
       custom,
       refreshing,
       refreshAll,
@@ -222,6 +267,8 @@ export function useHomeDashboard(scope: ConfirmedScope): HomeDashboardData {
       approvals,
       attendance,
       teamAttendance,
+      commandCenterOverview,
+      policyAllowances,
       custom,
       refreshing,
       refreshAll,

@@ -13,7 +13,7 @@ import { EmployeesService } from './employees.service';
 import { PermissionKey, PermissionScope } from '../../rbac/constants/permissions.constant';
 import { CreateLeaveRequestDto, ReviewLeaveRequestDto } from '../dto/hr.dto';
 import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
-import { eachDateKey } from '../../hrms/domain/workforce-calculator';
+import { eachDateKey, parseHhMmMinutes } from '../../hrms/domain/workforce-calculator';
 import { AttendanceReconciliationService } from './attendance-reconciliation.service';
 
 @Injectable()
@@ -174,23 +174,47 @@ export class LeaveService {
         });
       }
 
-      const overlapping = await this.prisma.leaveRequest.findFirst({
-        where: {
-          workspaceId,
-          employeeId: employee.id,
-          status: { in: ['PENDING', 'APPROVED'] },
-          startDate: { lte: endDate },
-          endDate: { gte: startDate },
-        },
-      });
-
-      if (overlapping) {
-        throw new BadRequestException(
-          'You already have a pending or approved leave request covering these dates.',
-        );
-      }
+      const overlappingList =
+        typeof (this.prisma.leaveRequest as any).findMany === 'function'
+          ? await this.prisma.leaveRequest.findMany({
+              where: {
+                workspaceId,
+                employeeId: employee.id,
+                status: { in: ['PENDING', 'APPROVED'] },
+                startDate: { lte: endDate },
+                endDate: { gte: startDate },
+              },
+            })
+          : await this.prisma.leaveRequest
+              .findFirst({
+                where: {
+                  workspaceId,
+                  employeeId: employee.id,
+                  status: { in: ['PENDING', 'APPROVED'] },
+                  startDate: { lte: endDate },
+                  endDate: { gte: startDate },
+                },
+              })
+              .then((r) => (r ? [r] : []));
 
       const durationMode = (dto.durationMode || 'FULL_DAY').toUpperCase();
+      if (overlappingList.length > 0) {
+        const hasConflict = overlappingList.some((o: any) => {
+          if (o.durationMode !== 'HOURLY' || durationMode !== 'HOURLY') return true;
+          if (!o.startTime || !o.endTime || !dto.startTime || !dto.endTime) return true;
+          const s1 = parseHhMmMinutes(o.startTime);
+          const e1 = parseHhMmMinutes(o.endTime);
+          const s2 = parseHhMmMinutes(dto.startTime);
+          const e2 = parseHhMmMinutes(dto.endTime);
+          if (!Number.isFinite(s1) || !Number.isFinite(e1) || !Number.isFinite(s2) || !Number.isFinite(e2)) return true;
+          return s1 < e2 && s2 < e1;
+        });
+        if (hasConflict) {
+          throw new BadRequestException(
+            'You already have a pending or approved leave request covering these dates.',
+          );
+        }
+      }
       if (!['FULL_DAY', 'HALF_DAY', 'HOURLY'].includes(durationMode)) {
         throw new BadRequestException({ code: 'INVALID_DURATION_MODE', message: `Unsupported durationMode "${durationMode}".` });
       }
@@ -263,7 +287,32 @@ export class LeaveService {
         },
       });
 
+      const existingPunches =
+        typeof (this.prisma.attendanceRecord as any)?.findMany === 'function'
+          ? await this.prisma.attendanceRecord
+              .findMany({
+                where: {
+                  workspaceId,
+                  employeeId: employee.id,
+                  date: { gte: startDate, lte: endDate },
+                  OR: [{ checkInAt: { not: null } }, { workMinutes: { gt: 0 } }],
+                },
+                select: { id: true, date: true, workMinutes: true, status: true },
+              })
+              .catch(() => [])
+          : [];
+      const lockedPeriodOverlap =
+        typeof (this.prisma as any).hrmsAttendancePeriod?.findFirst === 'function'
+          ? await (this.prisma as any).hrmsAttendancePeriod
+              .findFirst({
+                where: { workspaceId, status: 'LOCKED', periodStart: { lte: endDate }, periodEnd: { gte: startDate } },
+                select: { id: true, periodKey: true },
+              })
+              .catch(() => null)
+          : null;
+
       const leaveYear = startDate.getUTCFullYear();
+      let holdBalanceAfter: number | null = null;
       if (matchedType) {
         const bal = await this.prisma.hrmsLeaveBalance.findUnique({
           where: {
@@ -283,12 +332,28 @@ export class LeaveService {
               `Insufficient ${matchedType.name} balance (${available.toFixed(1)} available, ${totalDays} requested).`,
             );
           }
-          await this.prisma.hrmsLeaveBalance.update({
+          const updatedBal = await this.prisma.hrmsLeaveBalance.update({
             where: { id: bal.id },
             data: { pending: bal.pending + totalDays },
           });
+          holdBalanceAfter =
+            (updatedBal?.allocated ?? bal.allocated) +
+            (updatedBal?.accrued ?? bal.accrued) +
+            (updatedBal?.carriedForward ?? bal.carriedForward) +
+            (updatedBal?.adjusted ?? bal.adjusted) -
+            ((updatedBal?.used ?? bal.used) +
+              (updatedBal?.encashed ?? bal.encashed) +
+              (updatedBal?.expired ?? bal.expired) +
+              (updatedBal?.pending ?? bal.pending + totalDays));
         }
       }
+
+      const attendanceConflicts = existingPunches.map((p: any) => ({
+        attendanceRecordId: p.id,
+        dateKey: new Date(p.date).toISOString().slice(0, 10),
+        status: p.status,
+        workMinutes: p.workMinutes || 0,
+      }));
 
       const request = await this.prisma.leaveRequest.create({
         data: {
@@ -307,12 +372,40 @@ export class LeaveService {
           totalDays,
           workingDaysCount: totalDays,
           reason: dto.reason,
+          ...(attendanceConflicts.length > 0
+            ? {
+                conflictStatus: 'CONFLICT_DETECTED',
+                overlapWarning: { attendanceConflicts, payrollPeriodLocked: Boolean(lockedPeriodOverlap) },
+              }
+            : {}),
+          ...(lockedPeriodOverlap ? { payrollPeriodLocked: true } : {}),
           status: 'PENDING',
         },
         include: {
           employee: { select: { id: true, employeeCode: true, fullName: true } },
         },
       });
+
+      if (matchedType && holdBalanceAfter !== null && typeof (this.prisma as any).hrmsLeaveLedger?.create === 'function') {
+        await this.prisma.hrmsLeaveLedger
+          .create({
+            data: {
+              workspaceId,
+              employeeId: employee.id,
+              leaveTypeId: matchedType.id,
+              year: leaveYear,
+              entryType: 'DEBIT_HOLD',
+              deltaDays: -totalDays,
+              balanceAfter: holdBalanceAfter,
+              referenceType: 'LEAVE_REQUEST',
+              referenceId: request.id,
+              idempotencyKey: `hold:${request.id}`,
+              note: `Hold for ${normalizedCode} (${startDate.toISOString().slice(0, 10)} to ${endDate.toISOString().slice(0, 10)})`,
+              actorId,
+            },
+          })
+          .catch(() => null);
+      }
 
       await this.audit.logEvent({
         userId: actorId,
@@ -464,32 +557,50 @@ export class LeaveService {
               data: { pending: nextPending, used: nextUsed },
             });
             const balanceAfter =
-              bal.allocated + bal.accrued + bal.carriedForward + bal.adjusted - (nextUsed + bal.encashed + bal.expired);
-            await tx.hrmsLeaveLedger.create({
-              data: {
-                workspaceId,
-                employeeId: leave.employeeId,
-                leaveTypeId: leave.leaveTypeId,
-                year,
-                entryType: 'LEAVE_DEBIT',
-                deltaDays: -leave.totalDays,
-                balanceAfter,
-                referenceType: 'LEAVE_REQUEST',
-                referenceId: leave.id,
-                idempotencyKey: `hr_leave_debit:${leave.id}`,
-                note: `Approved leave ${leave.startDate.toISOString().slice(0, 10)} to ${leave.endDate.toISOString().slice(0, 10)}`,
-                actorId,
-              },
-            });
+              bal.allocated + bal.accrued + bal.carriedForward + bal.adjusted - (nextUsed + bal.encashed + bal.expired + nextPending);
+            const hasHoldEntry =
+              typeof tx.hrmsLeaveLedger?.findFirst === 'function'
+                ? await tx.hrmsLeaveLedger
+                    .findFirst({ where: { workspaceId, referenceId: leave.id, entryType: 'DEBIT_HOLD' } })
+                    .catch(() => null)
+                : null;
+            if (typeof tx.hrmsLeaveLedger?.create === 'function') {
+              await tx.hrmsLeaveLedger.create({
+                data: {
+                  workspaceId,
+                  employeeId: leave.employeeId,
+                  leaveTypeId: leave.leaveTypeId,
+                  year,
+                  entryType: 'DEBIT_FINAL',
+                  deltaDays: hasHoldEntry ? 0 : -leave.totalDays,
+                  balanceAfter,
+                  referenceType: 'LEAVE_REQUEST',
+                  referenceId: leave.id,
+                  idempotencyKey: `hr_leave_debit:${leave.id}`,
+                  note: `Approved leave ${leave.startDate.toISOString().slice(0, 10)} to ${leave.endDate.toISOString().slice(0, 10)}`,
+                  actorId,
+                },
+              });
+            }
           }
         }
+
+        const lockedPeriod =
+          typeof tx.hrmsAttendancePeriod?.findFirst === 'function'
+            ? await tx.hrmsAttendancePeriod
+                .findFirst({
+                  where: { workspaceId, status: 'LOCKED', periodStart: { lte: leave.endDate }, periodEnd: { gte: leave.startDate } },
+                  select: { id: true },
+                })
+                .catch(() => null)
+            : null;
 
         // Authoritatively reconcile AttendanceRecord for every date in [startDate, endDate]
         const keys = eachDateKey(leave.startDate.toISOString().slice(0, 10), leave.endDate.toISOString().slice(0, 10));
         for (const dk of keys) {
           await this.reconciliation.recalculateEmployeeDay(workspaceId, leave.employeeId, dk, {
             actorId,
-            createIfMissing: true,
+            createIfMissing: !lockedPeriod,
             reason: `Leave approved (${leave.leaveType})`,
             prismaTx: tx !== this.prisma ? tx : undefined,
           });
@@ -603,10 +714,33 @@ export class LeaveService {
           },
         });
         if (bal) {
+          const nextPending = Math.max(0, bal.pending - leave.totalDays);
           await this.prisma.hrmsLeaveBalance.update({
             where: { id: bal.id },
-            data: { pending: Math.max(0, bal.pending - leave.totalDays) },
+            data: { pending: nextPending },
           });
+          if (typeof (this.prisma as any).hrmsLeaveLedger?.create === 'function') {
+            const balAfter =
+              bal.allocated + bal.accrued + bal.carriedForward + bal.adjusted - (bal.used + bal.encashed + bal.expired + nextPending);
+            await this.prisma.hrmsLeaveLedger
+              .create({
+                data: {
+                  workspaceId,
+                  employeeId: leave.employeeId,
+                  leaveTypeId: leave.leaveTypeId,
+                  year,
+                  entryType: 'RELEASE_HOLD',
+                  deltaDays: leave.totalDays,
+                  balanceAfter: balAfter,
+                  referenceType: 'LEAVE_REQUEST',
+                  referenceId: leave.id,
+                  idempotencyKey: `hr_leave_reject:${leave.id}`,
+                  note: `Rejected leave hold released (+${leave.totalDays}d)`,
+                  actorId,
+                },
+              })
+              .catch(() => null);
+          }
         }
       }
 
@@ -706,28 +840,53 @@ export class LeaveService {
               data: { used: nextUsed },
             });
             const balanceAfter =
-              bal.allocated + bal.accrued + bal.carriedForward + bal.adjusted - (nextUsed + bal.encashed + bal.expired);
-            await tx.hrmsLeaveLedger.create({
-              data: {
-                workspaceId,
-                employeeId: leave.employeeId,
-                leaveTypeId: leave.leaveTypeId,
-                year,
-                entryType: 'LEAVE_REVERSAL',
-                deltaDays: leave.totalDays,
-                balanceAfter,
-                referenceType: 'LEAVE_REQUEST',
-                referenceId: leave.id,
-                idempotencyKey: `hr_leave_cancel:${leave.id}`,
-                note: `Approved leave cancelled (${leave.startDate.toISOString().slice(0, 10)})`,
-                actorId,
-              },
-            });
+              bal.allocated + bal.accrued + bal.carriedForward + bal.adjusted - (nextUsed + bal.encashed + bal.expired + bal.pending);
+            if (typeof tx.hrmsLeaveLedger?.create === 'function') {
+              await tx.hrmsLeaveLedger.create({
+                data: {
+                  workspaceId,
+                  employeeId: leave.employeeId,
+                  leaveTypeId: leave.leaveTypeId,
+                  year,
+                  entryType: 'REVERSAL',
+                  deltaDays: leave.totalDays,
+                  balanceAfter,
+                  referenceType: 'LEAVE_REQUEST',
+                  referenceId: leave.id,
+                  idempotencyKey: `hr_leave_cancel:${leave.id}`,
+                  note: `Approved leave cancelled (${leave.startDate.toISOString().slice(0, 10)})`,
+                  actorId,
+                },
+              });
+            }
           } else {
+            const nextPending = Math.max(0, bal.pending - leave.totalDays);
             await tx.hrmsLeaveBalance.update({
               where: { id: bal.id },
-              data: { pending: Math.max(0, bal.pending - leave.totalDays) },
+              data: { pending: nextPending },
             });
+            if (typeof tx.hrmsLeaveLedger?.create === 'function') {
+              const balanceAfter =
+                bal.allocated + bal.accrued + bal.carriedForward + bal.adjusted - (bal.used + bal.encashed + bal.expired + nextPending);
+              await tx.hrmsLeaveLedger
+                .create({
+                  data: {
+                    workspaceId,
+                    employeeId: leave.employeeId,
+                    leaveTypeId: leave.leaveTypeId,
+                    year,
+                    entryType: 'RELEASE_HOLD',
+                    deltaDays: leave.totalDays,
+                    balanceAfter,
+                    referenceType: 'LEAVE_REQUEST',
+                    referenceId: leave.id,
+                    idempotencyKey: `hr_leave_cancel_hold:${leave.id}`,
+                    note: `Pending leave hold released (${leave.startDate.toISOString().slice(0, 10)})`,
+                    actorId,
+                  },
+                })
+                .catch(() => null);
+            }
           }
         }
       }

@@ -9,6 +9,7 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  Max,
   MaxLength,
   Min,
   ValidateNested,
@@ -309,6 +310,10 @@ export class AcknowledgeWorkforcePolicyDto {
 export class PrepareAttendancePeriodDto {
   @ApiProperty({ example: '2026-12' }) @IsString() periodKey!: string;
   @ApiPropertyOptional() @IsOptional() @IsString() notes?: string;
+  @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @IsString({ each: true }) employeeIds?: string[];
+  @ApiPropertyOptional() @IsOptional() @IsString() departmentId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() branchId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() teamId?: string;
 }
 
 export class AttendancePeriodActionDto {
@@ -322,4 +327,13 @@ export class DecideAttendancePeriodDto {
 
 export class ReopenAttendancePeriodDto {
   @ApiProperty() @IsString() reason!: string;
+}
+
+export class GrantHolidayCompOffDto {
+  @ApiPropertyOptional({ minimum: 0.25, maximum: 5 })
+  @IsOptional()
+  @IsNumber()
+  @Min(0.25)
+  @Max(5)
+  days?: number;
 }

@@ -170,6 +170,7 @@ export const ContextWorkspaceSchema = z.object({
   brandColor: nstr,
   logoUrl: nstr,
   enabledModules: z.array(str).optional(),
+  timezone: nstr,
   access: nstr,
   signInRequirements: z.array(z.unknown()).optional(),
   expiresAt: nstr,
@@ -207,6 +208,9 @@ export const MeContextSchema = z.object({
       email: nstr,
       avatarUrl: nstr,
       accountType: nstr,
+      locale: nstr,
+      timezone: nstr,
+      timeFormat: z.enum(['12H', '24H']).nullable().optional(),
     })
     .nullable(),
   accountType: nstr,

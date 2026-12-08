@@ -381,6 +381,24 @@ export const apiPaths = {
     `/workspaces/${enc(workspaceId)}/attendance/offline-sync`,
   workspaceAttendanceSelfie: (workspaceId: string): string =>
     `/workspaces/${enc(workspaceId)}/attendance/selfie`,
+  workspaceAttendanceCaptureChallenges: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/capture-challenges`,
+  workspaceAttendanceMyTrustedDevices: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/trusted-devices/me`,
+  workspaceAttendanceRevokeMyDevice: (workspaceId: string, deviceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/trusted-devices/me/${enc(deviceId)}/revoke`,
+  workspaceAttendanceTrustedDevices: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/trusted-devices`,
+  workspaceAttendanceDecideDevice: (workspaceId: string, deviceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/trusted-devices/${enc(deviceId)}/decide`,
+  workspaceAttendanceVerificationReviews: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/verification-reviews`,
+  workspaceAttendanceDecideReview: (workspaceId: string, reviewId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/verification-reviews/${enc(reviewId)}/decide`,
+  workspaceAttendanceAppealReview: (workspaceId: string, reviewId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/verification-reviews/${enc(reviewId)}/appeal`,
+  workspaceAttendanceVerificationTimeline: (workspaceId: string, recordId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/${enc(recordId)}/verification-timeline`,
   workspaceAttendanceSettings: (workspaceId: string): string =>
     `/workspaces/${enc(workspaceId)}/attendance/settings`,
   workspaceAttendancePrivacy: (workspaceId: string): string =>
@@ -395,8 +413,83 @@ export const apiPaths = {
     `/workspaces/${enc(workspaceId)}/attendance/policies/my-allowances`,
   workspaceAttendancePolicyTeamOverview: (workspaceId: string): string =>
     `/workspaces/${enc(workspaceId)}/attendance/policies/team-overview`,
-  workspaceLeaveRequests: (workspaceId: string): string =>
-    `/workspaces/${enc(workspaceId)}/leave-requests`,
+  workspaceAttendanceCommandCenterOverview: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/command-center/overview`,
+  workspaceAttendanceCommandCenterLiveBoard: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/command-center/live-board`,
+  workspaceAttendanceCommandCenterOrgBreakdown: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/command-center/org-breakdown`,
+  workspaceAttendanceCommandCenterExceptions: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/command-center/exceptions`,
+  workspaceAttendanceCommandCenterRecords: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/command-center/records`,
+  workspaceAttendanceCommandCenterFilters: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/command-center/filters`,
+  workspaceAttendanceCommandCenterEmployeeDetail: (workspaceId: string, employeeId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/command-center/employees/${enc(employeeId)}`,
+  workspaceAttendanceCalendarEmployee: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/calendar/employee`,
+  workspaceAttendanceCalendarHeatmap: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/calendar/heatmap`,
+  workspaceAttendanceCalendarMatrix: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/calendar/matrix`,
+  workspaceAttendanceCalendarDayDetail: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/calendar/day-detail`,
+  workspaceAttendanceCorrections: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/corrections`,
+  workspaceAttendanceDecideCorrection: (workspaceId: string, requestId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/corrections/${enc(requestId)}/decide`,
+  workspaceAttendanceOperationsOverview: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/operations/overview`,
+  workspaceAttendanceUnifiedApprovals: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/approvals/unified`,
+  workspaceAttendanceUnifiedApprovalDetail: (workspaceId: string, requestId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/approvals/unified/${enc(requestId)}`,
+  workspaceAttendanceUnifiedApprovalDecide: (workspaceId: string, requestId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/approvals/unified/${enc(requestId)}/decide`,
+  workspaceAttendanceUnifiedApprovalResubmit: (workspaceId: string, requestId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/approvals/unified/${enc(requestId)}/resubmit`,
+  workspaceAttendanceUnifiedApprovalWithdraw: (workspaceId: string, requestId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/approvals/unified/${enc(requestId)}/withdraw`,
+  workspaceAttendanceUnifiedApprovalComments: (workspaceId: string, requestId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/approvals/unified/${enc(requestId)}/comments`,
+  workspaceAttendanceSubmitDispute: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/disputes`,
+  workspaceAttendanceMissingPunchQueue: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/missing-punches/queue`,
+  workspaceAttendanceResolveMissingPunch: (workspaceId: string, recordId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/missing-punches/${enc(recordId)}/resolve`,
+  workspaceAttendanceSupervisorRoster: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/supervisor/roster`,
+  workspaceAttendanceSupervisorMark: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/supervisor/mark`,
+  workspaceAttendanceFieldOverview: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/field/overview`,
+  workspaceAttendanceFieldBoard: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/field/board`,
+  workspaceAttendanceFieldLocations: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/field/locations`,
+  workspaceAttendanceFieldAuthorizations: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/field/authorizations`,
+  workspaceAttendanceFieldAuthorizationDecide: (workspaceId: string, authorizationId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/field/authorizations/${enc(authorizationId)}/decide`,
+  workspaceAttendanceFieldVisits: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/field/visits`,
+  workspaceAttendanceFieldVisitStartTravel: (workspaceId: string, visitId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/field/visits/${enc(visitId)}/start-travel`,
+  workspaceAttendanceFieldVisitCheckIn: (workspaceId: string, visitId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/field/visits/${enc(visitId)}/check-in`,
+  workspaceAttendanceFieldVisitComplete: (workspaceId: string, visitId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/field/visits/${enc(visitId)}/complete`,
+  workspaceAttendanceFieldVisitSupervisorVerify: (workspaceId: string, visitId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/field/visits/${enc(visitId)}/supervisor-verify`,
+  workspaceAttendanceFieldTimeline: (workspaceId: string, employeeId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/field/timeline/${enc(employeeId)}`,
+  workspaceAttendanceFieldSwitchWorkMode: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/field/work-mode/switch`,
+  workspaceAttendanceFieldWorkModeRequests: (workspaceId: string): string =>
+    `/workspaces/${enc(workspaceId)}/attendance/field/work-mode/requests`,
+  workspaceLeaveRequests: (workspaceId: string): string => `/workspaces/${enc(workspaceId)}/leave-requests`,
   workspaceLeaveApprove: (workspaceId: string, leaveId: string): string =>
     `/workspaces/${enc(workspaceId)}/leave-requests/${enc(leaveId)}/approve`,
   workspaceLeaveReject: (workspaceId: string, leaveId: string): string =>
@@ -716,4 +809,9 @@ export const apiPaths = {
   workspaceHrmsAttendancePeriod: (w: string, periodKey: string): string =>
     `/workspaces/${enc(w)}/hrms/attendance-periods/${enc(periodKey)}`,
   workspaceHrmsEmployeesSyncWorkspace: (w: string): string => `/workspaces/${enc(w)}/hrms/employees/sync-workspace`,
+  workspaceHrmsLeaveConflicts: (w: string): string => `/workspaces/${enc(w)}/hrms/leave/conflicts`,
+  workspaceHrmsLeaveConflictResolve: (w: string): string => `/workspaces/${enc(w)}/hrms/leave/conflicts/resolve`,
+  workspaceHrmsCompOffLedger: (w: string): string => `/workspaces/${enc(w)}/hrms/leave/comp-off/ledger`,
+  workspaceHrmsAnalyticsUtilization: (w: string): string => `/workspaces/${enc(w)}/hrms/analytics/attendance-utilization`,
+  workspaceHrmsPayrollReadiness: (w: string): string => `/workspaces/${enc(w)}/hrms/payroll/readiness`,
 } as const;

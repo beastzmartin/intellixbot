@@ -853,27 +853,50 @@ export default function HrmsSelfServicePortalPage() {
               {portal.attendanceSummary && (
                 <div className="rounded-xl border border-border bg-card p-5 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold text-foreground">30-day Attendance 2.0 summary</h3>
-                    {portal.currentPeriodStatus && (
-                      <span className="font-mono text-[11px] text-muted-foreground">
-                        Month {portal.currentPeriodStatus.periodKey}: {portal.currentPeriodStatus.status} (v{portal.currentPeriodStatus.version})
-                      </span>
-                    )}
+                    <h3 className="text-sm font-semibold text-foreground">
+                      Attendance &amp; Leave Projection ({portal.attendanceSummary.currentPeriodKey || portal.currentPeriodStatus?.periodKey || 'Current cycle'})
+                    </h3>
+                    <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-muted-foreground">
+                      <span>Basis: {String(portal.attendanceSummary.lopDayBasis || 'CALENDAR_DAYS').replace(/_/g, ' ')}</span>
+                      {portal.currentPeriodStatus && (
+                        <span>
+                          · {portal.currentPeriodStatus.status} (v{portal.currentPeriodStatus.version})
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-6 text-xs">
                     {[
-                      { label: 'Present', val: portal.attendanceSummary.present ?? 0 },
-                      { label: 'Late', val: portal.attendanceSummary.late ?? 0 },
-                      { label: 'On-Duty', val: portal.attendanceSummary.onDuty ?? 0 },
-                      { label: 'Worked hrs', val: (Number(portal.attendanceSummary.totalWorkMinutes || 0) / 60).toFixed(1) },
+                      { label: 'Payable / LOP', val: `${portal.attendanceSummary.payableDays ?? 0} / ${portal.attendanceSummary.lopDays ?? 0}d` },
+                      { label: 'Late deduction', val: `${portal.attendanceSummary.lateDeductionDays ?? 0}d` },
+                      { label: 'Worked hrs', val: `${(Number(portal.attendanceSummary.totalWorkMinutes || 0) / 60).toFixed(1)}h` },
                       { label: 'Approved OT', val: `${(Number(portal.attendanceSummary.approvedOvertimeMinutes || 0) / 60).toFixed(1)}h` },
-                      { label: 'Breaks (P/U)', val: `${portal.attendanceSummary.totalPaidBreakMinutes ?? 0}/${portal.attendanceSummary.totalUnpaidBreakMinutes ?? 0}m` },
+                      { label: 'Allowances', val: Number(portal.attendanceSummary.allowances?.totalAmount || 0).toLocaleString() },
+                      {
+                        label: 'Comp-Off active',
+                        val: `${portal.compOffSummary?.activeDays ?? 0}d`,
+                      },
                     ].map((s) => (
                       <div key={s.label} className="rounded-lg border border-border bg-surface p-3">
                         <p className="text-muted-foreground">{s.label}</p>
                         <p className="mt-1 font-mono text-base font-semibold text-foreground tabular-nums">{s.val}</p>
                       </div>
                     ))}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                    <span>
+                      OT Breakdown (WD/WK/HL/NG):{' '}
+                      {(Number(portal.attendanceSummary.overtimeBreakdown?.weekdayMinutes || 0) / 60).toFixed(1)} /{' '}
+                      {(Number(portal.attendanceSummary.overtimeBreakdown?.weekendMinutes || 0) / 60).toFixed(1)} /{' '}
+                      {(Number(portal.attendanceSummary.overtimeBreakdown?.holidayMinutes || 0) / 60).toFixed(1)} /{' '}
+                      {(Number(portal.attendanceSummary.overtimeBreakdown?.nightMinutes || 0) / 60).toFixed(1)}h
+                      {portal.compOffSummary?.nextExpiryDate ? ` · Comp-off next expiry ${portal.compOffSummary.nextExpiryDate} (${portal.compOffSummary.nextExpiringDays}d)` : ''}
+                    </span>
+                    {(portal.leaveAttendanceConflicts || []).length > 0 && (
+                      <span className="font-medium text-amber-600 dark:text-amber-400">
+                        {portal.leaveAttendanceConflicts.length} leave-attendance overlap notice(s)
+                      </span>
+                    )}
                   </div>
                 </div>
               )}
@@ -996,28 +1019,32 @@ export default function HrmsSelfServicePortalPage() {
               {portal.attendanceSummary && (
                 <div className="rounded-xl border border-border bg-card p-5 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold text-foreground">30-day Attendance 2.0 summary</h3>
-                    {portal.currentPeriodStatus && (
-                      <span className="font-mono text-[11px] text-muted-foreground">
-                        Month {portal.currentPeriodStatus.periodKey}: {portal.currentPeriodStatus.status} (v{portal.currentPeriodStatus.version})
-                      </span>
-                    )}
+                    <h3 className="text-sm font-semibold text-foreground">
+                      Payable attendance &amp; retro inputs ({portal.attendanceSummary.currentPeriodKey || portal.currentPeriodStatus?.periodKey || 'Current'})
+                    </h3>
+                    <span className="font-mono text-[11px] text-muted-foreground">
+                      {portal.attendanceSummary.periodClosingStatus || portal.currentPeriodStatus?.status || 'OPEN'} · Payable{' '}
+                      {portal.attendanceSummary.payableDays ?? 0}d / LOP {portal.attendanceSummary.lopDays ?? 0}d
+                    </span>
                   </div>
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-6 text-xs">
-                    {[
-                      { label: 'Present', val: portal.attendanceSummary.present ?? 0 },
-                      { label: 'Late', val: portal.attendanceSummary.late ?? 0 },
-                      { label: 'On-Duty', val: portal.attendanceSummary.onDuty ?? 0 },
-                      { label: 'Worked hrs', val: (Number(portal.attendanceSummary.totalWorkMinutes || 0) / 60).toFixed(1) },
-                      { label: 'Approved OT', val: `${(Number(portal.attendanceSummary.approvedOvertimeMinutes || 0) / 60).toFixed(1)}h` },
-                      { label: 'Breaks (P/U)', val: `${portal.attendanceSummary.totalPaidBreakMinutes ?? 0}/${portal.attendanceSummary.totalUnpaidBreakMinutes ?? 0}m` },
-                    ].map((s) => (
-                      <div key={s.label} className="rounded-lg border border-border bg-surface p-3">
-                        <p className="text-muted-foreground">{s.label}</p>
-                        <p className="mt-1 font-mono text-base font-semibold text-foreground tabular-nums">{s.val}</p>
-                      </div>
-                    ))}
-                  </div>
+                  {(portal.retroAdjustments || []).length > 0 ? (
+                    <div className="space-y-1.5 text-xs">
+                      <p className="font-medium text-muted-foreground">Pending / recent retro attendance adjustments</p>
+                      {portal.retroAdjustments.slice(0, 5).map((ra: any) => (
+                        <div key={ra.id} className="flex items-center justify-between rounded-lg border border-border bg-surface px-3 py-2">
+                          <span>{ra.targetPeriodKey} · {ra.reason}</span>
+                          <span className="font-mono tabular-nums">
+                            {ra.deltaPayableDays >= 0 ? `+${ra.deltaPayableDays}` : ra.deltaPayableDays}d · {ra.status}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      Approved overtime ({(Number(portal.attendanceSummary.approvedOvertimeMinutes || 0) / 60).toFixed(1)}h) and allowances (
+                      {Number(portal.attendanceSummary.allowances?.totalAmount || 0).toLocaleString()}) feed directly into finalized payslips.
+                    </p>
+                  )}
                 </div>
               )}
 

@@ -42,10 +42,16 @@ import {
 } from './location-policy';
 
 export const SAVED_LOCATION_KINDS = [
+  'HEAD_OFFICE',
   'OFFICE',
   'BRANCH',
   'WAREHOUSE',
   'CLIENT_SITE',
+  'PROJECT_SITE',
+  'CONSTRUCTION_SITE',
+  'SERVICE_LOCATION',
+  'RETAIL_OUTLET',
+  'REMOTE_AUTHORIZED',
   'OTHER',
 ] as const;
 export const RETENTION_BOUNDS = { min: 7, max: 3650, default: 365 } as const;

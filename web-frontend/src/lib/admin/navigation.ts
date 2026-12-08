@@ -76,7 +76,7 @@ export const ADMIN_NAV: AdminNavGroup[] = [
     items: [
       i('modules', 'Modules', 'Blocks', 'flags.read'),
       i('flags', 'Feature Flags', 'Flag', 'flags.read'),
-      i('attendance', 'Attendance 2.0', 'Clock', 'settings.read'),
+      i('attendance', 'Attendance Governance', 'Clock', 'settings.read'),
       i('integrations', 'Integrations & API', 'Plug', 'integrations.read'),
       i('integrations-hub', 'Integrations Hub', 'Cable', 'integrations.read'),
       i('location-intelligence', 'Location Intelligence', 'MapPinned', 'flags.read'),
@@ -88,6 +88,10 @@ export const ADMIN_NAV: AdminNavGroup[] = [
       i('notifications', 'Announcement Logs', 'Bell', 'announcements.read'),
       i('tickets', 'Support Tickets', 'LifeBuoy', 'support.read'),
     ],
+  },
+  {
+    name: 'Infrastructure',
+    items: [i('infrastructure/databases', 'Databases', 'Database', 'databases.read')],
   },
   {
     name: 'Administration',

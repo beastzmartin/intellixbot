@@ -90,6 +90,7 @@ async function bootstrap() {
       'Authorization',
       'x-request-id',
       'Idempotency-Key',
+      'x-device-id',
     ],
     exposedHeaders: ['x-request-id', 'Content-Disposition'],
   });

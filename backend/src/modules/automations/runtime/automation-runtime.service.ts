@@ -905,11 +905,14 @@ export class AutomationRuntimeService implements OnModuleInit, OnModuleDestroy {
   }
 
   private attendanceVariables(env: AutomationEventEnvelope, data: JsonObject): JsonObject {
-    if (!env.sourceEventType.startsWith('attendance.')) return {};
+    const isAtt = env.sourceEventType.startsWith('attendance.');
+    const isHrms = env.sourceEventType.startsWith('hrms.');
+    if (!isAtt && !isHrms) return {};
+    const prefix = isHrms ? 'hrms.' : 'attendance.';
     const out: JsonObject = {};
     for (const [k, v] of Object.entries(data)) {
       if (v !== undefined && typeof v !== 'object') {
-        out[`attendance.${k}`] = v;
+        out[`${prefix}${k}`] = v;
         out[k] = v;
       }
     }

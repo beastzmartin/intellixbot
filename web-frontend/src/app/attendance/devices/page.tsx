@@ -14,16 +14,24 @@ import {
   Plus,
   Copy,
   Fingerprint,
+  Smartphone,
+  ShieldAlert,
+  Power,
 } from 'lucide-react';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import {
   hrApi,
   AttendanceSourceStatus,
   AttendanceQrTerminalItem,
+  AttendanceQrVerificationHistoryItem,
   AttendanceDeviceAdapterItem,
   AttendanceEmployeeCredentialItem,
+  AttendancePunchEventItem,
+  AttendancePolicyMetadata,
   EmployeeProfile,
 } from '@/lib/api/hr.api';
+import { QrSvgRenderer } from '@/components/attendance/verification/QrSvgRenderer';
+import { TrustedDevicesManager } from '@/components/attendance/verification/TrustedDevicesManager';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/Card';
@@ -41,17 +49,24 @@ export default function AttendanceSourcesPage() {
   const [adapters, setAdapters] = useState<AttendanceDeviceAdapterItem[]>([]);
   const [credentials, setCredentials] = useState<AttendanceEmployeeCredentialItem[]>([]);
   const [employees, setEmployees] = useState<EmployeeProfile[]>([]);
+  const [punchEvents, setPunchEvents] = useState<AttendancePunchEventItem[]>([]);
+  const [meta, setMeta] = useState<AttendancePolicyMetadata | null>(null);
+  const [qrHistory, setQrHistory] = useState<AttendanceQrVerificationHistoryItem[]>([]);
+  const [activeTab, setActiveTab] = useState<'sources' | 'trusted-devices' | 'telemetry'>('sources');
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
 
   // Live rotating kiosk QR dialog
   const [kioskTerminal, setKioskTerminal] = useState<AttendanceQrTerminalItem | null>(null);
   const [issuedQr, setIssuedQr] = useState<{ token: string; expiresAt: string; rotationSeconds: number } | null>(null);
+  const [secondsLeft, setSecondsLeft] = useState(0);
 
   // Create dialogs
   const [qrModalOpen, setQrModalOpen] = useState(false);
   const [qrName, setQrName] = useState('');
   const [qrRotation, setQrRotation] = useState(60);
+  const [qrBranchId, setQrBranchId] = useState('');
+  const [qrLocationId, setQrLocationId] = useState('');
 
   const [adapterModalOpen, setAdapterModalOpen] = useState(false);
   const [adapterName, setAdapterName] = useState('');
@@ -71,12 +86,15 @@ export default function AttendanceSourcesPage() {
     }
     try {
       setLoading(true);
-      const [srcRes, qrRes, adapterRes, credRes, empRes] = await Promise.all([
+      const [srcRes, qrRes, adapterRes, credRes, empRes, punchRes, metaRes, qrHistRes] = await Promise.all([
         hrApi.getAttendanceSources(activeWorkspaceId),
         hrApi.listQrTerminals(activeWorkspaceId).catch(() => []),
-        canManage ? hrApi.listDeviceAdapters(activeWorkspaceId).catch(() => ({ adapters: [], activeCredentialsCount: 0 })) : Promise.resolve({ adapters: [], activeCredentialsCount: 0 }),
+        canManage ? hrApi.listDeviceAdapters(activeWorkspaceId).catch(() => ({ activeCredentialsCount: 0, adapters: [] })) : Promise.resolve({ activeCredentialsCount: 0, adapters: [] }),
         hrApi.listCredentials(activeWorkspaceId).catch(() => []),
-        hrApi.listEmployees(activeWorkspaceId).catch(() => []),
+        canManage ? hrApi.listEmployees(activeWorkspaceId).catch(() => []) : Promise.resolve([]),
+        hrApi.listPunchEvents(activeWorkspaceId, { limit: 35 }).catch(() => []),
+        canManage ? hrApi.getAttendancePolicyMetadata(activeWorkspaceId).catch(() => null) : Promise.resolve(null),
+        hrApi.getQrVerificationHistory(activeWorkspaceId, { limit: 40 }).catch(() => []),
       ]);
       setSources(srcRes.sources || []);
       setOpenDiscrepancies(srcRes.openDiscrepancies || 0);
@@ -85,6 +103,9 @@ export default function AttendanceSourcesPage() {
       setAdapters(Array.isArray(adapterRes?.adapters) ? adapterRes.adapters : []);
       setCredentials(Array.isArray(credRes) ? credRes : []);
       setEmployees(Array.isArray(empRes) ? empRes : []);
+      setPunchEvents(Array.isArray(punchRes) ? punchRes : []);
+      setMeta(metaRes);
+      setQrHistory(Array.isArray(qrHistRes) ? qrHistRes : []);
     } catch {
       setSources([]);
     } finally {
@@ -114,13 +135,45 @@ export default function AttendanceSourcesPage() {
     return () => clearInterval(timer);
   }, [kioskTerminal, fetchTokenForKiosk]);
 
+  useEffect(() => {
+    if (!issuedQr?.expiresAt) {
+      setSecondsLeft(0);
+      return;
+    }
+    const update = () => {
+      const rem = Math.max(0, Math.ceil((new Date(issuedQr.expiresAt).getTime() - Date.now()) / 1000));
+      setSecondsLeft(rem);
+    };
+    update();
+    const tick = setInterval(update, 1000);
+    return () => clearInterval(tick);
+  }, [issuedQr?.expiresAt]);
+
   const handleCreateQrTerminal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeWorkspaceId || !qrName.trim()) return;
-    await hrApi.createQrTerminal(activeWorkspaceId, { name: qrName.trim(), rotationSeconds: qrRotation });
+    await hrApi.createQrTerminal(activeWorkspaceId, {
+      name: qrName.trim(),
+      rotationSeconds: qrRotation,
+      branchId: qrBranchId || undefined,
+      locationId: qrLocationId || undefined,
+    });
     setQrName('');
+    setQrBranchId('');
+    setQrLocationId('');
     setQrModalOpen(false);
     await loadAll();
+  };
+
+  const handleToggleQrTerminal = async (terminal: AttendanceQrTerminalItem) => {
+    if (!activeWorkspaceId || !canManage) return;
+    try {
+      await hrApi.toggleQrTerminal(activeWorkspaceId, terminal.id, !terminal.isActive);
+      await loadAll();
+      setNotice(`QR terminal "${terminal.name}" ${terminal.isActive ? 'paused' : 'activated'}.`);
+    } catch (err: any) {
+      setNotice(err?.message || 'Unable to toggle QR terminal status.');
+    }
   };
 
   const handleCreateAdapter = async (e: React.FormEvent) => {
@@ -192,7 +245,97 @@ export default function AttendanceSourcesPage() {
         </div>
       )}
 
-      {openDiscrepancies > 0 && (
+      <div role="tablist" aria-label="Attendance devices sections" className="flex gap-2 border-b border-border pb-2 text-xs">
+        {[
+          { key: 'sources' as const, label: 'Capture Sources & QR Kiosks', icon: QrCode },
+          { key: 'trusted-devices' as const, label: 'Trusted Devices', icon: Smartphone },
+          { key: 'telemetry' as const, label: `Punch Verification Telemetry (${punchEvents.length})`, icon: ShieldAlert },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.key;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setActiveTab(tab.key)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-colors ${
+                active ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground hover:bg-muted/40'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {activeTab === 'trusted-devices' && activeWorkspaceId ? (
+        <TrustedDevicesManager
+          workspaceId={activeWorkspaceId}
+          canManage={canManage}
+          onMessage={(_type, text) => setNotice(text)}
+        />
+      ) : activeTab === 'telemetry' ? (
+        <Card>
+          <CardHeader className="border-b border-border pb-3">
+            <CardTitle className="text-base">Recent Verification & Punch Telemetry</CardTitle>
+            <CardDescription className="text-xs">
+              Sanitized device, network, geofence, and risk outcomes across recent punch attempts.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="p-0">
+            {punchEvents.length === 0 ? (
+              <div className="p-6 text-center text-xs text-muted-foreground">No punch telemetry events recorded yet.</div>
+            ) : (
+              <div tabIndex={0} role="region" aria-label="Punch verification telemetry" className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-muted/40 border-b border-border text-muted-foreground text-[11px]">
+                    <tr>
+                      <th scope="col" className="px-4 py-2.5">Time & Employee</th>
+                      <th scope="col" className="px-4 py-2.5">Event / Method</th>
+                      <th scope="col" className="px-4 py-2.5">Geo / Network / Device</th>
+                      <th scope="col" className="px-4 py-2.5">Risk & Signals</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {punchEvents.map((p) => (
+                      <tr key={p.id}>
+                        <td className="px-4 py-2.5">
+                          <div className="font-medium text-foreground">{p.employee?.fullName || 'Member'}</div>
+                          <div className="font-mono text-[10px] text-muted-foreground">
+                            {new Date(p.occurredAt).toLocaleString()}
+                          </div>
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <div>{p.eventType} · {p.method}</div>
+                          <div className="text-[10px] text-muted-foreground">{p.workMode}{p.isOffline ? ' (Offline)' : ''}</div>
+                        </td>
+                        <td className="px-4 py-2.5 space-x-1">
+                          {p.geofenceStatus && <Badge variant="outline" className="text-[10px]">{p.geofenceStatus}</Badge>}
+                          {p.networkStatus && <Badge variant="outline" className="text-[10px]">Net: {p.networkStatus}</Badge>}
+                          {p.deviceTrustStatus && <Badge variant="outline" className="text-[10px]">Dev: {p.deviceTrustStatus}</Badge>}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <Badge
+                            variant={p.riskLevel === 'HIGH' || p.riskLevel === 'CRITICAL' ? 'destructive' : p.riskLevel === 'MEDIUM' ? 'warning' : 'secondary'}
+                            className="text-[10px]"
+                          >
+                            {p.riskLevel || 'LOW'} ({p.riskScore ?? 0})
+                          </Badge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {activeTab === 'sources' && openDiscrepancies > 0 && (
         <div className="p-3 rounded-lg border border-amber-500/30 bg-amber-500/10 text-xs flex items-center justify-between gap-3">
           <span className="inline-flex items-center gap-2 text-amber-700 dark:text-amber-400">
             <AlertTriangle className="w-4 h-4 shrink-0" strokeWidth={1.5} />
@@ -206,7 +349,7 @@ export default function AttendanceSourcesPage() {
         </div>
       )}
 
-      {loading ? (
+      {activeTab === 'sources' && (loading ? (
         <Card className="p-10 text-center text-xs text-muted-foreground">Loading attendance channels...</Card>
       ) : (
         <>
@@ -265,15 +408,28 @@ export default function AttendanceSourcesPage() {
                         <div className="font-semibold text-foreground">{t.name}</div>
                         <div className="text-[11px] font-mono text-muted-foreground">
                           {t.code} · rotates every {t.rotationSeconds}s
+                          {t.branch?.name ? ` · ${t.branch.name}` : ''}
+                          {t.location?.name ? ` · ${t.location.name}` : ''}
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
                         <Badge variant={t.isActive ? 'default' : 'secondary'} className="text-[10px]">
                           {t.isActive ? 'ACTIVE' : 'PAUSED'}
                         </Badge>
+                        {canManage && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => void handleToggleQrTerminal(t)}
+                            className="h-7 text-[11px] gap-1"
+                            aria-label={`${t.isActive ? 'Pause' : 'Activate'} ${t.name}`}
+                          >
+                            <Power className="w-3 h-3" /> {t.isActive ? 'Pause' : 'Activate'}
+                          </Button>
+                        )}
                         {canManage && t.isActive && (
                           <Button size="sm" variant="secondary" onClick={() => setKioskTerminal(t)} className="h-7 text-[11px]">
-                            Open Kiosk Token
+                            Open Kiosk QR
                           </Button>
                         )}
                       </div>
@@ -399,8 +555,59 @@ export default function AttendanceSourcesPage() {
               )}
             </CardContent>
           </Card>
+
+          <Card>
+            <CardHeader className="border-b border-border pb-3">
+              <CardTitle className="text-base flex items-center gap-2">
+                <QrCode className="w-4 h-4 text-muted-foreground" strokeWidth={1.5} />
+                <span>QR Verification Scan History</span>
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Recent single-use QR nonces consumed across active office kiosk terminals (scoped to authorized viewers).
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="p-0">
+              {qrHistory.length === 0 ? (
+                <div className="p-6 text-center text-xs text-muted-foreground">No QR scans logged yet.</div>
+              ) : (
+                <div tabIndex={0} role="region" aria-label="QR verification scan history" className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-muted/40 border-b border-border text-muted-foreground text-[11px]">
+                      <tr>
+                        <th scope="col" className="px-4 py-2.5">Scanned At</th>
+                        <th scope="col" className="px-4 py-2.5">Employee</th>
+                        <th scope="col" className="px-4 py-2.5">Terminal</th>
+                        <th scope="col" className="px-4 py-2.5">Action &amp; Nonce</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {qrHistory.map((h) => (
+                        <tr key={h.id}>
+                          <td className="px-4 py-2.5 font-mono text-[11px] text-muted-foreground">
+                            {new Date(h.consumedAt).toLocaleString()}
+                          </td>
+                          <td className="px-4 py-2.5 font-medium text-foreground">
+                            {h.employee?.fullName || [h.employee?.firstName, h.employee?.lastName].filter(Boolean).join(' ') || 'Member'}{' '}
+                            {h.employee?.employeeCode ? `(${h.employee.employeeCode})` : ''}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            {h.terminal?.name || h.terminalId}{' '}
+                            {h.terminal?.code ? <span className="font-mono text-[10px] text-muted-foreground">({h.terminal.code})</span> : null}
+                          </td>
+                          <td className="px-4 py-2.5 space-x-1.5">
+                            <Badge variant="outline" className="text-[10px]">{h.action}</Badge>
+                            <span className="font-mono text-[10px] text-muted-foreground">{h.noncePrefix}</span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
         </>
-      )}
+      ))}
 
       {/* Kiosk Live Rotating Token Dialog */}
       <Dialog
@@ -416,23 +623,52 @@ export default function AttendanceSourcesPage() {
             Employees scan or paste this expiring signed token when checking in on-site. Single-use nonces prevent replay.
           </p>
           {issuedQr ? (
-            <div className="p-3 rounded-lg border border-border bg-surface space-y-2">
-              <div className="font-mono text-[11px] break-all text-foreground select-all bg-background p-2.5 rounded border border-border">
+            <div className="p-4 rounded-lg border border-border bg-surface space-y-3">
+              <div className="flex flex-col items-center gap-2 bg-background p-3 rounded-lg border border-border">
+                <QrSvgRenderer value={issuedQr.token} sizePx={220} />
+                <div className="w-full max-w-[220px] space-y-1">
+                  <div className="flex items-center justify-between text-[11px] font-mono text-muted-foreground">
+                    <span>Rotating QR</span>
+                    <span>{secondsLeft}s remaining</span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                    <div
+                      className="h-full bg-foreground transition-all duration-500"
+                      style={{
+                        width: `${Math.min(100, Math.round((secondsLeft / Math.max(1, issuedQr.rotationSeconds || 60)) * 100))}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="font-mono text-[10px] break-all text-muted-foreground select-all bg-background p-2 rounded border border-border">
                 {issuedQr.token}
               </div>
               <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                 <span>Expires: {new Date(issuedQr.expiresAt).toLocaleTimeString()}</span>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-7 gap-1 text-[11px]"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(issuedQr.token);
-                    setNotice('QR token copied to clipboard.');
-                  }}
-                >
-                  <Copy className="w-3 h-3" /> Copy Token
-                </Button>
+                <div className="flex items-center gap-1.5">
+                  {kioskTerminal && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 gap-1 text-[11px]"
+                      onClick={() => void fetchTokenForKiosk(kioskTerminal)}
+                    >
+                      <RefreshCw className="w-3 h-3" /> Rotate Now
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 gap-1 text-[11px]"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(issuedQr.token);
+                      setNotice('QR token copied to clipboard.');
+                    }}
+                  >
+                    <Copy className="w-3 h-3" /> Copy Token
+                  </Button>
+                </div>
               </div>
             </div>
           ) : (
@@ -452,6 +688,42 @@ export default function AttendanceSourcesPage() {
             <label htmlFor="qr-rot" className="block font-medium text-foreground mb-1">Rotation Seconds (15-900)</label>
             <Input id="qr-rot" type="number" min={15} max={900} value={qrRotation} onChange={(e) => setQrRotation(Number(e.target.value))} />
           </div>
+          {meta && (meta.branches.length > 0 || meta.locations.length > 0) && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {meta.branches.length > 0 && (
+                <div>
+                  <label htmlFor="qr-branch" className="block font-medium text-foreground mb-1">Branch Binding (Optional)</label>
+                  <select
+                    id="qr-branch"
+                    value={qrBranchId}
+                    onChange={(e) => setQrBranchId(e.target.value)}
+                    className="w-full h-9 rounded-lg border border-border bg-input px-2 text-xs text-foreground"
+                  >
+                    <option value="">Any Workspace Branch</option>
+                    {meta.branches.map((b) => (
+                      <option key={b.id} value={b.id}>{b.name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {meta.locations.length > 0 && (
+                <div>
+                  <label htmlFor="qr-location" className="block font-medium text-foreground mb-1">Geofence Location (Optional)</label>
+                  <select
+                    id="qr-location"
+                    value={qrLocationId}
+                    onChange={(e) => setQrLocationId(e.target.value)}
+                    className="w-full h-9 rounded-lg border border-border bg-input px-2 text-xs text-foreground"
+                  >
+                    <option value="">Any Geofence Place</option>
+                    {meta.locations.map((loc) => (
+                      <option key={loc.id} value={loc.id}>{loc.name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+          )}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" size="sm" onClick={() => setQrModalOpen(false)}>Cancel</Button>
             <Button type="submit" size="sm">Create Terminal</Button>

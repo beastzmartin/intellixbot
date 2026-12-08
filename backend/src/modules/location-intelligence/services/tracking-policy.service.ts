@@ -202,22 +202,40 @@ export class TrackingPolicyService {
       return ok ? [[from.getTime(), from.getTime() + 1]] : [];
     }
     if (policy.scheduleType === 'ATTENDANCE') {
-      const records = await this.prisma.attendanceRecord.findMany({
-        where: {
-          workspaceId,
-          userId,
-          checkInAt: { not: null, lte: to },
-          OR: [{ checkOutAt: null }, { checkOutAt: { gte: from } }],
-          date: { gte: new Date(from.getTime() - 2 * 86_400_000) },
-        },
-        select: { checkInAt: true, checkOutAt: true },
-      });
-      // An open record only authorises up to 16 hours after check-in (forgotten check-outs do not track forever)
-      return records.map((r) => {
-        const s = r.checkInAt!.getTime();
-        const e = r.checkOutAt ? r.checkOutAt.getTime() : Math.min(now + 1, s + 16 * 3_600_000);
-        return [s, e] as Interval;
-      });
+      const [records, wsSettings] = await Promise.all([
+        this.prisma.attendanceRecord.findMany({
+          where: {
+            workspaceId,
+            userId,
+            checkInAt: { not: null, lte: to },
+            OR: [{ checkOutAt: null }, { checkOutAt: { gte: from } }],
+            date: { gte: new Date(from.getTime() - 2 * 86_400_000) },
+          },
+          select: { checkInAt: true, checkOutAt: true, workMode: true },
+        }),
+        this.prisma.workspaceSettings
+          .findUnique({ where: { workspaceId }, select: { attendanceRules: true } })
+          .catch(() => null),
+      ]);
+      let allowRemoteTracking = false;
+      try {
+        const parsed =
+          typeof wsSettings?.attendanceRules === 'string'
+            ? JSON.parse(wsSettings.attendanceRules)
+            : wsSettings?.attendanceRules;
+        allowRemoteTracking = Boolean((parsed as any)?.fieldPolicy?.remoteTrackingRequired);
+      } catch {
+        allowRemoteTracking = false;
+      }
+      // Do not continuously track REMOTE attendance sessions unless remote tracking is explicitly enabled.
+      // An open record only authorises up to 16 hours after check-in (forgotten check-outs do not track forever).
+      return records
+        .filter((r) => !(String(r.workMode || '').toUpperCase() === 'REMOTE' && !allowRemoteTracking))
+        .map((r) => {
+          const s = r.checkInAt!.getTime();
+          const e = r.checkOutAt ? r.checkOutAt.getTime() : Math.min(now + 1, s + 16 * 3_600_000);
+          return [s, e] as Interval;
+        });
     }
     if (policy.scheduleType === 'TASK') {
       // Between a successful task check-in (Part 01 location tasks) and its check-out

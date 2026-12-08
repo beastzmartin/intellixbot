@@ -1,5 +1,64 @@
 # Prioritized Next Steps Queue
 
+## Attendance 3.0 Follow-Ups (2026-12-08)
+
+1. **P1 — Pre-Existing Modular Billing E2E Alignment**: Update `backend/test/e2e/modular-billing.e2e-spec.ts:186` (expects 2 modules instead of 3 seeded modules including `HRMS`) and confirm `platform-loader-settings.spec.ts` status in a dedicated cleanup commit outside Part 14.
+2. **P2 — Owner Review & Deferred Parts 08 / 11 / 12**: Confirm release readiness across Parts 01–07, 09, 10, 13 & 14 (`ATTENDANCE_V3_PART_14_REPORT.md`) and await explicit owner trigger before initiating deferred Part 08 (biometric hardware), Part 11 (Central Report Center), or Part 12 (Automation Studio) work.
+3. **P3 — Production Deployment Checklist**: When ready to release, commit and push to `origin/feat/mobile-app` (or target release branch) before running `infrastructure/deploy/deploy-backend.sh` (`AGENTS.md` §4 — never reset live PG16/Docker volumes or data).
+
+## Multi-PostgreSQL Follow-Ups (2026-12-08)
+
+1. **P1 — Deploy Phase 1**: push, deploy, then set `DB_REGISTRY_ENCRYPTION_KEYS` in `/opt/intellixbot/backend.env` and recreate the backend container (owner keeps an off-server copy of the key).
+2. **P1 — Voroa**: owner supplies a least-privilege app role and password; confirm the pooler mode on port 10535 with Voroa; register it through the wizard.
+3. **P2 — Phase 2 alerts**: platform-admin alert channel (email, WhatsApp, webhook, in-app) with thresholds and cooldowns for database health changes.
+4. **P2 — Phase 3 design review**: classify all models as control-plane vs tenant and agree the FK/join removals before any routing code.
+5. **Owner decision**: whether to move the application's own database from the VPS to Voroa (pg_dump → restore → verify → switch `DATABASE_URL`/`DIRECT_URL`).
+
+
+## Attendance 3.0 Part 13 Follow-Ups (2026-12-08)
+
+1. **P1 — Native Mobile Wrapper & Live Device QA (When Native Projects Are Attached)**:
+   - Implement native platform bridges (`AtmpLocation`, `AtmpCamera`, `AtmpQrScanner`, `AtmpPush`, `AtmpDocumentPicker`) and run physical iOS/Android verification once native Xcode/Gradle projects exist (`mobile-frontend/android/` and `mobile-frontend/ios/` currently contain `NATIVE_CONFIG.md` specifications only).
+   - Run environment-gated live API mobile integration suites (`12` suites / `72` tests currently skipped when `MOBILE_API_URL` and QA fixtures are unset) against a live backend instance.
+2. **P2 — Deferred Attendance 3.0 Parts (On Hold)**:
+   - **Part 08**: Biometric hardware devices, RFID, NFC, shared kiosks, and physical device connectors (explicitly deferred).
+   - **Part 11**: Central Report Center (explicitly deferred).
+   - **Part 12**: Automation Studio (explicitly deferred).
+3. **P3 — Pre-Deploy Database Migration Check**:
+   - Confirm `prisma migrate deploy` runs cleanly via `infrastructure/deploy/deploy-backend.sh` after committing & pushing to `origin` whenever ready to promote pending changes (zero data reset).
+
+## Attendance 3.0 Part 10 Follow-Ups (2026-12-08)
+
+1. **P1 — Proceed to Attendance 3.0 Part 11 (Central Report Center Redesign & Export Pipelines)** when requested, reusing the unified snapshot, readiness, categorized OT, allowance, and utilization data streams without duplicating attendance or payroll ledgers.
+2. **P2 — Part 08 Hardware Terminals (Deferred):** Keep ZKTeco/Anviz/Hikvision biometric listeners, RFID, NFC, and shared kiosk connectors deferred until Part 08 is explicitly scheduled.
+3. **P3 — Pre-Deploy Production Rollout Protocol (`AGENTS.md` §4):** Before deploying to VPS, commit all changes, push `feat/mobile-app` (or release branch) to `origin`, and run `infrastructure/deploy/deploy-backend.sh` (`prisma migrate deploy` over existing PG volumes — never reset DBs).
+
+## Attendance 3.0 Part 09 Follow-Ups (2026-12-07)
+1. **Local Dev DB Sync**: Run non-destructive `npx prisma migrate deploy` against local `task_management_dev` before booting local dev servers so `20270109000000_field_workforce_location_attendance` (total `66` migrations) is active locally (`ATT-V3-P9-003`).
+2. **Interactive Web & Mobile QA**: Signed-in walkthrough across `/attendance/field` (overview, live board, map overlays, work locations, temporary authorizations, client visits, journey timeline, exceptions, mode switcher), `/attendance` `<CommandCenterFilterBar>`, and native Android/iOS builds covering `MobileFieldDutyPanel`, `MobileTeamFieldBoardPanel` (`FIELD` tab), geofence checks, and offline queue replay (`ATT-V3-P9-002`).
+3. **Part 08 (Deferred Hardware Integrations)**: Proceed with biometric terminals (ZKTeco/Anviz/Hikvision), RFID/NFC, fingerprint devices, and shared kiosk station mode only when explicitly scheduled (`ATT-V3-P9-001`).
+4. **Baseline Housekeeping & Commit/Deploy Gate**: Update `backend/test/unit/hrms-part05-ecosystem.spec.ts:364` (`6` -> `8` HRMS capabilities) separately; review & commit explicit file paths on `feat/mobile-app` (never reset DB volumes or commit `.env` / `.private/`).
+
+## Attendance 3.0 Part 07 — Post-Delivery & Verification Queue (2026-12-07)
+1. **Sync Dev Database Migration (`ATT-V3-P7-002`)**: Run `cd backend && npx prisma migrate deploy` against `task_management_dev` (preserving existing data per `AGENTS.md` §4) so `20270108000000_attendance_workforce_ops_approval_center` (`65` migrations total) is active locally before booting dev servers.
+2. **Interactive Web & Mobile Walkthrough (`ATT-V3-P7-001`)**: Verify signed-in Web `/attendance/operations` (7 tabs, before/after comparison, CSV/XLSX import + error report download, SLA sweep, Maker-Checker & SLA tab in `/attendance/settings`) and Mobile `AttendanceHistoryScreen` (disputes) + `TeamAttendanceScreen` (`Approvals` & `Crew` tabs).
+3. **Commit & Deploy (Owner-Authorized)**: Commit Attendance 3.0 Parts 04–07 changes across `backend/`, `contracts/api/openapi.json`, `web-frontend/`, `mobile-frontend/`, `.ai/`, `CHANGELOG.md`, and `ATTENDANCE_V3_PART_0{4,5,6,7}_REPORT.md` in clean explicit path slices, push to `origin`, deploy backend via `infrastructure/deploy/deploy-backend.sh`, and promote Vercel web build when authorized (`DEPLOY-WEB-001`).
+
+## Attendance 3.0 Part 06 — Post-Delivery & Verification Queue (2026-12-07)
+1. **Sync Dev Database Migration (`ATT-V3-P6-002`)**: Run `cd backend && npx prisma migrate deploy` against `task_management_dev` (preserving existing data per `AGENTS.md` §4) so `20270107000000_attendance_calendar_matrix_indexes` (`64` migrations total) is active locally before booting dev servers.
+2. **Interactive Web & Mobile Walkthrough (`ATT-V3-P6-001`)**: Verify signed-in Web `/attendance/calendar` (Month/Week/Day/Year Heatmap/Custom/Matrix, 6 display modes, filters, Saved Views, Display Preferences, realtime sync, bulk regularize modal, CSV export, print summary, `EmployeeAttendanceDrawer` Timeline tab, deep-linked `/attendance/corrections` modal) and Mobile `AttendanceHistoryScreen` (Calendar/List/Corrections) & `TeamAttendanceScreen` (Daily Board/Team Matrix).
+3. **Commit & Deploy (Owner-Authorized)**: Commit Attendance 3.0 Parts 04–06 changes across `backend/`, `contracts/api/openapi.json`, `web-frontend/`, `mobile-frontend/`, `.ai/`, `CHANGELOG.md`, and `ATTENDANCE_V3_PART_0{4,5,6}_REPORT.md` in clean explicit path slices, push to `origin`, deploy backend via `infrastructure/deploy/deploy-backend.sh`, and promote Vercel web build when authorized (`DEPLOY-WEB-001`).
+
+## Attendance 3.0 Part 05 — Post-Delivery & Verification Queue (2026-12-07)
+1. **Sync Dev Database Migration (`ATT-V3-P5-002`)**: Run `cd backend && npx prisma migrate deploy` against `task_management_dev` (preserving existing data per `AGENTS.md` §4) so `20270106000000_attendance_command_center_indexes` (`63` migrations) is active locally before starting dev servers.
+2. **Interactive Web & Mobile Walkthrough (`ATT-V3-P5-001`)**: Verify signed-in Web `/attendance` Command Center (role modes, global filters, WebSocket live updates, layout customizer, employee drawer, 14 analytics charts, CSV export, light/dark themes), `/attendance/reports` (>250 records), and Mobile `AttendanceHomeScreen` / `TeamAttendanceScreen` / `HomeDashboard`.
+3. **Commit & Deploy (Owner-Authorized)**: Commit Attendance 3.0 Parts 04–05 changes across `backend/`, `contracts/api/openapi.json`, `web-frontend/`, `mobile-frontend/`, `.ai/`, `CHANGELOG.md`, and `ATTENDANCE_V3_PART_04_REPORT.md` / `ATTENDANCE_V3_PART_05_REPORT.md` in clean explicit path slices, push to `origin`, deploy backend via `infrastructure/deploy/deploy-backend.sh`, and promote Vercel web build when authorized (`DEPLOY-WEB-001`).
+
+## Attendance 3.0 Part 04 — Post-Delivery & Verification Queue (2026-12-07)
+1. **Sync Dev Database Migration (`ATT-V3-P4-002`)**: Run `cd backend && npx prisma migrate deploy` against `task_management_dev` (preserving existing data per `AGENTS.md` §4) so `20270104000000_attendance_verification_trust_risk` and `20270105000000_attendance_v3_part04_trust_expiry_history` (`62` migrations) are applied locally before booting dev servers.
+2. **Interactive Web & Mobile Hardware QA (`ATT-V3-P4-001`, `ATT-V3-P4-003`)**: Verify signed-in webcam `LiveSelfieCapturePanel`, kiosk `QrSvgRenderer` rotation + `QrScannerDialog` / mobile scan fallback, trusted device self-registration & admin approval, and verification review queue/appeals on live Web (light/dark) and real Mobile hardware once native camera bridges (`AtmpCamera`/`AtmpQrScanner`) are attached.
+3. **Commit & Deploy (Owner-Authorized)**: Commit Attendance 3.0 Part 04 changes across `backend/`, `contracts/api/openapi.json`, `web-frontend/`, `mobile-frontend/`, `.ai/`, `CHANGELOG.md`, and `ATTENDANCE_V3_PART_04_REPORT.md` in clean explicit path slices, push to `origin`, deploy backend via `infrastructure/deploy/deploy-backend.sh`, and promote Vercel web build when ready (`DEPLOY-WEB-001`).
+
 ## After the 2026-12-07 release
 1. **Promote web to production (DEPLOY-WEB-001)**: in Vercel, promote the `20151ae` deployment (or `vercel --prod` from `web-frontend/` on `feat/mobile-app`) so `intellixbot-web.vercel.app` serves the new pages.
 2. **Live QA on the deployed stack**: Automation Studio templates/history/settings, Attendance policies, `/hrms/shifts` Scheduling Studio (`ATT-V3-P3-001`).

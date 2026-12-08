@@ -33,7 +33,8 @@ import {
   ShellPendingScreen,
 } from '../features/workspaces/screens/ShellSurfaces';
 import {WorkspaceSwitcherSheet} from '../features/workspaces/screens/WorkspaceSwitcherSheet';
-import {clearAllOfflineCache} from '../infrastructure/offline';
+import {clearAllOfflineCache, clearAllOfflineStateOnSignOut} from '../infrastructure/offline/cacheStore';
+import {outboxQueue} from '../infrastructure/offline/outboxQueue';
 import {BootstrapScreen} from '../screens/BootstrapScreen';
 import {LockedScreen} from '../screens/LockedScreen';
 import {OfflineScreen} from '../screens/OfflineScreen';
@@ -123,10 +124,11 @@ export function RootNavigator(): React.JSX.Element {
     const prevStatus = prevSessionStatus.current;
     prevSessionStatus.current = session.status;
 
-    if (session.status === 'signed-out' || session.status === 'locked') {
+    if (session.status === 'locked') {
       void clearAllOfflineCache();
     }
     if (session.status === 'signed-out') {
+      void clearAllOfflineStateOnSignOut().then(() => outboxQueue.__resetForTests());
       // Do not reset on initial bootstrap -> signed-out transition; child MethodPicker
       // effects fire before parent effects in the same commit and call loadProviders().
       if (prevStatus !== 'bootstrapping' && prevStatus !== 'signed-out') {

@@ -63,6 +63,7 @@ import {
   VelocityTrendChart,
 } from './DashboardCharts';
 import { SmartActionCenterWidget } from './SmartActionCenterWidget';
+import { CommandCenterKpisWidget, DeviceAndPayrollHealthWidget } from '@/components/attendance/command-center';
 import { useTaskCompletionAction } from '@/hooks/useTaskCompletionAction';
 
 const PRIO_COLOR: Record<string, string> = {
@@ -1487,6 +1488,81 @@ function RenderedDashboardWidget({
           </div>
         </DashboardSection>
       );
+
+    case 'att_command_kpis': {
+      const ccSummary = (overview as any)?.commandCenter?.summary;
+      return (
+        <DashboardSection
+          widgetId="att_command_kpis"
+          title={customTitle || 'Workforce Attendance KPIs'}
+          icon={Users}
+          actionHref="/attendance"
+          actionLabel="Open Command Center"
+        >
+          {ccSummary ? (
+            <CommandCenterKpisWidget summary={ccSummary} />
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              Open the live Attendance Command Center to view role-scoped workforce attendance KPIs.
+            </p>
+          )}
+        </DashboardSection>
+      );
+    }
+
+    case 'att_device_sync_health': {
+      const ccHealth = (overview as any)?.commandCenter?.deviceAndPayrollHealth;
+      if (ccHealth) {
+        return <DeviceAndPayrollHealthWidget health={ccHealth} />;
+      }
+      return (
+        <DashboardSection
+          widgetId="att_device_sync_health"
+          title={customTitle || 'Channels & Payroll Readiness'}
+          icon={Clock}
+          actionHref="/attendance"
+          actionLabel="Open Command Center"
+        >
+          <p className="text-xs text-muted-foreground">
+            Monitor biometric webhook adapters, QR kiosks, offline queues, and payroll lock readiness in Attendance Command Center.
+          </p>
+        </DashboardSection>
+      );
+    }
+
+    case 'att_self_service_hero':
+    case 'att_live_workforce_board':
+    case 'att_realtime_activity_feed':
+    case 'att_exception_inbox':
+    case 'att_org_breakdown':
+    case 'att_analytics_suite':
+    case 'att_records_table': {
+      const ccSum = (overview as any)?.commandCenter?.summary;
+      return (
+        <DashboardSection
+          widgetId={placement.widgetId}
+          title={customTitle || placement.title || 'Attendance Command Center'}
+          icon={Clock}
+          actionHref="/attendance"
+          actionLabel="Open Command Center"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-4 text-muted-foreground tabular-nums">
+              {ccSum ? (
+                <>
+                  <span>Working: <strong className="text-foreground">{ccSum.currentlyWorking}</strong></span>
+                  <span>On break: <strong className="text-foreground">{ccSum.employeesOnBreak}</strong></span>
+                  <span>Late: <strong className="text-foreground">{ccSum.lateArrivals}</strong></span>
+                  <span>Rate: <strong className="text-foreground">{ccSum.attendanceRate != null ? `${ccSum.attendanceRate}%` : 'N/A'}</strong></span>
+                </>
+              ) : (
+                <span>Live workforce sessions, analytics, exceptions, and paginated records are active inside Attendance Command Center.</span>
+              )}
+            </div>
+          </div>
+        </DashboardSection>
+      );
+    }
 
     default:
       return (

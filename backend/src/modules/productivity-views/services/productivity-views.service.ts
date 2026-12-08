@@ -721,6 +721,7 @@ export class ProductivityViewsService {
       parsedSorting: this.safeJsonParse<any>(view.sorting, {}),
       parsedGrouping: this.safeJsonParse<any>(view.grouping, {}),
       parsedVisibleColumns: this.safeJsonParse<string[]>(view.visibleColumns, []),
+      parsedConfiguration: this.safeJsonParse<any>(view.configuration, {}),
     };
   }
 
@@ -747,6 +748,7 @@ export class ProductivityViewsService {
       sorting: this.serializeJsonField(dto.sorting) || null,
       grouping: this.serializeJsonField(dto.grouping) || null,
       visibleColumns: this.serializeJsonField(dto.visibleColumns) || null,
+      configuration: this.serializeJsonField(dto.configuration) || null,
       visibility,
       shareScope,
       sharedUserIds: dto.sharedUserIds ? JSON.stringify(dto.sharedUserIds) : null,
@@ -936,6 +938,9 @@ export class ProductivityViewsService {
         ...(dto.visibleColumns !== undefined
           ? { visibleColumns: this.serializeJsonField(dto.visibleColumns) || null }
           : {}),
+        ...(dto.configuration !== undefined
+          ? { configuration: this.serializeJsonField(dto.configuration) || null }
+          : {}),
         visibility,
         shareScope,
         ...(dto.sharedUserIds !== undefined ? { sharedUserIds: JSON.stringify(dto.sharedUserIds) } : {}),
@@ -982,6 +987,7 @@ export class ProductivityViewsService {
         sorting: dto.sorting !== undefined ? this.serializeJsonField(dto.sorting) : undefined,
         grouping: dto.grouping !== undefined ? this.serializeJsonField(dto.grouping) : undefined,
         visibleColumns: dto.visibleColumns !== undefined ? this.serializeJsonField(dto.visibleColumns) : undefined,
+        configuration: dto.configuration !== undefined ? this.serializeJsonField(dto.configuration) : undefined,
         visibility,
         shareScope,
         sharedUserIds: dto.sharedUserIds !== undefined ? JSON.stringify(dto.sharedUserIds) : undefined,
@@ -1053,6 +1059,7 @@ export class ProductivityViewsService {
         sorting: original.sorting,
         grouping: original.grouping,
         visibleColumns: original.visibleColumns,
+        configuration: original.configuration,
         visibility: 'PRIVATE',
         shareScope: 'PERSONAL',
         icon: original.icon,

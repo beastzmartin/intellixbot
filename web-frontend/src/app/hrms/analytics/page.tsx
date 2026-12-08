@@ -34,6 +34,7 @@ export default function HrmsAnalyticsPage() {
   const [tab, setTab] = useState<'dashboard' | 'builder'>('dashboard');
   const [org, setOrg] = useState<HrmsOrgStructure | null>(null);
   const [data, setData] = useState<any>(null);
+  const [utilizationData, setUtilizationData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -58,7 +59,7 @@ export default function HrmsAnalyticsPage() {
     setLoading(true);
     setError(null);
     try {
-      const [dash, structure] = await Promise.all([
+      const [dash, structure, util] = await Promise.all([
         hrmsPart05Api.getAnalyticsDashboard(wsId, {
           fromDate,
           toDate,
@@ -67,9 +68,18 @@ export default function HrmsAnalyticsPage() {
           employmentType,
         }),
         hrmsApi.getStructure(wsId).catch(() => null),
+        hrmsApi
+          .getAttendanceTaskUtilization(wsId, {
+            from: fromDate,
+            to: toDate,
+            departmentId: departmentId === 'ALL' ? undefined : departmentId,
+            branchId: branchId === 'ALL' ? undefined : branchId,
+          })
+          .catch(() => null),
       ]);
       setData(dash);
       setOrg(structure);
+      setUtilizationData(util);
     } catch (e: any) {
       setError(e?.message || 'Unable to load HR analytics');
     } finally {
@@ -376,6 +386,90 @@ export default function HrmsAnalyticsPage() {
                 </div>
               </section>
             </div>
+
+            {utilizationData && (
+              <section className="rounded-xl border border-border bg-card p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-foreground">
+                      Attendance vs Task Time Utilization
+                    </h3>
+                    <p className="text-xs text-muted-foreground">
+                      {utilizationData.advisoryNotice ||
+                        utilizationData.message ||
+                        'Project task utilization insights alongside attendance capacity.'}
+                    </p>
+                  </div>
+                  <span className="rounded border border-border px-2 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
+                    Advisory Only · Payroll Impact: {utilizationData.payrollImpact || 'NONE'}
+                  </span>
+                </div>
+
+                {utilizationData.tasksModuleSubscribed && utilizationData.summary ? (
+                  <>
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 text-xs">
+                      <div className="rounded-lg border border-border bg-surface p-3">
+                        <p className="text-muted-foreground">Attended hours</p>
+                        <p className="mt-1 font-mono text-base font-semibold tabular-nums">{utilizationData.summary.attendedHours}h</p>
+                      </div>
+                      <div className="rounded-lg border border-border bg-surface p-3">
+                        <p className="text-muted-foreground">Task logged hrs</p>
+                        <p className="mt-1 font-mono text-base font-semibold tabular-nums">{utilizationData.summary.loggedTaskHours}h</p>
+                      </div>
+                      <div className="rounded-lg border border-border bg-surface p-3">
+                        <p className="text-muted-foreground">Utilization rate</p>
+                        <p className="mt-1 font-mono text-base font-semibold tabular-nums">{utilizationData.summary.overallUtilizationPct}%</p>
+                      </div>
+                      <div className="rounded-lg border border-border bg-surface p-3">
+                        <p className="text-muted-foreground">Billable task hrs</p>
+                        <p className="mt-1 font-mono text-base font-semibold tabular-nums">{utilizationData.summary.billableHours}h</p>
+                      </div>
+                      <div className="rounded-lg border border-border bg-surface p-3">
+                        <p className="text-muted-foreground">Anomalies</p>
+                        <p className="mt-1 font-mono text-base font-semibold tabular-nums">
+                          {(utilizationData.summary.overLoggedAnomalies || 0) + (utilizationData.summary.unloggedCapacityAnomalies || 0)}
+                        </p>
+                      </div>
+                    </div>
+
+                    {(utilizationData.rows || []).length > 0 && (
+                      <div tabIndex={0} role="region" aria-label="Attendance vs task utilization table" className="overflow-x-auto rounded-lg border border-border">
+                        <table className="w-full border-collapse text-left text-xs">
+                          <thead className="border-b border-border bg-muted/40 text-muted-foreground">
+                            <tr>
+                              <th className="px-3 py-2 font-medium">Employee</th>
+                              <th className="px-3 py-2 text-right font-medium">Attended</th>
+                              <th className="px-3 py-2 text-right font-medium">Logged Task</th>
+                              <th className="px-3 py-2 text-right font-medium">Billable</th>
+                              <th className="px-3 py-2 text-right font-medium">Utilization</th>
+                              <th className="px-3 py-2 font-medium">Flag</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-border">
+                            {utilizationData.rows.slice(0, 15).map((r: any) => (
+                              <tr key={r.employeeId}>
+                                <td className="px-3 py-2 font-medium text-foreground">{r.employeeCode} · {r.fullName}</td>
+                                <td className="px-3 py-2 text-right font-mono tabular-nums">{r.attendedHours}h</td>
+                                <td className="px-3 py-2 text-right font-mono tabular-nums">{r.loggedTaskHours}h</td>
+                                <td className="px-3 py-2 text-right font-mono tabular-nums">{r.billableHours}h</td>
+                                <td className="px-3 py-2 text-right font-mono tabular-nums">{r.utilizationPct}%</td>
+                                <td className="px-3 py-2 font-mono text-[11px] text-muted-foreground">
+                                  {r.anomalyFlag ? r.anomalyFlag.replace(/_/g, ' ') : 'NORMAL'}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    Task &amp; Time Tracking module is not enabled for this workspace; payroll calculations proceed from Attendance and Leave independently.
+                  </p>
+                )}
+              </section>
+            )}
           </div>
         )
       )}

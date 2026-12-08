@@ -123,6 +123,45 @@ export function HrmsEmployeeProfileScreen({route}: Props): React.JSX.Element {
                   meta={`${attSummary.currentPeriod.status} (v${attSummary.currentPeriod.version})`}
                 />
               )}
+              {attSummary.currentPeriodProjection != null && (
+                <>
+                  <ListRow
+                    title={`Cycle projection (${attSummary.currentPeriodProjection.lopDayBasis.replace(/_/g, ' ')})`}
+                    subtitle={`Late ded. ${attSummary.currentPeriodProjection.lateDeductionDays ?? 0}d · Allow. ${Number(attSummary.currentPeriodProjection.allowances?.totalAmount ?? 0).toLocaleString()}`}
+                    meta={`${attSummary.currentPeriodProjection.payableDays}d pay / ${attSummary.currentPeriodProjection.lopDays}d LOP`}
+                  />
+                  <ListRow
+                    title="Overtime categories"
+                    meta={`WD ${((attSummary.currentPeriodProjection.overtimeBreakdown?.weekdayMinutes ?? 0) / 60).toFixed(1)} · WK ${((attSummary.currentPeriodProjection.overtimeBreakdown?.weekendMinutes ?? 0) / 60).toFixed(1)} · HL ${((attSummary.currentPeriodProjection.overtimeBreakdown?.holidayMinutes ?? 0) / 60).toFixed(1)} · NG ${((attSummary.currentPeriodProjection.overtimeBreakdown?.nightMinutes ?? 0) / 60).toFixed(1)}h`}
+                  />
+                </>
+              )}
+              {attSummary.compOffSummary != null && (
+                <ListRow
+                  title="Comp-Off FIFO balance"
+                  subtitle={
+                    attSummary.compOffSummary.nextExpiryDate != null
+                      ? `Next expiry ${attSummary.compOffSummary.nextExpiryDate} (${attSummary.compOffSummary.nextExpiringDays}d)`
+                      : 'No upcoming expirations'
+                  }
+                  meta={`${attSummary.compOffSummary.activeDays}d active`}
+                />
+              )}
+              {attSummary.taskUtilizationSummary != null && (
+                <ListRow
+                  title="Advisory task utilization"
+                  subtitle={
+                    attSummary.taskUtilizationSummary.taskTimeEnabled
+                      ? `${(attSummary.taskUtilizationSummary.loggedTaskMinutes / 60).toFixed(1)}h logged vs ${(attSummary.taskUtilizationSummary.attendanceWorkMinutes / 60).toFixed(1)}h attended · No payroll impact`
+                      : 'Tasks module not subscribed · No payroll impact'
+                  }
+                  meta={
+                    attSummary.taskUtilizationSummary.taskTimeEnabled
+                      ? `${attSummary.taskUtilizationSummary.utilizationPct}%`
+                      : 'NONE'
+                  }
+                />
+              )}
             </>
           )}
 

@@ -255,6 +255,15 @@ export interface Place {
   projectId: string | null;
   clientId: string | null;
   googlePlaceId: string | null;
+  referenceCode?: string | null;
+  status?: string;
+  effectiveFrom?: string | null;
+  effectiveTo?: string | null;
+  permittedMethods?: string[] | null;
+  assignedDepartmentIds?: string[];
+  assignedEmployeeIds?: string[];
+  isTemporary?: boolean;
+  isRemoteAuthorized?: boolean;
   notes: string | null;
   archivedAt: string | null;
   version: number;

@@ -2,9 +2,20 @@
 
 import React, { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
-import { FileEdit, Plus, Check, X, ArrowLeft, Clock } from 'lucide-react';
+import { FileEdit, Plus, Check, X, ArrowLeft, Clock, ShieldAlert, ClipboardCheck } from 'lucide-react';
+import { UnifiedApprovalCenterPanel } from '@/components/attendance/operations/UnifiedApprovalCenterPanel';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
-import { hrApi, AttendanceCorrectionItem, EmployeeProfile, MyAttendanceAllowancesResponse } from '@/lib/api/hr.api';
+import {
+  hrApi,
+  AttendanceCorrectionItem,
+  AttendanceRecord,
+  AttendanceTrustedDeviceItem,
+  AttendanceVerificationReviewItem,
+  EmployeeProfile,
+  MyAttendanceAllowancesResponse,
+} from '@/lib/api/hr.api';
+import { VerificationReviewQueue } from '@/components/attendance/verification/VerificationReviewQueue';
+import { VerificationEvidenceDrawer } from '@/components/attendance/verification/VerificationEvidenceDrawer';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/Card';
@@ -28,6 +39,11 @@ export default function AttendanceCorrectionsPage() {
   const [employees, setEmployees] = useState<EmployeeProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [activeTab, setActiveTab] = useState<'regularizations' | 'verification-reviews' | 'unified-ops'>('regularizations');
+  const [timelineRecordId, setTimelineRecordId] = useState<string | null>(null);
+  const [reviewSummary, setReviewSummary] = useState<AttendanceVerificationReviewItem[]>([]);
+  const [pendingDevices, setPendingDevices] = useState<AttendanceTrustedDeviceItem[]>([]);
+  const [openDiscrepancies, setOpenDiscrepancies] = useState<AttendanceRecord[]>([]);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [openModal, setOpenModal] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -43,13 +59,43 @@ export default function AttendanceCorrectionsPage() {
   const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const [form, setForm] = useState({
+    employeeId: '',
+    correctionCategory: 'MISSED_PUNCH',
     targetDate: new Date().toISOString().slice(0, 10),
     checkInTime: '09:00',
     checkOutTime: '18:00',
     workMode: 'ON_SITE',
     reason: '',
     proofUrl: '',
+    attachmentAssetId: '',
+    attachmentName: '',
   });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const dateParam = params.get('date');
+    const employeeParam = params.get('employeeId');
+    const categoryParam = params.get('category');
+    const workModeParam = params.get('workMode');
+    const checkInParam = params.get('checkIn');
+    const checkOutParam = params.get('checkOut');
+    const shouldOpen = params.get('open') === '1' || Boolean(dateParam || employeeParam || categoryParam);
+    if (dateParam || employeeParam || categoryParam || workModeParam || checkInParam || checkOutParam) {
+      setForm((prev) => ({
+        ...prev,
+        targetDate: dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : prev.targetDate,
+        employeeId: employeeParam || prev.employeeId,
+        correctionCategory: categoryParam || prev.correctionCategory,
+        workMode: workModeParam && ['ON_SITE', 'REMOTE', 'FIELD'].includes(workModeParam) ? workModeParam : prev.workMode,
+        checkInTime: checkInParam && /^\d{2}:\d{2}$/.test(checkInParam) ? checkInParam : prev.checkInTime,
+        checkOutTime: checkOutParam && /^\d{2}:\d{2}$/.test(checkOutParam) ? checkOutParam : prev.checkOutTime,
+      }));
+      if (shouldOpen && canCreate) {
+        setOpenModal(true);
+      }
+    }
+  }, [canCreate]);
 
   const notify = (type: 'success' | 'error', text: string) => {
     setMsg({ type, text });
@@ -85,7 +131,18 @@ export default function AttendanceCorrectionsPage() {
     if (canEdit) {
       hrApi.listEmployees(activeWorkspaceId).then((emps) => setEmployees(Array.isArray(emps) ? emps : [])).catch(() => null);
     }
-  }, [activeWorkspaceId, canEdit]);
+    if (activeTab === 'verification-reviews') {
+      Promise.allSettled([
+        hrApi.listVerificationReviews(activeWorkspaceId),
+        canApprove ? hrApi.listWorkspaceTrustedDevices(activeWorkspaceId, { status: 'PENDING' }) : Promise.resolve([]),
+        canApprove ? hrApi.listAttendance(activeWorkspaceId, { discrepancyStatus: 'OPEN' }) : Promise.resolve([]),
+      ]).then(([revRes, devRes, discRes]) => {
+        setReviewSummary(revRes.status === 'fulfilled' && Array.isArray(revRes.value) ? revRes.value : []);
+        setPendingDevices(devRes.status === 'fulfilled' && Array.isArray(devRes.value) ? devRes.value : []);
+        setOpenDiscrepancies(discRes.status === 'fulfilled' && Array.isArray(discRes.value) ? discRes.value : []);
+      });
+    }
+  }, [activeWorkspaceId, canEdit, canApprove, activeTab]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -94,15 +151,18 @@ export default function AttendanceCorrectionsPage() {
       setSubmitting(true);
       const isOvernightOut = form.checkOutTime <= form.checkInTime;
       await hrApi.submitCorrection(activeWorkspaceId, {
+        ...(form.employeeId ? { employeeId: form.employeeId } : {}),
         targetDate: form.targetDate,
         requestedCheckInAt: toUtcIsoFromLocal(form.targetDate, form.checkInTime, 0),
         requestedCheckOutAt: toUtcIsoFromLocal(form.targetDate, form.checkOutTime, isOvernightOut ? 1 : 0),
         workMode: form.workMode,
+        correctionCategory: form.correctionCategory || undefined,
         reason: form.reason.trim(),
         proofUrl: form.proofUrl.trim() || undefined,
+        attachmentAssetId: form.attachmentAssetId || undefined,
       });
       setOpenModal(false);
-      setForm((prev) => ({ ...prev, reason: '', proofUrl: '' }));
+      setForm((prev) => ({ ...prev, reason: '', proofUrl: '', attachmentAssetId: '', attachmentName: '' }));
       await loadCorrections();
       notify('success', 'Regularization request submitted for approval.');
     } catch (err: any) {
@@ -164,6 +224,10 @@ export default function AttendanceCorrectionsPage() {
               <span>Attendance Dashboard</span>
             </Link>
             <span>/</span>
+            <Link href="/attendance/calendar" className="hover:text-foreground">
+              Calendar &amp; Matrix
+            </Link>
+            <span>/</span>
             <span className="text-foreground">Corrections</span>
           </div>
           <h1 className="text-2xl font-bold text-foreground tracking-tight flex items-center gap-2.5">
@@ -191,6 +255,13 @@ export default function AttendanceCorrectionsPage() {
             <option value="REJECTED">Rejected</option>
           </select>
 
+          <Link
+            href="/attendance/operations"
+            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-border bg-card hover:bg-muted/40 text-xs font-medium"
+          >
+            <ClipboardCheck className="w-3.5 h-3.5 text-muted-foreground" />
+            <span>Operations Center</span>
+          </Link>
           {canEdit && (
             <Button size="sm" variant="outline" onClick={() => setBulkOpen(true)} className="gap-1.5 text-xs">
               <span>Bulk Regularize</span>
@@ -239,7 +310,199 @@ export default function AttendanceCorrectionsPage() {
         </div>
       )}
 
-      <Card>
+      <div role="tablist" aria-label="Corrections and verification reviews" className="flex gap-2 border-b border-border pb-2 text-xs">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'regularizations'}
+          onClick={() => setActiveTab('regularizations')}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-colors ${
+            activeTab === 'regularizations'
+              ? 'bg-foreground text-background'
+              : 'text-muted-foreground hover:text-foreground hover:bg-muted/40'
+          }`}
+        >
+          <FileEdit className="w-3.5 h-3.5" />
+          <span>Regularization Requests ({requests.length})</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'verification-reviews'}
+          onClick={() => setActiveTab('verification-reviews')}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-colors ${
+            activeTab === 'verification-reviews'
+              ? 'bg-foreground text-background'
+              : 'text-muted-foreground hover:text-foreground hover:bg-muted/40'
+          }`}
+        >
+          <ShieldAlert className="w-3.5 h-3.5" />
+          <span>Verification &amp; Risk Review Queue</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'unified-ops'}
+          onClick={() => setActiveTab('unified-ops')}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-colors ${
+            activeTab === 'unified-ops'
+              ? 'bg-foreground text-background'
+              : 'text-muted-foreground hover:text-foreground hover:bg-muted/40'
+          }`}
+        >
+          <ClipboardCheck className="w-3.5 h-3.5" />
+          <span>Unified Approvals &amp; Disputes</span>
+        </button>
+      </div>
+
+      {activeTab === 'unified-ops' && activeWorkspaceId ? (
+        <UnifiedApprovalCenterPanel
+          workspaceId={activeWorkspaceId}
+          canApprove={canApprove}
+          canCreate={canCreate}
+          onSuccess={(t) => notify('success', t)}
+          onError={(t) => notify('error', t)}
+        />
+      ) : null}
+
+      {activeTab === 'verification-reviews' && activeWorkspaceId ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-xs">
+            <Card className="p-3">
+              <div className="text-muted-foreground">Open Reviews</div>
+              <div className="text-lg font-bold tabular-nums mt-0.5">
+                {reviewSummary.filter((r) => ['PENDING', 'APPEALED', 'MORE_EVIDENCE_REQUESTED'].includes(r.status)).length}
+              </div>
+            </Card>
+            <Card className="p-3">
+              <div className="text-muted-foreground">Failed / Suspicious</div>
+              <div className="text-lg font-bold tabular-nums mt-0.5 text-destructive">
+                {reviewSummary.filter((r) => ['FAILED_VERIFICATION', 'SUSPICIOUS'].includes(r.queueCategory) && r.status === 'PENDING').length}
+              </div>
+            </Card>
+            <Card className="p-3">
+              <div className="text-muted-foreground">Pending Offline Sync</div>
+              <div className="text-lg font-bold tabular-nums mt-0.5">
+                {reviewSummary.filter((r) => r.queueCategory === 'PENDING_OFFLINE' && r.status === 'PENDING').length}
+              </div>
+            </Card>
+            <Card className="p-3">
+              <div className="text-muted-foreground">Pending Devices</div>
+              <div className="text-lg font-bold tabular-nums mt-0.5">{pendingDevices.length}</div>
+            </Card>
+            <Card className="p-3">
+              <div className="text-muted-foreground">Location / Punch Flags</div>
+              <div className="text-lg font-bold tabular-nums mt-0.5">{openDiscrepancies.length}</div>
+            </Card>
+          </div>
+
+          {canApprove && pendingDevices.length > 0 && (
+            <Card>
+              <CardHeader className="py-3 border-b border-border flex flex-row items-center justify-between">
+                <CardTitle className="text-sm">Pending Trusted Device Requests ({pendingDevices.length})</CardTitle>
+                <Link href="/attendance/devices" className="text-xs underline text-muted-foreground hover:text-foreground">
+                  Open Device Center
+                </Link>
+              </CardHeader>
+              <CardContent className="p-0 divide-y divide-border text-xs">
+                {pendingDevices.slice(0, 6).map((dev) => (
+                  <div key={dev.id} className="p-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="font-medium text-foreground">
+                        {dev.employee?.fullName || [dev.employee?.firstName, dev.employee?.lastName].filter(Boolean).join(' ') || 'Member'}
+                      </span>{' '}
+                      · {dev.deviceLabel || dev.platform} <Badge variant="warning" className="text-[10px]">{dev.status}</Badge>
+                    </div>
+                    <div className="flex gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-[11px]"
+                        onClick={async () => {
+                          await hrApi.decideTrustedDevice(activeWorkspaceId, dev.id, { decision: 'APPROVE', reason: 'Approved in Exception Center' });
+                          setPendingDevices((prev) => prev.filter((x) => x.id !== dev.id));
+                          notify('success', 'Trusted device approved.');
+                        }}
+                      >
+                        Approve Device
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 text-[11px] text-destructive"
+                        onClick={async () => {
+                          await hrApi.decideTrustedDevice(activeWorkspaceId, dev.id, { decision: 'BLOCK', reason: 'Blocked in Exception Center' });
+                          setPendingDevices((prev) => prev.filter((x) => x.id !== dev.id));
+                          notify('success', 'Device blocked.');
+                        }}
+                      >
+                        Block
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          )}
+
+          {canApprove && openDiscrepancies.length > 0 && (
+            <Card>
+              <CardHeader className="py-3 border-b border-border flex flex-row items-center justify-between">
+                <CardTitle className="text-sm">Open Location &amp; Attendance Discrepancies ({openDiscrepancies.length})</CardTitle>
+                <Link href="/attendance" className="text-xs underline text-muted-foreground hover:text-foreground">
+                  Attendance Log
+                </Link>
+              </CardHeader>
+              <CardContent className="p-0 divide-y divide-border text-xs">
+                {openDiscrepancies.slice(0, 6).map((rec) => (
+                  <div key={rec.id} className="p-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="font-medium text-foreground">{rec.employee?.fullName || 'Employee'}</span> ·{' '}
+                      <span className="font-mono">{String(rec.date || '').slice(0, 10)}</span> ·{' '}
+                      <Badge variant="warning" className="text-[10px]">{rec.discrepancyCode || 'DISCREPANCY'}</Badge>
+                    </div>
+                    <div className="flex gap-1.5">
+                      <Button size="sm" variant="ghost" className="h-7 text-[11px]" onClick={() => setTimelineRecordId(rec.id)}>
+                        Inspect Evidence
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-[11px]"
+                        onClick={async () => {
+                          await hrApi.resolveDiscrepancy(activeWorkspaceId, rec.id, {
+                            resolutionStatus: 'WAIVED',
+                            note: 'Waived via Exception & Verification Center',
+                          });
+                          setOpenDiscrepancies((prev) => prev.filter((x) => x.id !== rec.id));
+                          notify('success', 'Discrepancy waived.');
+                        }}
+                      >
+                        Waive Flag
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          )}
+
+          <VerificationReviewQueue
+            workspaceId={activeWorkspaceId}
+            canApprove={canApprove}
+            onInspectRecord={(rid) => setTimelineRecordId(rid)}
+            onMessage={notify}
+          />
+          <VerificationEvidenceDrawer
+            workspaceId={activeWorkspaceId}
+            recordId={timelineRecordId}
+            canApprove={canApprove}
+            isOwnRecord={!canApprove}
+            onClose={() => setTimelineRecordId(null)}
+          />
+        </div>
+      ) : (
+        <Card>
         <CardHeader className="border-b border-border pb-4">
           <CardTitle className="text-base">Regularization Queue</CardTitle>
           <CardDescription className="text-xs">
@@ -322,6 +585,7 @@ export default function AttendanceCorrectionsPage() {
           )}
         </CardContent>
       </Card>
+      )}
 
       <Dialog open={openModal} onClose={() => setOpenModal(false)} title="Submit Attendance Regularization">
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -353,6 +617,48 @@ export default function AttendanceCorrectionsPage() {
                 <option value="FIELD">Field</option>
               </select>
             </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="corr-category" className="block text-xs font-medium text-foreground mb-1">
+                Correction Category
+              </label>
+              <select
+                id="corr-category"
+                value={form.correctionCategory}
+                onChange={(e) => setForm({ ...form, correctionCategory: e.target.value })}
+                className="w-full h-9 rounded-lg border border-border bg-input px-3 text-xs text-foreground"
+              >
+                <option value="MISSED_PUNCH">Missed Punch</option>
+                <option value="MISSING_CHECK_IN">Missing Check-In</option>
+                <option value="MISSING_CHECK_OUT">Missing Check-Out</option>
+                <option value="WORKING_HOURS">Working Hours Adjustment</option>
+                <option value="LATE_JUSTIFICATION">Late Arrival Justification</option>
+                <option value="WORK_MODE">Work Mode Correction</option>
+                <option value="OFFLINE_SYNC">Offline Sync Reconciliation</option>
+              </select>
+            </div>
+            {canEdit && employees.length > 0 && (
+              <div>
+                <label htmlFor="corr-emp" className="block text-xs font-medium text-foreground mb-1">
+                  Target Employee (optional for self)
+                </label>
+                <select
+                  id="corr-emp"
+                  value={form.employeeId}
+                  onChange={(e) => setForm({ ...form, employeeId: e.target.value })}
+                  className="w-full h-9 rounded-lg border border-border bg-input px-3 text-xs text-foreground"
+                >
+                  <option value="">My attendance</option>
+                  {employees.map((emp) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.fullName} ({emp.employeeCode || emp.id.slice(0, 6)})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -395,16 +701,50 @@ export default function AttendanceCorrectionsPage() {
 
           <div>
             <label htmlFor="corr-proof" className="block text-xs font-medium text-foreground mb-1">
-              Supporting Proof URL {myAllowances?.effectivePolicy?.regularizationRequireEvidence ? <span aria-hidden="true">*</span> : '(Optional)'}
+              Supporting Proof URL {myAllowances?.effectivePolicy?.regularizationRequireEvidence && !form.attachmentAssetId ? <span aria-hidden="true">*</span> : '(or Upload File Below)'}
             </label>
             <Input
               id="corr-proof"
               type="url"
-              required={Boolean(myAllowances?.effectivePolicy?.regularizationRequireEvidence)}
+              required={Boolean(myAllowances?.effectivePolicy?.regularizationRequireEvidence && !form.attachmentAssetId)}
               value={form.proofUrl}
               onChange={(e) => setForm({ ...form, proofUrl: e.target.value })}
               placeholder="https://... (ticket, email screenshot, client signoff)"
             />
+          </div>
+
+          <div>
+            <label htmlFor="corr-proof-file" className="block text-xs font-medium text-foreground mb-1">
+              Upload Supporting Evidence File
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                id="corr-proof-file"
+                type="file"
+                accept="image/*,.pdf"
+                className="text-xs text-muted-foreground"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file || !activeWorkspaceId) return;
+                  try {
+                    const res = await hrApi.uploadCorrectionProof(activeWorkspaceId, file);
+                    setForm((prev) => ({
+                      ...prev,
+                      attachmentAssetId: res.id,
+                      attachmentName: res.originalFileName || file.name,
+                    }));
+                    notify('success', `Attached evidence: ${res.originalFileName || file.name}`);
+                  } catch (err: any) {
+                    notify('error', err?.message || 'Unable to upload correction proof file.');
+                  }
+                }}
+              />
+              {form.attachmentAssetId && (
+                <span className="text-[11px] text-emerald-600 dark:text-emerald-400">
+                  Attached: {form.attachmentName || form.attachmentAssetId}
+                </span>
+              )}
+            </div>
           </div>
 
           <div className="flex justify-end gap-2">

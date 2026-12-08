@@ -187,6 +187,40 @@ export function notificationTarget(n: Pick<AppNotification, 'resourceType' | 're
     case 'leave_request':
     case 'leave':
       return {kind: 'leave_home', workspaceId};
+    case 'attendance':
+    case 'attendance_record':
+    case 'attendance_correction':
+    case 'attendance_dispute':
+    case 'verification_review':
+      return {
+        kind: 'attendance_home',
+        workspaceId,
+        tab: (n.resourceType ?? '').toLowerCase().includes('review')
+          ? 'approvals'
+          : (n.resourceType ?? '').toLowerCase().includes('correction') ||
+              (n.resourceType ?? '').toLowerCase().includes('dispute')
+            ? 'requests'
+            : 'history',
+        ...(id != null ? {recordId: id} : {}),
+      };
+    case 'hrms_workforce_request':
+      return {kind: 'attendance_home', workspaceId, tab: 'requests', ...(id != null ? {requestId: id} : {})};
+    case 'field_client_visit':
+    case 'field_location_authorization':
+      return {kind: 'attendance_home', workspaceId, tab: 'field'};
+    case 'hrms_roster_publication':
+    case 'hrms_open_shift':
+    case 'hrms_shift_roster_entry':
+      return {kind: 'hrms_home', workspaceId, tab: 'shifts'};
+    case 'hrms_policy':
+      return {kind: 'hrms_home', workspaceId, tab: 'policies'};
+    case 'hrms_payslip':
+    case 'hrms_payroll':
+      return {kind: 'hrms_home', workspaceId, tab: 'payslips'};
+    case 'hrms_employee':
+    case 'hrms_document':
+    case 'hrms_profile_correction':
+      return {kind: 'hrms_home', workspaceId, tab: 'self_service'};
     case 'report':
     case 'generated_report':
       return id != null ? {kind: 'report', workspaceId, reportId: id} : {kind: 'reports_home', workspaceId};

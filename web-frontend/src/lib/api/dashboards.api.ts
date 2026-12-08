@@ -1,6 +1,8 @@
 import { apiClient } from './client';
 import type { DashboardDefinition, DashboardPerspectiveKey } from './workspaces.api';
 
+export type LayoutPerspectiveKey = DashboardPerspectiveKey | 'ATTENDANCE_COMMAND_CENTER';
+
 export interface DashboardWidget {
   id: string;
   dashboardId: string;
@@ -121,7 +123,7 @@ export interface DashboardWidgetPlacement {
 
 export interface ResolvedLayoutResponse {
   workspaceId: string;
-  perspective: DashboardPerspectiveKey;
+  perspective: LayoutPerspectiveKey;
   isCustomized: boolean;
   revision: number;
   presetVersion: number;
@@ -279,10 +281,10 @@ export const dashboardsApi = {
 
   async getAuthorizedWidgets(
     workspaceId: string,
-    perspective?: DashboardPerspectiveKey,
-  ): Promise<{ workspaceId: string; perspective: DashboardPerspectiveKey; widgets: WidgetRegistryDescriptor[] }> {
+    perspective?: LayoutPerspectiveKey,
+  ): Promise<{ workspaceId: string; perspective: LayoutPerspectiveKey; widgets: WidgetRegistryDescriptor[] }> {
     const qs = perspective ? `?perspective=${encodeURIComponent(perspective)}` : '';
-    const res = await apiClient.get<{ workspaceId: string; perspective: DashboardPerspectiveKey; widgets: WidgetRegistryDescriptor[] }>(
+    const res = await apiClient.get<{ workspaceId: string; perspective: LayoutPerspectiveKey; widgets: WidgetRegistryDescriptor[] }>(
       `/workspaces/${workspaceId}/dashboards/widgets/catalog${qs}`,
     );
     return res.data;
@@ -301,7 +303,7 @@ export const dashboardsApi = {
 
   async getLayout(
     workspaceId: string,
-    perspective?: DashboardPerspectiveKey,
+    perspective?: LayoutPerspectiveKey,
   ): Promise<ResolvedLayoutResponse> {
     const qs = perspective ? `?perspective=${encodeURIComponent(perspective)}` : '';
     const res = await apiClient.get<ResolvedLayoutResponse>(
@@ -313,7 +315,7 @@ export const dashboardsApi = {
   async saveLayout(
     workspaceId: string,
     payload: {
-      perspective: DashboardPerspectiveKey;
+      perspective: LayoutPerspectiveKey;
       widgets: DashboardWidgetPlacement[];
       savedFilters?: Record<string, any>;
       expectedRevision?: number;
@@ -328,7 +330,7 @@ export const dashboardsApi = {
 
   async resetLayout(
     workspaceId: string,
-    perspective: DashboardPerspectiveKey,
+    perspective: LayoutPerspectiveKey,
   ): Promise<ResolvedLayoutResponse> {
     const res = await apiClient.post<ResolvedLayoutResponse>(
       `/workspaces/${workspaceId}/dashboards/layout/reset`,

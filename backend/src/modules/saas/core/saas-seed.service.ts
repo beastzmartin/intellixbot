@@ -141,10 +141,16 @@ export class SaasSeedService implements OnApplicationBootstrap {
       {
         code: 'ATTENDANCE_MANAGEMENT',
         name: 'Attendance Management',
-        description: 'Attendance 2.0, shifts, leave management, geofencing, QR/selfie verification, offline sync, overtime and attendance automations.',
+        description: 'Attendance 3.0, policies, shifts, calendar, manual/bulk/import operations, field workforce, geofencing, QR/selfie verification, offline sync, overtime and attendance automations.',
         keys: [
           'attendance',
           'leave',
+          'attendance_policies',
+          'attendance_shifts',
+          'attendance_calendar',
+          'attendance_manual',
+          'attendance_bulk_import',
+          'attendance_field',
           'attendance_corrections',
           'attendance_geofencing',
           'attendance_qr',

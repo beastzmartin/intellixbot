@@ -107,6 +107,12 @@ export class FilesController {
     if (['HRMS_TAX_DECLARATION_PROOF', 'HRMS_PROFILE_CORRECTION_PROOF'].includes(String(entityType || '').toUpperCase())) {
       throw new ForbiddenException({ code: 'USE_HRMS_SELF_SERVICE', message: 'Open this attachment from HRMS Self-Service.' });
     }
+    if (String(entityType || '').toUpperCase() === 'ATTENDANCE_SELFIE') {
+      throw new ForbiddenException({
+        code: 'USE_ATTENDANCE_SELFIE',
+        message: 'Upload or access attendance selfies exclusively via the Attendance verification endpoint.',
+      });
+    }
   }
 
   private denyAsset(): never {

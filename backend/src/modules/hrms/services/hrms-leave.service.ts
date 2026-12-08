@@ -30,8 +30,14 @@ import {
   eachDateKey,
   formatDateKeyInTz,
   matchLeavePolicy,
+  parseHhMmMinutes,
   resolveTimeZone,
 } from '../domain/workforce-calculator';
+import {
+  evaluateCompOffLotsFifo,
+  resolveLeaveDurationUnits,
+  resolveShiftDailyMinutes,
+} from '../domain/hrms-attendance-integration.domain';
 import {
   AdjustLeaveBalanceDto,
   ApplyHrmsLeaveDto,
@@ -108,6 +114,7 @@ export class HrmsLeaveService {
             carryForwardExpiryDays: seed.code === 'EARNED' ? 90 : null,
             encashmentEnabled: seed.code === 'EARNED',
             maxEncashmentDays: seed.code === 'EARNED' ? 10 : 0,
+            compOffEnabled: seed.code === 'COMPENSATORY',
             approvalChainConfig: {
               defaultChain: ['REPORTING_MANAGER', 'HR_MANAGER'],
               conditionalRules: [
@@ -885,6 +892,11 @@ export class HrmsLeaveService {
             where: { id: nextBal.id },
             data: { carriedForward: { increment: carryDays }, version: { increment: 1 } },
           });
+          const cfExpiryDays = Number(policy?.carryForwardExpiryDays || 0);
+          const cfExpiresAt =
+            cfExpiryDays > 0
+              ? new Date(Date.UTC(toYear, 0, 1) + cfExpiryDays * 86_400_000)
+              : null;
           await tx.hrmsLeaveLedger.create({
             data: {
               workspaceId,
@@ -893,11 +905,15 @@ export class HrmsLeaveService {
               year: toYear,
               entryType: 'CARRY_FORWARD',
               deltaDays: carryDays,
+              remainingDays: carryDays,
               balanceAfter: calculateAvailableBalance(updatedNext),
               referenceType: 'YEAR_END_CARRY_FORWARD',
               idempotencyKey: idemCf,
+              expiresAt: cfExpiresAt,
               actorId,
-              note: `Carried forward from ${fromYear}`,
+              note: cfExpiresAt
+                ? `Carried forward from ${fromYear} (expires ${cfExpiresAt.toISOString().slice(0, 10)})`
+                : `Carried forward from ${fromYear}`,
             },
           });
           totalCarried += carryDays;
@@ -915,6 +931,161 @@ export class HrmsLeaveService {
       summary: `Carry-forward ${fromYear} -> ${toYear}: ${processed} balances (${totalCarried}d carried, ${totalExpired}d expired)`,
     });
     return { fromYear, toYear, processed, totalCarried, totalExpired };
+  }
+
+  async sweepExpiredCompOffLots(
+    actorId: string,
+    workspaceId: string,
+    dto?: { asOfDate?: string; employeeId?: string; dryRun?: boolean },
+  ) {
+    await this.access.assertAnyAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_LEAVE_MANAGE, PermissionKey.LEAVE_MANAGE],
+      { write: !dto?.dryRun, feature: 'hrms_leave' },
+    );
+    const asOf = dto?.asOfDate ? dateKeyToUtcDate(dto.asOfDate.slice(0, 10)) : new Date();
+    const dryRun = Boolean(dto?.dryRun);
+
+    const candidateLots = await this.prisma.hrmsLeaveLedger.findMany({
+      where: {
+        workspaceId,
+        entryType: 'COMP_OFF_CREDIT',
+        expiredAt: null,
+        expiresAt: { lte: asOf },
+        ...(dto?.employeeId ? { employeeId: dto.employeeId } : {}),
+      },
+      include: {
+        employee: { select: { id: true, userId: true, employeeCode: true, fullName: true } },
+      },
+      orderBy: [{ expiresAt: 'asc' }, { effectiveDate: 'asc' }],
+    });
+
+    const empTypePairs = new Set<string>();
+    const allLedgersByPair = new Map<string, any[]>();
+    if (candidateLots.length > 0) {
+      const empIds = Array.from(new Set(candidateLots.map((c) => c.employeeId)));
+      const allLedgers = await this.prisma.hrmsLeaveLedger.findMany({
+        where: { workspaceId, employeeId: { in: empIds } },
+        orderBy: [{ effectiveDate: 'asc' }, { createdAt: 'asc' }],
+      });
+      for (const l of allLedgers) {
+        const k = `${l.employeeId}:${l.leaveTypeId}`;
+        const list = allLedgersByPair.get(k) || [];
+        list.push(l);
+        allLedgersByPair.set(k, list);
+        empTypePairs.add(k);
+      }
+    }
+
+    const itemsToExpire: Array<{
+      ledgerId: string;
+      employeeId: string;
+      employeeCode: string;
+      fullName: string;
+      leaveTypeId: string;
+      year: number;
+      expiredDays: number;
+      expiresAt: string | null;
+    }> = [];
+
+    for (const key of empTypePairs) {
+      const entries = allLedgersByPair.get(key) || [];
+      const fifo = evaluateCompOffLotsFifo({ entries, asOfDate: asOf });
+      for (const lot of fifo.lots) {
+        if (!lot.isExpired || lot.remainingDays <= 0) continue;
+        const src = candidateLots.find((c) => c.id === lot.ledgerId);
+        if (!src || src.expiredAt) continue;
+        itemsToExpire.push({
+          ledgerId: src.id,
+          employeeId: src.employeeId,
+          employeeCode: src.employee?.employeeCode || '',
+          fullName: src.employee?.fullName || '',
+          leaveTypeId: src.leaveTypeId,
+          year: src.year,
+          expiredDays: lot.remainingDays,
+          expiresAt: lot.expiresAt,
+        });
+      }
+    }
+
+    if (!dryRun && itemsToExpire.length > 0) {
+      await this.prisma.$transaction(async (tx) => {
+        for (const item of itemsToExpire) {
+          const idem = `compoff_exp:${item.ledgerId}`;
+          const dup = await tx.hrmsLeaveLedger.findUnique({
+            where: { workspaceId_idempotencyKey: { workspaceId, idempotencyKey: idem } },
+          });
+          if (dup) continue;
+
+          await (tx.hrmsLeaveLedger as any).update({
+            where: { id: item.ledgerId },
+            data: { expiredAt: asOf, expiredById: actorId, remainingDays: 0 },
+          });
+
+          const bal = await tx.hrmsLeaveBalance.findUnique({
+            where: {
+              workspaceId_employeeId_leaveTypeId_year: {
+                workspaceId,
+                employeeId: item.employeeId,
+                leaveTypeId: item.leaveTypeId,
+                year: item.year,
+              },
+            },
+          });
+          let balAfter = 0;
+          if (bal) {
+            const updatedBal = await tx.hrmsLeaveBalance.update({
+              where: { id: bal.id },
+              data: { expired: { increment: item.expiredDays }, version: { increment: 1 } },
+            });
+            balAfter = calculateAvailableBalance(updatedBal);
+          }
+
+          await tx.hrmsLeaveLedger.create({
+            data: {
+              workspaceId,
+              employeeId: item.employeeId,
+              leaveTypeId: item.leaveTypeId,
+              year: item.year,
+              entryType: 'COMP_OFF_EXPIRED',
+              deltaDays: -item.expiredDays,
+              balanceAfter: balAfter,
+              referenceType: 'COMP_OFF_EXPIRY',
+              referenceId: item.ledgerId,
+              idempotencyKey: idem,
+              actorId,
+              note: `Expired unused comp-off credit (expired ${item.expiresAt?.slice(0, 10) || asOf.toISOString().slice(0, 10)})`,
+            },
+          });
+        }
+      });
+
+      await this.audit.log({
+        workspaceId,
+        actorId,
+        category: 'LEAVE',
+        action: 'COMP_OFF_EXPIRY_SWEPT',
+        resourceType: 'hrms_leave_ledger',
+        summary: `Swept ${itemsToExpire.length} expired comp-off credit lot(s) totaling ${Number(itemsToExpire.reduce((s, i) => s + i.expiredDays, 0).toFixed(2))}d`,
+      });
+    }
+
+    const totalExpiredDays = Number(itemsToExpire.reduce((s, i) => s + i.expiredDays, 0).toFixed(2));
+    if (totalExpiredDays > 0) {
+      await this.outbox
+        ?.recordEvent({
+          eventType: 'hrms.compoff.expiring',
+          workspaceId,
+          actorId,
+          resourceType: 'hrms_leave_ledger',
+          resourceId: itemsToExpire[0]?.ledgerId || workspaceId,
+          data: { dryRun, lotCount: itemsToExpire.length, totalExpiredDays },
+        })
+        ?.catch(() => null);
+    }
+
+    return { dryRun, asOfDate: asOf.toISOString().slice(0, 10), lotCount: itemsToExpire.length, totalExpiredDays, lots: itemsToExpire };
   }
 
   async encashLeave(actorId: string, workspaceId: string, dto: EncashLeaveDto) {
@@ -1082,15 +1253,54 @@ export class HrmsLeaveService {
     ]);
 
     if (ownOverlaps.length > 0) {
-      // Allow multiple hourly leaves on same day only if times don't overlap; otherwise block duplicate
-      const conflictSame = ownOverlaps.some((o) => o.durationMode !== 'HOURLY' || mode !== 'HOURLY');
+      // Allow multiple hourly leaves on the same date ONLY if HH:mm time windows do NOT overlap
+      const conflictSame = ownOverlaps.some((o) => {
+        if (o.durationMode !== 'HOURLY' || mode !== 'HOURLY') return true;
+        if (!o.startTime || !o.endTime || !dto.startTime || !dto.endTime) return true;
+        const s1 = parseHhMmMinutes(o.startTime);
+        const e1 = parseHhMmMinutes(o.endTime);
+        const s2 = parseHhMmMinutes(dto.startTime);
+        const e2 = parseHhMmMinutes(dto.endTime);
+        if (!Number.isFinite(s1) || !Number.isFinite(e1) || !Number.isFinite(s2) || !Number.isFinite(e2)) return true;
+        return s1 < e2 && s2 < e1;
+      });
       if (conflictSame) {
         throw new BadRequestException({
           code: 'LEAVE_OVERLAP',
-          message: 'Employee already has a pending or approved leave overlapping these dates.',
+          message: 'Employee already has a pending or approved leave overlapping these dates/times.',
         });
       }
     }
+
+    const existingAttendancePunches =
+      typeof (this.prisma.attendanceRecord as any)?.findMany === 'function'
+        ? await this.prisma.attendanceRecord
+            .findMany({
+              where: {
+                workspaceId,
+                employeeId: emp.id,
+                date: { gte: startDateUtc, lte: endDateUtc },
+                OR: [{ checkInAt: { not: null } }, { workMinutes: { gt: 0 } }],
+              },
+              select: { id: true, date: true, workMinutes: true, status: true, checkInAt: true, checkOutAt: true },
+            })
+            .catch(() => [])
+        : [];
+
+    const lockedPeriodOverlap =
+      typeof (this.prisma as any).hrmsAttendancePeriod?.findFirst === 'function'
+        ? await (this.prisma as any).hrmsAttendancePeriod
+            .findFirst({
+              where: {
+                workspaceId,
+                status: 'LOCKED',
+                periodStart: { lte: endDateUtc },
+                periodEnd: { gte: startDateUtc },
+              },
+              select: { id: true, periodKey: true },
+            })
+            .catch(() => null)
+        : null;
 
     const adjacentLeaveKeys = new Set<string>();
     for (const nl of nearbyLeaves) {
@@ -1144,6 +1354,13 @@ export class HrmsLeaveService {
       });
     }
 
+    const attendanceConflicts = existingAttendancePunches.map((p: any) => ({
+      attendanceRecordId: p.id,
+      dateKey: new Date(p.date).toISOString().slice(0, 10),
+      status: p.status,
+      workMinutes: p.workMinutes || 0,
+    }));
+
     const overlapWarning = {
       overlappingColleagues: teamOverlaps.map((o) => ({
         employeeId: o.employeeId,
@@ -1153,6 +1370,8 @@ export class HrmsLeaveService {
         endDate: o.endDate.toISOString().slice(0, 10),
       })),
       blackoutOverride: breakdown.blackoutHits.filter((b) => b.enforcement === 'REQUIRE_OVERRIDE'),
+      attendanceConflicts,
+      payrollPeriodLocked: Boolean(lockedPeriodOverlap),
     };
 
     // Transactional concurrency-safe balance hold + leave request creation
@@ -1192,6 +1411,8 @@ export class HrmsLeaveService {
           documentIds: dto.documentIds?.length ? (dto.documentIds as Prisma.InputJsonValue) : Prisma.DbNull,
           timezone: tz,
           overlapWarning: overlapWarning as Prisma.InputJsonValue,
+          conflictStatus: attendanceConflicts.length > 0 ? 'CONFLICT_DETECTED' : 'NONE',
+          payrollPeriodLocked: Boolean(lockedPeriodOverlap),
           status: 'PENDING',
         },
         include: { employee: true, leaveTypeConfig: true },
@@ -1266,6 +1487,38 @@ export class HrmsLeaveService {
         },
       })
       .catch(() => null);
+
+    await this.outbox
+      ?.recordEvent({
+        eventType: 'hrms.leave.submitted',
+        workspaceId,
+        actorId,
+        resourceType: 'leave_request',
+        resourceId: createdLeave.id,
+        data: {
+          employeeId: emp.id,
+          leaveType: leaveType.code,
+          totalDays: breakdown.totalDays,
+          startDate: startKey,
+          endDate: endKey,
+          hasAttendanceConflict: attendanceConflicts.length > 0,
+          payrollPeriodLocked: Boolean(lockedPeriodOverlap),
+        },
+      })
+      ?.catch(() => null);
+
+    if (attendanceConflicts.length > 0) {
+      await this.outbox
+        ?.recordEvent({
+          eventType: 'hrms.leave.conflict_detected',
+          workspaceId,
+          actorId,
+          resourceType: 'leave_request',
+          resourceId: createdLeave.id,
+          data: { employeeId: emp.id, leaveType: leaveType.code, attendanceConflicts },
+        })
+        ?.catch(() => null);
+    }
 
     return this.prisma.leaveRequest.findUnique({
       where: { id: createdLeave.id },
@@ -1467,32 +1720,84 @@ export class HrmsLeaveService {
       });
     });
 
-    // Reconcile AttendanceRecord & Shift Roster entries outside lock cleanly without overwriting raw punches
+    // Reconcile AttendanceRecord & Shift Roster entries outside lock cleanly without overwriting raw punches or frozen snapshots
     const days = eachDateKey(leave.startDate.toISOString().slice(0, 10), leave.endDate.toISOString().slice(0, 10));
+    const leaveMode = (leave.durationMode || 'FULL_DAY').toUpperCase();
+    const lockedPeriodsCoveringLeave =
+      typeof (this.prisma as any).hrmsAttendancePeriod?.findMany === 'function'
+        ? await (this.prisma as any).hrmsAttendancePeriod
+            .findMany({
+              where: {
+                workspaceId: leave.workspaceId,
+                status: 'LOCKED',
+                periodStart: { lte: leave.endDate },
+                periodEnd: { gte: leave.startDate },
+              },
+              select: { id: true, periodKey: true, periodStart: true, periodEnd: true },
+            })
+            .catch(() => [])
+        : [];
+    const lockedRecordDates = new Set(
+      (
+        await this.prisma.attendanceRecord
+          .findMany({
+            where: {
+              workspaceId: leave.workspaceId,
+              employeeId: leave.employeeId,
+              date: { gte: leave.startDate, lte: leave.endDate },
+              OR: [{ payrollLockedAt: { not: null } }, { periodLockedAt: { not: null } }],
+            },
+            select: { date: true },
+          })
+          .catch(() => [])
+      ).map((r: any) => new Date(r.date).toISOString().slice(0, 10)),
+    );
+    const isDayLocked = (dk: string) => {
+      if (lockedRecordDates.has(dk)) return true;
+      const dt = dateKeyToUtcDate(dk).getTime();
+      return lockedPeriodsCoveringLeave.some(
+        (p: any) => dt >= new Date(p.periodStart).getTime() && dt <= new Date(p.periodEnd).getTime(),
+      );
+    };
+    const hasAnyLockedDay = days.some((dk) => isDayLocked(dk));
+
     if (outcome === 'APPROVED') {
+      const units = resolveLeaveDurationUnits({
+        durationMode: leaveMode,
+        totalHours: (leave as any).totalHours,
+        startTime: leave.startTime,
+        endTime: leave.endTime,
+        standardDailyHours: 8,
+      });
+      const leaveMins = Math.round(units * resolveShiftDailyMinutes(null, 8));
+      const isPaidLeave = leave.leaveTypeConfig ? leave.leaveTypeConfig.isPaid : leave.leaveType !== 'UNPAID';
+
       for (const dk of days) {
         const dt = dateKeyToUtcDate(dk);
-        await this.prisma.hrmsShiftRosterEntry.upsert({
-          where: {
-            workspaceId_employeeId_date: { workspaceId: leave.workspaceId, employeeId: leave.employeeId, date: dt },
-          },
-          create: {
-            workspaceId: leave.workspaceId,
-            employeeId: leave.employeeId,
-            date: dt,
-            status: 'LEAVE',
-            notes: `Approved ${leave.leaveType}`,
-            updatedById: actorId || null,
-          },
-          update: { status: 'LEAVE', updatedById: actorId || null },
-        });
+        const dayLocked = isDayLocked(dk);
+        if (!dayLocked && leaveMode === 'FULL_DAY') {
+          await this.prisma.hrmsShiftRosterEntry.upsert({
+            where: {
+              workspaceId_employeeId_date: { workspaceId: leave.workspaceId, employeeId: leave.employeeId, date: dt },
+            },
+            create: {
+              workspaceId: leave.workspaceId,
+              employeeId: leave.employeeId,
+              date: dt,
+              status: 'LEAVE',
+              notes: `Approved ${leave.leaveType}`,
+              updatedById: actorId || null,
+            },
+            update: { status: 'LEAVE', updatedById: actorId || null },
+          });
+        }
         if (this.attendanceReconciliation) {
           await this.attendanceReconciliation.recalculateEmployeeDay(leave.workspaceId, leave.employeeId, dk, {
             actorId,
-            createIfMissing: true,
+            createIfMissing: !dayLocked,
             reason: `Approved ${leave.leaveType}`,
           });
-        } else {
+        } else if (!dayLocked) {
           await this.prisma.attendanceRecord.upsert({
             where: {
               workspaceId_employeeId_date: { workspaceId: leave.workspaceId, employeeId: leave.employeeId, date: dt },
@@ -1502,13 +1807,17 @@ export class HrmsLeaveService {
               employeeId: leave.employeeId,
               userId: leave.userId || null,
               date: dt,
-              status: leave.durationMode === 'HALF_DAY' ? 'HALF_DAY' : 'ON_LEAVE',
+              status: leaveMode === 'HALF_DAY' ? 'HALF_DAY' : leaveMode === 'HOURLY' ? 'PRESENT' : 'ON_LEAVE',
+              paidLeaveMinutes: isPaidLeave ? leaveMins : 0,
+              unpaidLeaveMinutes: isPaidLeave ? 0 : leaveMins,
               source: 'LEAVE_SYNC',
               reconciledLeaveId: leave.id,
               notes: `Approved ${leave.leaveType}`,
             },
             update: {
-              status: leave.durationMode === 'HALF_DAY' ? 'HALF_DAY' : 'ON_LEAVE',
+              status: leaveMode === 'HALF_DAY' ? 'HALF_DAY' : leaveMode === 'HOURLY' ? 'PRESENT' : 'ON_LEAVE',
+              paidLeaveMinutes: isPaidLeave ? leaveMins : 0,
+              unpaidLeaveMinutes: isPaidLeave ? 0 : leaveMins,
               source: 'LEAVE_SYNC',
               reconciledLeaveId: leave.id,
             },
@@ -1518,18 +1827,21 @@ export class HrmsLeaveService {
     } else {
       for (const dk of days) {
         const dt = dateKeyToUtcDate(dk);
-        await this.prisma.hrmsShiftRosterEntry
-          .updateMany({
-            where: { workspaceId: leave.workspaceId, employeeId: leave.employeeId, date: dt, status: 'LEAVE' },
-            data: { status: 'SCHEDULED', updatedById: actorId || null },
-          })
-          .catch(() => null);
+        const dayLocked = isDayLocked(dk);
+        if (!dayLocked) {
+          await this.prisma.hrmsShiftRosterEntry
+            .updateMany({
+              where: { workspaceId: leave.workspaceId, employeeId: leave.employeeId, date: dt, status: 'LEAVE' },
+              data: { status: 'SCHEDULED', updatedById: actorId || null },
+            })
+            .catch(() => null);
+        }
         if (this.attendanceReconciliation) {
           await this.attendanceReconciliation.recalculateEmployeeDay(leave.workspaceId, leave.employeeId, dk, {
             actorId,
             reason: `Leave ${outcome.toLowerCase()} (${leave.leaveType})`,
           });
-        } else {
+        } else if (!dayLocked) {
           await this.prisma.attendanceRecord.deleteMany({
             where: {
               workspaceId: leave.workspaceId,
@@ -1542,6 +1854,12 @@ export class HrmsLeaveService {
           });
         }
       }
+    }
+
+    if (hasAnyLockedDay) {
+      await this.prisma.leaveRequest
+        .update({ where: { id: leave.id }, data: { payrollPeriodLocked: true } })
+        .catch(() => null);
     }
 
     if (leave.userId) {
@@ -1573,6 +1891,23 @@ export class HrmsLeaveService {
       resourceId: leave.id,
       summary: `Leave ${leave.leaveType} (${leave.totalDays}d) marked ${outcome}`,
     });
+
+    await this.outbox
+      ?.recordEvent({
+        eventType: 'hrms.leave.decided',
+        workspaceId: leave.workspaceId,
+        actorId: actorId || undefined,
+        resourceType: 'leave_request',
+        resourceId: leave.id,
+        data: {
+          employeeId: leave.employeeId,
+          leaveType: leave.leaveType,
+          outcome,
+          totalDays: leave.totalDays,
+          payrollPeriodLocked: hasAnyLockedDay,
+        },
+      })
+      ?.catch(() => null);
 
     return this.prisma.leaveRequest.findUnique({ where: { id: leave.id }, include: { employee: true, leaveTypeConfig: true } });
   }

@@ -12,8 +12,21 @@ import {getPersistentStorage} from './storageAdapter';
 
 const CACHE_PREFIX = '@atmp/offline_cache/v1/';
 /** Everything under these prefixes is removed on sign-out / lock (repo unit 14 adds recent searches and My Work). */
-export const ACCOUNT_DATA_PREFIXES = {recentSearch: '@atmp/recent_search/v1/', myWork: '@atmp/my_work/v1/', locationBuffer: '@atmp/location_buffer/v1/'} as const;
-const WIPE_PREFIXES = [CACHE_PREFIX, '@atmp/idea_drafts/v1/', '@atmp/ai_drafts/v1/', '@atmp/leave_drafts/v1/', ACCOUNT_DATA_PREFIXES.recentSearch, ACCOUNT_DATA_PREFIXES.myWork, ACCOUNT_DATA_PREFIXES.locationBuffer];
+export const ACCOUNT_DATA_PREFIXES = {
+  recentSearch: '@atmp/recent_search/v1/',
+  myWork: '@atmp/my_work/v1/',
+  locationBuffer: '@atmp/location_buffer/v1/',
+  syncReceipts: '@atmp/offline_sync_receipts/v1',
+} as const;
+const WIPE_PREFIXES = [
+  CACHE_PREFIX,
+  '@atmp/idea_drafts/v1/',
+  '@atmp/ai_drafts/v1/',
+  '@atmp/leave_drafts/v1/',
+  ACCOUNT_DATA_PREFIXES.recentSearch,
+  ACCOUNT_DATA_PREFIXES.myWork,
+  ACCOUNT_DATA_PREFIXES.locationBuffer,
+];
 
 export interface CachedEnvelope<T> {
   readonly savedAt: number;
@@ -90,5 +103,18 @@ export async function clearAllOfflineCache(): Promise<void> {
   const matching = keys.filter(k => WIPE_PREFIXES.some(prefix => k.startsWith(prefix)));
   if (matching.length > 0) {
     await storage.multiRemove(matching);
+  }
+}
+
+/** Full sign-out purge including queued offline mutations & sync receipts across all accounts. */
+export async function clearAllOfflineStateOnSignOut(): Promise<void> {
+  await clearAllOfflineCache();
+  const storage = getPersistentStorage();
+  const keys = await storage.getAllKeys();
+  const extra = keys.filter(
+    k => k === '@atmp/offline_outbox/v1' || k === ACCOUNT_DATA_PREFIXES.syncReceipts,
+  );
+  if (extra.length > 0) {
+    await storage.multiRemove(extra);
   }
 }

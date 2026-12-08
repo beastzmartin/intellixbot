@@ -395,7 +395,7 @@ describe('Attendance 2.0 Platform Ecosystem Integration (Unit)', () => {
   });
 
   describe('AttendanceAutomationService capability registration & sweep dedupe', () => {
-    it('registers Central Wallet policy, all 10 Attendance triggers, and 2 actions on module init', () => {
+    it('registers Central Wallet policy, all 14 Attendance & Field triggers, and 2 actions on module init', () => {
       const capReg = new AutomationCapabilityRegistry();
       const execReg = new AutomationExecutorRegistry();
       const svc = new AttendanceAutomationService(
@@ -413,7 +413,15 @@ describe('Attendance 2.0 Platform Ecosystem Integration (Unit)', () => {
       svc.onModuleInit();
 
       const triggers = ATTENDANCE_AUTOMATION_CAPABILITIES.filter((c) => c.kind === 'TRIGGER');
-      expect(triggers).toHaveLength(10);
+      expect(triggers).toHaveLength(14);
+      expect(triggers.map((t) => t.key)).toEqual(
+        expect.arrayContaining([
+          'attendance.field_work_mode_changed',
+          'attendance.field_visit_checked_in',
+          'attendance.field_visit_completed',
+          'attendance.temporary_location_requested',
+        ]),
+      );
       for (const t of triggers) {
         expect(capReg.get(t.key, 1)).toBeDefined();
       }

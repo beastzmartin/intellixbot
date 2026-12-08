@@ -58,6 +58,11 @@ export class HrmsWorkforceCoordinatorService implements OnModuleInit {
       if (event.data?.module !== 'HRMS') return;
       await this.handleOutcome(event.data || {}, 'CANCELLED');
     });
+
+    this.outbox.subscribe('approval.changes_requested', async (event) => {
+      if (event.data?.module !== 'HRMS') return;
+      await this.handleOutcome(event.data || {}, 'REJECTED');
+    });
   }
 
   private async handleOutcome(data: Record<string, any>, outcome: 'APPROVED' | 'REJECTED' | 'CANCELLED') {
@@ -66,7 +71,7 @@ export class HrmsWorkforceCoordinatorService implements OnModuleInit {
     const actorId = (data.actorId as string) || null;
     const comment = (data.decision_reason as string) || (data.reason as string) || null;
 
-    if (!entityId) return;
+    if (!entityId || entityType.startsWith('ATTENDANCE_')) return;
 
     try {
       if (entityType === 'HRMS_LEAVE') {

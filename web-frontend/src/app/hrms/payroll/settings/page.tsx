@@ -83,6 +83,10 @@ export default function PayrollSettingsPage() {
         requireStatutoryVerification: settings.requireStatutoryVerification,
         requireSeparateApprover: settings.requireSeparateApprover,
         varianceAlertThresholdPct: Number(settings.varianceAlertThresholdPct),
+        weekendOvertimeMultiplier: Number(settings.weekendOvertimeMultiplier ?? 1.75),
+        holidayOvertimeMultiplier: Number(settings.holidayOvertimeMultiplier ?? 2.0),
+        nightOvertimeMultiplier: Number(settings.nightOvertimeMultiplier ?? 1.5),
+        overtimePayWithCompOffAllowed: Boolean(settings.overtimePayWithCompOffAllowed),
         autoPublishPayslipsOnFinalize: settings.autoPublishPayslipsOnFinalize,
         bankExportFormat: settings.bankExportFormat,
       });
@@ -227,6 +231,32 @@ export default function PayrollSettingsPage() {
               </div>
             </div>
 
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="ps-workdays" className="block text-xs font-medium text-foreground">Standard working days</label>
+                <input id="ps-workdays" type="number" step="0.5" min={1} max={31} value={String(settings.standardWorkingDays ?? 26)} onChange={(e) => setSettings({ ...settings, standardWorkingDays: e.target.value })} className="mt-1 h-9 w-full rounded-lg border border-border bg-background px-3 font-mono text-sm tabular-nums" />
+              </div>
+              <div>
+                <label htmlFor="ps-dailyhrs" className="block text-xs font-medium text-foreground">Standard daily hours</label>
+                <input id="ps-dailyhrs" type="number" step="0.5" min={1} max={24} value={String(settings.standardDailyHours ?? 8)} onChange={(e) => setSettings({ ...settings, standardDailyHours: e.target.value })} className="mt-1 h-9 w-full rounded-lg border border-border bg-background px-3 font-mono text-sm tabular-nums" />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label htmlFor="ps-ot-wknd" className="block text-xs font-medium text-foreground">Weekend OT (×)</label>
+                <input id="ps-ot-wknd" type="number" step="0.25" min={1} max={5} value={String(settings.weekendOvertimeMultiplier ?? 1.75)} onChange={(e) => setSettings({ ...settings, weekendOvertimeMultiplier: e.target.value })} className="mt-1 h-9 w-full rounded-lg border border-border bg-background px-3 font-mono text-sm tabular-nums" />
+              </div>
+              <div>
+                <label htmlFor="ps-ot-hol" className="block text-xs font-medium text-foreground">Holiday OT (×)</label>
+                <input id="ps-ot-hol" type="number" step="0.25" min={1} max={5} value={String(settings.holidayOvertimeMultiplier ?? 2.0)} onChange={(e) => setSettings({ ...settings, holidayOvertimeMultiplier: e.target.value })} className="mt-1 h-9 w-full rounded-lg border border-border bg-background px-3 font-mono text-sm tabular-nums" />
+              </div>
+              <div>
+                <label htmlFor="ps-ot-night" className="block text-xs font-medium text-foreground">Night OT (×)</label>
+                <input id="ps-ot-night" type="number" step="0.25" min={1} max={5} value={String(settings.nightOvertimeMultiplier ?? 1.5)} onChange={(e) => setSettings({ ...settings, nightOvertimeMultiplier: e.target.value })} className="mt-1 h-9 w-full rounded-lg border border-border bg-background px-3 font-mono text-sm tabular-nums" />
+              </div>
+            </div>
+
             <div>
               <label htmlFor="ps-bank" className="block text-xs font-medium text-foreground">Bank transfer advice export format</label>
               <select id="ps-bank" value={settings.bankExportFormat} onChange={(e) => setSettings({ ...settings, bankExportFormat: e.target.value })} className="mt-1 h-9 w-full rounded-lg border border-border bg-background px-2.5 text-sm">
@@ -253,6 +283,10 @@ export default function PayrollSettingsPage() {
               <label className="flex items-center gap-2">
                 <input type="checkbox" checked={settings.autoPublishPayslipsOnFinalize} onChange={(e) => setSettings({ ...settings, autoPublishPayslipsOnFinalize: e.target.checked })} />
                 <span>Auto-publish payslips to employees upon run finalization</span>
+              </label>
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={Boolean(settings.overtimePayWithCompOffAllowed)} onChange={(e) => setSettings({ ...settings, overtimePayWithCompOffAllowed: e.target.checked })} />
+                <span>Allow double claim (overtime pay together with comp-off credit on the same day)</span>
               </label>
             </fieldset>
 

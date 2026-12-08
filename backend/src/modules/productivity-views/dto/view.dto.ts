@@ -21,11 +21,11 @@ export class CreateSavedViewDto {
 
   @ApiPropertyOptional({
     description: 'View layout type',
-    enum: ['LIST', 'BOARD', 'TABLE', 'CALENDAR', 'TIMELINE', 'GANTT', 'WORKLOAD', 'APPROVALS'],
+    enum: ['LIST', 'BOARD', 'TABLE', 'CALENDAR', 'TIMELINE', 'GANTT', 'WORKLOAD', 'APPROVALS', 'ATTENDANCE_CALENDAR'],
     default: 'TABLE',
   })
   @IsOptional()
-  @IsIn(['LIST', 'BOARD', 'TABLE', 'CALENDAR', 'TIMELINE', 'GANTT', 'WORKLOAD', 'APPROVALS'])
+  @IsIn(['LIST', 'BOARD', 'TABLE', 'CALENDAR', 'TIMELINE', 'GANTT', 'WORKLOAD', 'APPROVALS', 'ATTENDANCE_CALENDAR'])
   viewType?: string;
 
   @ApiPropertyOptional({ description: 'Project ID if view is project-scoped' })
@@ -59,6 +59,11 @@ export class CreateSavedViewDto {
   @Allow()
   @IsOptional()
   visibleColumns?: any;
+
+  @ApiPropertyOptional({ description: 'JSON display configuration' })
+  @Allow()
+  @IsOptional()
+  configuration?: any;
 
   @ApiPropertyOptional({ description: 'View visibility', enum: ['PRIVATE', 'WORKSPACE'], default: 'WORKSPACE' })
   @IsOptional()
@@ -128,10 +133,10 @@ export class UpdateSavedViewDto {
 
   @ApiPropertyOptional({
     description: 'View layout type',
-    enum: ['LIST', 'BOARD', 'TABLE', 'CALENDAR', 'TIMELINE', 'GANTT', 'WORKLOAD', 'APPROVALS'],
+    enum: ['LIST', 'BOARD', 'TABLE', 'CALENDAR', 'TIMELINE', 'GANTT', 'WORKLOAD', 'APPROVALS', 'ATTENDANCE_CALENDAR'],
   })
   @IsOptional()
-  @IsIn(['LIST', 'BOARD', 'TABLE', 'CALENDAR', 'TIMELINE', 'GANTT', 'WORKLOAD', 'APPROVALS'])
+  @IsIn(['LIST', 'BOARD', 'TABLE', 'CALENDAR', 'TIMELINE', 'GANTT', 'WORKLOAD', 'APPROVALS', 'ATTENDANCE_CALENDAR'])
   viewType?: string;
 
   @ApiPropertyOptional()
@@ -153,6 +158,11 @@ export class UpdateSavedViewDto {
   @Allow()
   @IsOptional()
   visibleColumns?: any;
+
+  @ApiPropertyOptional({ description: 'JSON display configuration' })
+  @Allow()
+  @IsOptional()
+  configuration?: any;
 
   @ApiPropertyOptional({ description: 'View visibility', enum: ['PRIVATE', 'WORKSPACE'] })
   @IsOptional()

@@ -21,6 +21,19 @@ import {
 } from '../domain/workforce-calculator';
 import { HrmsAccessService } from './hrms-access.service';
 import { HrmsAuditService } from './hrms-audit.service';
+import {
+  categorizeOvertimeMinutes,
+  classifyLeaveAttendanceConflicts,
+  computeLateDeductionDays,
+  computeShiftAndWorkAllowances,
+  computeUnifiedPayableAndLop,
+  evaluateCompOffLotsFifo,
+  evaluatePeriodReadiness,
+  resolveLeaveDurationUnits,
+  resolveShiftDailyMinutes,
+} from '../domain/hrms-attendance-integration.domain';
+import { resolveAttendancePolicy } from '../../hr/domain/attendance-calculator';
+import { resolveTimeZone } from '../domain/workforce-calculator';
 
 export interface ComputedEmployeePeriodMetrics {
   employeeId: string;
@@ -49,6 +62,25 @@ export interface ComputedEmployeePeriodMetrics {
   unpaidBreakMinutes: number;
   rawOvertimeMinutes: number;
   approvedOvertimeMinutes: number;
+  weekdayOvertimeMinutes: number;
+  weekendOvertimeMinutes: number;
+  holidayOvertimeMinutes: number;
+  nightOvertimeMinutes: number;
+  lateDeductionDays: number;
+  lopDayBasisApplied: string;
+  shiftAllowanceAmount: number;
+  nightAllowanceAmount: number;
+  weekendAllowanceAmount: number;
+  holidayAllowanceAmount: number;
+  fieldAllowanceAmount: number;
+  allowanceBreakdownJson: Array<{
+    code: string;
+    label: string;
+    amount: number;
+    reason: string;
+    units: number;
+    rate: number;
+  }>;
   undertimeMinutes: number;
   lateMinutes: number;
   earlyDepartureMinutes: number;
@@ -61,8 +93,20 @@ function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
+function canonicalStringify(val: unknown): string {
+  if (val === null || val === undefined || typeof val !== 'object') return JSON.stringify(val);
+  if (val instanceof Date) return JSON.stringify(val.toISOString());
+  if (Array.isArray(val)) return `[${val.map(canonicalStringify).join(',')}]`;
+  const rec = val as Record<string, unknown>;
+  const sortedKeys = Object.keys(rec).sort();
+  return `{${sortedKeys
+    .filter((k) => rec[k] !== undefined)
+    .map((k) => `${JSON.stringify(k)}:${canonicalStringify(rec[k])}`)
+    .join(',')}}`;
+}
+
 function sha256Hex(obj: unknown): string {
-  return crypto.createHash('sha256').update(JSON.stringify(obj)).digest('hex');
+  return crypto.createHash('sha256').update(canonicalStringify(obj)).digest('hex');
 }
 
 @Injectable()
@@ -102,20 +146,75 @@ export class HrmsAttendancePeriodService {
     };
   }
 
-  private async computeWorkspacePeriodData(workspaceId: string, periodKey: string, runReconcile: boolean) {
+  public async previewPeriodData(
+    workspaceId: string,
+    periodKey: string,
+    runReconcile = false,
+    reconcileScope?: { employeeIds?: string[]; departmentId?: string; branchId?: string; teamId?: string },
+  ) {
+    return this.computeWorkspacePeriodData(workspaceId, periodKey, runReconcile, reconcileScope);
+  }
+
+  private async computeWorkspacePeriodData(
+    workspaceId: string,
+    periodKey: string,
+    runReconcile: boolean,
+    reconcileScope?: { employeeIds?: string[]; departmentId?: string; branchId?: string; teamId?: string },
+  ) {
     const { startKey, endKey, periodStart, periodEnd, calendarDays } = this.parsePeriodKey(periodKey);
     const state = await this.access.getSubscriptionState(workspaceId);
 
+    const hasTargetedFilter = Boolean(
+      reconcileScope &&
+        ((reconcileScope.employeeIds && reconcileScope.employeeIds.length > 0) ||
+          reconcileScope.departmentId ||
+          reconcileScope.branchId ||
+          reconcileScope.teamId),
+    );
+
     if (runReconcile && state.features.attendanceModuleSubscribed && this.attendanceReconciliation) {
-      await this.attendanceReconciliation.reconcileWorkspaceRange(workspaceId, startKey, endKey).catch(() => null);
+      if (hasTargetedFilter) {
+        const targetEmployees = await this.prisma.employee.findMany({
+          where: {
+            workspaceId,
+            deletedAt: null,
+            ...(reconcileScope?.employeeIds?.length ? { id: { in: reconcileScope.employeeIds } } : {}),
+            ...(reconcileScope?.departmentId ? { departmentId: reconcileScope.departmentId } : {}),
+            ...(reconcileScope?.branchId ? { branchId: reconcileScope.branchId } : {}),
+            ...(reconcileScope?.teamId ? { teamId: reconcileScope.teamId } : {}),
+          },
+          select: { id: true },
+        });
+        const dateList = eachDateKey(startKey, endKey);
+        for (const te of targetEmployees) {
+          for (const dk of dateList) {
+            await this.attendanceReconciliation.recalculateEmployeeDay(workspaceId, te.id, dk, { createIfMissing: true }).catch(() => null);
+          }
+        }
+      } else {
+        await this.attendanceReconciliation.reconcileWorkspaceRange(workspaceId, startKey, endKey).catch(() => null);
+      }
     }
 
     const employees = await this.prisma.employee.findMany({
       where: {
         workspaceId,
         deletedAt: null,
-        archivedAt: null,
-        status: { in: ['ACTIVE', 'PROBATION', 'CONTRACTUAL', 'INTERNSHIP', 'ON_LEAVE'] },
+        AND: [
+          {
+            OR: [
+              { joiningDate: null },
+              { joiningDate: { lte: periodEnd } },
+            ],
+          },
+          {
+            OR: [
+              { archivedAt: null, status: { in: ['ACTIVE', 'PROBATION', 'CONTRACTUAL', 'INTERNSHIP', 'ON_LEAVE', 'SUSPENDED'] } },
+              { exitDate: { gte: periodStart, lte: periodEnd } },
+              { attendanceRecords: { some: { workspaceId, date: { gte: periodStart, lte: periodEnd } } } },
+            ],
+          },
+        ],
       },
       select: {
         id: true,
@@ -123,8 +222,12 @@ export class HrmsAttendancePeriodService {
         fullName: true,
         departmentId: true,
         branchId: true,
+        teamId: true,
+        categoryId: true,
+        workLocation: true,
         joiningDate: true,
         exitDate: true,
+        status: true,
       },
       orderBy: [{ employeeCode: 'asc' }, { fullName: 'asc' }],
     });
@@ -142,10 +245,23 @@ export class HrmsAttendancePeriodService {
       payrollInputs,
       wsSettings,
       publishedRosterEntries,
+      payrollSettings,
+      allShifts,
+      workforcePolicies,
+      pendingVerificationReviewCount,
+      activeComps,
+      unverifiedStatutoryCount,
+      pendingRetroCount,
+      allEmpCompOffLedgers,
+      allPendingOrApprovedLeavesForConflicts,
+      fnfSettledItems,
+      workspaceMeta,
+      allPeriodWorkforceReqsForConflicts,
     ] = await Promise.all([
       empIds.length > 0
         ? this.prisma.attendanceRecord.findMany({
             where: { workspaceId, employeeId: { in: empIds }, date: { gte: periodStart, lte: periodEnd } },
+            include: { shift: { select: { id: true, code: true, name: true, isOvernight: true, minWorkMinutes: true, weeklyOffDays: true } } },
           })
         : Promise.resolve([]),
       empIds.length > 0
@@ -167,7 +283,7 @@ export class HrmsAttendancePeriodService {
               workspaceId,
               employeeId: { in: empIds },
               entryType: 'COMP_OFF_CREDIT',
-              createdAt: { gte: periodStart, lte: new Date(periodEnd.getTime() + 86_400_000) },
+              effectiveDate: { gte: periodStart, lte: new Date(periodEnd.getTime() + 86_400_000) },
             },
           })
         : Promise.resolve([]),
@@ -178,7 +294,8 @@ export class HrmsAttendancePeriodService {
               employeeId: { in: empIds },
               status: 'APPROVED',
               requestType: { in: ['WORK_FROM_HOME', 'ON_DUTY', 'OVERTIME', 'ATTENDANCE_REGULARIZATION'] },
-              targetDate: { gte: periodStart, lte: periodEnd },
+              targetDate: { lte: periodEnd },
+              OR: [{ endDate: null, targetDate: { gte: periodStart } }, { endDate: { gte: periodStart } }],
             },
           })
         : Promise.resolve([]),
@@ -186,7 +303,8 @@ export class HrmsAttendancePeriodService {
         where: {
           workspaceId,
           status: 'PENDING',
-          targetDate: { gte: periodStart, lte: periodEnd },
+          targetDate: { lte: periodEnd },
+          OR: [{ endDate: null, targetDate: { gte: periodStart } }, { endDate: { gte: periodStart } }],
         },
       }),
       empIds.length > 0
@@ -201,9 +319,9 @@ export class HrmsAttendancePeriodService {
         : Promise.resolve([]),
       this.prisma.workspaceSettings.findUnique({
         where: { workspaceId },
-        select: { weeklyHolidays: true },
+        select: { weeklyHolidays: true, attendanceRules: true },
       }),
-      empIds.length > 0
+      empIds.length > 0 && typeof (this.prisma as any).hrmsShiftRosterEntry?.findMany === 'function'
         ? (this.prisma.hrmsShiftRosterEntry as any).findMany({
             where: {
               workspaceId,
@@ -211,10 +329,166 @@ export class HrmsAttendancePeriodService {
               date: { gte: periodStart, lte: periodEnd },
               publishState: 'PUBLISHED',
             },
-            select: { employeeId: true, date: true, status: true },
+            select: { employeeId: true, date: true, status: true, shiftId: true },
+          })
+        : Promise.resolve([]),
+      typeof (this.prisma as any).hrmsPayrollSettings?.findUnique === 'function'
+        ? this.prisma.hrmsPayrollSettings.findUnique({ where: { workspaceId } })
+        : Promise.resolve(null),
+      typeof (this.prisma as any).hrmsShiftDefinition?.findMany === 'function'
+        ? this.prisma.hrmsShiftDefinition.findMany({
+            where: { workspaceId, deletedAt: null },
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              startTime: true,
+              endTime: true,
+              isOvernight: true,
+              minWorkMinutes: true,
+              weeklyOffDays: true,
+              shiftAllowanceAmount: true,
+              shiftAllowanceMode: true,
+              nightAllowanceAmount: true,
+              weekendAllowanceAmount: true,
+              holidayAllowanceAmount: true,
+              fieldAllowanceAmount: true,
+            },
+          })
+        : Promise.resolve([]),
+      typeof (this.prisma as any).hrmsWorkforcePolicy?.findMany === 'function'
+        ? this.prisma.hrmsWorkforcePolicy.findMany({
+            where: { workspaceId, status: 'ACTIVE', category: { in: ['ATTENDANCE', 'OVERTIME'] } },
+          })
+        : Promise.resolve([]),
+      typeof (this.prisma as any).attendanceVerificationReview?.count === 'function'
+        ? (this.prisma as any).attendanceVerificationReview
+            .count({ where: { workspaceId, status: { in: ['PENDING', 'FLAGGED', 'APPEALED'] } } })
+            .catch(() => 0)
+        : Promise.resolve(0),
+      empIds.length > 0 && typeof (this.prisma as any).hrmsEmployeeCompensation?.findMany === 'function'
+        ? this.prisma.hrmsEmployeeCompensation.findMany({
+            where: { workspaceId, employeeId: { in: empIds }, status: 'ACTIVE' },
+            select: { employeeId: true },
+          })
+        : Promise.resolve([]),
+      typeof (this.prisma as any).hrmsStatutoryRuleSet?.count === 'function'
+        ? this.prisma.hrmsStatutoryRuleSet.count({
+            where: { workspaceId, status: 'DRAFT' },
+          })
+        : Promise.resolve(0),
+      typeof (this.prisma as any).hrmsPayrollRetroAdjustment?.count === 'function'
+        ? this.prisma.hrmsPayrollRetroAdjustment.count({
+            where: { workspaceId, status: 'PENDING_REVIEW' },
+          })
+        : Promise.resolve(0),
+      empIds.length > 0 && typeof (this.prisma as any).hrmsLeaveLedger?.findMany === 'function'
+        ? this.prisma.hrmsLeaveLedger.findMany({
+            where: { workspaceId, employeeId: { in: empIds } },
+            select: {
+              id: true,
+              employeeId: true,
+              entryType: true,
+              deltaDays: true,
+              effectiveDate: true,
+              expiresAt: true,
+              expiredAt: true,
+              attendanceRecordId: true,
+              workforceRequestId: true,
+            },
+          })
+        : Promise.resolve([]),
+      empIds.length > 0 && typeof (this.prisma as any).leaveRequest?.findMany === 'function'
+        ? this.prisma.leaveRequest.findMany({
+            where: {
+              workspaceId,
+              employeeId: { in: empIds },
+              status: { in: ['APPROVED', 'PENDING'] },
+              startDate: { lte: periodEnd },
+              endDate: { gte: periodStart },
+            },
+            select: {
+              id: true,
+              employeeId: true,
+              leaveType: true,
+              status: true,
+              durationMode: true,
+              halfDaySlot: true,
+              startTime: true,
+              endTime: true,
+              startDate: true,
+              endDate: true,
+              conflictStatus: true,
+            },
+          })
+        : Promise.resolve([]),
+      typeof (this.prisma as any).hrmsPayrollRunItem?.findMany === 'function'
+        ? this.prisma.hrmsPayrollRunItem.findMany({
+            where: {
+              workspaceId,
+              payrollRun: { workspaceId, periodKey, runType: 'FULL_AND_FINAL', status: 'FINALIZED', reversedByRunId: null },
+            },
+            select: { employeeId: true },
+          })
+        : Promise.resolve([]),
+      typeof (this.prisma as any).workspace?.findUnique === 'function'
+        ? this.prisma.workspace.findUnique({ where: { id: workspaceId }, select: { timezone: true } })
+        : Promise.resolve(null),
+      empIds.length > 0 && typeof (this.prisma as any).hrmsWorkforceRequest?.findMany === 'function'
+        ? this.prisma.hrmsWorkforceRequest.findMany({
+            where: {
+              workspaceId,
+              employeeId: { in: empIds },
+              status: { in: ['APPROVED', 'PENDING'] },
+              requestType: { in: ['WORK_FROM_HOME', 'ON_DUTY', 'OVERTIME'] },
+              targetDate: { lte: periodEnd },
+              OR: [{ endDate: null, targetDate: { gte: periodStart } }, { endDate: { gte: periodStart } }],
+            },
+            select: { id: true, employeeId: true, requestType: true, status: true, targetDate: true, endDate: true, grantCompOff: true },
           })
         : Promise.resolve([]),
     ]);
+
+    const wsTz = resolveTimeZone(workspaceMeta?.timezone);
+    const stdDailyHours = Math.max(1, Number(payrollSettings?.standardDailyHours || 8));
+    const stdDailyMinutes = resolveShiftDailyMinutes(null, stdDailyHours);
+    const stdWorkingDays = Math.max(1, Number(payrollSettings?.standardWorkingDays || 26));
+    const lopDayBasis = String(payrollSettings?.lopDayBasis || 'CALENDAR_DAYS');
+    const overtimeMultipliers = {
+      weekday: 1.5,
+      weekend: Number((payrollSettings as any)?.weekendOvertimeMultiplier || 2.0),
+      holiday: Number((payrollSettings as any)?.holidayOvertimeMultiplier || 2.5),
+      night: Number((payrollSettings as any)?.nightOvertimeMultiplier || 1.75),
+    };
+    const shiftsById = new Map<string, any>(
+      (allShifts || []).map((s: any) => [
+        s.id,
+        {
+          ...s,
+          shiftAllowanceAmount: Number(s.shiftAllowanceAmount || 0),
+          nightAllowanceAmount: Number(s.nightAllowanceAmount || 0),
+          weekendAllowanceAmount: Number(s.weekendAllowanceAmount || 0),
+          holidayAllowanceAmount: Number(s.holidayAllowanceAmount || 0),
+          fieldAllowanceAmount: Number(s.fieldAllowanceAmount || 0),
+        },
+      ]),
+    );
+    const fnfSettledIds = new Set(fnfSettledItems.map((i) => i.employeeId));
+    const compEmpIds = new Set(activeComps.map((c) => c.employeeId));
+    const wsLegacyRules = (() => {
+      try {
+        return wsSettings?.attendanceRules ? JSON.parse(String(wsSettings.attendanceRules)) : {};
+      } catch {
+        return {};
+      }
+    })();
+
+    let missingPunchCount = 0;
+    let pendingOvertimeApprovalCount = 0;
+    let leaveConflictBlockingCount = 0;
+    let leaveConflictWarningCount = 0;
+    let compOffInconsistencyCount = 0;
+    let employeesWithoutCompCount = 0;
 
     let weeklyOffNums = [6, 7];
     try {
@@ -230,12 +504,25 @@ export class HrmsAttendancePeriodService {
     );
     const dateKeys = eachDateKey(startKey, endKey);
     let openDiscrepancyCount = 0;
+    const todayKey = new Date().toISOString().slice(0, 10);
 
     const rows: ComputedEmployeePeriodMetrics[] = employees.map((emp) => {
       const empRecs = attRecords.filter((r) => r.employeeId === emp.id);
       const recByDate = new Map(empRecs.map((r) => [new Date(r.date).toISOString().slice(0, 10), r]));
       const empLeaves = approvedLeaves.filter((l) => l.employeeId === emp.id);
       const empReqs = workforceReqs.filter((w) => w.employeeId === emp.id);
+      const empConflictReqs = (allPeriodWorkforceReqsForConflicts || []).filter((w: any) => w.employeeId === emp.id);
+      const empPolicy = resolveAttendancePolicy({
+        employee: emp,
+        policies: workforcePolicies,
+        workspaceSettings: wsLegacyRules,
+        referenceDate: periodEnd,
+      });
+
+      if (!compEmpIds.has(emp.id) && !fnfSettledIds.has(emp.id)) {
+        employeesWithoutCompCount += 1;
+      }
+
       const compOffDaysEarned = round2(
         compOffLedgerRows.filter((l) => l.employeeId === emp.id).reduce((s, l) => s + Math.max(0, l.deltaDays), 0),
       );
@@ -246,7 +533,10 @@ export class HrmsAttendancePeriodService {
       const joinKey = emp.joiningDate ? new Date(emp.joiningDate).toISOString().slice(0, 10) : null;
       const exitKey = emp.exitDate ? new Date(emp.exitDate).toISOString().slice(0, 10) : null;
 
+      let activeDaysInPeriod = 0;
       let scheduledDays = 0;
+      let workedOnScheduledDays = 0;
+      let paidOffsAndHolidays = 0;
       let presentDays = 0;
       let halfDays = 0;
       let wfhDays = 0;
@@ -264,17 +554,23 @@ export class HrmsAttendancePeriodService {
       let unpaidBreakMinutes = 0;
       let rawOvertimeMinutes = 0;
       let approvedOvertimeMinutes = 0;
+      let weekdayOvertimeMinutes = 0;
+      let weekendOvertimeMinutes = 0;
+      let holidayOvertimeMinutes = 0;
+      let nightOvertimeMinutes = 0;
       let undertimeMinutes = 0;
       let lateMinutes = 0;
       let earlyDepartureMinutes = 0;
       let discrepancyCount = 0;
       let regularizedCount = 0;
 
-      const todayKey = new Date().toISOString().slice(0, 10);
+      const empHolidaysSet = new Set<string>();
+      const paidOtDates = new Set<string>();
       const seenFallbackLeaves = new Set<string>();
 
       for (const dk of dateKeys) {
         if ((joinKey && dk < joinKey) || (exitKey && dk > exitKey)) continue;
+        activeDaysInPeriod += 1;
 
         const rec: any = recByDate.get(dk);
         const dayLeaves = empLeaves.filter((l) => {
@@ -307,6 +603,7 @@ export class HrmsAttendancePeriodService {
                 (h.calendar?.scopeType === 'BRANCH' && emp.branchId && h.calendar.branchId === emp.branchId) ||
                 (h.calendar?.scopeType === 'DEPARTMENT' && emp.departmentId && h.calendar.departmentId === emp.departmentId)),
           );
+        if (isHoliday) empHolidaysSet.add(dk);
         const isWeeklyOff =
           Boolean(rec?.isWeeklyOff) ||
           (!isHoliday && (rosterOff || (!rosterWorking && weeklyOffNums.includes(getIsoWeekdayForKey(dk)))));
@@ -318,16 +615,70 @@ export class HrmsAttendancePeriodService {
             discrepancyCount += 1;
             openDiscrepancyCount += 1;
           }
+          if (rec.checkInAt && !rec.checkOutAt && dk < todayKey && !['WAIVED', 'RESOLVED'].includes(String(rec.discrepancyStatus || ''))) {
+            missingPunchCount += 1;
+          }
           if (rec.source === 'REGULARIZATION' || empReqs.some((r) => r.requestType === 'ATTENDANCE_REGULARIZATION' && r.targetDate?.toISOString().slice(0, 10) === dk)) {
             regularizedCount += 1;
           }
 
+          const recExpectedMins = Number(rec.expectedMinutes || stdDailyMinutes);
           expectedMinutes += Number(rec.expectedMinutes || 0);
           totalWorkMinutes += Number(rec.workMinutes || 0);
           paidBreakMinutes += Number(rec.paidBreakMinutes || 0);
           unpaidBreakMinutes += Number(rec.unpaidBreakMinutes || 0);
-          rawOvertimeMinutes += Number(rec.rawOvertimeMinutes || rec.overtimeMinutes || 0);
-          approvedOvertimeMinutes += Number(rec.approvedOvertimeMinutes || 0);
+          const recRawOt = Number(rec.rawOvertimeMinutes || rec.overtimeMinutes || 0);
+          const recApprovedOt = Number(rec.approvedOvertimeMinutes || 0);
+          const dayOtReq = empReqs
+            .filter(
+              (r) =>
+                r.requestType === 'OVERTIME' &&
+                !r.grantCompOff &&
+                r.targetDate &&
+                new Date(r.targetDate).toISOString().slice(0, 10) === dk,
+            )
+            .reduce((s, r) => s + Math.max(0, Number((r as any).approvedMinutes ?? r.requestedMinutes ?? 0)), 0);
+          const effectiveApprovedOt = Math.max(recApprovedOt, dayOtReq);
+
+          rawOvertimeMinutes += recRawOt;
+          approvedOvertimeMinutes += effectiveApprovedOt;
+          if (effectiveApprovedOt > 0) {
+            paidOtDates.add(dk);
+            const catSum =
+              Number(rec.weekdayOvertimeMinutes || 0) +
+              Number(rec.weekendOvertimeMinutes || 0) +
+              Number(rec.holidayOvertimeMinutes || 0) +
+              Number(rec.nightOvertimeMinutes || 0);
+            if (catSum > 0 && recApprovedOt >= dayOtReq) {
+              weekdayOvertimeMinutes += Number(rec.weekdayOvertimeMinutes || 0);
+              weekendOvertimeMinutes += Number(rec.weekendOvertimeMinutes || 0);
+              holidayOvertimeMinutes += Number(rec.holidayOvertimeMinutes || 0);
+              nightOvertimeMinutes += Number(rec.nightOvertimeMinutes || 0);
+            } else {
+              const cat = categorizeOvertimeMinutes({
+                overtimeMinutes: effectiveApprovedOt,
+                workStart: rec.checkInAt,
+                workEnd: rec.checkOutAt,
+                isHoliday,
+                isWeeklyOff,
+                nightWindowStart: empPolicy.nightWindowStart,
+                nightWindowEnd: empPolicy.nightWindowEnd,
+                timeZone: wsTz,
+                multipliers: overtimeMultipliers,
+              });
+              weekdayOvertimeMinutes += cat.weekdayMinutes;
+              weekendOvertimeMinutes += cat.weekendMinutes;
+              holidayOvertimeMinutes += cat.holidayMinutes;
+              nightOvertimeMinutes += cat.nightMinutes;
+            }
+          } else if (
+            empPolicy.overtimeEnabled &&
+            empPolicy.overtimeRequiresApproval &&
+            recRawOt > 0
+          ) {
+            pendingOvertimeApprovalCount += 1;
+          }
+
           undertimeMinutes += Number(rec.undertimeMinutes || 0);
           lateMinutes += Number(rec.lateMinutes || 0);
           earlyDepartureMinutes += Number(rec.earlyLeaveMinutes || 0);
@@ -335,43 +686,75 @@ export class HrmsAttendancePeriodService {
           if (rec.isOnDuty) onDutyDays += 1;
           if (rec.isWfh || rec.workMode === 'REMOTE') wfhDays += 1;
 
-          if (rec.status === 'HOLIDAY' || isHoliday) holidayDays += 1;
-          else if (rec.status === 'WEEKLY_OFF' || isWeeklyOff) weeklyOffDays += 1;
-          else if (rec.status === 'HALF_DAY') halfDays += 1;
+          if (rec.status === 'HOLIDAY' || isHoliday) {
+            holidayDays += 1;
+            paidOffsAndHolidays += 1;
+          } else if (rec.status === 'WEEKLY_OFF' || isWeeklyOff) {
+            weeklyOffDays += 1;
+            paidOffsAndHolidays += 1;
+          } else if (rec.status === 'HALF_DAY') halfDays += 1;
           else if (['PRESENT', 'LATE', 'REMOTE'].includes(rec.status)) presentDays += 1;
           else if (rec.status === 'ABSENT') absentDays += 1;
 
           const pUnits = Number(rec.payableUnits ?? 1);
           payableDays += pUnits;
           if (!isHoliday && !isWeeklyOff) {
-            const pLeaveDay = rec.paidLeaveMinutes ? Math.min(1, rec.paidLeaveMinutes / Math.max(1, rec.expectedMinutes || 480)) : 0;
-            const uLeaveDay = rec.unpaidLeaveMinutes ? Math.min(1, rec.unpaidLeaveMinutes / Math.max(1, rec.expectedMinutes || 480)) : 0;
+            const pLeaveDay = rec.paidLeaveMinutes ? Math.min(1, rec.paidLeaveMinutes / Math.max(1, recExpectedMins)) : 0;
+            const uLeaveDay = rec.unpaidLeaveMinutes ? Math.min(1, rec.unpaidLeaveMinutes / Math.max(1, recExpectedMins)) : 0;
             paidLeaveDays += pLeaveDay;
             unpaidLeaveDays += uLeaveDay;
             lopDays += Math.max(0, 1 - pUnits);
+            workedOnScheduledDays += Math.max(0, pUnits - pLeaveDay);
           }
         } else {
+          // Check approved OT request on dates without AttendanceRecord
+          const fallbackOtReqs = empReqs.filter(
+            (r) =>
+              r.requestType === 'OVERTIME' &&
+              !r.grantCompOff &&
+              r.targetDate &&
+              new Date(r.targetDate).toISOString().slice(0, 10) === dk,
+          );
+          if (fallbackOtReqs.length > 0) {
+            const mins = fallbackOtReqs.reduce((s, r) => s + Math.max(0, Number((r as any).approvedMinutes ?? r.requestedMinutes ?? 0)), 0);
+            if (mins > 0) {
+              approvedOvertimeMinutes += mins;
+              paidOtDates.add(dk);
+              const firstCat = String((fallbackOtReqs[0] as any)?.overtimeCategory || '').toUpperCase();
+              if (firstCat === 'HOLIDAY' || isHoliday) holidayOvertimeMinutes += mins;
+              else if (firstCat === 'WEEKEND' || isWeeklyOff) weekendOvertimeMinutes += mins;
+              else if (firstCat === 'NIGHT') nightOvertimeMinutes += mins;
+              else weekdayOvertimeMinutes += mins;
+            }
+          }
+
           // Fallback when AttendanceRecord hasn't been created for dk
           if (isHoliday) {
             holidayDays += 1;
+            paidOffsAndHolidays += 1;
             payableDays += 1;
           } else if (isWeeklyOff) {
             weeklyOffDays += 1;
+            paidOffsAndHolidays += 1;
             payableDays += 1;
           } else if (dayOnDuty) {
             onDutyDays += 1;
             presentDays += 1;
+            workedOnScheduledDays += 1;
             payableDays += 1;
           } else if (dayLeave && !seenFallbackLeaves.has(dk)) {
             seenFallbackLeaves.add(dk);
             const isPaid = dayLeave.leaveTypeConfig ? dayLeave.leaveTypeConfig.isPaid : dayLeave.leaveType !== 'UNPAID';
             const mode = (dayLeave.durationMode || 'FULL_DAY').toUpperCase();
-            const units =
-              mode === 'HALF_DAY'
-                ? 0.5
-                : mode === 'HOURLY'
-                  ? Math.min(1, Number((dayLeave as any).totalHours || 1) / 8)
-                  : 1;
+            const rosterShift = explicitRoster?.shiftId ? shiftsById.get(explicitRoster.shiftId) : null;
+            const units = resolveLeaveDurationUnits({
+              durationMode: mode,
+              totalHours: (dayLeave as any).totalHours,
+              startTime: (dayLeave as any).startTime,
+              endTime: (dayLeave as any).endTime,
+              shiftMinWorkMinutes: rosterShift?.minWorkMinutes ?? null,
+              standardDailyHours: stdDailyHours,
+            });
             if (isPaid) {
               paidLeaveDays += units;
               payableDays += mode === 'FULL_DAY' ? 1 : state.features.attendanceModuleSubscribed ? units : 1;
@@ -385,37 +768,100 @@ export class HrmsAttendancePeriodService {
             }
           } else if (state.features.attendanceModuleSubscribed) {
             if (dk <= todayKey) {
-              // Past/elapsed scheduled working days with zero attendance log are NOT silently paid
               absentDays += 1;
               lopDays += 1;
             } else {
-              // Future dates in an ongoing period are projected until shift window elapses
+              workedOnScheduledDays += 1;
               payableDays += 1;
             }
           } else {
-            // In HRMS-only mode (no Attendance module), scheduled working days count as payable unless LOP is supplied via HrmsPayrollInput
+            workedOnScheduledDays += 1;
             payableDays += 1;
           }
         }
       }
+
+      const lateRes = computeLateDeductionDays({
+        records: empRecs,
+        lateDeduction: empPolicy.lateDeduction,
+      });
+
+      const allowances = computeShiftAndWorkAllowances({
+        records: empRecs as any[],
+        shiftsById,
+        activeDaysInPeriod: activeDaysInPeriod || calendarDays,
+        totalCalendarDaysInPeriod: calendarDays,
+      });
+
+      const unified = computeUnifiedPayableAndLop({
+        lopDayBasis,
+        calendarDaysInPeriod: calendarDays,
+        activeDaysInPeriod: activeDaysInPeriod || calendarDays,
+        scheduledWorkingDays: scheduledDays || stdWorkingDays,
+        standardWorkingDays: stdWorkingDays,
+        rawCalendarPayableDays: Math.max(0, payableDays),
+        rawLopDays: lopDays,
+        lateDeductionDays: lateRes.lateDeductionDays,
+        workedOnScheduledDays,
+        paidLeaveDays,
+        paidOffsAndHolidays,
+      });
+      payableDays = unified.payableDays;
+      lopDays = unified.lopDays;
 
       // Apply manual HrmsPayrollInput overrides when Attendance module isn't authoritative
       const empInput = inputMap.get(emp.id);
       if (empInput && !state.features.attendanceModuleSubscribed) {
         if (empInput.lopDays !== null && empInput.lopDays !== undefined) {
           lopDays = Number(empInput.lopDays);
-          payableDays = Math.max(0, calendarDays - lopDays);
+          payableDays = Math.max(0, unified.basisDays - lopDays);
         }
         if (empInput.payableDays !== null && empInput.payableDays !== undefined) {
           payableDays = Number(empInput.payableDays);
-          lopDays = Math.max(0, calendarDays - payableDays);
+          lopDays = Math.max(0, unified.basisDays - payableDays);
         }
         if (empInput.paidHours !== null && empInput.paidHours !== undefined) {
           totalWorkMinutes = Math.round(Number(empInput.paidHours) * 60);
         }
         if (empInput.overtimeHours !== null && empInput.overtimeHours !== undefined) {
           approvedOvertimeMinutes = Math.round(Number(empInput.overtimeHours) * 60);
+          weekdayOvertimeMinutes = approvedOvertimeMinutes;
+          weekendOvertimeMinutes = 0;
+          holidayOvertimeMinutes = 0;
+          nightOvertimeMinutes = 0;
         }
+      }
+
+      // Check leave-attendance conflicts & comp-off ledger integrity for Readiness Center
+      const empConflictLeaves = (allPendingOrApprovedLeavesForConflicts || []).filter((l) => l.employeeId === emp.id);
+      const firstShiftWithTimes = Array.from(shiftsById.values())[0];
+      const empConflicts = classifyLeaveAttendanceConflicts({
+        employeeId: emp.id,
+        timeZone: wsTz,
+        shiftStartTime: firstShiftWithTimes?.startTime || '09:00',
+        shiftEndTime: firstShiftWithTimes?.endTime || '18:00',
+        leaves: empConflictLeaves,
+        records: empRecs,
+        holidaysSet: empHolidaysSet,
+        weeklyOffDays: weeklyOffNums,
+        workforceRequests: empConflictReqs,
+      });
+      for (const cf of empConflicts) {
+        if (cf.resolutionStatus !== 'OPEN') continue;
+        if (cf.severity === 'BLOCKING') leaveConflictBlockingCount += 1;
+        else leaveConflictWarningCount += 1;
+      }
+
+      const empLedgerEntries = (allEmpCompOffLedgers || []).filter((l) => l.employeeId === emp.id);
+      const fifo = evaluateCompOffLotsFifo({ entries: empLedgerEntries, asOfDate: periodEnd });
+      if (fifo.expiredUnprocessedDays > 0) {
+        compOffInconsistencyCount += 1;
+      }
+      if (!payrollSettings?.overtimePayWithCompOffAllowed) {
+        const hasDoubleClaim = empLedgerEntries.some(
+          (l) => l.entryType === 'COMP_OFF_CREDIT' && paidOtDates.has(new Date(l.effectiveDate).toISOString().slice(0, 10)),
+        );
+        if (hasDoubleClaim) compOffInconsistencyCount += 1;
       }
 
       const payload = {
@@ -445,6 +891,18 @@ export class HrmsAttendancePeriodService {
         unpaidBreakMinutes,
         rawOvertimeMinutes,
         approvedOvertimeMinutes,
+        weekdayOvertimeMinutes,
+        weekendOvertimeMinutes,
+        holidayOvertimeMinutes,
+        nightOvertimeMinutes,
+        lateDeductionDays: lateRes.lateDeductionDays,
+        lopDayBasisApplied: lopDayBasis,
+        shiftAllowanceAmount: allowances.shiftAllowanceAmount,
+        nightAllowanceAmount: allowances.nightAllowanceAmount,
+        weekendAllowanceAmount: allowances.weekendAllowanceAmount,
+        holidayAllowanceAmount: allowances.holidayAllowanceAmount,
+        fieldAllowanceAmount: allowances.fieldAllowanceAmount,
+        allowanceBreakdownJson: allowances.explanations,
         undertimeMinutes,
         lateMinutes,
         earlyDepartureMinutes,
@@ -454,11 +912,45 @@ export class HrmsAttendancePeriodService {
       return { ...payload, rowHash: sha256Hex(payload) };
     });
 
+    const readiness = evaluatePeriodReadiness({
+      periodKey,
+      attendanceModuleSubscribed: state.features.attendanceModuleSubscribed,
+      openDiscrepancyCount,
+      missingPunchCount,
+      leaveConflictBlockingCount,
+      leaveConflictWarningCount,
+      pendingLeaveCount,
+      pendingWorkforceRequestCount,
+      pendingVerificationReviewCount,
+      pendingOvertimeApprovalCount,
+      compOffInconsistencyCount,
+      employeesWithoutCompCount,
+      unverifiedStatutoryCount,
+      pendingRetroCount,
+    });
+
+    const totalShiftAllowance = round2(
+      rows.reduce(
+        (s, r) =>
+          s +
+          r.shiftAllowanceAmount +
+          r.nightAllowanceAmount +
+          r.weekendAllowanceAmount +
+          r.holidayAllowanceAmount +
+          r.fieldAllowanceAmount,
+        0,
+      ),
+    );
+    const totalApprovedOvertimeHours = round2(rows.reduce((s, r) => s + r.approvedOvertimeMinutes, 0) / 60);
+
     const summary = {
       periodKey,
       startKey,
       endKey,
       calendarDays,
+      lopDayBasis,
+      standardWorkingDays: stdWorkingDays,
+      standardDailyHours: stdDailyHours,
       employeeCount: rows.length,
       attendanceModuleSubscribed: state.features.attendanceModuleSubscribed,
       openDiscrepancyCount,
@@ -466,8 +958,15 @@ export class HrmsAttendancePeriodService {
       pendingWorkforceRequestCount,
       totalPayableDays: round2(rows.reduce((s, r) => s + r.payableDays, 0)),
       totalLopDays: round2(rows.reduce((s, r) => s + r.lopDays, 0)),
-      totalApprovedOvertimeHours: round2(rows.reduce((s, r) => s + r.approvedOvertimeMinutes, 0) / 60),
+      totalApprovedOvertimeHours,
+      totalOvertimePayHours: totalApprovedOvertimeHours,
+      weekdayOvertimeHours: round2(rows.reduce((s, r) => s + r.weekdayOvertimeMinutes, 0) / 60),
+      weekendOvertimeHours: round2(rows.reduce((s, r) => s + r.weekendOvertimeMinutes, 0) / 60),
+      holidayOvertimeHours: round2(rows.reduce((s, r) => s + r.holidayOvertimeMinutes, 0) / 60),
+      nightOvertimeHours: round2(rows.reduce((s, r) => s + r.nightOvertimeMinutes, 0) / 60),
+      totalShiftAllowance,
       totalWorkHours: round2(rows.reduce((s, r) => s + r.totalWorkMinutes, 0) / 60),
+      readiness,
     };
 
     return {
@@ -476,6 +975,23 @@ export class HrmsAttendancePeriodService {
       openDiscrepancyCount,
       pendingLeaveCount,
       pendingWorkforceRequestCount,
+      counts: {
+        openDiscrepancyCount,
+        missingPunchCount,
+        leaveConflictBlockingCount,
+        leaveConflictWarningCount,
+        pendingLeaveCount,
+        pendingWorkforceRequestCount,
+        pendingVerificationReviewCount,
+        pendingOvertimeApprovalCount,
+        compOffInconsistencyCount,
+        employeesWithoutCompCount,
+        unverifiedStatutoryCount,
+        pendingRetroCount,
+      },
+      readiness,
+      totalShiftAllowance,
+      totalOvertimePayHours: totalApprovedOvertimeHours,
       rows,
       summary,
     };
@@ -526,6 +1042,9 @@ export class HrmsAttendancePeriodService {
       return {
         period,
         isLocked: true,
+        readiness: period.closingChecklistJson || (period.summaryJson as any)?.readiness || null,
+        totalShiftAllowance: Number(period.totalShiftAllowance ?? 0),
+        totalOvertimePayHours: Number(period.totalOvertimePayHours ?? 0),
         rows: snapshots.map((s: any) => ({ ...s, fullName: s.employee?.fullName || s.employeeCode })),
         summary: period.summaryJson || {},
         history: await (this.prisma as any).hrmsAttendancePeriodSnapshot.findMany({
@@ -541,6 +1060,9 @@ export class HrmsAttendancePeriodService {
     return {
       period: period || null,
       isLocked: false,
+      readiness: live.readiness,
+      totalShiftAllowance: live.totalShiftAllowance,
+      totalOvertimePayHours: live.totalOvertimePayHours,
       rows: live.rows,
       summary: live.summary,
       history: period
@@ -554,7 +1076,13 @@ export class HrmsAttendancePeriodService {
     };
   }
 
-  async prepareOrReviewPeriod(actorId: string, workspaceId: string, periodKey: string, notes?: string) {
+  async prepareOrReviewPeriod(
+    actorId: string,
+    workspaceId: string,
+    periodKey: string,
+    notes?: string,
+    options?: { employeeIds?: string[]; departmentId?: string; branchId?: string; teamId?: string },
+  ) {
     await this.access.assertAnyAccess(
       actorId,
       workspaceId,
@@ -577,7 +1105,7 @@ export class HrmsAttendancePeriodService {
       });
     }
 
-    const live = await this.computeWorkspacePeriodData(workspaceId, cleanKey, true);
+    const live = await this.computeWorkspacePeriodData(workspaceId, cleanKey, true, options);
     const period = await (this.prisma as any).hrmsAttendancePeriod.upsert({
       where: { workspaceId_periodKey: { workspaceId, periodKey: cleanKey } },
       create: {
@@ -591,7 +1119,13 @@ export class HrmsAttendancePeriodService {
         openDiscrepancyCount: live.openDiscrepancyCount,
         pendingLeaveCount: live.pendingLeaveCount,
         pendingWorkforceRequestCount: live.pendingWorkforceRequestCount,
-        summaryJson: live.summary as Prisma.InputJsonValue,
+        readinessScore: live.readiness.readinessScore,
+        closingChecklistJson: live.readiness as unknown as Prisma.InputJsonValue,
+        blockerCount: live.readiness.blockerCount,
+        warningCount: live.readiness.warningCount,
+        totalShiftAllowance: live.totalShiftAllowance,
+        totalOvertimePayHours: live.totalOvertimePayHours,
+        summaryJson: live.summary as unknown as Prisma.InputJsonValue,
         preparedById: actorId,
         preparedAt: new Date(),
         notes: notes?.trim() || null,
@@ -602,7 +1136,13 @@ export class HrmsAttendancePeriodService {
         openDiscrepancyCount: live.openDiscrepancyCount,
         pendingLeaveCount: live.pendingLeaveCount,
         pendingWorkforceRequestCount: live.pendingWorkforceRequestCount,
-        summaryJson: live.summary as Prisma.InputJsonValue,
+        readinessScore: live.readiness.readinessScore,
+        closingChecklistJson: live.readiness as unknown as Prisma.InputJsonValue,
+        blockerCount: live.readiness.blockerCount,
+        warningCount: live.readiness.warningCount,
+        totalShiftAllowance: live.totalShiftAllowance,
+        totalOvertimePayHours: live.totalOvertimePayHours,
+        summaryJson: live.summary as unknown as Prisma.InputJsonValue,
         preparedById: actorId,
         preparedAt: new Date(),
         ...(notes !== undefined ? { notes: notes.trim() || null } : {}),
@@ -616,11 +1156,37 @@ export class HrmsAttendancePeriodService {
       action: 'ATTENDANCE_PERIOD_REVIEWED',
       resourceType: 'HrmsAttendancePeriod',
       resourceId: period.id,
-      summary: `Prepared & reviewed monthly attendance closing for ${cleanKey} (${live.rows.length} employees, ${live.openDiscrepancyCount} open discrepancies)`,
-      metadata: { periodKey: cleanKey, blockers: { openDiscrepancyCount: live.openDiscrepancyCount, pendingLeaveCount: live.pendingLeaveCount, pendingWorkforceRequestCount: live.pendingWorkforceRequestCount } },
+      summary: `Prepared & reviewed monthly attendance closing for ${cleanKey} (${live.rows.length} employees, readiness ${live.readiness.readinessScore}%)`,
+      metadata: {
+        periodKey: cleanKey,
+        targeted: Boolean(options?.employeeIds?.length || options?.departmentId || options?.branchId || options?.teamId),
+        blockers: {
+          openDiscrepancyCount: live.openDiscrepancyCount,
+          pendingLeaveCount: live.pendingLeaveCount,
+          pendingWorkforceRequestCount: live.pendingWorkforceRequestCount,
+        },
+        readinessScore: live.readiness.readinessScore,
+      },
     });
 
-    return { period, rows: live.rows, summary: live.summary };
+    await this.outbox
+      ?.recordEvent({
+        eventType: live.readiness.canCloseSafely ? 'hrms.attendance_period.ready' : 'hrms.payroll.readiness_blocked',
+        workspaceId,
+        actorId,
+        resourceType: 'hrms_attendance_period',
+        resourceId: period.id,
+        resourceVersion: period.version,
+        data: {
+          periodKey: cleanKey,
+          readinessScore: live.readiness.readinessScore,
+          blockerCount: live.readiness.blockerCount,
+          warningCount: live.readiness.warningCount,
+        },
+      })
+      ?.catch(() => null);
+
+    return { period, rows: live.rows, summary: live.summary, readiness: live.readiness };
   }
 
   async submitPeriodForApproval(actorId: string, workspaceId: string, periodKey: string, comment?: string) {
@@ -872,6 +1438,18 @@ export class HrmsAttendancePeriodService {
             unpaidBreakMinutes: r.unpaidBreakMinutes,
             rawOvertimeMinutes: r.rawOvertimeMinutes,
             approvedOvertimeMinutes: r.approvedOvertimeMinutes,
+            weekdayOvertimeMinutes: r.weekdayOvertimeMinutes,
+            weekendOvertimeMinutes: r.weekendOvertimeMinutes,
+            holidayOvertimeMinutes: r.holidayOvertimeMinutes,
+            nightOvertimeMinutes: r.nightOvertimeMinutes,
+            lateDeductionDays: r.lateDeductionDays,
+            lopDayBasisApplied: r.lopDayBasisApplied,
+            shiftAllowanceAmount: r.shiftAllowanceAmount,
+            nightAllowanceAmount: r.nightAllowanceAmount,
+            weekendAllowanceAmount: r.weekendAllowanceAmount,
+            holidayAllowanceAmount: r.holidayAllowanceAmount,
+            fieldAllowanceAmount: r.fieldAllowanceAmount,
+            allowanceBreakdownJson: r.allowanceBreakdownJson as unknown as Prisma.InputJsonValue,
             undertimeMinutes: r.undertimeMinutes,
             lateMinutes: r.lateMinutes,
             earlyDepartureMinutes: r.earlyDepartureMinutes,
@@ -886,19 +1464,26 @@ export class HrmsAttendancePeriodService {
 
       await (tx.attendanceRecord as any).updateMany({
         where: { workspaceId, date: { gte: live.periodStart, lte: live.periodEnd } },
-        data: { lockedPeriodId: existing.id, periodLockedAt: now },
+        data: { lockedPeriodId: existing.id, periodLockedAt: now, updatedAt: now },
       });
 
+      const lockedTimestamp = new Date();
       return (tx as any).hrmsAttendancePeriod.update({
         where: { id: existing.id },
         data: {
           status: 'LOCKED',
           lockedById: actorId,
-          lockedAt: now,
+          lockedAt: lockedTimestamp,
           employeeCount: live.rows.length,
           openDiscrepancyCount: 0,
+          readinessScore: live.readiness.readinessScore,
+          closingChecklistJson: live.readiness as unknown as Prisma.InputJsonValue,
+          blockerCount: live.readiness.blockerCount,
+          warningCount: live.readiness.warningCount,
+          totalShiftAllowance: live.totalShiftAllowance,
+          totalOvertimePayHours: live.totalOvertimePayHours,
           snapshotHash,
-          summaryJson: live.summary as Prisma.InputJsonValue,
+          summaryJson: live.summary as unknown as Prisma.InputJsonValue,
         },
       });
     });
@@ -923,6 +1508,25 @@ export class HrmsAttendancePeriodService {
         resourceId: existing.id,
         resourceVersion: existing.version,
         data: { periodKey: cleanKey, version: existing.version, snapshotHash, employeeCount: live.rows.length },
+      })
+      ?.catch(() => null);
+
+    await this.outbox
+      ?.recordEvent({
+        eventType: 'hrms.attendance_period.locked',
+        workspaceId,
+        actorId,
+        resourceType: 'hrms_attendance_period',
+        resourceId: existing.id,
+        resourceVersion: existing.version,
+        data: {
+          periodKey: cleanKey,
+          version: existing.version,
+          snapshotHash,
+          employeeCount: live.rows.length,
+          totalShiftAllowance: live.totalShiftAllowance,
+          totalOvertimePayHours: live.totalOvertimePayHours,
+        },
       })
       ?.catch(() => null);
 
@@ -1022,5 +1626,164 @@ export class HrmsAttendancePeriodService {
       ?.catch(() => null);
 
     return reopened;
+  }
+
+  async verifyPeriodSnapshotIntegrity(actorId: string, workspaceId: string, periodKey: string, version?: number) {
+    await this.access.assertAnyAccess(
+      actorId,
+      workspaceId,
+      [
+        PermissionKey.HRMS_ATTENDANCE_SYNC,
+        PermissionKey.HRMS_PAYROLL_VIEW,
+        PermissionKey.HRMS_PAYROLL_PREPARE,
+        PermissionKey.HRMS_PAYROLL_APPROVE,
+        PermissionKey.HRMS_SHIFTS_VIEW,
+      ],
+    );
+
+    const { periodKey: cleanKey, periodStart, periodEnd } = this.parsePeriodKey(periodKey);
+    const period = await (this.prisma as any).hrmsAttendancePeriod.findUnique({
+      where: { workspaceId_periodKey: { workspaceId, periodKey: cleanKey } },
+    });
+    if (!period) {
+      throw new NotFoundException({ code: 'PERIOD_NOT_FOUND', message: `Attendance period ${cleanKey} not found.` });
+    }
+
+    const targetVersion = version && Number.isFinite(version) ? Number(version) : Number(period.version || 1);
+    const snapshots = await (this.prisma as any).hrmsAttendancePeriodSnapshot.findMany({
+      where: { periodId: period.id, version: targetVersion },
+      include: { employee: { select: { employeeCode: true, fullName: true } } },
+      orderBy: [{ employeeCode: 'asc' }, { employee: { fullName: 'asc' } }],
+    });
+
+    const mismatchedRows: Array<{ employeeId: string; employeeCode: string; expectedHash: string; actualHash: string }> = [];
+    for (const s of snapshots) {
+      const payload = {
+        employeeId: s.employeeId,
+        employeeCode: s.employeeCode,
+        fullName: s.breakdownJson?.fullName ?? s.employee?.fullName ?? s.employeeCode,
+        departmentId: s.departmentId ?? null,
+        branchId: s.branchId ?? null,
+        calendarDays: Number(s.calendarDays),
+        scheduledDays: round2(Number(s.scheduledDays)),
+        presentDays: round2(Number(s.presentDays)),
+        halfDays: round2(Number(s.halfDays)),
+        wfhDays: round2(Number(s.wfhDays)),
+        onDutyDays: round2(Number(s.onDutyDays)),
+        paidLeaveDays: round2(Number(s.paidLeaveDays)),
+        unpaidLeaveDays: round2(Number(s.unpaidLeaveDays)),
+        holidayDays: round2(Number(s.holidayDays)),
+        weeklyOffDays: round2(Number(s.weeklyOffDays)),
+        compOffDaysEarned: round2(Number(s.compOffDaysEarned)),
+        absentDays: round2(Number(s.absentDays)),
+        lopDays: round2(Number(s.lopDays)),
+        payableDays: round2(Number(s.payableDays)),
+        approvedAdjustmentDays: round2(Number(s.approvedAdjustmentDays)),
+        expectedMinutes: Number(s.expectedMinutes),
+        totalWorkMinutes: Number(s.totalWorkMinutes),
+        paidBreakMinutes: Number(s.paidBreakMinutes),
+        unpaidBreakMinutes: Number(s.unpaidBreakMinutes),
+        rawOvertimeMinutes: Number(s.rawOvertimeMinutes),
+        approvedOvertimeMinutes: Number(s.approvedOvertimeMinutes),
+        weekdayOvertimeMinutes: Number(s.weekdayOvertimeMinutes || 0),
+        weekendOvertimeMinutes: Number(s.weekendOvertimeMinutes || 0),
+        holidayOvertimeMinutes: Number(s.holidayOvertimeMinutes || 0),
+        nightOvertimeMinutes: Number(s.nightOvertimeMinutes || 0),
+        lateDeductionDays: round2(Number(s.lateDeductionDays || 0)),
+        lopDayBasisApplied: String(s.lopDayBasisApplied || 'CALENDAR_DAYS'),
+        shiftAllowanceAmount: round2(Number(s.shiftAllowanceAmount || 0)),
+        nightAllowanceAmount: round2(Number(s.nightAllowanceAmount || 0)),
+        weekendAllowanceAmount: round2(Number(s.weekendAllowanceAmount || 0)),
+        holidayAllowanceAmount: round2(Number(s.holidayAllowanceAmount || 0)),
+        fieldAllowanceAmount: round2(Number(s.fieldAllowanceAmount || 0)),
+        allowanceBreakdownJson: Array.isArray(s.allowanceBreakdownJson) ? s.allowanceBreakdownJson : [],
+        undertimeMinutes: Number(s.undertimeMinutes),
+        lateMinutes: Number(s.lateMinutes),
+        earlyDepartureMinutes: Number(s.earlyDepartureMinutes),
+        discrepancyCount: Number(s.discrepancyCount),
+        regularizedCount: Number(s.regularizedCount),
+      };
+      const computed = sha256Hex(payload);
+      if (computed !== s.rowHash) {
+        mismatchedRows.push({
+          employeeId: s.employeeId,
+          employeeCode: s.employeeCode,
+          expectedHash: s.rowHash,
+          actualHash: computed,
+        });
+      }
+    }
+
+    const computedPeriodHash =
+      snapshots.length > 0
+        ? sha256Hex({ periodKey: cleanKey, version: targetVersion, rows: snapshots.map((s: any) => s.rowHash) })
+        : null;
+    const periodHashValid =
+      targetVersion === period.version && period.snapshotHash
+        ? computedPeriodHash === period.snapshotHash
+        : snapshots.length > 0;
+
+    const postLockModifiedCount =
+      period.lockedAt
+        ? await this.prisma.attendanceRecord.count({
+            where: {
+              workspaceId,
+              date: { gte: periodStart, lte: periodEnd },
+              updatedAt: { gt: period.lockedAt },
+            },
+          })
+        : 0;
+
+    let versionDiff: Array<{
+      employeeId: string;
+      employeeCode: string;
+      fullName: string;
+      prevPayableDays: number;
+      currentPayableDays: number;
+      deltaPayableDays: number;
+      prevOvertimeMinutes: number;
+      currentOvertimeMinutes: number;
+      deltaOvertimeMinutes: number;
+    }> = [];
+    if (targetVersion > 1) {
+      const prevSnaps = await (this.prisma as any).hrmsAttendancePeriodSnapshot.findMany({
+        where: { periodId: period.id, version: targetVersion - 1 },
+        include: { employee: { select: { fullName: true } } },
+      });
+      const prevMap = new Map<string, any>(prevSnaps.map((p: any) => [p.employeeId, p]));
+      for (const cur of snapshots) {
+        const p = prevMap.get(cur.employeeId);
+        const deltaDays = round2(Number(cur.payableDays) - Number(p?.payableDays ?? cur.payableDays));
+        const deltaOt = Number(cur.approvedOvertimeMinutes) - Number(p?.approvedOvertimeMinutes ?? cur.approvedOvertimeMinutes);
+        if (Math.abs(deltaDays) > 0 || Math.abs(deltaOt) > 0) {
+          versionDiff.push({
+            employeeId: cur.employeeId,
+            employeeCode: cur.employeeCode,
+            fullName: cur.employee?.fullName || cur.employeeCode,
+            prevPayableDays: Number(p?.payableDays ?? 0),
+            currentPayableDays: Number(cur.payableDays),
+            deltaPayableDays: deltaDays,
+            prevOvertimeMinutes: Number(p?.approvedOvertimeMinutes ?? 0),
+            currentOvertimeMinutes: Number(cur.approvedOvertimeMinutes),
+            deltaOvertimeMinutes: deltaOt,
+          });
+        }
+      }
+    }
+
+    return {
+      periodKey: cleanKey,
+      status: period.status,
+      version: targetVersion,
+      snapshotCount: snapshots.length,
+      storedSnapshotHash: period.snapshotHash || null,
+      computedPeriodHash,
+      periodHashValid,
+      rowIntegrityValid: mismatchedRows.length === 0,
+      integrityPassed: mismatchedRows.length === 0 && (period.status !== 'LOCKED' || periodHashValid),
+      mismatchedRows,
+      postLockModifiedCount,
+      versionDiff,
+    };
   }
 }

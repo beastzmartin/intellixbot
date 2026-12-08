@@ -18,9 +18,12 @@ import type {ConfirmedScope} from '../../features/workspaces/types';
 import {outboxQueue, type OutboxMutation, type OutboxMutationKind} from './outboxQueue';
 
 export interface SyncHandlerOutcome {
-  readonly outcome: 'succeeded' | 'conflict' | 'failed' | 'reauth_required' | 'retry_later';
+  readonly outcome: 'succeeded' | 'conflict' | 'failed' | 'reauth_required' | 'retry_later' | 'expired';
   readonly code?: string | undefined;
   readonly message?: string | undefined;
+  readonly serverDateKey?: string | undefined;
+  readonly verificationStatus?: string | undefined;
+  readonly syncOutcome?: 'SYNCED' | 'DUPLICATE_IDEMPOTENT' | undefined;
 }
 
 export type ApprovalSyncExecutor = (
@@ -152,7 +155,27 @@ class OfflineSyncEngineImpl {
         const result = await executor(scope, item);
 
         if (result.outcome === 'succeeded') {
+          if (item.kind === 'attendance.punch') {
+            await outboxQueue.recordSyncedReceipt({
+              idempotencyKey: item.idempotencyKey,
+              clientEventId: item.payload.clientEventId,
+              eventType: item.payload.eventType,
+              occurredAt: item.payload.occurredAt,
+              syncedAt: new Date().toISOString(),
+              outcome: result.syncOutcome ?? 'SYNCED',
+              serverDateKey: result.serverDateKey,
+              verificationStatus: result.verificationStatus,
+              accountId: item.accountId,
+              workspaceId: item.workspaceId,
+              organizationId: item.organizationId,
+            });
+          }
           await outboxQueue.remove(item.localMutationId);
+        } else if (result.outcome === 'expired') {
+          await outboxQueue.updateStatus(item.localMutationId, 'expired', {
+            conflictCode: result.code ?? 'OFFLINE_EVENT_EXPIRED',
+            lastError: result.message ?? 'Offline capture exceeded policy retention window.',
+          });
         } else if (result.outcome === 'conflict') {
           await outboxQueue.updateStatus(item.localMutationId, 'conflict', {
             conflictCode: result.code,

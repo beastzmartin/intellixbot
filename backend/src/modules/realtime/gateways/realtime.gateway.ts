@@ -327,6 +327,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         resourceId: event.resourceId,
         projectId: event.data?.projectId || null,
         departmentId: event.data?.departmentId || null,
+        branchId: event.data?.branchId || null,
         permissionRevision: event.data?.permissionRevision,
         invalidationOnly: true,
       },
@@ -364,6 +365,11 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     const targetUserId = event.data?.recipientUserId || event.data?.affectedUserId;
     if (targetUserId) {
       this.server.to(`user:${targetUserId}`).emit(event.eventType, event);
+    } else if (
+      (event.eventType.startsWith('attendance.') || event.eventType.startsWith('leave.')) &&
+      event.data?.userId
+    ) {
+      this.server.to(`user:${event.data.userId}`).emit(event.eventType, workspaceEnvelope);
     }
 
     // 4. Revoke or reauthorize active socket room subscriptions automatically on lifecycle/permission changes

@@ -55,6 +55,13 @@ import { HrmsPoliciesService } from '../services/hrms-policies.service';
 import { HrmsSchedulingService } from '../services/hrms-scheduling.service';
 import { HrmsSettingsService } from '../services/hrms-settings.service';
 import { HrmsShiftsHolidaysService } from '../services/hrms-shifts-holidays.service';
+import { HrmsWorkforceIntegrationService } from '../services/hrms-workforce-integration.service';
+import {
+  AdjustCompOffLedgerDto,
+  ConsistencyRepairDto,
+  ResolveLeaveConflictDto,
+  SweepCompOffExpiryDto,
+} from '../dto/hrms-part10.dto';
 import {
   AcknowledgeRosterDto,
   AssignOpenShiftDto,
@@ -86,6 +93,7 @@ import {
   DecideHrmsLeaveDto,
   EncashLeaveDto,
   ExtendHrmsLeaveDto,
+  GrantHolidayCompOffDto,
   PrepareAttendancePeriodDto,
   ReopenAttendancePeriodDto,
   RunAccrualOrCarryForwardDto,
@@ -115,6 +123,7 @@ export class HrmsController {
     private readonly scheduling: HrmsSchedulingService,
     private readonly policies: HrmsPoliciesService,
     private readonly attendancePeriods: HrmsAttendancePeriodService,
+    private readonly integration: HrmsWorkforceIntegrationService,
   ) {}
 
   // --- Status & Dashboard ---
@@ -935,6 +944,74 @@ export class HrmsController {
     return this.leave.extendLeave(userId, workspaceId, id, dto);
   }
 
+  @Get('leave/conflicts')
+  @ApiOperation({ summary: 'Detect and list leave vs attendance punch, holiday, weekly-off, and WFH/OD overlaps' })
+  async listLeaveAttendanceConflicts(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('severity') severity?: string,
+    @Query('conflictType') conflictType?: string,
+    @Query('status') status?: string,
+    @Query('employeeId') employeeId?: string,
+    @Query('departmentId') departmentId?: string,
+  ) {
+    return this.integration.listLeaveAttendanceConflicts(userId, workspaceId, {
+      from,
+      to,
+      severity,
+      conflictType,
+      status,
+      employeeId,
+      departmentId,
+    });
+  }
+
+  @Post('leave/conflicts/resolve')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Resolve, waive, or re-reconcile a detected leave vs attendance overlap conflict' })
+  async resolveLeaveAttendanceConflict(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: ResolveLeaveConflictDto,
+  ) {
+    return this.integration.resolveLeaveAttendanceConflict(userId, workspaceId, dto);
+  }
+
+  @Get('leave/comp-off/ledger')
+  @ApiOperation({ summary: 'Get Comp-Off FIFO expiry lots, upcoming expirations, and audit ledger' })
+  async getCompOffLedger(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query('employeeId') employeeId?: string,
+    @Query('mineOnly') mineOnly?: string,
+  ) {
+    return this.integration.listCompOffLedgerAndSummary(userId, workspaceId, { employeeId, mineOnly });
+  }
+
+  @Post('leave/comp-off/sweep-expiry')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Run idempotent FIFO Comp-Off expiration sweep across expired credit lots' })
+  async sweepCompOffExpiry(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto?: SweepCompOffExpiryDto,
+  ) {
+    return this.leave.sweepExpiredCompOffLots(userId, workspaceId, dto);
+  }
+
+  @Post('leave/comp-off/adjust')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Authorized credit, revocation, or expiration adjustment on employee Comp-Off ledger' })
+  async adjustCompOffLedger(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: AdjustCompOffLedgerDto,
+  ) {
+    return this.integration.adjustCompOffLedger(userId, workspaceId, dto);
+  }
+
   @Get('leave/calendar')
   @ApiOperation({ summary: 'Get team leave availability calendar, holidays, and blackouts' })
   async getLeaveCalendar(
@@ -1602,7 +1679,68 @@ export class HrmsController {
     @Param('workspaceId') workspaceId: string,
     @Body() dto: PrepareAttendancePeriodDto,
   ) {
-    return this.attendancePeriods.prepareOrReviewPeriod(userId, workspaceId, dto.periodKey, dto.notes);
+    return this.attendancePeriods.prepareOrReviewPeriod(userId, workspaceId, dto.periodKey, dto.notes, {
+      employeeIds: dto.employeeIds,
+      departmentId: dto.departmentId,
+      branchId: dto.branchId,
+      teamId: dto.teamId,
+    });
+  }
+
+  @Get('attendance-periods/:periodKey/verify-snapshots')
+  @ApiOperation({ summary: 'Verify per-row and period SHA-256 snapshot integrity, lock immutability, and version diffs' })
+  async verifyAttendancePeriodSnapshots(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('periodKey') periodKey: string,
+    @Query('version') version?: string,
+  ) {
+    return this.attendancePeriods.verifyPeriodSnapshotIntegrity(
+      userId,
+      workspaceId,
+      periodKey,
+      version ? Number(version) : undefined,
+    );
+  }
+
+  @Get('integration/consistency')
+  @ApiOperation({ summary: 'Run read-only HRMS, Leave, Attendance, and Payroll cross-module consistency scan' })
+  async getConsistencyDiagnostics(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.integration.getConsistencyDiagnostics(userId, workspaceId, { from, to });
+  }
+
+  @Post('integration/consistency/repair')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Run consistency repair (supports dryRun=true preview; never mutates locked periods)' })
+  async repairConsistency(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: ConsistencyRepairDto,
+  ) {
+    return this.integration.runConsistencyRepair(userId, workspaceId, dto);
+  }
+
+  @Get('analytics/attendance-utilization')
+  @ApiOperation({ summary: 'Get advisory Attendance vs Task Time Tracking utilization insights (payrollImpact=NONE)' })
+  async getAttendanceVsTaskUtilization(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('departmentId') departmentId?: string,
+    @Query('branchId') branchId?: string,
+  ) {
+    return this.integration.getAttendanceVsTaskUtilization(userId, workspaceId, {
+      from,
+      to,
+      departmentId,
+      branchId,
+    });
   }
 
   @Post('attendance-periods/:periodKey/submit')
@@ -1659,7 +1797,7 @@ export class HrmsController {
     @CurrentUser('id') userId: string,
     @Param('workspaceId') workspaceId: string,
     @Param('recordId') recordId: string,
-    @Body() body?: { days?: number },
+    @Body() body?: GrantHolidayCompOffDto,
   ) {
     return this.shiftsHolidays.grantHolidayCompOff(userId, workspaceId, recordId, body?.days);
   }
@@ -1672,11 +1810,13 @@ export class HrmsController {
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('userIds') userIds?: string,
+    @Query('employeeIds') employeeIds?: string,
   ) {
     return this.shiftsHolidays.getTaskSchedulingAvailability(userId, workspaceId, {
       from,
       to,
       userIds: userIds ? userIds.split(',').filter(Boolean) : undefined,
+      employeeIds: employeeIds ? employeeIds.split(',').filter(Boolean) : undefined,
     });
   }
 

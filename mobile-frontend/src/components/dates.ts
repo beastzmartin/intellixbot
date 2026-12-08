@@ -1,8 +1,11 @@
 /**
- * Calendar-date helpers for date-only fields (YYYY-MM-DD).
+ * Calendar-date helpers for date-only fields (YYYY-MM-DD) & workspace-timezone
+ * localized date/time formatting honoring user 12h/24h & language preferences.
  * Date-only values are built from local calendar parts, never via toISOString(),
  * so a date picked late in the evening cannot shift to the next UTC day.
  */
+
+import {displayPrefsStore} from '../i18n';
 
 const DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -11,6 +14,30 @@ export function toDayKey(d: Date): string {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
+}
+
+/** YYYY-MM-DD calendar day evaluated inside the active workspace IANA timezone when available. */
+export function dayKeyInTimeZone(d: Date = new Date(), timeZone?: string | null): string {
+  const tz = timeZone ?? displayPrefsStore.get().workspaceTimezone;
+  if (tz != null && tz.trim() !== '') {
+    try {
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: tz,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).formatToParts(d);
+      const y = parts.find(p => p.type === 'year')?.value;
+      const m = parts.find(p => p.type === 'month')?.value;
+      const day = parts.find(p => p.type === 'day')?.value;
+      if (y && m && day) {
+        return `${y}-${m}-${day}`;
+      }
+    } catch {
+      // Fallback below
+    }
+  }
+  return toDayKey(d);
 }
 
 /** A real calendar date (rejects 2026-02-30). */
@@ -63,26 +90,88 @@ export function serverDayKey(iso: string | null | undefined): string | null {
 }
 
 /** "Thu, 3 Dec" for a YYYY-MM-DD key, rendered without a time-zone shift. */
-export function formatDayKey(key: string | null | undefined, opts?: {withYear?: boolean}): string {
+export function formatDayKey(key: string | null | undefined, opts?: {withYear?: boolean; locale?: string}): string {
   if (key == null || !isValidDayKey(key)) {
     return '—';
   }
   const [y, m, d] = key.split('-').map(Number) as [number, number, number];
-  return new Date(y, m - 1, d).toLocaleDateString(undefined, {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    ...(opts?.withYear === true ? {year: 'numeric'} : {}),
-  });
+  const locale = opts?.locale ?? displayPrefsStore.get().locale;
+  try {
+    return new Date(y, m - 1, d).toLocaleDateString(locale || undefined, {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      ...(opts?.withYear === true ? {year: 'numeric'} : {}),
+    });
+  } catch {
+    return new Date(y, m - 1, d).toLocaleDateString(undefined, {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      ...(opts?.withYear === true ? {year: 'numeric'} : {}),
+    });
+  }
 }
 
-/** "09:02" in the device time zone for a server timestamp; em dash when absent. */
-export function formatTime(iso: string | null | undefined): string {
+/** Formatted time honoring workspace IANA timezone and user 12H/24H preference; em dash when absent. */
+export function formatTime(
+  iso: string | null | undefined,
+  opts?: {timeZone?: string | null; hour12?: boolean; locale?: string},
+): string {
   if (iso == null) {
     return '—';
   }
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '—' : d.toLocaleTimeString(undefined, {hour: '2-digit', minute: '2-digit'});
+  if (Number.isNaN(d.getTime())) {
+    return '—';
+  }
+  const prefs = displayPrefsStore.get();
+  const tz = opts?.timeZone ?? prefs.workspaceTimezone;
+  const hour12 = opts?.hour12 ?? (prefs.timeFormat === '12H');
+  const locale = opts?.locale ?? prefs.locale;
+  try {
+    return new Intl.DateTimeFormat(locale || undefined, {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12,
+      ...(tz ? {timeZone: tz} : {}),
+    }).format(d);
+  } catch {
+    return d.toLocaleTimeString(undefined, {hour: '2-digit', minute: '2-digit', hour12});
+  }
+}
+
+/** Formats workspace-local full header date and live clock time cleanly. */
+export function formatWorkspaceHeaderClock(
+  nowMs: number,
+  timeZone?: string | null,
+): {dateLabel: string; timeLabel: string; timeZoneLabel: string} {
+  const prefs = displayPrefsStore.get();
+  const tz = timeZone ?? prefs.workspaceTimezone;
+  const locale = prefs.locale || undefined;
+  const hour12 = prefs.timeFormat === '12H';
+  const d = new Date(nowMs);
+  try {
+    const dateLabel = new Intl.DateTimeFormat(locale, {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      ...(tz ? {timeZone: tz} : {}),
+    }).format(d);
+    const timeLabel = new Intl.DateTimeFormat(locale, {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12,
+      ...(tz ? {timeZone: tz} : {}),
+    }).format(d);
+    return {dateLabel, timeLabel, timeZoneLabel: tz || 'Device TZ'};
+  } catch {
+    return {
+      dateLabel: d.toLocaleDateString(undefined, {weekday: 'long', day: 'numeric', month: 'long'}),
+      timeLabel: d.toLocaleTimeString(undefined, {hour: '2-digit', minute: '2-digit', hour12}),
+      timeZoneLabel: tz || 'Device TZ',
+    };
+  }
 }
 
 /** "7h 32m" from server minutes; em dash when the server gave none. */

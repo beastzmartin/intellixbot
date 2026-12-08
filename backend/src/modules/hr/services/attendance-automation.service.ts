@@ -23,8 +23,11 @@ import { NotificationEngineService } from '../../notifications/services/notifica
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import { AuthorizationService } from '../../rbac/services/authorization.service';
 import { EntitlementsService } from '../../saas/core/entitlements.service';
+import { AttendanceChannelsService } from './attendance-channels.service';
 import { AttendanceReconciliationService } from './attendance-reconciliation.service';
 import { AttendancePoliciesService } from './attendance-policies.service';
+import { AttendanceVerificationService } from './attendance-verification.service';
+import { AttendanceOperationsService } from './attendance-operations.service';
 
 export const ATTENDANCE_CENTRAL_WALLET_POLICY_REF = 'attendance.central_wallet.v1';
 
@@ -238,6 +241,84 @@ export const ATTENDANCE_AUTOMATION_CAPABILITIES: readonly CapabilityDescriptor[]
     implementation: { state: 'IMPLEMENTED', executor: 'STUDIO_WORKER' },
   },
   {
+    kind: 'TRIGGER',
+    key: 'attendance.field_work_mode_changed',
+    version: 1,
+    title: 'Field or office work mode transitioned',
+    description: 'Fires when a checked-in employee transitions between Office, Field, Travel, Waiting, or Remote mode.',
+    ownerModule: 'HR',
+    inputs: [],
+    outputs: [
+      ...COMMON_ATT_OUTPUTS,
+      { name: 'previousWorkMode', type: 'string', label: 'Previous Work Mode' },
+      { name: 'workMode', type: 'string', label: 'New Work Mode' },
+      { name: 'sessionType', type: 'string', label: 'Session Type' },
+      { name: 'locationName', type: 'string', label: 'Location Name' },
+    ],
+    sourceEvents: ['attendance.field_work_mode_changed'],
+    requires: ATTENDANCE_REQUIRES,
+    billing: { mode: 'RUN_METER', meterKey: 'automation_runs' },
+    implementation: { state: 'IMPLEMENTED', executor: 'STUDIO_WORKER' },
+  },
+  {
+    kind: 'TRIGGER',
+    key: 'attendance.field_visit_checked_in',
+    version: 1,
+    title: 'Field client visit checked in',
+    description: 'Fires when a field employee confirms arrival / check-in at a scheduled client or project visit.',
+    ownerModule: 'HR',
+    inputs: [],
+    outputs: [
+      ...COMMON_ATT_OUTPUTS,
+      { name: 'visitId', type: 'uuid', label: 'Field Visit ID' },
+      { name: 'clientId', type: 'uuid', label: 'Client ID' },
+      { name: 'projectId', type: 'uuid', label: 'Project ID' },
+      { name: 'taskId', type: 'uuid', label: 'Task ID' },
+      { name: 'insideGeofence', type: 'boolean', label: 'Inside Geofence' },
+    ],
+    sourceEvents: ['attendance.field_visit.checked_in'],
+    requires: ATTENDANCE_REQUIRES,
+    billing: { mode: 'RUN_METER', meterKey: 'automation_runs' },
+    implementation: { state: 'IMPLEMENTED', executor: 'STUDIO_WORKER' },
+  },
+  {
+    kind: 'TRIGGER',
+    key: 'attendance.field_visit_completed',
+    version: 1,
+    title: 'Field client visit completed',
+    description: 'Fires when a field employee completes a scheduled client visit with recorded outcome.',
+    ownerModule: 'HR',
+    inputs: [],
+    outputs: [
+      ...COMMON_ATT_OUTPUTS,
+      { name: 'visitId', type: 'uuid', label: 'Field Visit ID' },
+      { name: 'outcome', type: 'string', label: 'Outcome' },
+      { name: 'durationMinutes', type: 'integer', label: 'Visit Duration (m)' },
+    ],
+    sourceEvents: ['attendance.field_visit.completed'],
+    requires: ATTENDANCE_REQUIRES,
+    billing: { mode: 'RUN_METER', meterKey: 'automation_runs' },
+    implementation: { state: 'IMPLEMENTED', executor: 'STUDIO_WORKER' },
+  },
+  {
+    kind: 'TRIGGER',
+    key: 'attendance.temporary_location_requested',
+    version: 1,
+    title: 'Temporary field location authorization requested',
+    description: 'Fires when an employee or supervisor requests an approval-gated temporary or project-site geofence.',
+    ownerModule: 'HR',
+    inputs: [],
+    outputs: [
+      ...COMMON_ATT_OUTPUTS,
+      { name: 'authorizationId', type: 'uuid', label: 'Authorization ID' },
+      { name: 'label', type: 'string', label: 'Site Label' },
+    ],
+    sourceEvents: ['attendance.temporary_location.requested'],
+    requires: ATTENDANCE_REQUIRES,
+    billing: { mode: 'RUN_METER', meterKey: 'automation_runs' },
+    implementation: { state: 'IMPLEMENTED', executor: 'STUDIO_WORKER' },
+  },
+  {
     kind: 'ACTION',
     key: 'attendance.action.send_notification',
     version: 1,
@@ -324,6 +405,9 @@ export class AttendanceAutomationService implements OnModuleInit, OnModuleDestro
     @Optional() private readonly executorRegistry?: AutomationExecutorRegistry,
     @Optional() private readonly entitlements?: EntitlementsService,
     @Optional() private readonly policiesService?: AttendancePoliciesService,
+    @Optional() private readonly channels?: AttendanceChannelsService,
+    @Optional() private readonly verification?: AttendanceVerificationService,
+    @Optional() private readonly attendanceOps?: AttendanceOperationsService,
   ) {}
 
   onModuleInit(): void {
@@ -700,6 +784,57 @@ export class AttendanceAutomationService implements OnModuleInit, OnModuleDestro
       }
     }
 
+    // 4. Automated retention & anti-replay cleanup (QR nonces, expired selfies, expired location coordinates)
+    const qrNonceRes = this.channels
+      ? await this.channels.purgeExpiredQrNonces(workspaceId).catch(() => ({ purged: 0 }))
+      : { purged: 0 };
+    const selfiePurgeRes = this.verification
+      ? await this.verification.purgeExpiredSelfieEvidence(workspaceId).catch(() => ({ purgedCount: 0, preservedHoldCount: 0 }))
+      : { purgedCount: 0, preservedHoldCount: 0 };
+
+    // Auto-purge expired attendance coordinates per workspace/platform retention policy
+    const settings =
+      typeof (this.reconciliation as any).getAttendanceSettings === 'function'
+        ? await this.reconciliation.getAttendanceSettings(workspaceId).catch(() => null)
+        : null;
+    let coordsPurged = 0;
+    if (settings?.locationPolicy?.retentionDays && (this.prisma as any).attendancePunchEvent?.updateMany) {
+      const coordCutoff = new Date(now.getTime() - settings.locationPolicy.retentionDays * 86_400_000);
+      const [pPurged] = await Promise.all([
+        (this.prisma as any).attendancePunchEvent
+          .updateMany({
+            where: { workspaceId, occurredAt: { lt: coordCutoff }, locationPurgedAt: null },
+            data: { locationData: { redactedByRetention: true } as any, locationPurgedAt: now },
+          })
+          .catch(() => ({ count: 0 })),
+        (this.prisma as any).locationAttendanceStamp
+          ?.updateMany({
+            where: { workspaceId, recordedAt: { lt: coordCutoff }, coordinatesPurgedAt: null },
+            data: { latitude: null, longitude: null, accuracyMeters: null, coordinatesPurgedAt: now },
+          })
+          .catch(() => ({ count: 0 })),
+        (this.prisma as any).fieldClientVisit
+          ?.updateMany({
+            where: { workspaceId, plannedArrivalAt: { lt: coordCutoff }, coordinatesPurgedAt: null },
+            data: {
+              checkInLatitude: null,
+              checkInLongitude: null,
+              checkInAccuracyMeters: null,
+              checkOutLatitude: null,
+              checkOutLongitude: null,
+              checkOutAccuracyMeters: null,
+              coordinatesPurgedAt: now,
+            },
+          })
+          .catch(() => ({ count: 0 })),
+      ]);
+      coordsPurged = pPurged?.count || 0;
+    }
+
+    const slaRes = this.attendanceOps
+      ? await this.attendanceOps.runApprovalSlaSweep(workspaceId, actorId).catch(() => ({ checked: 0, remindersSent: 0, escalatedCount: 0 }))
+      : { checked: 0, remindersSent: 0, escalatedCount: 0 };
+
     return {
       dateKey: todayKey,
       evaluatedMissingPunches: missingRes.evaluated,
@@ -710,6 +845,12 @@ export class AttendanceAutomationService implements OnModuleInit, OnModuleDestro
       absentEventsEmitted: absenceRes.absentEventsEmitted,
       repeatedExceptionsEmitted: repeatedEmitted,
       shiftRemindersEmitted,
+      qrNoncesPurged: qrNonceRes.purged,
+      selfiesPurged: selfiePurgeRes.purgedCount,
+      selfiesRetainedOnHold: selfiePurgeRes.preservedHoldCount,
+      coordinatesPurged: coordsPurged,
+      slaRemindersSent: slaRes.remindersSent,
+      slaEscalatedCount: slaRes.escalatedCount,
     };
   }
 

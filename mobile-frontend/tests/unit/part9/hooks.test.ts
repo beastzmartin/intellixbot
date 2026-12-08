@@ -170,7 +170,30 @@ describe('useTodayAttendance', () => {
       expect(result.current.rejectedOfflineCount).toBe(1);
       expect(result.current.conflictCount).toBe(1);
       expect(result.current.offlineFailureMessage).toContain('Geofence mismatch');
+      expect(result.current.offlinePunches).toHaveLength(3);
     });
+
+    await act(async () => {
+      await result.current.discardOfflinePunch(failed.localMutationId);
+    });
+    await waitFor(() => {
+      expect(result.current.rejectedOfflineCount).toBe(0);
+      expect(result.current.offlinePunches).toHaveLength(2);
+    });
+  });
+
+  it('preserves identical idempotencyKey when network transport fails and punch moves to outbox', async () => {
+    mockCheckIn.mockResolvedValue({
+      result: {ok: false, status: 0, isNetworkError: true, isCancelled: false, problem: {type: 'x', title: 'x', status: 0}},
+      stillCurrent: true,
+    });
+    const {result} = renderHook(() => useTodayAttendance(scope, true));
+    await act(async () => {
+      await result.current.act('in', {idempotencyKey: 'shared-idem-777', isMocked: false, workMode: 'ON_SITE'});
+    });
+    expect(mockCheckIn).toHaveBeenCalledTimes(1);
+    expect(result.current.offlinePunches[0]?.idempotencyKey).toBe('shared-idem-777');
+    expect(result.current.offlinePunches[0]?.payload.isMocked).toBe(false);
   });
 });
 

@@ -10,6 +10,7 @@ import {
 } from './customer/customer.controllers';
 import { PortalService } from './customer/portal.service';
 import { AnnouncementsService } from './platform/announcements.service';
+import { AttendanceGovernanceService } from './platform/attendance-governance.service';
 import { CommerceService } from './platform/commerce.service';
 import { PlatformDirectoryService } from './platform/directory.service';
 import { OperationsService } from './platform/operations.service';
@@ -34,7 +35,7 @@ import { PlatformTeamService } from './platform/team.service';
     AnnouncementsController, PublicController, PaymentWebhookController, ModularBillingController, PlatformBillingController,
   ],
   providers: [
-    AffiliatesService, AnnouncementsService, BillingService, CommerceService, CouponsService, OperationsService,
+    AffiliatesService, AnnouncementsService, AttendanceGovernanceService, BillingService, CommerceService, CouponsService, OperationsService,
     PlatformAdminGuard, PlatformDirectoryService, PlatformTeamService, PortalService, RazorpayGateway,
     SaasSchedulerService, StripeGateway, SupportService, BillingAnalyticsService, ManualPaymentsService, ModularAdminService,
     ModularBillingService, ModularPortalService, ModularSubscriptionService,

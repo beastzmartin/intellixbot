@@ -1,9 +1,11 @@
 'use client';
 
 import React, { useCallback, useEffect, useId, useState } from 'react';
-import { CheckCircle2, Circle, Loader2, MapPin, Navigation, ShieldAlert, Smartphone } from 'lucide-react';
+import { CheckCircle2, Circle, Compass, Loader2, MapPin, Navigation, ShieldAlert, Smartphone } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
+import { FieldClientVisitItem, hrApi } from '@/lib/api/hr.api';
+import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import {
   LocationPhase,
   LocationRecord,
@@ -36,8 +38,11 @@ function errText(e: any, fallback: string): string {
  */
 export function TaskLocationPanel({ taskId, onChanged }: Props) {
   const id = useId();
+  const { activeWorkspaceId } = useWorkspace();
   const [state, setState] = useState<LocationState | null>(null);
   const [history, setHistory] = useState<LocationRecord[]>([]);
+  const [fieldVisits, setFieldVisits] = useState<FieldClientVisitItem[]>([]);
+  const [visitOutcomeNote, setVisitOutcomeNote] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{
@@ -53,6 +58,9 @@ export function TaskLocationPanel({ taskId, onChanged }: Props) {
       const [s, h] = await Promise.all([taskLocationApi.state(taskId), taskLocationApi.history(taskId)]);
       setState(s);
       setHistory(h);
+      if (activeWorkspaceId) {
+        hrApi.listFieldVisits(activeWorkspaceId, { taskId }).then(setFieldVisits).catch(() => setFieldVisits([]));
+      }
     } catch (e) {
       setMessage({ tone: 'error', text: errText(e, 'Location details could not be loaded.') });
     } finally {
@@ -307,6 +315,117 @@ export function TaskLocationPanel({ taskId, onChanged }: Props) {
           </ul>
           {history.some((r) => r.coordinatesRestricted) && <p className="mt-2 text-[11px] text-muted-foreground">Distances and accuracy of other people&apos;s readings are visible only to reviewers.</p>}
         </details>
+      )}
+
+      {activeWorkspaceId && fieldVisits.length > 0 && (
+        <div className="space-y-2 border-t border-border pt-3">
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+              <Compass className="h-3.5 w-3.5 text-primary" aria-hidden /> Linked field client visits ({fieldVisits.length})
+            </h4>
+            <span className="text-[11px] text-muted-foreground">Does not auto-complete task</span>
+          </div>
+          <ul className="space-y-2">
+            {fieldVisits.map((v) => (
+              <li key={v.id} className="rounded-lg border border-border bg-muted/20 p-2.5 text-xs space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-foreground">{v.title}</span>
+                  <Badge variant="outline">{v.status.replace(/_/g, ' ')}</Badge>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  {v.location?.name ? `${v.location.name} · ` : ''}
+                  {new Date(v.plannedArrivalAt).toLocaleString()}
+                  {v.outcome ? ` · Outcome: ${v.outcome}` : ''}
+                </p>
+                {v.status === 'SCHEDULED' || v.status === 'IN_TRANSIT' ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {v.status === 'SCHEDULED' && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!!busy}
+                        onClick={async () => {
+                          setBusy(`VT:${v.id}`);
+                          try {
+                            await hrApi.startFieldVisitTravel(activeWorkspaceId, v.id, {});
+                            setMessage({ tone: 'ok', text: 'Marked in transit for client visit.' });
+                            await after();
+                          } catch (e) {
+                            setMessage({ tone: 'error', text: errText(e, 'Check in to attendance first before starting visit travel.') });
+                          } finally {
+                            setBusy(null);
+                          }
+                        }}
+                      >
+                        Start travel
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      disabled={!!busy}
+                      onClick={async () => {
+                        setBusy(`VCI:${v.id}`);
+                        try {
+                          const reading = await captureBrowserLocation().catch(() => null);
+                          await hrApi.checkInFieldVisit(
+                            activeWorkspaceId,
+                            v.id,
+                            reading?.kind === 'reading'
+                              ? {
+                                  latitude: reading.latitude,
+                                  longitude: reading.longitude,
+                                  accuracyMeters: reading.accuracyMeters,
+                                }
+                              : {},
+                          );
+                          setMessage({ tone: 'ok', text: 'Checked in at client visit.' });
+                          await after();
+                        } catch (e) {
+                          setMessage({ tone: 'error', text: errText(e, 'Could not check into visit.') });
+                        } finally {
+                          setBusy(null);
+                        }
+                      }}
+                    >
+                      Arrive &amp; Check in
+                    </Button>
+                  </div>
+                ) : v.status === 'CHECKED_IN' ? (
+                  <div className="space-y-1.5">
+                    <input
+                      value={visitOutcomeNote}
+                      onChange={(e) => setVisitOutcomeNote(e.target.value)}
+                      placeholder="Visit outcome / handover notes"
+                      className="h-7 w-full rounded border border-border bg-input px-2 text-xs"
+                    />
+                    <Button
+                      size="sm"
+                      disabled={!!busy}
+                      onClick={async () => {
+                        setBusy(`VCO:${v.id}`);
+                        try {
+                          await hrApi.completeFieldVisit(activeWorkspaceId, v.id, {
+                            outcome: visitOutcomeNote.trim() || 'COMPLETED',
+                            notes: visitOutcomeNote.trim() || undefined,
+                          });
+                          setVisitOutcomeNote('');
+                          setMessage({ tone: 'ok', text: 'Visit completed and logged on task timeline.' });
+                          await after();
+                        } catch (e) {
+                          setMessage({ tone: 'error', text: errText(e, 'Could not complete visit.') });
+                        } finally {
+                          setBusy(null);
+                        }
+                      }}
+                    >
+                      Complete visit
+                    </Button>
+                  </div>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </div>
   );

@@ -163,28 +163,60 @@ export function HrmsSelfServiceScreen(): React.JSX.Element {
             )}
           </Panel>
 
-          {(portal as {attendanceSummary?: {present?: number; onDuty?: number; totalWorkMinutes?: number; approvedOvertimeMinutes?: number}} | null)?.attendanceSummary != null && (
-            <Panel title="Attendance 2.0 (30 days)">
-              <MetricGrid>
-                <MetricCard
-                  label="Present"
-                  value={String((portal as {attendanceSummary?: {present?: number}}).attendanceSummary?.present ?? 0)}
-                />
-                <MetricCard
-                  label="On-Duty"
-                  value={String((portal as {attendanceSummary?: {onDuty?: number}}).attendanceSummary?.onDuty ?? 0)}
-                />
-                <MetricCard
-                  label="Worked hrs"
-                  value={`${(((portal as {attendanceSummary?: {totalWorkMinutes?: number}}).attendanceSummary?.totalWorkMinutes ?? 0) / 60).toFixed(1)}h`}
-                />
-                <MetricCard
-                  label="Approved OT"
-                  value={`${(((portal as {attendanceSummary?: {approvedOvertimeMinutes?: number}}).attendanceSummary?.approvedOvertimeMinutes ?? 0) / 60).toFixed(1)}h`}
-                />
-              </MetricGrid>
-            </Panel>
-          )}
+          {(() : React.JSX.Element | null => {
+            const pExt = portal as {
+              attendanceSummary?: {
+                present?: number;
+                onDuty?: number;
+                totalWorkMinutes?: number;
+                approvedOvertimeMinutes?: number;
+                currentPeriodKey?: string;
+                lopDayBasis?: string;
+                payableDays?: number;
+                lopDays?: number;
+                lateDeductionDays?: number;
+                periodClosingStatus?: string;
+                allowances?: {totalAmount?: number};
+                overtimeBreakdown?: {
+                  weekdayMinutes?: number;
+                  weekendMinutes?: number;
+                  holidayMinutes?: number;
+                  nightMinutes?: number;
+                };
+              };
+              compOffSummary?: {activeDays?: number; nextExpiryDate?: string | null; nextExpiringDays?: number};
+              leaveAttendanceConflicts?: Array<{dateKey?: string; code?: string}>;
+              retroAdjustments?: Array<{id: string; status: string}>;
+            } | null;
+            const att = pExt?.attendanceSummary;
+            if (!att) {
+              return null;
+            }
+            const compOff = pExt?.compOffSummary;
+            const conflictsCount = pExt?.leaveAttendanceConflicts?.length ?? 0;
+            const retroCount = pExt?.retroAdjustments?.length ?? 0;
+            return (
+              <Panel title={`Attendance & cycle (${att.currentPeriodKey ?? 'Current'})`}>
+                <MetricGrid>
+                  <MetricCard label="Payable / LOP" value={`${att.payableDays ?? 0} / ${att.lopDays ?? 0}d`} />
+                  <MetricCard label="Worked hrs" value={`${((att.totalWorkMinutes ?? 0) / 60).toFixed(1)}h`} />
+                  <MetricCard label="Approved OT" value={`${((att.approvedOvertimeMinutes ?? 0) / 60).toFixed(1)}h`} />
+                  <MetricCard label="Comp-Off" value={`${compOff?.activeDays ?? 0}d`} />
+                </MetricGrid>
+                <View style={styles.sectionGap}>
+                  <Text variant="caption" color="secondary">
+                    {`Basis ${String(att.lopDayBasis ?? 'CALENDAR_DAYS').replace(/_/g, ' ')} · Late ded. ${att.lateDeductionDays ?? 0}d · Allow. ${Number(att.allowances?.totalAmount ?? 0).toLocaleString()}`}
+                  </Text>
+                  <Text variant="caption" color="muted">
+                    {`OT (WD/WK/HL/NG): ${((att.overtimeBreakdown?.weekdayMinutes ?? 0) / 60).toFixed(1)}/${((att.overtimeBreakdown?.weekendMinutes ?? 0) / 60).toFixed(1)}/${((att.overtimeBreakdown?.holidayMinutes ?? 0) / 60).toFixed(1)}/${((att.overtimeBreakdown?.nightMinutes ?? 0) / 60).toFixed(1)}h`}
+                    {compOff?.nextExpiryDate ? ` · Exp ${compOff.nextExpiryDate}` : ''}
+                    {conflictsCount > 0 ? ` · ${conflictsCount} conflict notice(s)` : ''}
+                    {retroCount > 0 ? ` · ${retroCount} retro adj.` : ''}
+                  </Text>
+                </View>
+              </Panel>
+            );
+          })()}
 
           {portal?.compensationSummary != null && (
             <Panel title="Compensation & payslips">

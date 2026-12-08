@@ -2455,6 +2455,860 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/attendance/field/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get field workforce analytics & summary metrics */
+        get: operations["FieldWorkforceController_getOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/field/board": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get live field availability & operations board */
+        get: operations["FieldWorkforceController_getAvailabilityBoard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/field/locations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List workspace locations & field geofence sites */
+        get: operations["FieldWorkforceController_listLocations"];
+        put?: never;
+        /** Create a work location or field site geofence */
+        post: operations["FieldWorkforceController_createLocation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/field/locations/{locationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update or archive a work location or field site */
+        patch: operations["FieldWorkforceController_updateLocation"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/field/authorizations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List temporary, project, or emergency geofence authorizations */
+        get: operations["FieldWorkforceController_listAuthorizations"];
+        put?: never;
+        /** Create or request a temporary/project geofence authorization */
+        post: operations["FieldWorkforceController_createAuthorization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/field/authorizations/{authorizationId}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve or reject a pending temporary location authorization */
+        post: operations["FieldWorkforceController_decideAuthorization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/field/authorizations/{authorizationId}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke an active temporary location authorization immediately */
+        post: operations["FieldWorkforceController_revokeAuthorization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/field/visits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List planned and confirmed client/field visits */
+        get: operations["FieldWorkforceController_listVisits"];
+        put?: never;
+        /** Schedule a client or project field visit */
+        post: operations["FieldWorkforceController_createVisit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/field/visits/{visitId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update, reschedule, or cancel a planned client visit */
+        patch: operations["FieldWorkforceController_updateVisit"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/field/visits/{visitId}/start-travel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start travel toward a scheduled field client visit */
+        post: operations["FieldWorkforceController_startVisitTravel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/field/visits/{visitId}/check-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm arrival / check in at a field client visit */
+        post: operations["FieldWorkforceController_checkInVisit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/field/visits/{visitId}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Complete a field client visit with outcome & evidence (never auto-completes Task) */
+        post: operations["FieldWorkforceController_completeVisit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/field/visits/{visitId}/link-place-visit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Link a passive geofence stay (LocationPlaceVisit) to a planned client visit */
+        post: operations["FieldWorkforceController_linkPlaceVisit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/field/visits/{visitId}/supervisor-verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Supervisor verification sign-off on a completed client visit */
+        post: operations["FieldWorkforceController_supervisorVerifyVisit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/field/timeline/{employeeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get integrated daily field timeline & optional route history */
+        get: operations["FieldWorkforceController_getEmployeeFieldTimeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/field/exceptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List field anomalies, missing confirmations, pending temp geofences, and sync conflicts */
+        get: operations["FieldWorkforceController_getFieldExceptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/field/work-mode/switch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Switch active attendance mode (OFFICE <-> FIELD <-> TRAVEL <-> WAITING <-> REMOTE) */
+        post: operations["FieldWorkforceController_switchWorkMode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/field/work-mode/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit an approval-governed work-mode correction request */
+        post: operations["FieldWorkforceController_submitWorkModeRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/operations/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Attendance Operations Overview, Pending Queues & Payroll Closing Blockers */
+        get: operations["AttendanceOperationsController_getOperationsOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/manual/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Side-Effect-Free Before/After Preview for Manual Attendance Entry (Multi-Session + Breaks) */
+        post: operations["AttendanceOperationsController_previewManualAttendance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/manual/v3": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit Extended Manual Attendance Entry (Maker-Checker Aware, Multi-Session, Accountless) */
+        post: operations["AttendanceOperationsController_submitManualAttendanceV3"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/bulk/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Bulk Attendance Operation Impact, Locked Periods & Maker-Checker Gating */
+        post: operations["AttendanceOperationsController_previewBulkOperations"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/bulk/execute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Execute Bulk Attendance Operation (All-or-Nothing / Partial Success / Idempotent) */
+        post: operations["AttendanceOperationsController_executeBulkOperations"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/bulk/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Attendance Bulk Operation Jobs */
+        get: operations["AttendanceOperationsController_listBulkOperationJobs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/bulk/jobs/{jobId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Attendance Bulk Operation Job Status & Summary */
+        get: operations["AttendanceOperationsController_getBulkOperationJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/import/template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download Guided CSV or XLSX Attendance Import Template */
+        get: operations["AttendanceOperationsController_downloadImportTemplate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/import/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Saved Attendance Import Mapping Templates */
+        get: operations["AttendanceOperationsController_listImportTemplates"];
+        put?: never;
+        /** Create or Update Saved Attendance Import Mapping Template */
+        post: operations["AttendanceOperationsController_upsertImportTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/import/templates/{templateId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Saved Attendance Import Mapping Template */
+        delete: operations["AttendanceOperationsController_deleteImportTemplate"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/import/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload & Preview CSV/XLSX Attendance Import (Validation, Conflicts & Mapping) */
+        post: operations["AttendanceOperationsController_previewImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/import/execute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Execute Previewed CSV/XLSX Attendance Import Batch (Conflict-Aware & Maker-Checker) */
+        post: operations["AttendanceOperationsController_executeImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/import/batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Attendance Import Batches History */
+        get: operations["AttendanceOperationsController_listImportBatches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/import/batches/{batchId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Attendance Import Batch Detail & Row Results */
+        get: operations["AttendanceOperationsController_getImportBatch"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/import/batches/{batchId}/errors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download Sanitized CSV or XLSX Report of Import Row Outcomes & Errors */
+        get: operations["AttendanceOperationsController_downloadImportErrors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/missing-punches/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Smart Missing Punch & Open Anomaly Resolution Queue (All 9 Categories) */
+        get: operations["AttendanceOperationsController_getMissingPunchQueue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/missing-punches/{recordId}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve, Clarify, or Regularize a Missing Punch / Unclosed Break Anomaly */
+        post: operations["AttendanceOperationsController_resolveMissingPunch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/disputes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit Employee Attendance Dispute / Grievance with Evidence & Comparison Snapshot */
+        post: operations["AttendanceOperationsController_submitDispute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/approvals/unified": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Unified Attendance Approval Center Queue (All Request Types, Verification Reviews & SLAs) */
+        get: operations["AttendanceOperationsController_listUnifiedApprovals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/approvals/unified/{requestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Unified Approval Detail View (Before/After Comparison, Stale Drift Check, Comments & History) */
+        get: operations["AttendanceOperationsController_getUnifiedApprovalDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/approvals/unified/{requestId}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Decide Unified Attendance Approval (Approve / Reject / Request Changes / Proof) */
+        post: operations["AttendanceOperationsController_decideUnifiedApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/approvals/unified/{requestId}/resubmit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resubmit Requested Changes or Updated Evidence on Attendance Request */
+        post: operations["AttendanceOperationsController_resubmitUnifiedApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/approvals/unified/{requestId}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Withdraw Own Pending Attendance Request */
+        post: operations["AttendanceOperationsController_withdrawUnifiedApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/approvals/unified/{requestId}/delegate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delegate or Reassign Pending Attendance Approval */
+        post: operations["AttendanceOperationsController_delegateUnifiedApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/approvals/unified/{requestId}/escalate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Escalate Overdue Attendance Approval Request */
+        post: operations["AttendanceOperationsController_escalateUnifiedApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/approvals/unified/{requestId}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Discussion Comment / Evidence Note on Attendance Approval or Dispute */
+        post: operations["AttendanceOperationsController_addApprovalComment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/approvals/sla-sweep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run Deduplicated Attendance Approval SLA Reminder & Escalation Sweep */
+        post: operations["AttendanceOperationsController_runApprovalSlaSweep"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/supervisor/roster": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Supervisor & Crew Attendance Roster View (Scoped, Accountless Supported) */
+        get: operations["AttendanceOperationsController_getSupervisorRoster"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/supervisor/mark": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Supervisor Group or Individual Attendance & Break Marking (Supervisor Attribution) */
+        post: operations["AttendanceOperationsController_markSupervisorCrewAttendance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/adjustments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Immutable Attendance Adjustment Ledger Entries */
+        get: operations["AttendanceOperationsController_listAdjustments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/adjustments/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Formula-Safe CSV of Attendance Adjustment Ledger */
+        get: operations["AttendanceOperationsController_exportAdjustmentsCsv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/adjustments/{entryId}/reverse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Compensating Reversal Entry for Prior Attendance Adjustment */
+        post: operations["AttendanceOperationsController_reverseAdjustment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspaceId}/employees": {
         parameters: {
             query?: never;
@@ -2765,6 +3619,502 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/attendance/command-center/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Attendance Command Center: Permission-Aware Live Overview & Self-Service Bundle */
+        get: operations["HrController_getCommandCenterOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/command-center/live-board": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Attendance Command Center: Live Workforce Presence & State Board */
+        get: operations["HrController_getCommandCenterLiveBoard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/command-center/activity-feed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Attendance Command Center: Scoped Live Activity & Punch Stream */
+        get: operations["HrController_getCommandCenterActivityFeed"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/command-center/org-breakdown": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Attendance Command Center: Department, Branch & Team Breakdown */
+        get: operations["HrController_getCommandCenterOrgBreakdown"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/command-center/analytics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Attendance Command Center: 14-Chart Server-Side Analytics Suite */
+        get: operations["HrController_getCommandCenterAnalytics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/command-center/exceptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Attendance Command Center: Unified Prioritized Exception & Action Inbox */
+        get: operations["HrController_getCommandCenterExceptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/command-center/records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Attendance Command Center: Full Server-Paginated Attendance Records Table */
+        get: operations["HrController_getCommandCenterRecords"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/command-center/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Attendance Command Center: Scoped Attendance Export (JSON or CSV) */
+        get: operations["HrController_exportCommandCenterRecords"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/command-center/filters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Attendance Command Center: Scope-Filtered Global Filter Options */
+        get: operations["HrController_getCommandCenterFilterOptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/command-center/employees/{employeeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Attendance Command Center: Employee Attendance Detail Drawer Data */
+        get: operations["HrController_getCommandCenterEmployeeDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/calendar/employee": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Attendance Calendar: Scoped Employee Daily/Weekly/Monthly Calendar & Summary */
+        get: operations["HrController_getEmployeeAttendanceCalendar"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/calendar/heatmap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Attendance Calendar: Yearly Attendance Heatmap & Monthly Metrics */
+        get: operations["HrController_getYearlyAttendanceHeatmap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/calendar/matrix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Attendance Calendar: Paginated Organization-Wide Employee x Date Matrix */
+        get: operations["HrController_getOrganizationAttendanceMatrix"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/calendar/day-detail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Attendance Calendar: Daily Attendance Detail, Interactive Timeline & Period Status */
+        get: operations["HrController_getAttendanceCalendarDayDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/calendar/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Attendance Calendar: Employee or Scoped Matrix Export (CSV or JSON) */
+        get: operations["HrController_exportAttendanceCalendar"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/calendar/views": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Attendance Calendar: List Saved Views */
+        get: operations["HrController_listAttendanceCalendarViews"];
+        put?: never;
+        /** Attendance Calendar: Save Custom View or Filter Preset */
+        post: operations["HrController_createAttendanceCalendarView"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/calendar/views/{viewId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Attendance Calendar: Delete Saved View */
+        delete: operations["HrController_deleteAttendanceCalendarView"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/calendar/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Attendance Calendar: Get Display Mode & Indicator Preferences */
+        get: operations["HrController_getAttendanceCalendarPreferences"];
+        /** Attendance Calendar: Save Display Mode & Indicator Preferences */
+        put: operations["HrController_updateAttendanceCalendarPreferences"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/capture-challenges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Issue Short-Lived Live Selfie / Optional Liveness Capture Challenge */
+        post: operations["HrController_issueCaptureChallenge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/trusted-devices/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List My Registered Trusted Attendance Devices */
+        get: operations["HrController_listMyTrustedDevices"];
+        put?: never;
+        /** Register or Replace My Attendance Device */
+        post: operations["HrController_registerMyTrustedDevice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/trusted-devices/me/{deviceId}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke or Report Lost My Trusted Device */
+        post: operations["HrController_revokeMyTrustedDevice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/trusted-devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Workspace Employee Trusted Devices (Scope-Enforced) */
+        get: operations["HrController_listWorkspaceTrustedDevices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/trusted-devices/{deviceId}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Trusted Attendance Device Punch Activity History (Scope & Privacy Enforced) */
+        get: operations["HrController_getTrustedDeviceActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/trusted-devices/{deviceId}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve, Revoke, or Block an Employee Attendance Device */
+        post: operations["HrController_decideTrustedDevice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/verification-reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Verification Exception & Risk Review Queue */
+        get: operations["HrController_listVerificationReviews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/verification-reviews/{reviewId}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve, Reject, or Request Evidence on a Verification Exception */
+        post: operations["HrController_decideVerificationReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/verification-reviews/{reviewId}/appeal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit Employee Appeal for Flagged / Rejected Verification */
+        post: operations["HrController_appealVerificationReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/purge-expired-selfies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Purge Retention-Expired Selfie Photos While Preserving Audit Outcomes */
+        post: operations["HrController_purgeExpiredSelfies"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/{recordId}/verification-timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Immutable Verification Evidence & Risk Timeline (Scope-Enforced) */
+        get: operations["HrController_getVerificationTimeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspaceId}/attendance/{recordId}/resolve-discrepancy": {
         parameters: {
             query?: never;
@@ -2947,6 +4297,23 @@ export interface paths {
         put?: never;
         /** Create Office / Branch QR Attendance Terminal */
         post: operations["HrController_createQrTerminal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/attendance/qr-terminals/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Office / Branch QR Verification Scan History (Scope-Enforced) */
+        get: operations["HrController_listQrVerificationHistory"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3503,102 +4870,15 @@ export interface paths {
         patch: operations["AttendancePoliciesController_updateAssignment"];
         trace?: never;
     };
-    "/api/v1/workspaces/{workspaceId}/clients": {
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/me": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List clients in workspace */
-        get: operations["ClientsController_listWorkspaceClients"];
-        put?: never;
-        /** Create a workspace client record */
-        post: operations["ClientsController_createClient"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/clients/{clientId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get workspace client details with contacts and project history */
-        get: operations["ClientsController_getClient"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Update client profile, status, or internal notes */
-        patch: operations["ClientsController_updateClient"];
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/clients/{clientId}/archive": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Archive client and suspend active portal access */
-        post: operations["ClientsController_archiveClient"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/clients/{clientId}/contacts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Add a contact representative to a client */
-        post: operations["ClientsController_addContact"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/clients/{clientId}/contacts/{contactId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Remove/revoke a contact representative */
-        delete: operations["ClientsController_removeContact"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/clients": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List clients, invitations, and client approvals on a project */
-        get: operations["ClientsController_listProjectClients"];
+        /** The caller's own tracking status, active policy, disclosure and last reading */
+        get: operations["LocationIntelController_me"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3607,135 +4887,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{projectId}/clients/attach": {
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/me/history": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
-        put?: never;
-        /** Attach an existing workspace client to a project */
-        post: operations["ClientsController_attachClient"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/clients/invite": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Create and invite a new external client to a project */
-        post: operations["ClientsController_inviteNewClient"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/clients/{projectClientId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Remove/revoke client access from project */
-        delete: operations["ClientsController_removeProjectClient"];
-        options?: never;
-        head?: never;
-        /** Update client role, permissions, or status on project */
-        patch: operations["ClientsController_updateProjectClient"];
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/client-invitations/{invitationId}/resend": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Resend project client invitation and rotate token */
-        post: operations["ClientsController_resendClientInvitation"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/client-invitations/{invitationId}/revoke": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Revoke a pending project client invitation */
-        post: operations["ClientsController_revokeClientInvitation"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/client-approvals": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Request client feedback or approval on task, milestone, or deliverable */
-        post: operations["ClientsController_requestClientApproval"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/client-approvals/{approvalId}/resubmit": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Resubmit deliverable after client change requests */
-        post: operations["ClientsController_resubmitClientApproval"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/client-invitations/token/{token}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Verify client invitation token and preview project details */
-        get: operations["ClientsController_verifyClientInvitationToken"];
+        /** The caller's own recorded history (readings, stops, journeys, missing segments, visits) */
+        get: operations["LocationIntelController_myHistory"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3744,7 +4904,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/client-invitations/token/{token}/accept": {
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/me/points": {
         parameters: {
             query?: never;
             header?: never;
@@ -3753,24 +4913,145 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Accept project client invitation after OTP authentication */
-        post: operations["ClientsController_acceptClientInvitation"];
+        /** Upload buffered readings from the caller’s device (batch, idempotent per clientPointId) */
+        post: operations["LocationIntelController_ingest"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/client-portal/projects": {
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/me/device-status": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List projects accessible to the authenticated external client */
-        get: operations["ClientsController_listPortalProjects"];
+        get?: never;
         put?: never;
+        /** Report why the device cannot record (permission revoked, services off, ...) */
+        post: operations["LocationIntelController_deviceStatus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/me/consent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Agree to (or withdraw from) the current tracking disclosure */
+        post: operations["LocationIntelController_consent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/me/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pause tracking (when the workspace allows it); managers see the pause */
+        post: operations["LocationIntelController_pause"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/me/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resume tracking */
+        post: operations["LocationIntelController_resume"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/me/gaps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's explanations for missing location data */
+        get: operations["LocationIntelController_myGaps"];
+        put?: never;
+        /** Explain a stretch without location data (GPS unavailable, phone off, ...) */
+        post: operations["LocationIntelController_reportGap"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/me/attendance/check-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Attendance check-in with the device location (attendance rules apply) */
+        post: operations["LocationIntelController_attendanceIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/me/attendance/check-out": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Attendance check-out with the device location */
+        post: operations["LocationIntelController_attendanceOut"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Module state, workspace settings and map provider */
+        get: operations["LocationIntelController_getConfig"];
+        /** Change workspace settings or turn the module on/off (location_intel.settings_manage) */
+        put: operations["LocationIntelController_updateConfig"];
         post?: never;
         delete?: never;
         options?: never;
@@ -3778,109 +5059,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/client-portal/projects/{projectId}": {
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/policies": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Load permission-filtered Client Portal workspace for a project */
-        get: operations["ClientsController_getPortalProject"];
+        get: operations["LocationIntelController_listPolicies"];
         put?: never;
-        post?: never;
+        post: operations["LocationIntelController_createPolicy"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/client-portal/projects/{projectId}/task-requests": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Submit a task request from the Client Portal when permitted */
-        post: operations["ClientsController_submitTaskRequest"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/client-portal/projects/{projectId}/comments": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post a client-visible discussion comment from Client Portal */
-        post: operations["ClientsController_postPortalComment"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/client-portal/projects/{projectId}/files": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Upload a requested file from Client Portal */
-        post: operations["ClientsController_uploadPortalFile"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/client-portal/projects/{projectId}/files/{fileId}/download": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Download a client-visible shared project/task file */
-        get: operations["ClientsController_downloadPortalFile"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/client-portal/projects/{projectId}/approvals/{approvalId}/decide": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Approve, reject, or request changes on a deliverable from Client Portal */
-        post: operations["ClientsController_decideApproval"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/client-portal/projects/{projectId}/preferences": {
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/policies/{policyId}": {
         parameters: {
             query?: never;
             header?: never;
@@ -3893,325 +5088,26 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Update client notification preferences for a project */
-        patch: operations["ClientsController_updatePortalPreferences"];
+        patch: operations["LocationIntelController_updatePolicy"];
         trace?: never;
     };
-    "/api/v1/client-portal/notifications": {
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/places": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List client portal project notifications */
-        get: operations["ClientsController_listPortalNotifications"];
+        get: operations["LocationIntelController_listPlaces"];
         put?: never;
-        post?: never;
+        post: operations["LocationIntelController_createPlace"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/client-portal/profile": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get authenticated client profile */
-        get: operations["ClientsController_getPortalProfile"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Update authenticated client profile */
-        patch: operations["ClientsController_updatePortalProfile"];
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/custom-fields": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List custom fields available in workspace with scope and archive filters */
-        get: operations["CustomFieldsController_listCustomFields"];
-        put?: never;
-        /** Create custom field definition (Text, Number, Currency, Date, Select, User, Client, Formula, etc.) */
-        post: operations["CustomFieldsController_createCustomField"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/custom-fields/context": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** What this person may do with custom fields, and how many tasks answer each field */
-        get: operations["CustomFieldsController_managementContext"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/custom-fields/applicable": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Fields of the task form for a project, departments and task type, with their starting values */
-        get: operations["CustomFieldsController_applicableFields"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/custom-fields/order": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Reorder custom fields */
-        put: operations["CustomFieldsController_reorderCustomFields"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/custom-fields/{fieldId}/duplicate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Duplicate a custom field without its answers */
-        post: operations["CustomFieldsController_duplicateCustomField"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/tasks/{taskId}/custom-field-form": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Custom fields that apply to a task with answers, and earlier answers of fields that no longer apply */
-        get: operations["CustomFieldsController_getTaskFieldForm"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/tasks/{taskId}/custom-fields": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List custom field definitions and values for a task */
-        get: operations["CustomFieldsController_getTaskFieldValues"];
-        /** Save several custom field answers of a task together */
-        put: operations["CustomFieldsController_setTaskFieldValues"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/custom-fields/{fieldId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Delete a custom field that no task has answered */
-        delete: operations["CustomFieldsController_deleteCustomField"];
-        options?: never;
-        head?: never;
-        /** Update custom field definition */
-        patch: operations["CustomFieldsController_updateCustomField"];
-        trace?: never;
-    };
-    "/api/v1/custom-fields/{fieldId}/archive": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Archive custom field safely preserving historical task values */
-        post: operations["CustomFieldsController_archiveCustomField"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/custom-fields/{fieldId}/restore": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Restore archived custom field along with all historical values */
-        post: operations["CustomFieldsController_restoreCustomField"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/tasks/{taskId}/custom-fields/{fieldId}/value": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Set or update custom field value on a task */
-        post: operations["CustomFieldsController_setTaskFieldValue"];
-        /** Remove custom field value from a task */
-        delete: operations["CustomFieldsController_deleteTaskFieldValue"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/projects": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List all accessible Projects in Workspace with filters and sorting */
-        get: operations["ProjectsController_listProjects"];
-        put?: never;
-        /** Create a new Project in Workspace */
-        post: operations["ProjectsController_createProject"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/projects/summary": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get workspace project summary card metrics */
-        get: operations["ProjectsController_getWorkspaceProjectSummary"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/project-templates": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List project templates in workspace */
-        get: operations["ProjectsController_listTemplates"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/permission-matrix": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Retrieve canonical project role permission matrix */
-        get: operations["ProjectsController_getPermissionMatrix"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Retrieve Project details with groups, milestones, members, and departments */
-        get: operations["ProjectsController_getProject"];
-        put?: never;
-        post?: never;
-        /** Soft delete a Project */
-        delete: operations["ProjectsController_deleteProject"];
-        options?: never;
-        head?: never;
-        /** Update Project settings, status, dates, or visibility */
-        patch: operations["ProjectsController_updateProject"];
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/access": {
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/places/{placeId}": {
         parameters: {
             query?: never;
             header?: never;
@@ -4224,19 +5120,18 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Update Project visibility and restricted access roles */
-        patch: operations["ProjectsController_updateProjectAccess"];
+        patch: operations["LocationIntelController_updatePlace"];
         trace?: never;
     };
-    "/api/v1/projects/{projectId}/overview": {
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/live": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get Project Overview dashboard metrics and charts */
-        get: operations["ProjectsController_getProjectOverview"];
+        /** Current / last-known location of people in the caller’s scope */
+        get: operations["LocationIntelController_live"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4245,15 +5140,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{projectId}/workload": {
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/people/{userId}/history": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get Project resource workload and capacity across workspace */
-        get: operations["ProjectsController_getProjectWorkload"];
+        /** Travel history of one person in scope (access is audited) */
+        get: operations["LocationIntelController_history"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4262,58 +5157,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{projectId}/reports": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Project reports and optional CSV export */
-        get: operations["ProjectsController_getProjectReports"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/activity": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Project activity and audit history */
-        get: operations["ProjectsController_listActivity"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/export": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Export complete Project JSON data (tasks, milestones, comments, files, activity) */
-        get: operations["ProjectsController_exportProjectData"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/bookmark": {
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/people/{userId}/erase": {
         parameters: {
             query?: never;
             header?: never;
@@ -4322,41 +5166,22 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Bookmark / favorite a Project for the current user */
-        post: operations["ProjectsController_bookmarkProject"];
-        /** Remove Project bookmark */
-        delete: operations["ProjectsController_unbookmarkProject"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/progress/manual": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Manually update Project progress percentage and health status */
-        post: operations["ProjectsController_updateManualProgress"];
+        /** Erase all recorded location data of one person (settings_manage, audited) */
+        post: operations["LocationIntelController_erase"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{projectId}/progress/history": {
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/dashboard": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get Project progress update history */
-        get: operations["ProjectsController_getProgressHistory"];
+        get: operations["LocationIntelController_dashboard"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4365,15 +5190,14 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{projectId}/eligible-assignees": {
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/heatmap": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List eligible employees and departments according to Project task assignment rules */
-        get: operations["ProjectsController_getEligibleAssignees"];
+        get: operations["LocationIntelController_heatmap"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4382,33 +5206,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{projectId}/notification-preferences": {
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/reports/export": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get per-user notification preferences for this Project */
-        get: operations["ProjectsController_getNotificationPreferences"];
-        put?: never;
-        /** Save per-user notification preferences for this Project */
-        post: operations["ProjectsController_updateNotificationPreferences"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/impact": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get impact summary before deleting a project */
-        get: operations["ProjectsController_getDeleteImpact"];
+        /** Download a location report as CSV or PDF (audited) */
+        get: operations["LocationIntelController_export"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4417,93 +5223,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{projectId}/archive": {
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/gaps": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["LocationIntelController_listGaps"];
         put?: never;
-        /** Archive a Project */
-        post: operations["ProjectsController_archiveProject"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{projectId}/restore": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Restore an Archived Project */
-        post: operations["ProjectsController_restoreProject"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/duplicate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Duplicate Project structure and selected components */
-        post: operations["ProjectsController_duplicateProject"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/templates": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Save Project structure as reusable Template */
-        post: operations["ProjectsController_saveAsTemplate"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/members": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Project members with direct/inherited status and workload */
-        get: operations["ProjectsController_listMembers"];
-        put?: never;
-        /** Add single or multiple Project members */
-        post: operations["ProjectsController_addMembers"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/members/{userId}/role": {
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/gaps/{gapId}": {
         parameters: {
             query?: never;
             header?: never;
@@ -4516,53 +5252,18 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Update a Project member role */
-        patch: operations["ProjectsController_updateMemberRole"];
+        patch: operations["LocationIntelController_reviewGap"];
         trace?: never;
     };
-    "/api/v1/projects/{projectId}/members/{userId}/permissions": {
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/geocode": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Update configurable action-level permissions for a Project member */
-        patch: operations["ProjectsController_updateMemberPermissions"];
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/members/{userId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Remove a Project member with optional task reassignment */
-        delete: operations["ProjectsController_removeMember"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/members/history": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Project member participation history */
-        get: operations["ProjectsController_getMemberHistory"];
+        /** Address for a point (cached; provider set by the platform) */
+        get: operations["LocationIntelController_geocode"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4571,191 +5272,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{projectId}/departments": {
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/map-config": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List departments assigned to a Project */
-        get: operations["ProjectsController_listDepartments"];
-        put?: never;
-        /** Assign one or more departments to a Project */
-        post: operations["ProjectsController_assignDepartments"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/departments/{departmentId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Remove a department from a Project and recalculate inherited access */
-        delete: operations["ProjectsController_removeDepartment"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/task-groups": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List customizable Task Groups/Sections in a Project */
-        get: operations["ProjectsController_listTaskGroups"];
-        put?: never;
-        /** Create a Task Group/Section in a Project */
-        post: operations["ProjectsController_createTaskGroup"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/task-groups/reorder": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Reorder Task Groups/Sections */
-        post: operations["ProjectsController_reorderTaskGroups"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/task-groups/{groupId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Safely delete a Task Group without deleting tasks */
-        delete: operations["ProjectsController_deleteTaskGroup"];
-        options?: never;
-        head?: never;
-        /** Update a Task Group/Section */
-        patch: operations["ProjectsController_updateTaskGroup"];
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/milestones": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Project milestones with task progress */
-        get: operations["ProjectsController_listMilestones"];
-        put?: never;
-        /** Create a Project milestone */
-        post: operations["ProjectsController_createMilestone"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/milestones/reorder": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Reorder Project milestones */
-        post: operations["ProjectsController_reorderMilestones"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/milestones/{milestoneId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Delete a Project milestone preserving tasks */
-        delete: operations["ProjectsController_deleteMilestone"];
-        options?: never;
-        head?: never;
-        /** Update or complete a Project milestone */
-        patch: operations["ProjectsController_updateMilestone"];
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/milestones/{milestoneId}/tasks": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Assign tasks to a milestone */
-        post: operations["ProjectsController_assignTasksToMilestone"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/files": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List all Project files and connected Task attachments */
-        get: operations["ProjectsController_listFiles"];
-        put?: never;
-        /** Upload a file attachment to a Project */
-        post: operations["ProjectsController_uploadFile"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/files/{fileId}/download": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Authorized download of a Project file attachment */
-        get: operations["ProjectsController_downloadFile"];
+        /** Map provider for this workspace; the Google browser key only when Google is the map (never server or mobile keys) */
+        get: operations["LocationIntelController_mapConfig"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4764,210 +5289,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{projectId}/files/{fileId}": {
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/places/google/autocomplete": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Remove a Project file attachment */
-        delete: operations["ProjectsController_deleteFile"];
-        options?: never;
-        head?: never;
-        /** Update file category, description, visibility, or client sharing */
-        patch: operations["ProjectsController_updateFileMetadata"];
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/files/{fileId}/versions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Upload a new file version preserving version history */
-        post: operations["ProjectsController_uploadFileVersion"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/milestones/{milestoneId}/dependencies": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Add a dependency between milestones */
-        post: operations["ProjectsController_addMilestoneDependency"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/milestones/{milestoneId}/dependencies/{dependsOnMilestoneId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Remove a milestone dependency */
-        delete: operations["ProjectsController_removeMilestoneDependency"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/comments": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Project discussions (with search, replies, reactions, unread tracking) */
-        get: operations["ProjectsController_listProjectComments"];
-        put?: never;
-        /** Create a Project discussion comment or reply */
-        post: operations["ProjectsController_createProjectComment"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/comments/{commentId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Delete a Project comment */
-        delete: operations["ProjectsController_deleteProjectComment"];
-        options?: never;
-        head?: never;
-        /** Edit a Project comment or visibility */
-        patch: operations["ProjectsController_updateProjectComment"];
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/comments/{commentId}/reactions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Toggle reaction emoji on a Project comment */
-        post: operations["ProjectsController_toggleProjectCommentReaction"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/comments/{commentId}/pin": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Toggle pin state on a Project comment */
-        post: operations["ProjectsController_togglePinProjectComment"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/comments/mark-read": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Mark Project comments as read for current user */
-        post: operations["ProjectsController_markProjectCommentsRead"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/task-statuses": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List workspace task statuses (seeds defaults if not initialized) */
-        get: operations["TaskStatusesController_listStatuses"];
-        put?: never;
-        /** Create custom task status with semantic category */
-        post: operations["TaskStatusesController_createStatus"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/task-statuses/{statusId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Delete custom task status and optionally reassign existing tasks */
-        delete: operations["TaskStatusesController_deleteStatus"];
-        options?: never;
-        head?: never;
-        /** Update custom task status details */
-        patch: operations["TaskStatusesController_updateStatus"];
-        trace?: never;
-    };
-    "/api/v1/me/context": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Authenticated User Complete Context
-         * @description Returns active context, personal workspace, accessible organizations, accessible workspaces, module access, favorites/recent states, permissions, and pending invitations for workspace switching.
-         */
-        get: operations["UserContextController_getContext"];
+        /** Google place suggestions (server-proxied; only when Google is the workspace map) */
+        get: operations["LocationIntelController_googleAutocomplete"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4976,7 +5306,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/me/context/switch-workspace": {
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/places/google/details": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Name, address and position of one Google place (server-proxied) */
+        get: operations["LocationIntelController_googleDetails"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/location-intelligence/people/{userId}/estimated-routes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Labelled estimated road routes across missing segments (display only, never in totals) */
+        get: operations["LocationIntelController_estimatedRoutes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{taskId}/location-intelligence/visits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Tracked presence of assignees at the task site (arrival, departure, duration) */
+        get: operations["TaskLocationIntelController_visits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/location-intelligence/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["PlatformLocationIntelController_getConfig"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/location-intelligence/availability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["PlatformLocationIntelController_availability"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/location-intelligence/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["PlatformLocationIntelController_providers"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/location-intelligence/providers/test-geocoding": {
         parameters: {
             query?: never;
             header?: never;
@@ -4985,15 +5414,30 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Switch Active Workspace and Persist Preference */
-        post: operations["UserContextController_switchWorkspace"];
+        post: operations["PlatformLocationIntelController_testGeocoding"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/me/workspaces/{workspaceId}/preference": {
+    "/api/v1/platform/location-intelligence/workspaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["PlatformLocationIntelController_workspaces"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/location-intelligence/workspaces/{workspaceId}": {
         parameters: {
             query?: never;
             header?: never;
@@ -5001,8 +5445,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Toggle Favorite, Pinned, or Order Preference for Workspace */
-        put: operations["UserContextController_updateWorkspacePreference"];
+        put: operations["PlatformLocationIntelController_setWorkspace"];
         post?: never;
         delete?: never;
         options?: never;
@@ -5010,32 +5453,14 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/me/workspaces/reorder": {
+    "/api/v1/platform/location-intelligence/usage": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
-        /** Reorder Workspaces in Switcher */
-        put: operations["UserContextController_reorderWorkspaces"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/me/my-work": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Authenticated User Assigned Tasks Across Authorized Workspaces */
-        get: operations["UserContextController_getGlobalMyWork"];
+        get: operations["PlatformLocationIntelController_usage"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5044,112 +5469,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/me/organizations": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Accessible Organizations for Current User */
-        get: operations["UserContextController_getOrganizations"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/me/workspaces": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Accessible Workspaces for Current User */
-        get: operations["UserContextController_getWorkspaces"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/me/dashboards/resolve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Resolve authorized dashboards and active perspective for workspace */
-        get: operations["UserContextController_resolveDashboards"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/me/invitations": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Pending Invitations for Current User Verified Phone or Email */
-        get: operations["UserContextController_getPendingInvitations"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{projectId}/folders": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List all Folders in a Project */
-        get: operations["FoldersController_listFolders"];
-        put?: never;
-        /** Create a new Folder in a Project */
-        post: operations["FoldersController_createFolder"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/folders/{folderId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Folder details with subfolders and lists */
-        get: operations["FoldersController_getFolder"];
-        put?: never;
-        post?: never;
-        /** Soft delete a Folder and its child lists */
-        delete: operations["FoldersController_deleteFolder"];
-        options?: never;
-        head?: never;
-        /** Update Folder metadata, icon, color or status */
-        patch: operations["FoldersController_updateFolder"];
-        trace?: never;
-    };
-    "/api/v1/folders/{folderId}/move": {
+    "/api/v1/platform/location-intelligence/providers/test-google": {
         parameters: {
             query?: never;
             header?: never;
@@ -5158,69 +5478,14 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Move Folder to another parent folder or project with cycle detection */
-        post: operations["FoldersController_moveFolder"];
+        post: operations["PlatformLocationIntelController_testGoogle"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{projectId}/task-lists": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List all Task Lists in a Project */
-        get: operations["TaskListsController_listTaskLists"];
-        put?: never;
-        /** Create a new Task List in a Project */
-        post: operations["TaskListsController_createTaskList"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/inbox": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get or initialize personal Quick Capture Inbox */
-        get: operations["TaskListsController_getOrCreateInbox"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/task-lists/{taskListId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Task List details */
-        get: operations["TaskListsController_getTaskList"];
-        put?: never;
-        post?: never;
-        /** Soft delete Task List and its tasks */
-        delete: operations["TaskListsController_deleteTaskList"];
-        options?: never;
-        head?: never;
-        /** Update Task List name, description or default settings */
-        patch: operations["TaskListsController_updateTaskList"];
-        trace?: never;
-    };
-    "/api/v1/task-lists/{taskListId}/move": {
+    "/api/v1/platform/location-intelligence/retention/run": {
         parameters: {
             query?: never;
             header?: never;
@@ -5229,25 +5494,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Move Task List to another project or folder */
-        post: operations["TaskListsController_moveTaskList"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/task-lists/{taskListId}/reorder": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Reorder Task List using float indexing */
-        post: operations["TaskListsController_reorderTaskList"];
+        post: operations["PlatformLocationIntelController_runRetention"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6357,6 +6604,839 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/task-statuses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List workspace task statuses (seeds defaults if not initialized) */
+        get: operations["TaskStatusesController_listStatuses"];
+        put?: never;
+        /** Create custom task status with semantic category */
+        post: operations["TaskStatusesController_createStatus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/task-statuses/{statusId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete custom task status and optionally reassign existing tasks */
+        delete: operations["TaskStatusesController_deleteStatus"];
+        options?: never;
+        head?: never;
+        /** Update custom task status details */
+        patch: operations["TaskStatusesController_updateStatus"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List all accessible Projects in Workspace with filters and sorting */
+        get: operations["ProjectsController_listProjects"];
+        put?: never;
+        /** Create a new Project in Workspace */
+        post: operations["ProjectsController_createProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/projects/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get workspace project summary card metrics */
+        get: operations["ProjectsController_getWorkspaceProjectSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/project-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List project templates in workspace */
+        get: operations["ProjectsController_listTemplates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/permission-matrix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Retrieve canonical project role permission matrix */
+        get: operations["ProjectsController_getPermissionMatrix"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Retrieve Project details with groups, milestones, members, and departments */
+        get: operations["ProjectsController_getProject"];
+        put?: never;
+        post?: never;
+        /** Soft delete a Project */
+        delete: operations["ProjectsController_deleteProject"];
+        options?: never;
+        head?: never;
+        /** Update Project settings, status, dates, or visibility */
+        patch: operations["ProjectsController_updateProject"];
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Project visibility and restricted access roles */
+        patch: operations["ProjectsController_updateProjectAccess"];
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project Overview dashboard metrics and charts */
+        get: operations["ProjectsController_getProjectOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/workload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project resource workload and capacity across workspace */
+        get: operations["ProjectsController_getProjectWorkload"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project reports and optional CSV export */
+        get: operations["ProjectsController_getProjectReports"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project activity and audit history */
+        get: operations["ProjectsController_listActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export complete Project JSON data (tasks, milestones, comments, files, activity) */
+        get: operations["ProjectsController_exportProjectData"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/bookmark": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Bookmark / favorite a Project for the current user */
+        post: operations["ProjectsController_bookmarkProject"];
+        /** Remove Project bookmark */
+        delete: operations["ProjectsController_unbookmarkProject"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/progress/manual": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Manually update Project progress percentage and health status */
+        post: operations["ProjectsController_updateManualProgress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/progress/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project progress update history */
+        get: operations["ProjectsController_getProgressHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/eligible-assignees": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List eligible employees and departments according to Project task assignment rules */
+        get: operations["ProjectsController_getEligibleAssignees"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/notification-preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get per-user notification preferences for this Project */
+        get: operations["ProjectsController_getNotificationPreferences"];
+        put?: never;
+        /** Save per-user notification preferences for this Project */
+        post: operations["ProjectsController_updateNotificationPreferences"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get impact summary before deleting a project */
+        get: operations["ProjectsController_getDeleteImpact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Archive a Project */
+        post: operations["ProjectsController_archiveProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore an Archived Project */
+        post: operations["ProjectsController_restoreProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/duplicate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Duplicate Project structure and selected components */
+        post: operations["ProjectsController_duplicateProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save Project structure as reusable Template */
+        post: operations["ProjectsController_saveAsTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Project members with direct/inherited status and workload */
+        get: operations["ProjectsController_listMembers"];
+        put?: never;
+        /** Add single or multiple Project members */
+        post: operations["ProjectsController_addMembers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/members/{userId}/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update a Project member role */
+        patch: operations["ProjectsController_updateMemberRole"];
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/members/{userId}/permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update configurable action-level permissions for a Project member */
+        patch: operations["ProjectsController_updateMemberPermissions"];
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/members/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a Project member with optional task reassignment */
+        delete: operations["ProjectsController_removeMember"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/members/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project member participation history */
+        get: operations["ProjectsController_getMemberHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/departments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List departments assigned to a Project */
+        get: operations["ProjectsController_listDepartments"];
+        put?: never;
+        /** Assign one or more departments to a Project */
+        post: operations["ProjectsController_assignDepartments"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/departments/{departmentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a department from a Project and recalculate inherited access */
+        delete: operations["ProjectsController_removeDepartment"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/task-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List customizable Task Groups/Sections in a Project */
+        get: operations["ProjectsController_listTaskGroups"];
+        put?: never;
+        /** Create a Task Group/Section in a Project */
+        post: operations["ProjectsController_createTaskGroup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/task-groups/reorder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reorder Task Groups/Sections */
+        post: operations["ProjectsController_reorderTaskGroups"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/task-groups/{groupId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Safely delete a Task Group without deleting tasks */
+        delete: operations["ProjectsController_deleteTaskGroup"];
+        options?: never;
+        head?: never;
+        /** Update a Task Group/Section */
+        patch: operations["ProjectsController_updateTaskGroup"];
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/milestones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Project milestones with task progress */
+        get: operations["ProjectsController_listMilestones"];
+        put?: never;
+        /** Create a Project milestone */
+        post: operations["ProjectsController_createMilestone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/milestones/reorder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reorder Project milestones */
+        post: operations["ProjectsController_reorderMilestones"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/milestones/{milestoneId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a Project milestone preserving tasks */
+        delete: operations["ProjectsController_deleteMilestone"];
+        options?: never;
+        head?: never;
+        /** Update or complete a Project milestone */
+        patch: operations["ProjectsController_updateMilestone"];
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/milestones/{milestoneId}/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Assign tasks to a milestone */
+        post: operations["ProjectsController_assignTasksToMilestone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List all Project files and connected Task attachments */
+        get: operations["ProjectsController_listFiles"];
+        put?: never;
+        /** Upload a file attachment to a Project */
+        post: operations["ProjectsController_uploadFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/files/{fileId}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Authorized download of a Project file attachment */
+        get: operations["ProjectsController_downloadFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/files/{fileId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a Project file attachment */
+        delete: operations["ProjectsController_deleteFile"];
+        options?: never;
+        head?: never;
+        /** Update file category, description, visibility, or client sharing */
+        patch: operations["ProjectsController_updateFileMetadata"];
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/files/{fileId}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload a new file version preserving version history */
+        post: operations["ProjectsController_uploadFileVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/milestones/{milestoneId}/dependencies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a dependency between milestones */
+        post: operations["ProjectsController_addMilestoneDependency"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/milestones/{milestoneId}/dependencies/{dependsOnMilestoneId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a milestone dependency */
+        delete: operations["ProjectsController_removeMilestoneDependency"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Project discussions (with search, replies, reactions, unread tracking) */
+        get: operations["ProjectsController_listProjectComments"];
+        put?: never;
+        /** Create a Project discussion comment or reply */
+        post: operations["ProjectsController_createProjectComment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/comments/{commentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a Project comment */
+        delete: operations["ProjectsController_deleteProjectComment"];
+        options?: never;
+        head?: never;
+        /** Edit a Project comment or visibility */
+        patch: operations["ProjectsController_updateProjectComment"];
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/comments/{commentId}/reactions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Toggle reaction emoji on a Project comment */
+        post: operations["ProjectsController_toggleProjectCommentReaction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/comments/{commentId}/pin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Toggle pin state on a Project comment */
+        post: operations["ProjectsController_togglePinProjectComment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/comments/mark-read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark Project comments as read for current user */
+        post: operations["ProjectsController_markProjectCommentsRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspaceId}/departments": {
         parameters: {
             query?: never;
@@ -6559,6 +7639,94 @@ export interface paths {
         get: operations["DepartmentsController_getDepartmentActivity"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/task-lists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List all Task Lists in a Project */
+        get: operations["TaskListsController_listTaskLists"];
+        put?: never;
+        /** Create a new Task List in a Project */
+        post: operations["TaskListsController_createTaskList"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get or initialize personal Quick Capture Inbox */
+        get: operations["TaskListsController_getOrCreateInbox"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/task-lists/{taskListId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Task List details */
+        get: operations["TaskListsController_getTaskList"];
+        put?: never;
+        post?: never;
+        /** Soft delete Task List and its tasks */
+        delete: operations["TaskListsController_deleteTaskList"];
+        options?: never;
+        head?: never;
+        /** Update Task List name, description or default settings */
+        patch: operations["TaskListsController_updateTaskList"];
+        trace?: never;
+    };
+    "/api/v1/task-lists/{taskListId}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move Task List to another project or folder */
+        post: operations["TaskListsController_moveTaskList"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/task-lists/{taskListId}/reorder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reorder Task List using float indexing */
+        post: operations["TaskListsController_reorderTaskList"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7653,6 +8821,197 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/custom-fields": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List custom fields available in workspace with scope and archive filters */
+        get: operations["CustomFieldsController_listCustomFields"];
+        put?: never;
+        /** Create custom field definition (Text, Number, Currency, Date, Select, User, Client, Formula, etc.) */
+        post: operations["CustomFieldsController_createCustomField"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/custom-fields/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What this person may do with custom fields, and how many tasks answer each field */
+        get: operations["CustomFieldsController_managementContext"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/custom-fields/applicable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Fields of the task form for a project, departments and task type, with their starting values */
+        get: operations["CustomFieldsController_applicableFields"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/custom-fields/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Reorder custom fields */
+        put: operations["CustomFieldsController_reorderCustomFields"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/custom-fields/{fieldId}/duplicate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Duplicate a custom field without its answers */
+        post: operations["CustomFieldsController_duplicateCustomField"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{taskId}/custom-field-form": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Custom fields that apply to a task with answers, and earlier answers of fields that no longer apply */
+        get: operations["CustomFieldsController_getTaskFieldForm"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{taskId}/custom-fields": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List custom field definitions and values for a task */
+        get: operations["CustomFieldsController_getTaskFieldValues"];
+        /** Save several custom field answers of a task together */
+        put: operations["CustomFieldsController_setTaskFieldValues"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/custom-fields/{fieldId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a custom field that no task has answered */
+        delete: operations["CustomFieldsController_deleteCustomField"];
+        options?: never;
+        head?: never;
+        /** Update custom field definition */
+        patch: operations["CustomFieldsController_updateCustomField"];
+        trace?: never;
+    };
+    "/api/v1/custom-fields/{fieldId}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Archive custom field safely preserving historical task values */
+        post: operations["CustomFieldsController_archiveCustomField"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/custom-fields/{fieldId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore archived custom field along with all historical values */
+        post: operations["CustomFieldsController_restoreCustomField"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{taskId}/custom-fields/{fieldId}/value": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Set or update custom field value on a task */
+        post: operations["CustomFieldsController_setTaskFieldValue"];
+        /** Remove custom field value from a task */
+        delete: operations["CustomFieldsController_deleteTaskFieldValue"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspaceId}/labels": {
         parameters: {
             query?: never;
@@ -7830,6 +9189,435 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/clients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List clients in workspace */
+        get: operations["ClientsController_listWorkspaceClients"];
+        put?: never;
+        /** Create a workspace client record */
+        post: operations["ClientsController_createClient"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/clients/{clientId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get workspace client details with contacts and project history */
+        get: operations["ClientsController_getClient"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update client profile, status, or internal notes */
+        patch: operations["ClientsController_updateClient"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/clients/{clientId}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Archive client and suspend active portal access */
+        post: operations["ClientsController_archiveClient"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/clients/{clientId}/contacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a contact representative to a client */
+        post: operations["ClientsController_addContact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/clients/{clientId}/contacts/{contactId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove/revoke a contact representative */
+        delete: operations["ClientsController_removeContact"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/clients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List clients, invitations, and client approvals on a project */
+        get: operations["ClientsController_listProjectClients"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/clients/attach": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Attach an existing workspace client to a project */
+        post: operations["ClientsController_attachClient"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/clients/invite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create and invite a new external client to a project */
+        post: operations["ClientsController_inviteNewClient"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/clients/{projectClientId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove/revoke client access from project */
+        delete: operations["ClientsController_removeProjectClient"];
+        options?: never;
+        head?: never;
+        /** Update client role, permissions, or status on project */
+        patch: operations["ClientsController_updateProjectClient"];
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/client-invitations/{invitationId}/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resend project client invitation and rotate token */
+        post: operations["ClientsController_resendClientInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/client-invitations/{invitationId}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke a pending project client invitation */
+        post: operations["ClientsController_revokeClientInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/client-approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Request client feedback or approval on task, milestone, or deliverable */
+        post: operations["ClientsController_requestClientApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/client-approvals/{approvalId}/resubmit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resubmit deliverable after client change requests */
+        post: operations["ClientsController_resubmitClientApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/client-invitations/token/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Verify client invitation token and preview project details */
+        get: operations["ClientsController_verifyClientInvitationToken"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/client-invitations/token/{token}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept project client invitation after OTP authentication */
+        post: operations["ClientsController_acceptClientInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/client-portal/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List projects accessible to the authenticated external client */
+        get: operations["ClientsController_listPortalProjects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/client-portal/projects/{projectId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Load permission-filtered Client Portal workspace for a project */
+        get: operations["ClientsController_getPortalProject"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/client-portal/projects/{projectId}/task-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit a task request from the Client Portal when permitted */
+        post: operations["ClientsController_submitTaskRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/client-portal/projects/{projectId}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post a client-visible discussion comment from Client Portal */
+        post: operations["ClientsController_postPortalComment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/client-portal/projects/{projectId}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload a requested file from Client Portal */
+        post: operations["ClientsController_uploadPortalFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/client-portal/projects/{projectId}/files/{fileId}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download a client-visible shared project/task file */
+        get: operations["ClientsController_downloadPortalFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/client-portal/projects/{projectId}/approvals/{approvalId}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve, reject, or request changes on a deliverable from Client Portal */
+        post: operations["ClientsController_decideApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/client-portal/projects/{projectId}/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update client notification preferences for a project */
+        patch: operations["ClientsController_updatePortalPreferences"];
+        trace?: never;
+    };
+    "/api/v1/client-portal/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List client portal project notifications */
+        get: operations["ClientsController_listPortalNotifications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/client-portal/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get authenticated client profile */
+        get: operations["ClientsController_getPortalProfile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update authenticated client profile */
+        patch: operations["ClientsController_updatePortalProfile"];
         trace?: never;
     };
     "/api/v1/time-tracking/start": {
@@ -9897,6 +11685,216 @@ export interface paths {
         /** Change, publish or archive a global template */
         put: operations["PlatformAutomationController_updateTemplate"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Authenticated User Complete Context
+         * @description Returns active context, personal workspace, accessible organizations, accessible workspaces, module access, favorites/recent states, permissions, and pending invitations for workspace switching.
+         */
+        get: operations["UserContextController_getContext"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/context/switch-workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Switch Active Workspace and Persist Preference */
+        post: operations["UserContextController_switchWorkspace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/workspaces/{workspaceId}/preference": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Toggle Favorite, Pinned, or Order Preference for Workspace */
+        put: operations["UserContextController_updateWorkspacePreference"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/workspaces/reorder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Reorder Workspaces in Switcher */
+        put: operations["UserContextController_reorderWorkspaces"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/my-work": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Authenticated User Assigned Tasks Across Authorized Workspaces */
+        get: operations["UserContextController_getGlobalMyWork"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/organizations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Accessible Organizations for Current User */
+        get: operations["UserContextController_getOrganizations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/workspaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Accessible Workspaces for Current User */
+        get: operations["UserContextController_getWorkspaces"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/dashboards/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Resolve authorized dashboards and active perspective for workspace */
+        get: operations["UserContextController_resolveDashboards"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Pending Invitations for Current User Verified Phone or Email */
+        get: operations["UserContextController_getPendingInvitations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List all Folders in a Project */
+        get: operations["FoldersController_listFolders"];
+        put?: never;
+        /** Create a new Folder in a Project */
+        post: operations["FoldersController_createFolder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/folders/{folderId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Folder details with subfolders and lists */
+        get: operations["FoldersController_getFolder"];
+        put?: never;
+        post?: never;
+        /** Soft delete a Folder and its child lists */
+        delete: operations["FoldersController_deleteFolder"];
+        options?: never;
+        head?: never;
+        /** Update Folder metadata, icon, color or status */
+        patch: operations["FoldersController_updateFolder"];
+        trace?: never;
+    };
+    "/api/v1/folders/{folderId}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move Folder to another parent folder or project with cycle detection */
+        post: operations["FoldersController_moveFolder"];
         delete?: never;
         options?: never;
         head?: never;
@@ -13012,6 +15010,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/hrms/leave/conflicts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Detect and list leave vs attendance punch, holiday, weekly-off, and WFH/OD overlaps */
+        get: operations["HrmsController_listLeaveAttendanceConflicts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/leave/conflicts/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve, waive, or re-reconcile a detected leave vs attendance overlap conflict */
+        post: operations["HrmsController_resolveLeaveAttendanceConflict"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/leave/comp-off/ledger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Comp-Off FIFO expiry lots, upcoming expirations, and audit ledger */
+        get: operations["HrmsController_getCompOffLedger"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/leave/comp-off/sweep-expiry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run idempotent FIFO Comp-Off expiration sweep across expired credit lots */
+        post: operations["HrmsController_sweepCompOffExpiry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/leave/comp-off/adjust": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Authorized credit, revocation, or expiration adjustment on employee Comp-Off ledger */
+        post: operations["HrmsController_adjustCompOffLedger"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspaceId}/hrms/leave/calendar": {
         parameters: {
             query?: never;
@@ -13856,6 +15939,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/hrms/attendance-periods/{periodKey}/verify-snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Verify per-row and period SHA-256 snapshot integrity, lock immutability, and version diffs */
+        get: operations["HrmsController_verifyAttendancePeriodSnapshots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/integration/consistency": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Run read-only HRMS, Leave, Attendance, and Payroll cross-module consistency scan */
+        get: operations["HrmsController_getConsistencyDiagnostics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/integration/consistency/repair": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run consistency repair (supports dryRun=true preview; never mutates locked periods) */
+        post: operations["HrmsController_repairConsistency"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/analytics/attendance-utilization": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get advisory Attendance vs Task Time Tracking utilization insights (payrollImpact=NONE) */
+        get: operations["HrmsController_getAttendanceVsTaskUtilization"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspaceId}/hrms/attendance-periods/{periodKey}/submit": {
         parameters: {
             query?: never;
@@ -14408,6 +16559,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/readiness": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get unified Payroll & Monthly Attendance Closing Readiness checklist for a period */
+        get: operations["HrmsPayrollController_getPayrollReadiness"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/salary-impact-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Simulate attendance/LOP/overtime/allowance impact on employee payroll without mutating DB */
+        post: operations["HrmsPayrollController_previewSalaryImpact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspaceId}/hrms/payroll/retro-adjustments": {
         parameters: {
             query?: never;
@@ -14417,6 +16602,23 @@ export interface paths {
         };
         /** List post-finalization attendance retro payroll adjustments */
         get: operations["HrmsPayrollController_listRetroAdjustments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/retro-adjustments/{adjustmentId}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview exact compensation-based monetary valuation of a retro payroll adjustment */
+        get: operations["HrmsPayrollController_previewRetroAdjustment"];
         put?: never;
         post?: never;
         delete?: never;
@@ -14436,6 +16638,23 @@ export interface paths {
         put?: never;
         /** Approve or reject a post-finalization retro payroll adjustment */
         post: operations["HrmsPayrollController_decideRetroAdjustment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/hrms/payroll/retro-adjustments/{adjustmentId}/reverse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reverse a retro payroll adjustment with audit trail and counter-entry if already applied */
+        post: operations["HrmsPayrollController_reverseRetroAdjustment"];
         delete?: never;
         options?: never;
         head?: never;
@@ -17900,7 +20119,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Attendance 2.0 platform availability, billing module, flags, rates, and telemetry */
+        /** Attendance 3.0 platform availability, billing module, flags, rates, integrations, and telemetry */
         get: operations["PlatformAdminController_attendanceOverview"];
         put?: never;
         post?: never;
@@ -17918,9 +20137,111 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Update global Attendance 2.0 platform controls */
+        /** Update global Attendance platform controls and ceilings */
         put: operations["PlatformAdminController_updateAttendanceConfig"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/attendance/workspaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List non-personal workspaces with Attendance health, limits, and overrides */
+        get: operations["PlatformAdminController_attendanceWorkspaces"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/attendance/workspaces/{workspaceId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get detailed Attendance governance and diagnostics for a workspace */
+        get: operations["PlatformAdminController_attendanceWorkspaceDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/attendance/workspaces/{workspaceId}/governance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update per-workspace Attendance feature overrides, limits, and safety restrictions */
+        put: operations["PlatformAdminController_updateAttendanceWorkspaceGovernance"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/attendance/workspaces/{workspaceId}/maintenance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run safe non-destructive Attendance maintenance or cache recovery for a workspace */
+        post: operations["PlatformAdminController_runAttendanceWorkspaceMaintenance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/attendance/audit-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Platform Audit Logs for Attendance governance changes */
+        get: operations["PlatformAdminController_attendanceAuditLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/attendance/cache/invalidate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Invalidate global Attendance and entitlement caches */
+        post: operations["PlatformAdminController_invalidateAttendanceCaches"];
         delete?: never;
         options?: never;
         head?: never;
@@ -23017,637 +25338,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/me": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The caller's own tracking status, active policy, disclosure and last reading */
-        get: operations["LocationIntelController_me"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/me/history": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The caller's own recorded history (readings, stops, journeys, missing segments, visits) */
-        get: operations["LocationIntelController_myHistory"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/me/points": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Upload buffered readings from the caller’s device (batch, idempotent per clientPointId) */
-        post: operations["LocationIntelController_ingest"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/me/device-status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Report why the device cannot record (permission revoked, services off, ...) */
-        post: operations["LocationIntelController_deviceStatus"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/me/consent": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Agree to (or withdraw from) the current tracking disclosure */
-        post: operations["LocationIntelController_consent"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/me/pause": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Pause tracking (when the workspace allows it); managers see the pause */
-        post: operations["LocationIntelController_pause"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/me/resume": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Resume tracking */
-        post: operations["LocationIntelController_resume"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/me/gaps": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The caller's explanations for missing location data */
-        get: operations["LocationIntelController_myGaps"];
-        put?: never;
-        /** Explain a stretch without location data (GPS unavailable, phone off, ...) */
-        post: operations["LocationIntelController_reportGap"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/me/attendance/check-in": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Attendance check-in with the device location (attendance rules apply) */
-        post: operations["LocationIntelController_attendanceIn"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/me/attendance/check-out": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Attendance check-out with the device location */
-        post: operations["LocationIntelController_attendanceOut"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/config": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Module state, workspace settings and map provider */
-        get: operations["LocationIntelController_getConfig"];
-        /** Change workspace settings or turn the module on/off (location_intel.settings_manage) */
-        put: operations["LocationIntelController_updateConfig"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/policies": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["LocationIntelController_listPolicies"];
-        put?: never;
-        post: operations["LocationIntelController_createPolicy"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/policies/{policyId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch: operations["LocationIntelController_updatePolicy"];
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/places": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["LocationIntelController_listPlaces"];
-        put?: never;
-        post: operations["LocationIntelController_createPlace"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/places/{placeId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch: operations["LocationIntelController_updatePlace"];
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/live": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Current / last-known location of people in the caller’s scope */
-        get: operations["LocationIntelController_live"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/people/{userId}/history": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Travel history of one person in scope (access is audited) */
-        get: operations["LocationIntelController_history"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/people/{userId}/erase": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Erase all recorded location data of one person (settings_manage, audited) */
-        post: operations["LocationIntelController_erase"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/dashboard": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["LocationIntelController_dashboard"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/heatmap": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["LocationIntelController_heatmap"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/reports/export": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Download a location report as CSV or PDF (audited) */
-        get: operations["LocationIntelController_export"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/gaps": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["LocationIntelController_listGaps"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/gaps/{gapId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch: operations["LocationIntelController_reviewGap"];
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/geocode": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Address for a point (cached; provider set by the platform) */
-        get: operations["LocationIntelController_geocode"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/map-config": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Map provider for this workspace; the Google browser key only when Google is the map (never server or mobile keys) */
-        get: operations["LocationIntelController_mapConfig"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/places/google/autocomplete": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Google place suggestions (server-proxied; only when Google is the workspace map) */
-        get: operations["LocationIntelController_googleAutocomplete"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/places/google/details": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Name, address and position of one Google place (server-proxied) */
-        get: operations["LocationIntelController_googleDetails"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/workspaces/{workspaceId}/location-intelligence/people/{userId}/estimated-routes": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Labelled estimated road routes across missing segments (display only, never in totals) */
-        get: operations["LocationIntelController_estimatedRoutes"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/tasks/{taskId}/location-intelligence/visits": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Tracked presence of assignees at the task site (arrival, departure, duration) */
-        get: operations["TaskLocationIntelController_visits"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/platform/location-intelligence/config": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["PlatformLocationIntelController_getConfig"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/platform/location-intelligence/availability": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put: operations["PlatformLocationIntelController_availability"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/platform/location-intelligence/providers": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put: operations["PlatformLocationIntelController_providers"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/platform/location-intelligence/providers/test-geocoding": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["PlatformLocationIntelController_testGeocoding"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/platform/location-intelligence/workspaces": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["PlatformLocationIntelController_workspaces"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/platform/location-intelligence/workspaces/{workspaceId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put: operations["PlatformLocationIntelController_setWorkspace"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/platform/location-intelligence/usage": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["PlatformLocationIntelController_usage"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/platform/location-intelligence/providers/test-google": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["PlatformLocationIntelController_testGoogle"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/platform/location-intelligence/retention/run": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["PlatformLocationIntelController_runRetention"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -24619,6 +26309,343 @@ export interface components {
              */
             token?: string;
         };
+        CreateFieldLocationDto: {
+            name: string;
+            /** @enum {string} */
+            kind?: "HEAD_OFFICE" | "OFFICE" | "BRANCH" | "WAREHOUSE" | "CLIENT_SITE" | "PROJECT_SITE" | "CONSTRUCTION_SITE" | "SERVICE_LOCATION" | "RETAIL_OUTLET" | "REMOTE_AUTHORIZED" | "OTHER";
+            referenceCode?: Record<string, never>;
+            /** @enum {string} */
+            status?: "ACTIVE" | "SCHEDULED" | "INACTIVE" | "ARCHIVED";
+            address?: Record<string, never>;
+            /** @enum {string} */
+            shape?: "CIRCLE" | "POLYGON";
+            latitude?: number;
+            longitude?: number;
+            radiusMeters?: number;
+            /** @description [[lat, lng], ...] */
+            polygon?: string[];
+            geofenceEnabled?: boolean;
+            effectiveFrom?: Record<string, never>;
+            effectiveTo?: Record<string, never>;
+            permittedMethods?: Record<string, never>;
+            verificationRules?: Record<string, never>;
+            assignedDepartmentIds?: string[];
+            assignedEmployeeIds?: string[];
+            projectId?: Record<string, never>;
+            clientId?: Record<string, never>;
+            minAccuracyMeters?: Record<string, never>;
+            isRemoteAuthorized?: boolean;
+            notes?: Record<string, never>;
+        };
+        UpdateFieldLocationDto: {
+            name: string;
+            /** @enum {string} */
+            kind?: "HEAD_OFFICE" | "OFFICE" | "BRANCH" | "WAREHOUSE" | "CLIENT_SITE" | "PROJECT_SITE" | "CONSTRUCTION_SITE" | "SERVICE_LOCATION" | "RETAIL_OUTLET" | "REMOTE_AUTHORIZED" | "OTHER";
+            referenceCode?: Record<string, never>;
+            /** @enum {string} */
+            status?: "ACTIVE" | "SCHEDULED" | "INACTIVE" | "ARCHIVED";
+            address?: Record<string, never>;
+            /** @enum {string} */
+            shape?: "CIRCLE" | "POLYGON";
+            latitude?: number;
+            longitude?: number;
+            radiusMeters?: number;
+            /** @description [[lat, lng], ...] */
+            polygon?: string[];
+            geofenceEnabled?: boolean;
+            effectiveFrom?: Record<string, never>;
+            effectiveTo?: Record<string, never>;
+            permittedMethods?: Record<string, never>;
+            verificationRules?: Record<string, never>;
+            assignedDepartmentIds?: string[];
+            assignedEmployeeIds?: string[];
+            projectId?: Record<string, never>;
+            clientId?: Record<string, never>;
+            minAccuracyMeters?: Record<string, never>;
+            isRemoteAuthorized?: boolean;
+            notes?: Record<string, never>;
+            archived?: boolean;
+            version?: number;
+        };
+        CreateFieldAuthorizationDto: {
+            employeeId?: string;
+            projectId?: string;
+            clientId?: string;
+            taskId?: string;
+            locationId?: string;
+            label: string;
+            /** @enum {string} */
+            authorizationType?: "TEMPORARY_SITE" | "PROJECT_SITE" | "SCHEDULED_ACCESS" | "EMERGENCY_EXCEPTION" | "REMOTE_AUTHORIZED";
+            /** @enum {string} */
+            shape?: "CIRCLE" | "POLYGON";
+            latitude: number;
+            longitude: number;
+            radiusMeters?: number;
+            polygon?: string[];
+            validFrom: string;
+            validTo: string;
+            /** @example 08:00 */
+            dailyWindowStart?: Record<string, never>;
+            /** @example 19:00 */
+            dailyWindowEnd?: Record<string, never>;
+            reason?: string;
+            /** @description Only honored for authorized workspace HR/admin actors on other employees. */
+            activateImmediately?: boolean;
+        };
+        DecideFieldAuthorizationDto: {
+            /** @enum {string} */
+            decision: "APPROVE" | "REJECT";
+            comment?: string;
+        };
+        RevokeFieldAuthorizationDto: {
+            reason?: string;
+        };
+        CreateFieldVisitDto: {
+            employeeId?: string;
+            assignedTeamId?: string;
+            assignedDepartmentId?: string;
+            locationId?: string;
+            clientId?: string;
+            projectId?: string;
+            taskId?: string;
+            title: string;
+            purpose?: string;
+            plannedArrivalAt: string;
+            plannedDepartureAt?: string;
+            expectedDurationMinutes?: number;
+            notes?: string;
+        };
+        UpdateFieldVisitDto: {
+            employeeId?: Record<string, never>;
+            locationId?: Record<string, never>;
+            clientId?: Record<string, never>;
+            projectId?: Record<string, never>;
+            taskId?: Record<string, never>;
+            title?: string;
+            purpose?: Record<string, never>;
+            plannedArrivalAt?: string;
+            plannedDepartureAt?: Record<string, never>;
+            expectedDurationMinutes?: number;
+            /** @enum {string} */
+            status?: "SCHEDULED" | "IN_TRANSIT" | "CHECKED_IN" | "COMPLETED" | "MISSED" | "RESCHEDULED" | "CANCELLED";
+            notes?: Record<string, never>;
+        };
+        FieldVisitActionDto: {
+            latitude?: number;
+            longitude?: number;
+            accuracyMeters?: number;
+            isMocked?: boolean;
+            selfieAssetId?: string;
+            occurredAt?: string;
+            outcome?: string;
+            notes?: string;
+            evidenceUrls?: string[];
+            attachmentAssetIds?: string[];
+            isPayableTravel?: boolean;
+        };
+        LinkPlaceVisitDto: {
+            placeVisitId: string;
+        };
+        SwitchWorkModeDto: {
+            /** @enum {string} */
+            targetMode: "OFFICE" | "FIELD" | "TRAVEL" | "WAITING" | "REMOTE";
+            locationId?: string;
+            fieldVisitId?: string;
+            isPayableTravel?: boolean;
+            notes?: string;
+            latitude?: number;
+            longitude?: number;
+            accuracyMeters?: number;
+            isMocked?: boolean;
+            clientRecordedAt?: string;
+            idempotencyKey?: string;
+            method?: string;
+        };
+        WorkModeCorrectionRequestDto: {
+            /** @example 2026-06-15 */
+            date: string;
+            /** @enum {string} */
+            requestedWorkMode: "ON_SITE" | "REMOTE" | "HYBRID" | "FIELD";
+            reason: string;
+            employeeId?: string;
+            evidenceUrls?: string[];
+        };
+        ManualSessionSegmentDto: {
+            /** @enum {string} */
+            sessionType: "WORK" | "BREAK" | "REMOTE" | "FIELD";
+            startedAt: string;
+            endedAt?: Record<string, never>;
+            isPaidBreak?: boolean;
+            breakCategory?: string;
+            /** @enum {string} */
+            workMode?: "ON_SITE" | "REMOTE" | "HYBRID" | "FIELD";
+            notes?: string;
+        };
+        PreviewManualAttendanceDto: {
+            employeeId?: string;
+            userId?: string;
+            /** @example 2026-12-01 */
+            date: string;
+            /** @enum {string} */
+            status?: "PRESENT" | "LATE" | "HALF_DAY" | "ABSENT" | "ON_LEAVE" | "HOLIDAY" | "WEEKLY_OFF" | "REMOTE" | "ON_DUTY";
+            checkInAt?: Record<string, never>;
+            checkOutAt?: Record<string, never>;
+            workMode?: string;
+            sessions?: components["schemas"]["ManualSessionSegmentDto"][];
+            notes?: string;
+            submitForApproval?: boolean;
+        };
+        SubmitManualAttendanceV3Dto: {
+            employeeId?: string;
+            userId?: string;
+            /** @example 2026-12-01 */
+            date: string;
+            /** @enum {string} */
+            status?: "PRESENT" | "LATE" | "HALF_DAY" | "ABSENT" | "ON_LEAVE" | "HOLIDAY" | "WEEKLY_OFF" | "REMOTE" | "ON_DUTY";
+            checkInAt?: Record<string, never>;
+            checkOutAt?: Record<string, never>;
+            workMode?: string;
+            sessions?: components["schemas"]["ManualSessionSegmentDto"][];
+            notes?: string;
+            submitForApproval?: boolean;
+            evidenceUrls?: string[];
+            attachmentAssetId?: string;
+            allowRetroAdjustment?: boolean;
+        };
+        BulkOperationItemDto: {
+            employeeId: string;
+            /** @example 2026-12-01 */
+            date: string;
+            status?: string;
+            checkInAt?: Record<string, never>;
+            checkOutAt?: Record<string, never>;
+            workMode?: string;
+            breakMinutes?: number;
+            notes?: string;
+        };
+        BulkAttendanceOperationDto: {
+            /** @enum {string} */
+            actionType: "CREATE_MISSING" | "CORRECT_PUNCHES" | "ADD_PUNCHES" | "RESOLVE_DISCREPANCIES" | "SUBMIT_REGULARIZATION" | "APPROVE_RECORDS" | "UPDATE_WORK_MODE" | "APPLY_ADJUSTMENTS";
+            /** @enum {string} */
+            processingMode?: "ALL_OR_NOTHING" | "PARTIAL_SUCCESS";
+            items?: components["schemas"]["BulkOperationItemDto"][];
+            employeeIds?: string[];
+            departmentId?: string;
+            branchId?: string;
+            teamId?: string;
+            shiftId?: string;
+            policyId?: string;
+            dates?: string[];
+            fromDate?: string;
+            toDate?: string;
+            defaultStatus?: string;
+            defaultCheckInTime?: string;
+            defaultCheckOutTime?: string;
+            defaultWorkMode?: string;
+            reason: string;
+            idempotencyKey?: string;
+            submitForApproval?: boolean;
+            allowRetroAdjustment?: boolean;
+        };
+        UpsertImportTemplateDto: {
+            id?: string;
+            name: string;
+            /** @enum {string} */
+            fileType?: "CSV" | "XLSX" | "BOTH";
+            columnMapping: Record<string, never>;
+            /** @enum {string} */
+            conflictStrategy?: "SKIP" | "CREATE_MISSING" | "APPEND_PUNCHES" | "SUBMIT_CORRECTION" | "REPLACE_DERIVED" | "ROUTE_REVIEW";
+            isDefault?: boolean;
+        };
+        ImportAttendanceRequestDto: {
+            batchId?: string;
+            fileName?: string;
+            /** @enum {string} */
+            fileType?: "CSV" | "XLSX";
+            /** @description Raw CSV UTF-8 text or base64 content */
+            csvContent?: string;
+            /** @description Base64 encoded XLSX/CSV file buffer */
+            fileBase64?: string;
+            /** @description Pre-parsed rows when UI maps/edits directly */
+            rows?: string[];
+            columnMapping?: Record<string, never>;
+            /** @enum {string} */
+            conflictStrategy?: "SKIP" | "CREATE_MISSING" | "APPEND_PUNCHES" | "SUBMIT_CORRECTION" | "REPLACE_DERIVED" | "ROUTE_REVIEW";
+            templateId?: string;
+            allowDuplicateReimport?: boolean;
+            submitForApproval?: boolean;
+            reason?: string;
+        };
+        ResolveMissingPunchDto: {
+            /** @enum {string} */
+            action: "APPLY_FIX" | "REQUEST_CLARIFICATION" | "SUBMIT_REGULARIZATION";
+            checkInAt?: Record<string, never>;
+            checkOutAt?: Record<string, never>;
+            closeBreakAt?: Record<string, never>;
+            workMode?: string;
+            note: string;
+            submitForApproval?: boolean;
+        };
+        CreateAttendanceDisputeDto: {
+            employeeId?: string;
+            attendanceRecordId?: string;
+            /** @example 2026-12-01 */
+            date: string;
+            /** @enum {string} */
+            disputeCategory: "MISSING_PUNCH" | "WRONG_TIMESTAMP" | "SHIFT_MISMATCH" | "LEAVE_OVERLAP" | "POLICY_CALCULATION" | "VERIFICATION_APPEAL" | "PAYROLL_PAYABLE" | "OTHER";
+            requestedCheckInAt?: string;
+            requestedCheckOutAt?: string;
+            requestedStatus?: string;
+            requestedWorkMode?: string;
+            reason: string;
+            evidenceUrls?: string[];
+            attachmentAssetId?: string;
+        };
+        UnifiedApprovalDecisionDto: {
+            /** @enum {string} */
+            decision: "APPROVE" | "REJECT" | "REQUEST_CHANGES" | "REQUEST_PROOF";
+            comment?: string;
+            entityKind?: string;
+            allowRetroAdjustment?: boolean;
+            idempotencyKey?: string;
+        };
+        UnifiedApprovalResubmitDto: {
+            remarks?: string;
+            requestedCheckInAt?: string;
+            requestedCheckOutAt?: string;
+            requestedWorkMode?: string;
+            evidenceUrls?: string[];
+            attachmentAssetId?: string;
+        };
+        UnifiedApprovalDelegateDto: {
+            toUserId: string;
+            /** @enum {string} */
+            mode: "DELEGATE" | "REASSIGN";
+            reason?: string;
+        };
+        UnifiedApprovalCommentDto: {
+            comment: string;
+            evidenceUrls?: string[];
+            attachmentAssetId?: string;
+        };
+        SupervisorCrewMarkDto: {
+            employeeIds: string[];
+            /** @example 2026-12-01 */
+            date: string;
+            /** @enum {string} */
+            action: "CHECK_IN" | "CHECK_OUT" | "BREAK_START" | "BREAK_END" | "MARK_STATUS";
+            occurredAt?: string;
+            status?: string;
+            workMode?: string;
+            isPaidBreak?: boolean;
+            breakCategory?: string;
+            reason: string;
+            submitForApproval?: boolean;
+        };
+        ReverseAdjustmentDto: {
+            reason: string;
+            submitForApproval?: boolean;
+        };
         CreateEmployeeDto: {
             userId: string;
             fullName: string;
@@ -24664,6 +26691,22 @@ export interface components {
             clientRecordedAt?: string;
             isMocked?: boolean;
             isWfh?: boolean;
+            deviceId?: string;
+            deviceLabel?: string;
+            /** @enum {string} */
+            platform?: "WEB" | "ANDROID" | "IOS" | "API";
+            appVersion?: string;
+            osVersion?: string;
+            attestationStatus?: string;
+            attestationProvider?: string;
+            captureChallengeId?: string;
+            accessibilityFallback?: boolean;
+            accessibilityReason?: string;
+            locationId?: string;
+            fieldVisitId?: string;
+            taskId?: string;
+            projectId?: string;
+            clientId?: string;
         };
         UpdateAttendanceSettingsDto: {
             workStartTime?: string;
@@ -24700,6 +26743,40 @@ export interface components {
             checkoutDuringBreakPolicy?: "AUTO_CLOSE_BREAK" | "BLOCK";
             allowMultipleSessionsPerDay?: boolean;
             implicitBreakMinWorkedMinutes?: number;
+            /** @enum {string} */
+            networkVerificationMode?: "OFF" | "OPTIONAL" | "REQUIRED_ON_SITE" | "REQUIRED_ALL";
+            allowedNetworkCidrs?: unknown[][];
+            branchNetworkCidrs?: Record<string, never>;
+            networkVpnExceptionModes?: unknown[][];
+            /** @enum {string} */
+            networkFailurePolicy?: "ALLOW_LOG" | "WARN" | "REQUIRE_ADDITIONAL_VERIFICATION" | "FLAG_REVIEW" | "BLOCK";
+            /** @enum {string} */
+            deviceTrustMode?: "OFF" | "OPTIONAL_REGISTER" | "REQUIRED_EXISTING" | "REQUIRE_APPROVAL";
+            maxRegisteredDevicesPerEmployee?: number;
+            autoTrustFirstDevice?: boolean;
+            requireApprovalForNewDevice?: boolean;
+            selfieRetentionDays?: number;
+            selfieChallengeRequired?: boolean;
+            selfieRequireLiveCapture?: boolean;
+            /** @enum {string} */
+            livenessMode?: "OFF" | "RANDOMIZED_PROMPT" | "PROVIDER";
+            /** @enum {string} */
+            mockLocationPolicy?: "ALLOW_LOG" | "WARN" | "REQUIRE_ADDITIONAL_VERIFICATION" | "FLAG_REVIEW" | "BLOCK";
+            /** @enum {string} */
+            checkOutVerificationPolicy?: "INHERIT" | "GPS_ONLY" | "CUSTOM";
+            verificationCombinations?: Record<string, never>;
+            checkOutVerificationCombinations?: Record<string, never>;
+            gpsMaxAgeSeconds?: number;
+            gpsFutureSkewSeconds?: number;
+            selfieChallengeTtlSeconds?: number;
+            selfieAllowAccessibilityFallback?: boolean;
+            livenessMinConfidence?: number;
+            /** @enum {string} */
+            livenessInconclusivePolicy?: "FLAG_REVIEW" | "BLOCK";
+            geofenceBoundaryToleranceMeters?: number;
+            deviceTrustExpiryDays?: Record<string, never>;
+            riskPolicy?: Record<string, never>;
+            makerChecker?: Record<string, never>;
         };
         UpdateLocationConsentDto: {
             granted: boolean;
@@ -24717,10 +26794,12 @@ export interface components {
             attachmentAssetId?: string;
             /** @description Optional proof URL or evidence reference when policy requires evidence. */
             proofUrl?: string;
+            /** @description Optional correction category (MISSING_CHECK_IN, MISSING_CHECK_OUT, INCORRECT_PUNCH, WORKING_HOURS, STATUS_REVIEW, WORK_MODE, OTHER). */
+            correctionCategory?: string;
         };
         DecideAttendanceCorrectionDto: {
             /** @enum {string} */
-            decision: "APPROVE" | "REJECT";
+            decision: "APPROVE" | "REJECT" | "REQUEST_CHANGES" | "REQUEST_PROOF";
             comment?: string;
         };
         ManualAttendanceDto: {
@@ -24736,6 +26815,70 @@ export interface components {
             workMode?: string;
             notes?: string;
         };
+        SaveAttendanceCalendarViewDto: {
+            name: string;
+            filters?: Record<string, never>;
+            grouping?: Record<string, never>;
+            visibleColumns?: string[];
+            configuration?: Record<string, never>;
+            /**
+             * @default PERSONAL
+             * @enum {string}
+             */
+            shareScope?: "PERSONAL" | "WORKSPACE" | "SPECIFIC";
+            /** @default false */
+            isDefault?: boolean;
+            /** @default false */
+            isPinned?: boolean;
+        };
+        UpdateAttendanceCalendarPreferencesDto: {
+            /** @enum {string} */
+            defaultDisplayMode?: "ATTENDANCE" | "WORKING_HOURS" | "SHIFT" | "LEAVE_HOLIDAY" | "VERIFICATION" | "PAYROLL";
+            /** @enum {string} */
+            defaultView?: "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY" | "CUSTOM";
+            /** @enum {string} */
+            density?: "COMPACT" | "STANDARD" | "COMFORTABLE";
+            visibleIndicators?: string[];
+            lastFilters?: Record<string, never>;
+        };
+        IssueCaptureChallengeDto: {
+            /** @enum {string} */
+            purpose?: "SELFIE" | "LIVENESS";
+            accessibilityFallback?: boolean;
+            accessibilityReason?: string;
+            locationId?: string;
+            fieldVisitId?: string;
+            taskId?: string;
+            projectId?: string;
+            clientId?: string;
+        };
+        RegisterTrustedDeviceDto: {
+            installationId: string;
+            deviceLabel?: string;
+            /** @enum {string} */
+            platform?: "WEB" | "ANDROID" | "IOS" | "API";
+            appVersion?: string;
+            osVersion?: string;
+            attestationStatus?: string;
+            attestationProvider?: string;
+            replaceDeviceId?: string;
+        };
+        RevokeOwnDeviceDto: {
+            reason?: string;
+        };
+        DecideDeviceTrustDto: {
+            /** @enum {string} */
+            decision: "APPROVE" | "REVOKE" | "BLOCK";
+            reason?: string;
+        };
+        DecideVerificationReviewDto: {
+            /** @enum {string} */
+            decision: "APPROVE" | "REJECT" | "REQUEST_MORE_EVIDENCE";
+            reason: string;
+        };
+        AppealVerificationReviewDto: {
+            reason: string;
+        };
         ResolveDiscrepancyDto: {
             /** @enum {string} */
             resolutionStatus: "RESOLVED" | "WAIVED";
@@ -24745,7 +26888,7 @@ export interface components {
         };
         OfflineAttendanceEventDto: {
             /** @enum {string} */
-            eventType: "CHECK_IN" | "CHECK_OUT" | "BREAK_START" | "BREAK_END";
+            eventType: "CHECK_IN" | "CHECK_OUT" | "BREAK_START" | "BREAK_END" | "WORK_MODE_SWITCH" | "FIELD_VISIT_CHECK_IN" | "FIELD_VISIT_COMPLETE";
             occurredAt: string;
             idempotencyKey: string;
             clientEventId?: string;
@@ -24758,6 +26901,20 @@ export interface components {
             isMocked?: boolean;
             selfieAssetId?: string;
             qrToken?: string;
+            deviceId?: string;
+            platform?: string;
+            clientRecordedAt?: string;
+            locationId?: string;
+            fieldVisitId?: string;
+            /** @enum {string} */
+            sessionType?: "WORK" | "REMOTE" | "FIELD" | "TRAVEL" | "WAITING";
+            isPayableTravel?: boolean;
+            visitOutcome?: string;
+            /** @enum {string} */
+            breakCategory?: "LUNCH" | "TEA" | "PERSONAL" | "REST";
+            captureChallengeId?: string;
+            accessibilityFallback?: boolean;
+            accessibilityReason?: string;
         };
         OfflineAttendanceSyncDto: {
             events: components["schemas"]["OfflineAttendanceEventDto"][];
@@ -24940,464 +27097,165 @@ export interface components {
             isActive?: boolean;
             notes?: string;
         };
-        CreateClientDto: {
-            /**
-             * @default COMPANY
-             * @enum {string}
-             */
-            clientType: "INDIVIDUAL" | "COMPANY";
-            /** @example Acme Design Co. */
-            name: string;
-        };
-        UpdateClientDto: Record<string, never>;
-        ClientContactInputDto: Record<string, never>;
-        AttachExistingClientDto: Record<string, never>;
-        InviteNewProjectClientDto: Record<string, never>;
-        UpdateProjectClientAccessDto: Record<string, never>;
-        CreateClientApprovalRequestDto: Record<string, never>;
-        ResubmitClientApprovalDto: Record<string, never>;
-        AcceptClientInvitationDto: Record<string, never>;
-        ClientPortalTaskRequestDto: Record<string, never>;
-        ClientPortalCommentDto: Record<string, never>;
-        DecideClientApprovalDto: Record<string, never>;
-        ClientPortalPreferencesDto: Record<string, never>;
-        CustomFieldOptionDto: {
-            /** @description Stable key stored on tasks; generated when missing */
-            key?: string;
-            label: string;
-            /** @example #2563eb */
-            color?: string;
-            /** @description false archives the option: tasks keep it, new answers cannot use it */
-            isActive?: boolean;
-        };
-        CreateCustomFieldDto: {
-            /**
-             * @description Custom field name
-             * @example Estimated Sprint Points
-             */
-            name: string;
-            /** @description Field description */
-            description?: string;
-            /**
-             * @description Custom field type
-             * @example NUMBER
-             * @enum {string}
-             */
-            fieldType: "TEXT" | "LONG_TEXT" | "NUMBER" | "DECIMAL" | "CURRENCY" | "PERCENTAGE" | "CHECKBOX" | "BOOLEAN_YES_NO" | "SINGLE_SELECT" | "MULTI_SELECT" | "DATE" | "DATETIME" | "EMAIL" | "PHONE" | "URL" | "USER" | "DEPARTMENT" | "PROJECT" | "CLIENT" | "FILE" | "RATING" | "DURATION" | "FORMULA";
-            /** @description Project ID if scoped to a single project */
-            projectId?: string;
-            /** @description Example shown in the empty input */
-            placeholder?: string;
-            /** @description Type rules: min, max, precision, currency, minLength, maxLength, format, mask, minDate, maxDate, requiredRule */
-            config?: Record<string, never>;
-            /** @description Dropdown choices in order */
-            options?: components["schemas"]["CustomFieldOptionDto"][];
-            /** @description JSON configuration string (older form of config and options) */
-            configuration?: string;
-            /** @description Default value for this field */
-            defaultValue?: string;
-            /** @description Whether this field is mandatory */
-            isRequired?: boolean;
-            /** @description Sort order index */
-            sortOrder?: number;
-            /**
-             * @default WORKSPACE
-             * @enum {string}
-             */
-            scopeType?: "WORKSPACE" | "DEPARTMENT" | "PROJECT" | "TASK_TYPE";
-            /** @description Target IDs or task type keys when scoped */
-            scopeIds?: string[];
-            /**
-             * @default INTERNAL
-             * @enum {string}
-             */
-            visibility?: "INTERNAL" | "CLIENT_SHARED";
-            viewRoleKeys?: string[];
-            editRoleKeys?: string[];
-            /** @default true */
-            includeInExports?: boolean;
-            /** @default false */
-            showInTaskCard?: boolean;
-            /** @default true */
-            showInQuickCreate?: boolean;
-            formulaExpression?: string;
-        };
-        ReorderCustomFieldsDto: {
-            /** @description Field IDs in their new order */
-            fieldIds: string[];
-        };
-        TaskFieldValueDto: {
-            /** @description Answer as text. Empty clears it. Multi-select: JSON array of option keys */
-            value: string;
-            customFieldId: string;
-        };
-        SetTaskFieldValuesDto: {
-            values: components["schemas"]["TaskFieldValueDto"][];
-        };
-        UpdateCustomFieldDto: {
-            /** @description Custom field name */
-            name?: string;
-            /** @description Field description */
-            description?: string;
+        LocationPointDto: {
+            clientPointId: string;
+            recordedAt: string;
+            latitude: number;
+            longitude: number;
+            accuracyMeters: number;
+            altitude?: Record<string, never>;
+            speedMps?: Record<string, never>;
+            headingDeg?: Record<string, never>;
+            batteryPct?: Record<string, never>;
+            isCharging?: Record<string, never>;
             /** @enum {string} */
-            fieldType?: "TEXT" | "LONG_TEXT" | "NUMBER" | "DECIMAL" | "CURRENCY" | "PERCENTAGE" | "CHECKBOX" | "BOOLEAN_YES_NO" | "SINGLE_SELECT" | "MULTI_SELECT" | "DATE" | "DATETIME" | "EMAIL" | "PHONE" | "URL" | "USER" | "DEPARTMENT" | "PROJECT" | "CLIENT" | "FILE" | "RATING" | "DURATION" | "FORMULA";
-            /**
-             * @deprecated
-             * @description Ignored: a type change that would break stored answers is always refused
-             */
-            forceTypeChange?: boolean;
-            /** @description Example shown in the empty input */
-            placeholder?: string;
-            /** @description Type rules: min, max, precision, currency, minLength, maxLength, format, mask, minDate, maxDate, requiredRule */
-            config?: Record<string, never>;
-            /** @description Dropdown choices in order */
-            options?: components["schemas"]["CustomFieldOptionDto"][];
-            /** @description JSON configuration string (older form of config and options) */
-            configuration?: string;
-            /** @description Default value */
-            defaultValue?: string;
-            /** @description Mandatory toggle */
-            isRequired?: boolean;
-            /** @description Sort order index */
-            sortOrder?: number;
+            source: "GPS" | "NETWORK" | "FUSED" | "BROWSER";
+            isMocked?: boolean;
+        };
+        IngestPointsDto: {
+            points: components["schemas"]["LocationPointDto"][];
+            deviceId?: string;
+            devicePlatform?: string;
+            appVersion?: string;
+        };
+        DeviceStatusDto: {
             /** @enum {string} */
-            scopeType?: "WORKSPACE" | "DEPARTMENT" | "PROJECT" | "TASK_TYPE";
-            scopeIds?: string[];
+            status: "OK" | "PERMISSION_DENIED" | "SERVICES_OFF" | "BACKGROUND_UNAVAILABLE" | "NO_FIX";
+            devicePlatform?: string;
+        };
+        ConsentDto: Record<string, never>;
+        PauseDto: {
+            reason?: string;
+        };
+        GapReportDto: {
+            fromAt: string;
+            toAt: string;
             /** @enum {string} */
-            visibility?: "INTERNAL" | "CLIENT_SHARED";
-            viewRoleKeys?: string[];
-            editRoleKeys?: string[];
-            includeInExports?: boolean;
-            showInTaskCard?: boolean;
-            showInQuickCreate?: boolean;
-            formulaExpression?: string;
+            reason: "GPS_UNAVAILABLE" | "NO_SIGNAL" | "DEVICE_OFF" | "PERMISSION_REVOKED" | "OTHER";
+            note?: string;
         };
-        SetCustomFieldValueDto: {
-            /** @description Answer as text. Empty clears it. Multi-select: JSON array of option keys */
-            value: string;
+        AttendanceReadingDto: {
+            latitude: number;
+            longitude: number;
+            accuracyMeters: number;
+            recordedAt?: string;
+            /** @enum {string} */
+            source?: "GPS" | "NETWORK" | "FUSED" | "BROWSER";
+            isMocked?: boolean;
+            notes?: string;
         };
-        ProjectInlineTagDto: {
-            /** @example Q4-Release */
-            name: string;
-            /** @example #4f46e5 */
-            color?: string;
+        WorkspaceConfigDto: {
+            enabled?: boolean;
+            movingIntervalSeconds?: number;
+            stationaryIntervalSeconds?: number;
+            staleAfterSeconds?: number;
+            maxAccuracyMeters?: number;
+            retentionDays?: number;
+            stopRadiusMeters?: number;
+            stopMinMinutes?: number;
+            allowEmployeePause?: boolean;
+            heatmapEnabled?: boolean;
+            googleMapsEnabled?: boolean;
+            estimatedRoutesEnabled?: boolean;
+            /** @enum {string} */
+            managerVisibility?: "SCOPE" | "ADMINS_ONLY";
+            disclosureText?: string;
+            expectedUpdatedAt?: string;
         };
-        CreateProjectDto: {
-            /**
-             * @description Name of the project
-             * @example Core Platform Engineering
-             */
-            name: string;
-            /**
-             * @description URL-friendly slug
-             * @example core-platform
-             */
-            slug?: string;
-            /** @description Rich-text or Markdown project description */
-            description?: string;
-            /**
-             * @default HTML
-             * @enum {string}
-             */
-            descriptionFormat?: "HTML" | "MARKDOWN" | "PLAIN_TEXT";
-            /**
-             * @description 2-8 uppercase alphanumeric task key prefix
-             * @example PLAT
-             */
-            identifierPrefix?: string;
-            /** @example 🚀 */
-            icon?: string;
-            /** @example #4f46e5 */
-            color?: string;
-            /** @description Project owner User UUID (defaults to creator) */
-            ownerId?: string;
-            /** @description Initial Project Manager User UUIDs */
-            managerIds?: string[];
-            /** @description Initial Project Member User UUIDs */
-            memberIds?: string[];
-            /** @description Department UUIDs assigned to the project */
-            departmentIds?: string[];
-            /** @description Workspace Role UUIDs allowed for RESTRICTED visibility */
-            accessRoleIds?: string[];
-            /**
-             * @example PUBLIC
-             * @enum {string}
-             */
-            visibility?: "PUBLIC" | "WORKSPACE" | "PRIVATE" | "RESTRICTED";
-            /**
-             * @example MEDIUM
-             * @enum {string}
-             */
-            priority?: "URGENT" | "HIGH" | "MEDIUM" | "LOW" | "NONE";
-            /**
-             * @example PLANNING
-             * @enum {string}
-             */
-            status?: "PLANNING" | "NOT_STARTED" | "IN_PROGRESS" | "ACTIVE" | "ON_HOLD" | "UNDER_REVIEW" | "COMPLETED" | "CANCELLED" | "ARCHIVED";
-            /** @example 2026-12-01T00:00:00.000Z */
-            startDate?: Record<string, never>;
-            /** @example 2027-03-31T23:59:59.000Z */
-            dueDate?: Record<string, never>;
-            /** @example 2027-03-25T23:59:59.000Z */
-            estimatedCompletionDate?: Record<string, never>;
-            /** @example 240 */
-            estimatedHours?: Record<string, never>;
-            /** @example 50000 */
-            budget?: Record<string, never>;
-            /** @example USD */
-            currency?: string;
-            /**
-             * @default TASK_COUNT
-             * @enum {string}
-             */
-            progressMode?: "TASK_COUNT" | "MILESTONE_BASED" | "WEIGHTED";
-            /**
-             * @default AUTOMATIC
-             * @enum {string}
-             */
-            progressCalculationMode?: "AUTOMATIC" | "MANUAL";
-            /**
-             * @default NOT_STARTED
-             * @enum {string}
-             */
-            progressStatus?: "NOT_STARTED" | "IN_PROGRESS" | "ON_TRACK" | "AT_RISK" | "DELAYED" | "COMPLETED";
-            /**
-             * @default ANY_WORKSPACE_MEMBER
-             * @enum {string}
-             */
-            taskAssignmentPolicy?: "ANY_WORKSPACE_MEMBER" | "PROJECT_MEMBERS_ONLY" | "SELECTED_DEPARTMENTS_ONLY" | "SELECTED_EMPLOYEES_ONLY";
-            allowedAssigneeUserIds?: string[];
-            allowedAssigneeDeptIds?: string[];
-            /** @default true */
-            clientPortalEnabled?: boolean;
-            /** @default false */
-            autoCompleteOn100?: boolean;
-            labelIds?: string[];
-            inlineTags?: components["schemas"]["ProjectInlineTagDto"][];
-            /** @description Optional Project Template UUID to initialize from */
-            templateId?: string;
+        PolicyAssignmentDto: {
+            /** @enum {string} */
+            targetType: "MEMBER" | "DEPARTMENT" | "ROLE";
+            targetId: string;
         };
-        UpdateProjectDto: {
+        PolicyDto: {
             name?: string;
             description?: Record<string, never>;
             /** @enum {string} */
-            descriptionFormat?: "HTML" | "MARKDOWN" | "PLAIN_TEXT";
-            /** @enum {string} */
-            status?: "PLANNING" | "NOT_STARTED" | "IN_PROGRESS" | "ACTIVE" | "ON_HOLD" | "UNDER_REVIEW" | "COMPLETED" | "CANCELLED" | "ARCHIVED";
-            /** @enum {string} */
-            priority?: "URGENT" | "HIGH" | "MEDIUM" | "LOW" | "NONE";
-            /** @enum {string} */
-            visibility?: "PUBLIC" | "WORKSPACE" | "PRIVATE" | "RESTRICTED";
-            ownerId?: string;
-            icon?: string;
-            color?: string;
-            startDate?: Record<string, never>;
-            dueDate?: Record<string, never>;
-            estimatedCompletionDate?: Record<string, never>;
-            estimatedHours?: Record<string, never>;
-            budget?: Record<string, never>;
-            currency?: string;
-            /** @enum {string} */
-            progressMode?: "TASK_COUNT" | "MILESTONE_BASED" | "WEIGHTED";
-            /** @enum {string} */
-            progressCalculationMode?: "AUTOMATIC" | "MANUAL";
-            /** @enum {string} */
-            progressStatus?: "NOT_STARTED" | "IN_PROGRESS" | "ON_TRACK" | "AT_RISK" | "DELAYED" | "COMPLETED";
-            progress?: number;
-            /** @enum {string} */
-            taskAssignmentPolicy?: "ANY_WORKSPACE_MEMBER" | "PROJECT_MEMBERS_ONLY" | "SELECTED_DEPARTMENTS_ONLY" | "SELECTED_EMPLOYEES_ONLY";
-            allowedAssigneeUserIds?: string[];
-            allowedAssigneeDeptIds?: string[];
-            clientPortalEnabled?: boolean;
-            autoCompleteOn100?: boolean;
-            labelIds?: string[];
-            inlineTags?: components["schemas"]["ProjectInlineTagDto"][];
-            accessRoleIds?: string[];
-            /** @description Explicit confirmation to complete project with pending tasks */
-            confirmIncompleteTasks?: boolean;
-            /** @description Optional JSON settings string */
-            settings?: string;
+            scheduleType?: "WORKING_HOURS" | "ATTENDANCE" | "TASK" | "CUSTOM";
+            /** @description { timezone?, windows: [{ day, start, end }] } */
+            schedule?: Record<string, never>;
+            movingIntervalSeconds?: Record<string, never>;
+            stationaryIntervalSeconds?: Record<string, never>;
+            priority?: number;
+            isActive?: boolean;
+            archived?: boolean;
+            version?: number;
+            assignments?: components["schemas"]["PolicyAssignmentDto"][];
         };
-        UpdateProjectAccessDto: Record<string, never>;
-        ManualProgressUpdateDto: Record<string, never>;
-        ProjectNotificationPreferenceDto: Record<string, never>;
-        DuplicateProjectDto: Record<string, never>;
-        SaveProjectTemplateDto: Record<string, never>;
-        AddProjectMembersDto: Record<string, never>;
-        UpdateProjectMemberRoleDto: Record<string, never>;
-        UpdateMemberCustomPermissionsDto: Record<string, never>;
-        AssignProjectDepartmentsDto: Record<string, never>;
-        CreateTaskGroupDto: Record<string, never>;
-        ReorderTaskGroupsDto: Record<string, never>;
-        UpdateTaskGroupDto: Record<string, never>;
-        CreateMilestoneDto: Record<string, never>;
-        ReorderMilestonesDto: Record<string, never>;
-        UpdateMilestoneDto: Record<string, never>;
-        AssignMilestoneTasksDto: Record<string, never>;
-        CreateProjectFileDto: Record<string, never>;
-        UpdateProjectFileDto: Record<string, never>;
-        MilestoneDependencyDto: Record<string, never>;
-        ProjectCommentDto: Record<string, never>;
-        UpdateProjectCommentDto: Record<string, never>;
-        CreateTaskStatusDto: {
-            /**
-             * @description Status display name
-             * @example Ready for QA
-             */
-            name: string;
-            /**
-             * @description Semantic status category
-             * @example ACTIVE
-             * @enum {string}
-             */
-            category: "NOT_STARTED" | "ACTIVE" | "DONE" | "CANCELLED";
-            /**
-             * @description Hex color code
-             * @example #8b5cf6
-             */
-            color?: string;
-            /** @description Status icon or emoji */
-            icon?: string;
-            /** @description Optional project-specific override UUID */
-            projectId?: string;
-            /**
-             * @description Sort order index
-             * @example 45
-             */
-            sortOrder?: number;
-            /**
-             * @description Set as default status for new tasks
-             * @default false
-             */
-            isDefault?: boolean;
-        };
-        UpdateTaskStatusDto: {
-            /** @description Status display name */
+        PlaceDto: {
             name?: string;
-            /**
-             * @description Semantic status category
-             * @enum {string}
-             */
-            category?: "NOT_STARTED" | "ACTIVE" | "DONE" | "CANCELLED";
-            /** @description Hex color code */
-            color?: string;
-            /** @description Status icon or emoji */
-            icon?: string;
-            /** @description Sort order index */
-            sortOrder?: number;
-            /** @description Set as default status for new tasks */
-            isDefault?: boolean;
-        };
-        SwitchWorkspaceDto: {
             /** @enum {string} */
-            lastModule?: "tasks" | "attendance";
+            kind?: "HEAD_OFFICE" | "OFFICE" | "BRANCH" | "WAREHOUSE" | "CLIENT_SITE" | "PROJECT_SITE" | "CONSTRUCTION_SITE" | "SERVICE_LOCATION" | "RETAIL_OUTLET" | "REMOTE_AUTHORIZED" | "OTHER";
+            address?: Record<string, never>;
+            notes?: Record<string, never>;
+            /** @enum {string} */
+            shape?: "CIRCLE" | "POLYGON";
+            latitude?: number;
+            longitude?: number;
+            radiusMeters?: number;
+            /** @description [[lat, lng], ...] */
+            polygon?: string[];
+            geofenceEnabled?: boolean;
+            dwellMinutes?: Record<string, never>;
+            notifyOnEntry?: boolean;
+            notifyOnExit?: boolean;
+            notifyOnDwell?: boolean;
+            workingHours?: Record<string, never>;
+            minAccuracyMeters?: Record<string, never>;
+            projectId?: Record<string, never>;
+            clientId?: Record<string, never>;
+            googlePlaceId?: Record<string, never>;
+            referenceCode?: Record<string, never>;
+            /** @enum {string} */
+            status?: "ACTIVE" | "SCHEDULED" | "INACTIVE" | "ARCHIVED";
+            effectiveFrom?: Record<string, never>;
+            effectiveTo?: Record<string, never>;
+            permittedMethods?: Record<string, never>;
+            verificationRules?: Record<string, never>;
+            assignedDepartmentIds?: string[];
+            assignedEmployeeIds?: string[];
+            isTemporary?: boolean;
+            isRemoteAuthorized?: boolean;
+            archived?: boolean;
+            version?: number;
         };
-        UpdateWorkspacePreferenceDto: Record<string, never>;
-        ReorderWorkspacesDto: Record<string, never>;
-        CreateFolderDto: {
-            /**
-             * @description Folder name
-             * @example Sprint Planning
-             */
-            name: string;
-            /** @description Folder description */
-            description?: string;
-            /** @description Parent Folder UUID for nested structure (up to 5 levels) */
-            parentFolderId?: string;
-            /**
-             * @description Folder emoji/icon
-             * @default 📁
-             */
-            icon?: string;
-            /**
-             * @description Folder hex color
-             * @default #6366f1
-             */
-            color?: string;
+        EraseDto: {
+            reason: string;
         };
-        UpdateFolderDto: {
-            /** @description Folder name */
-            name?: string;
-            /** @description Folder description */
-            description?: string;
-            /** @description Folder icon */
-            icon?: string;
-            /** @description Folder hex color */
-            color?: string;
-            /**
-             * @description Folder status
-             * @enum {string}
-             */
-            status?: "ACTIVE" | "ARCHIVED";
+        GapReviewDto: {
+            /** @enum {string} */
+            decision: "ACCEPTED" | "REJECTED";
+            note?: string;
         };
-        MoveFolderDto: {
-            /** @description Target Project UUID (leave empty to keep current project) */
-            targetProjectId?: string;
-            /** @description Target Parent Folder UUID (null to move to root of project) */
-            targetParentFolderId?: Record<string, never>;
+        PlatformAvailabilityDto: {
+            enabled?: boolean;
+            /** @enum {string} */
+            workspaceMode?: "ALL" | "SELECTED";
+            maxRetentionDays?: number;
+            minIntervalSeconds?: number;
         };
-        CreateTaskListDto: {
-            /**
-             * @description Task List name
-             * @example Current Sprint
-             */
-            name: string;
-            /** @description Task List description */
-            description?: string;
-            /** @description Folder UUID containing this list */
-            folderId?: string;
-            /** @description Default status UUID for new tasks in this list */
-            defaultStatusId?: string;
-            /**
-             * @description Default priority for new tasks in this list
-             * @enum {string}
-             */
-            defaultPriority?: "URGENT" | "HIGH" | "MEDIUM" | "LOW" | "NONE";
-            /**
-             * @description List emoji/icon
-             * @default 📋
-             */
-            icon?: string;
-            /**
-             * @description List hex color
-             * @default #3b82f6
-             */
-            color?: string;
+        PlatformProvidersDto: {
+            /** @enum {string} */
+            tileProvider?: "NONE" | "XYZ" | "GOOGLE_MAPS";
+            googleMapId?: Record<string, never>;
+            googlePlacesDailyLimit?: number;
+            googleRoutesDailyLimit?: number;
+            tileUrlTemplate?: Record<string, never>;
+            tileAttribution?: Record<string, never>;
+            /** @enum {string} */
+            geocodingProvider?: "NONE" | "NOMINATIM" | "GOOGLE_MAPS";
+            geocodingBaseUrl?: Record<string, never>;
+            /** @description Write-only; empty string removes it */
+            geocodingApiKey?: string;
+            geocodingDailyLimit?: number;
         };
-        UpdateTaskListDto: {
-            /** @description Task List name */
-            name?: string;
-            /** @description Task List description */
-            description?: string;
-            /** @description Default status UUID */
-            defaultStatusId?: string;
-            /**
-             * @description Default priority
-             * @enum {string}
-             */
-            defaultPriority?: "URGENT" | "HIGH" | "MEDIUM" | "LOW" | "NONE";
-            /** @description List emoji/icon */
-            icon?: string;
-            /** @description List hex color */
-            color?: string;
-            /**
-             * @description Status
-             * @enum {string}
-             */
-            status?: "ACTIVE" | "ARCHIVED";
+        PlatformWorkspaceAccessDto: {
+            allowed: boolean;
+            note?: string;
         };
-        MoveTaskListDto: {
-            /** @description Target Project UUID */
-            targetProjectId?: string;
-            /** @description Target Folder UUID (null to move out of folder) */
-            targetFolderId?: Record<string, never>;
-        };
-        ReorderTaskListDto: {
-            /**
-             * @description New sort order float index
-             * @example 100.5
-             */
-            sortOrder: number;
+        GoogleServiceTestDto: {
+            /** @enum {string} */
+            service: "MAPS_JS" | "GEOCODING" | "PLACES" | "ROUTES";
         };
         AiTaskTranscribeJsonDto: Record<string, never>;
         AiTaskTranscribeDto: Record<string, never>;
@@ -26818,6 +28676,218 @@ export interface components {
              */
             emoji: string;
         };
+        CreateTaskStatusDto: {
+            /**
+             * @description Status display name
+             * @example Ready for QA
+             */
+            name: string;
+            /**
+             * @description Semantic status category
+             * @example ACTIVE
+             * @enum {string}
+             */
+            category: "NOT_STARTED" | "ACTIVE" | "DONE" | "CANCELLED";
+            /**
+             * @description Hex color code
+             * @example #8b5cf6
+             */
+            color?: string;
+            /** @description Status icon or emoji */
+            icon?: string;
+            /** @description Optional project-specific override UUID */
+            projectId?: string;
+            /**
+             * @description Sort order index
+             * @example 45
+             */
+            sortOrder?: number;
+            /**
+             * @description Set as default status for new tasks
+             * @default false
+             */
+            isDefault?: boolean;
+        };
+        UpdateTaskStatusDto: {
+            /** @description Status display name */
+            name?: string;
+            /**
+             * @description Semantic status category
+             * @enum {string}
+             */
+            category?: "NOT_STARTED" | "ACTIVE" | "DONE" | "CANCELLED";
+            /** @description Hex color code */
+            color?: string;
+            /** @description Status icon or emoji */
+            icon?: string;
+            /** @description Sort order index */
+            sortOrder?: number;
+            /** @description Set as default status for new tasks */
+            isDefault?: boolean;
+        };
+        ProjectInlineTagDto: {
+            /** @example Q4-Release */
+            name: string;
+            /** @example #4f46e5 */
+            color?: string;
+        };
+        CreateProjectDto: {
+            /**
+             * @description Name of the project
+             * @example Core Platform Engineering
+             */
+            name: string;
+            /**
+             * @description URL-friendly slug
+             * @example core-platform
+             */
+            slug?: string;
+            /** @description Rich-text or Markdown project description */
+            description?: string;
+            /**
+             * @default HTML
+             * @enum {string}
+             */
+            descriptionFormat?: "HTML" | "MARKDOWN" | "PLAIN_TEXT";
+            /**
+             * @description 2-8 uppercase alphanumeric task key prefix
+             * @example PLAT
+             */
+            identifierPrefix?: string;
+            /** @example 🚀 */
+            icon?: string;
+            /** @example #4f46e5 */
+            color?: string;
+            /** @description Project owner User UUID (defaults to creator) */
+            ownerId?: string;
+            /** @description Initial Project Manager User UUIDs */
+            managerIds?: string[];
+            /** @description Initial Project Member User UUIDs */
+            memberIds?: string[];
+            /** @description Department UUIDs assigned to the project */
+            departmentIds?: string[];
+            /** @description Workspace Role UUIDs allowed for RESTRICTED visibility */
+            accessRoleIds?: string[];
+            /**
+             * @example PUBLIC
+             * @enum {string}
+             */
+            visibility?: "PUBLIC" | "WORKSPACE" | "PRIVATE" | "RESTRICTED";
+            /**
+             * @example MEDIUM
+             * @enum {string}
+             */
+            priority?: "URGENT" | "HIGH" | "MEDIUM" | "LOW" | "NONE";
+            /**
+             * @example PLANNING
+             * @enum {string}
+             */
+            status?: "PLANNING" | "NOT_STARTED" | "IN_PROGRESS" | "ACTIVE" | "ON_HOLD" | "UNDER_REVIEW" | "COMPLETED" | "CANCELLED" | "ARCHIVED";
+            /** @example 2026-12-01T00:00:00.000Z */
+            startDate?: Record<string, never>;
+            /** @example 2027-03-31T23:59:59.000Z */
+            dueDate?: Record<string, never>;
+            /** @example 2027-03-25T23:59:59.000Z */
+            estimatedCompletionDate?: Record<string, never>;
+            /** @example 240 */
+            estimatedHours?: Record<string, never>;
+            /** @example 50000 */
+            budget?: Record<string, never>;
+            /** @example USD */
+            currency?: string;
+            /**
+             * @default TASK_COUNT
+             * @enum {string}
+             */
+            progressMode?: "TASK_COUNT" | "MILESTONE_BASED" | "WEIGHTED";
+            /**
+             * @default AUTOMATIC
+             * @enum {string}
+             */
+            progressCalculationMode?: "AUTOMATIC" | "MANUAL";
+            /**
+             * @default NOT_STARTED
+             * @enum {string}
+             */
+            progressStatus?: "NOT_STARTED" | "IN_PROGRESS" | "ON_TRACK" | "AT_RISK" | "DELAYED" | "COMPLETED";
+            /**
+             * @default ANY_WORKSPACE_MEMBER
+             * @enum {string}
+             */
+            taskAssignmentPolicy?: "ANY_WORKSPACE_MEMBER" | "PROJECT_MEMBERS_ONLY" | "SELECTED_DEPARTMENTS_ONLY" | "SELECTED_EMPLOYEES_ONLY";
+            allowedAssigneeUserIds?: string[];
+            allowedAssigneeDeptIds?: string[];
+            /** @default true */
+            clientPortalEnabled?: boolean;
+            /** @default false */
+            autoCompleteOn100?: boolean;
+            labelIds?: string[];
+            inlineTags?: components["schemas"]["ProjectInlineTagDto"][];
+            /** @description Optional Project Template UUID to initialize from */
+            templateId?: string;
+        };
+        UpdateProjectDto: {
+            name?: string;
+            description?: Record<string, never>;
+            /** @enum {string} */
+            descriptionFormat?: "HTML" | "MARKDOWN" | "PLAIN_TEXT";
+            /** @enum {string} */
+            status?: "PLANNING" | "NOT_STARTED" | "IN_PROGRESS" | "ACTIVE" | "ON_HOLD" | "UNDER_REVIEW" | "COMPLETED" | "CANCELLED" | "ARCHIVED";
+            /** @enum {string} */
+            priority?: "URGENT" | "HIGH" | "MEDIUM" | "LOW" | "NONE";
+            /** @enum {string} */
+            visibility?: "PUBLIC" | "WORKSPACE" | "PRIVATE" | "RESTRICTED";
+            ownerId?: string;
+            icon?: string;
+            color?: string;
+            startDate?: Record<string, never>;
+            dueDate?: Record<string, never>;
+            estimatedCompletionDate?: Record<string, never>;
+            estimatedHours?: Record<string, never>;
+            budget?: Record<string, never>;
+            currency?: string;
+            /** @enum {string} */
+            progressMode?: "TASK_COUNT" | "MILESTONE_BASED" | "WEIGHTED";
+            /** @enum {string} */
+            progressCalculationMode?: "AUTOMATIC" | "MANUAL";
+            /** @enum {string} */
+            progressStatus?: "NOT_STARTED" | "IN_PROGRESS" | "ON_TRACK" | "AT_RISK" | "DELAYED" | "COMPLETED";
+            progress?: number;
+            /** @enum {string} */
+            taskAssignmentPolicy?: "ANY_WORKSPACE_MEMBER" | "PROJECT_MEMBERS_ONLY" | "SELECTED_DEPARTMENTS_ONLY" | "SELECTED_EMPLOYEES_ONLY";
+            allowedAssigneeUserIds?: string[];
+            allowedAssigneeDeptIds?: string[];
+            clientPortalEnabled?: boolean;
+            autoCompleteOn100?: boolean;
+            labelIds?: string[];
+            inlineTags?: components["schemas"]["ProjectInlineTagDto"][];
+            accessRoleIds?: string[];
+            /** @description Explicit confirmation to complete project with pending tasks */
+            confirmIncompleteTasks?: boolean;
+            /** @description Optional JSON settings string */
+            settings?: string;
+        };
+        UpdateProjectAccessDto: Record<string, never>;
+        ManualProgressUpdateDto: Record<string, never>;
+        ProjectNotificationPreferenceDto: Record<string, never>;
+        DuplicateProjectDto: Record<string, never>;
+        SaveProjectTemplateDto: Record<string, never>;
+        AddProjectMembersDto: Record<string, never>;
+        UpdateProjectMemberRoleDto: Record<string, never>;
+        UpdateMemberCustomPermissionsDto: Record<string, never>;
+        AssignProjectDepartmentsDto: Record<string, never>;
+        CreateTaskGroupDto: Record<string, never>;
+        ReorderTaskGroupsDto: Record<string, never>;
+        UpdateTaskGroupDto: Record<string, never>;
+        CreateMilestoneDto: Record<string, never>;
+        ReorderMilestonesDto: Record<string, never>;
+        UpdateMilestoneDto: Record<string, never>;
+        AssignMilestoneTasksDto: Record<string, never>;
+        CreateProjectFileDto: Record<string, never>;
+        UpdateProjectFileDto: Record<string, never>;
+        MilestoneDependencyDto: Record<string, never>;
+        ProjectCommentDto: Record<string, never>;
+        UpdateProjectCommentDto: Record<string, never>;
         CreateDepartmentDto: {
             /**
              * @description Department Name
@@ -26901,6 +28971,69 @@ export interface components {
              * @enum {string}
              */
             departmentRole?: "HEAD" | "MANAGER";
+        };
+        CreateTaskListDto: {
+            /**
+             * @description Task List name
+             * @example Current Sprint
+             */
+            name: string;
+            /** @description Task List description */
+            description?: string;
+            /** @description Folder UUID containing this list */
+            folderId?: string;
+            /** @description Default status UUID for new tasks in this list */
+            defaultStatusId?: string;
+            /**
+             * @description Default priority for new tasks in this list
+             * @enum {string}
+             */
+            defaultPriority?: "URGENT" | "HIGH" | "MEDIUM" | "LOW" | "NONE";
+            /**
+             * @description List emoji/icon
+             * @default 📋
+             */
+            icon?: string;
+            /**
+             * @description List hex color
+             * @default #3b82f6
+             */
+            color?: string;
+        };
+        UpdateTaskListDto: {
+            /** @description Task List name */
+            name?: string;
+            /** @description Task List description */
+            description?: string;
+            /** @description Default status UUID */
+            defaultStatusId?: string;
+            /**
+             * @description Default priority
+             * @enum {string}
+             */
+            defaultPriority?: "URGENT" | "HIGH" | "MEDIUM" | "LOW" | "NONE";
+            /** @description List emoji/icon */
+            icon?: string;
+            /** @description List hex color */
+            color?: string;
+            /**
+             * @description Status
+             * @enum {string}
+             */
+            status?: "ACTIVE" | "ARCHIVED";
+        };
+        MoveTaskListDto: {
+            /** @description Target Project UUID */
+            targetProjectId?: string;
+            /** @description Target Folder UUID (null to move out of folder) */
+            targetFolderId?: Record<string, never>;
+        };
+        ReorderTaskListDto: {
+            /**
+             * @description New sort order float index
+             * @example 100.5
+             */
+            sortOrder: number;
         };
         ChecklistProofAttachmentInputDto: {
             fileName: string;
@@ -27365,6 +29498,121 @@ export interface components {
         ActionReasonDto: {
             reason?: string;
         };
+        CustomFieldOptionDto: {
+            /** @description Stable key stored on tasks; generated when missing */
+            key?: string;
+            label: string;
+            /** @example #2563eb */
+            color?: string;
+            /** @description false archives the option: tasks keep it, new answers cannot use it */
+            isActive?: boolean;
+        };
+        CreateCustomFieldDto: {
+            /**
+             * @description Custom field name
+             * @example Estimated Sprint Points
+             */
+            name: string;
+            /** @description Field description */
+            description?: string;
+            /**
+             * @description Custom field type
+             * @example NUMBER
+             * @enum {string}
+             */
+            fieldType: "TEXT" | "LONG_TEXT" | "NUMBER" | "DECIMAL" | "CURRENCY" | "PERCENTAGE" | "CHECKBOX" | "BOOLEAN_YES_NO" | "SINGLE_SELECT" | "MULTI_SELECT" | "DATE" | "DATETIME" | "EMAIL" | "PHONE" | "URL" | "USER" | "DEPARTMENT" | "PROJECT" | "CLIENT" | "FILE" | "RATING" | "DURATION" | "FORMULA";
+            /** @description Project ID if scoped to a single project */
+            projectId?: string;
+            /** @description Example shown in the empty input */
+            placeholder?: string;
+            /** @description Type rules: min, max, precision, currency, minLength, maxLength, format, mask, minDate, maxDate, requiredRule */
+            config?: Record<string, never>;
+            /** @description Dropdown choices in order */
+            options?: components["schemas"]["CustomFieldOptionDto"][];
+            /** @description JSON configuration string (older form of config and options) */
+            configuration?: string;
+            /** @description Default value for this field */
+            defaultValue?: string;
+            /** @description Whether this field is mandatory */
+            isRequired?: boolean;
+            /** @description Sort order index */
+            sortOrder?: number;
+            /**
+             * @default WORKSPACE
+             * @enum {string}
+             */
+            scopeType?: "WORKSPACE" | "DEPARTMENT" | "PROJECT" | "TASK_TYPE";
+            /** @description Target IDs or task type keys when scoped */
+            scopeIds?: string[];
+            /**
+             * @default INTERNAL
+             * @enum {string}
+             */
+            visibility?: "INTERNAL" | "CLIENT_SHARED";
+            viewRoleKeys?: string[];
+            editRoleKeys?: string[];
+            /** @default true */
+            includeInExports?: boolean;
+            /** @default false */
+            showInTaskCard?: boolean;
+            /** @default true */
+            showInQuickCreate?: boolean;
+            formulaExpression?: string;
+        };
+        ReorderCustomFieldsDto: {
+            /** @description Field IDs in their new order */
+            fieldIds: string[];
+        };
+        TaskFieldValueDto: {
+            /** @description Answer as text. Empty clears it. Multi-select: JSON array of option keys */
+            value: string;
+            customFieldId: string;
+        };
+        SetTaskFieldValuesDto: {
+            values: components["schemas"]["TaskFieldValueDto"][];
+        };
+        UpdateCustomFieldDto: {
+            /** @description Custom field name */
+            name?: string;
+            /** @description Field description */
+            description?: string;
+            /** @enum {string} */
+            fieldType?: "TEXT" | "LONG_TEXT" | "NUMBER" | "DECIMAL" | "CURRENCY" | "PERCENTAGE" | "CHECKBOX" | "BOOLEAN_YES_NO" | "SINGLE_SELECT" | "MULTI_SELECT" | "DATE" | "DATETIME" | "EMAIL" | "PHONE" | "URL" | "USER" | "DEPARTMENT" | "PROJECT" | "CLIENT" | "FILE" | "RATING" | "DURATION" | "FORMULA";
+            /**
+             * @deprecated
+             * @description Ignored: a type change that would break stored answers is always refused
+             */
+            forceTypeChange?: boolean;
+            /** @description Example shown in the empty input */
+            placeholder?: string;
+            /** @description Type rules: min, max, precision, currency, minLength, maxLength, format, mask, minDate, maxDate, requiredRule */
+            config?: Record<string, never>;
+            /** @description Dropdown choices in order */
+            options?: components["schemas"]["CustomFieldOptionDto"][];
+            /** @description JSON configuration string (older form of config and options) */
+            configuration?: string;
+            /** @description Default value */
+            defaultValue?: string;
+            /** @description Mandatory toggle */
+            isRequired?: boolean;
+            /** @description Sort order index */
+            sortOrder?: number;
+            /** @enum {string} */
+            scopeType?: "WORKSPACE" | "DEPARTMENT" | "PROJECT" | "TASK_TYPE";
+            scopeIds?: string[];
+            /** @enum {string} */
+            visibility?: "INTERNAL" | "CLIENT_SHARED";
+            viewRoleKeys?: string[];
+            editRoleKeys?: string[];
+            includeInExports?: boolean;
+            showInTaskCard?: boolean;
+            showInQuickCreate?: boolean;
+            formulaExpression?: string;
+        };
+        SetCustomFieldValueDto: {
+            /** @description Answer as text. Empty clears it. Multi-select: JSON array of option keys */
+            value: string;
+        };
         CreateLabelDto: {
             /**
              * @description Label name
@@ -27430,6 +29678,27 @@ export interface components {
             /** @description Complete watcher User ID list */
             userIds: string[];
         };
+        CreateClientDto: {
+            /**
+             * @default COMPANY
+             * @enum {string}
+             */
+            clientType: "INDIVIDUAL" | "COMPANY";
+            /** @example Acme Design Co. */
+            name: string;
+        };
+        UpdateClientDto: Record<string, never>;
+        ClientContactInputDto: Record<string, never>;
+        AttachExistingClientDto: Record<string, never>;
+        InviteNewProjectClientDto: Record<string, never>;
+        UpdateProjectClientAccessDto: Record<string, never>;
+        CreateClientApprovalRequestDto: Record<string, never>;
+        ResubmitClientApprovalDto: Record<string, never>;
+        AcceptClientInvitationDto: Record<string, never>;
+        ClientPortalTaskRequestDto: Record<string, never>;
+        ClientPortalCommentDto: Record<string, never>;
+        DecideClientApprovalDto: Record<string, never>;
+        ClientPortalPreferencesDto: Record<string, never>;
         StartTimerDto: {
             /**
              * @description Task UUID to track time against
@@ -28140,6 +30409,54 @@ export interface components {
             status?: "DRAFT" | "PUBLISHED" | "ARCHIVED";
             expectedVersion?: number;
         };
+        SwitchWorkspaceDto: {
+            /** @enum {string} */
+            lastModule?: "tasks" | "attendance";
+        };
+        UpdateWorkspacePreferenceDto: Record<string, never>;
+        ReorderWorkspacesDto: Record<string, never>;
+        CreateFolderDto: {
+            /**
+             * @description Folder name
+             * @example Sprint Planning
+             */
+            name: string;
+            /** @description Folder description */
+            description?: string;
+            /** @description Parent Folder UUID for nested structure (up to 5 levels) */
+            parentFolderId?: string;
+            /**
+             * @description Folder emoji/icon
+             * @default 📁
+             */
+            icon?: string;
+            /**
+             * @description Folder hex color
+             * @default #6366f1
+             */
+            color?: string;
+        };
+        UpdateFolderDto: {
+            /** @description Folder name */
+            name?: string;
+            /** @description Folder description */
+            description?: string;
+            /** @description Folder icon */
+            icon?: string;
+            /** @description Folder hex color */
+            color?: string;
+            /**
+             * @description Folder status
+             * @enum {string}
+             */
+            status?: "ACTIVE" | "ARCHIVED";
+        };
+        MoveFolderDto: {
+            /** @description Target Project UUID (leave empty to keep current project) */
+            targetProjectId?: string;
+            /** @description Target Parent Folder UUID (null to move to root of project) */
+            targetParentFolderId?: Record<string, never>;
+        };
         CreateSavedViewDto: {
             /**
              * @description View name
@@ -28151,7 +30468,7 @@ export interface components {
              * @default TABLE
              * @enum {string}
              */
-            viewType?: "LIST" | "BOARD" | "TABLE" | "CALENDAR" | "TIMELINE" | "GANTT" | "WORKLOAD" | "APPROVALS";
+            viewType?: "LIST" | "BOARD" | "TABLE" | "CALENDAR" | "TIMELINE" | "GANTT" | "WORKLOAD" | "APPROVALS" | "ATTENDANCE_CALENDAR";
             /** @description Project ID if view is project-scoped */
             projectId?: string;
             /** @description Task List ID if view is list-scoped */
@@ -28164,6 +30481,8 @@ export interface components {
             grouping?: Record<string, never>;
             /** @description JSON array or string array of visible column keys */
             visibleColumns?: Record<string, never>;
+            /** @description JSON display configuration */
+            configuration?: Record<string, never>;
             /**
              * @description View visibility
              * @default WORKSPACE
@@ -28199,11 +30518,13 @@ export interface components {
              * @description View layout type
              * @enum {string}
              */
-            viewType?: "LIST" | "BOARD" | "TABLE" | "CALENDAR" | "TIMELINE" | "GANTT" | "WORKLOAD" | "APPROVALS";
+            viewType?: "LIST" | "BOARD" | "TABLE" | "CALENDAR" | "TIMELINE" | "GANTT" | "WORKLOAD" | "APPROVALS" | "ATTENDANCE_CALENDAR";
             filters?: Record<string, never>;
             sorting?: Record<string, never>;
             grouping?: Record<string, never>;
             visibleColumns?: Record<string, never>;
+            /** @description JSON display configuration */
+            configuration?: Record<string, never>;
             /**
              * @description View visibility
              * @enum {string}
@@ -28987,6 +31308,33 @@ export interface components {
             newEndDate: string;
             reason?: string;
         };
+        ResolveLeaveConflictDto: {
+            conflictId?: string;
+            employeeId: string;
+            /** @example 2026-12-08 */
+            dateKey: string;
+            conflictType: string;
+            leaveRequestId?: string;
+            attendanceRecordId?: string;
+            /** @enum {string} */
+            action: "WAIVE_CONFLICT" | "MARK_RESOLVED" | "RECONCILE_RECORD";
+            note?: string;
+        };
+        SweepCompOffExpiryDto: {
+            /** @default false */
+            dryRun?: boolean;
+            asOfDate?: string;
+            employeeId?: string;
+        };
+        AdjustCompOffLedgerDto: {
+            employeeId: string;
+            /** @enum {string} */
+            action: "CREDIT" | "REVOKE" | "EXPIRE";
+            days: number;
+            effectiveDate?: string;
+            expiresAt?: string;
+            reason: string;
+        };
         UpsertHolidayCalendarDto: {
             name: string;
             description?: string;
@@ -29295,6 +31643,17 @@ export interface components {
             /** @example 2026-12 */
             periodKey: string;
             notes?: string;
+            employeeIds?: string[];
+            departmentId?: string;
+            branchId?: string;
+            teamId?: string;
+        };
+        ConsistencyRepairDto: {
+            /** @default true */
+            dryRun?: boolean;
+            from?: string;
+            to?: string;
+            categories?: ("LEAVE_LEDGER_DRIFT" | "ORPHAN_DEBIT_HOLD" | "LEGACY_LEDGER_ENTRY" | "UNSYNCED_LEAVE" | "UNSYNCED_WORKFORCE_REQUEST" | "MISSING_ATTENDANCE_USER")[];
         };
         AttendancePeriodActionDto: {
             comment?: string;
@@ -29306,6 +31665,9 @@ export interface components {
         };
         ReopenAttendancePeriodDto: {
             reason: string;
+        };
+        GrantHolidayCompOffDto: {
+            days?: number;
         };
         UpsertWorkforcePolicyDto: {
             policyGroupId?: string;
@@ -29345,6 +31707,10 @@ export interface components {
             requireStatutoryVerification?: boolean;
             requireSeparateApprover?: boolean;
             varianceAlertThresholdPct?: number;
+            weekendOvertimeMultiplier?: number;
+            holidayOvertimeMultiplier?: number;
+            nightOvertimeMultiplier?: number;
+            overtimePayWithCompOffAllowed?: boolean;
             autoPublishPayslipsOnFinalize?: boolean;
             /** @enum {string} */
             bankExportFormat?: "CSV_GENERIC" | "INDIA_NEFT" | "ACH_BATCH";
@@ -29502,6 +31868,26 @@ export interface components {
         PayrollRunActionDto: {
             comment?: string;
             idempotencyKey?: string;
+        };
+        SalaryImpactPreviewDto: {
+            employeeId: string;
+            /** @example 2026-12 */
+            periodKey?: string;
+            payableDaysOverride?: number;
+            lopDaysOverride?: number;
+            approvedOvertimeHoursOverride?: number;
+            weekdayOvertimeHours?: number;
+            weekendOvertimeHours?: number;
+            holidayOvertimeHours?: number;
+            nightOvertimeHours?: number;
+            shiftAllowanceOverride?: number;
+            bonusAmount?: number;
+            incentiveAmount?: number;
+            adhocEarnings?: number;
+            adhocDeductions?: number;
+        };
+        ReverseRetroAdjustmentDto: {
+            reason: string;
         };
         ReversePayrollRunDto: {
             reason: string;
@@ -29995,9 +32381,55 @@ export interface components {
             enabled?: boolean;
             allowedMethods?: unknown[][];
             defaultOfflineMaxHours?: number;
+            maxOfflineBatchSize?: number;
             locationConsentRequired?: boolean;
             maxLocationRetentionDays?: number;
+            maxSelfieRetentionDays?: number;
+            maxSelfieSizeKb?: number;
+            maxTrustedDevicesPerEmployee?: number;
+            maxPoliciesPerWorkspace?: number;
+            maxShiftsPerWorkspace?: number;
+            maxLocationsPerWorkspace?: number;
+            maxBulkOperationRecords?: number;
+            maxImportRows?: number;
+            enforceMockLocationBlock?: boolean;
+            /** @enum {string} */
+            minDeviceTrustMode?: "OFF" | "OPTIONAL_REGISTER" | "REQUIRED_EXISTING" | "REQUIRE_APPROVAL";
+            requireSelfieChallenge?: boolean;
+            trustedProxyCidrs?: unknown[][];
             expiredAccess?: string;
+        };
+        AttendanceRestrictionsDto: {
+            suspended?: boolean;
+            suspensionReason?: Record<string, never>;
+            disallowedMethods?: unknown[][];
+            offlineMaxHours?: Record<string, never>;
+            maxOfflineBatchSize?: Record<string, never>;
+            maxBulkOperationRecords?: Record<string, never>;
+            maxImportRows?: Record<string, never>;
+            maxLocationRetentionDays?: Record<string, never>;
+            maxSelfieRetentionDays?: Record<string, never>;
+            maxTrustedDevicesPerEmployee?: Record<string, never>;
+            forceMockLocationBlock?: boolean;
+            forceLocationConsentRequired?: boolean;
+            /** @enum {string} */
+            minDeviceTrustMode?: "OFF" | "OPTIONAL_REGISTER" | "REQUIRED_EXISTING" | "REQUIRE_APPROVAL";
+            notes?: Record<string, never>;
+        };
+        UpdateWorkspaceAttendanceGovernanceDto: {
+            /** @description Recorded in the audit log */
+            reason: string;
+            grant?: unknown[][];
+            revoke?: unknown[][];
+            limits?: Record<string, never>;
+            attendanceRestrictions?: components["schemas"]["AttendanceRestrictionsDto"];
+        };
+        AttendanceWorkspaceMaintenanceDto: {
+            /** @description Recorded in the audit log */
+            reason: string;
+            /** @enum {string} */
+            action: "INVALIDATE_GOVERNANCE_CACHE" | "RECOMPUTE_ATTENDANCE_SUMMARIES" | "PURGE_EXPIRED_EVIDENCE" | "REPAIR_STALE_OUTBOX_MARKERS";
+            lookbackDays?: number;
         };
         UpdatePlatformChannelConfigDto: {
             isEnabled?: boolean;
@@ -30114,11 +32546,6 @@ export interface components {
         OpenTicketDto: Record<string, never>;
         DecisionDto: Record<string, never>;
         ReferralDto: Record<string, never>;
-        ConsentDto: {
-            granted: boolean;
-            disclosureVersion: number;
-            platform?: string;
-        };
         ModularChoiceDto: Record<string, never>;
         ModularCheckoutDto: Record<string, never>;
         RenewDto: Record<string, never>;
@@ -30209,7 +32636,15 @@ export interface components {
             expiresInDays?: number;
         };
         CalendarConnectDto: Record<string, never>;
-        CalendarSettingsDto: Record<string, never>;
+        CalendarSettingsDto: {
+            /**
+             * @description Events added to the Intellix.Bot calendar in Google become tasks; title and time edits there update the task.
+             * @default true
+             */
+            importFromGoogle?: boolean;
+            /** @description Workspace for tasks made from Google events. Null: the only workspace in the sync filter, otherwise the workspace you used most recently. */
+            importWorkspaceId?: string | null;
+        };
         PolicyUpdateDto: Record<string, never>;
         GenerateDto: {
             /** @description Ask for this OpenRouter model first; it must be allowed and available. */
@@ -30366,154 +32801,6 @@ export interface components {
         };
         ChecklistDto: {
             workspaceId: string;
-        };
-        LocationPointDto: {
-            clientPointId: string;
-            recordedAt: string;
-            latitude: number;
-            longitude: number;
-            accuracyMeters: number;
-            altitude?: Record<string, never>;
-            speedMps?: Record<string, never>;
-            headingDeg?: Record<string, never>;
-            batteryPct?: Record<string, never>;
-            isCharging?: Record<string, never>;
-            /** @enum {string} */
-            source: "GPS" | "NETWORK" | "FUSED" | "BROWSER";
-            isMocked?: boolean;
-        };
-        IngestPointsDto: {
-            points: components["schemas"]["LocationPointDto"][];
-            deviceId?: string;
-            devicePlatform?: string;
-            appVersion?: string;
-        };
-        DeviceStatusDto: {
-            /** @enum {string} */
-            status: "OK" | "PERMISSION_DENIED" | "SERVICES_OFF" | "BACKGROUND_UNAVAILABLE" | "NO_FIX";
-            devicePlatform?: string;
-        };
-        PauseDto: {
-            reason?: string;
-        };
-        GapReportDto: {
-            fromAt: string;
-            toAt: string;
-            /** @enum {string} */
-            reason: "GPS_UNAVAILABLE" | "NO_SIGNAL" | "DEVICE_OFF" | "PERMISSION_REVOKED" | "OTHER";
-            note?: string;
-        };
-        AttendanceReadingDto: {
-            latitude: number;
-            longitude: number;
-            accuracyMeters: number;
-            recordedAt?: string;
-            /** @enum {string} */
-            source?: "GPS" | "NETWORK" | "FUSED" | "BROWSER";
-            isMocked?: boolean;
-            notes?: string;
-        };
-        WorkspaceConfigDto: {
-            enabled?: boolean;
-            movingIntervalSeconds?: number;
-            stationaryIntervalSeconds?: number;
-            staleAfterSeconds?: number;
-            maxAccuracyMeters?: number;
-            retentionDays?: number;
-            stopRadiusMeters?: number;
-            stopMinMinutes?: number;
-            allowEmployeePause?: boolean;
-            heatmapEnabled?: boolean;
-            googleMapsEnabled?: boolean;
-            estimatedRoutesEnabled?: boolean;
-            /** @enum {string} */
-            managerVisibility?: "SCOPE" | "ADMINS_ONLY";
-            disclosureText?: string;
-            expectedUpdatedAt?: string;
-        };
-        PolicyAssignmentDto: {
-            /** @enum {string} */
-            targetType: "MEMBER" | "DEPARTMENT" | "ROLE";
-            targetId: string;
-        };
-        PolicyDto: {
-            name?: string;
-            description?: Record<string, never>;
-            /** @enum {string} */
-            scheduleType?: "WORKING_HOURS" | "ATTENDANCE" | "TASK" | "CUSTOM";
-            /** @description { timezone?, windows: [{ day, start, end }] } */
-            schedule?: Record<string, never>;
-            movingIntervalSeconds?: Record<string, never>;
-            stationaryIntervalSeconds?: Record<string, never>;
-            priority?: number;
-            isActive?: boolean;
-            archived?: boolean;
-            version?: number;
-            assignments?: components["schemas"]["PolicyAssignmentDto"][];
-        };
-        PlaceDto: {
-            name?: string;
-            /** @enum {string} */
-            kind?: "OFFICE" | "BRANCH" | "WAREHOUSE" | "CLIENT_SITE" | "PROJECT_SITE" | "OTHER";
-            address?: Record<string, never>;
-            notes?: Record<string, never>;
-            /** @enum {string} */
-            shape?: "CIRCLE" | "POLYGON";
-            latitude?: number;
-            longitude?: number;
-            radiusMeters?: number;
-            /** @description [[lat, lng], ...] */
-            polygon?: string[];
-            geofenceEnabled?: boolean;
-            dwellMinutes?: Record<string, never>;
-            notifyOnEntry?: boolean;
-            notifyOnExit?: boolean;
-            notifyOnDwell?: boolean;
-            workingHours?: Record<string, never>;
-            minAccuracyMeters?: Record<string, never>;
-            projectId?: Record<string, never>;
-            clientId?: Record<string, never>;
-            googlePlaceId?: Record<string, never>;
-            archived?: boolean;
-            version?: number;
-        };
-        EraseDto: {
-            reason: string;
-        };
-        GapReviewDto: {
-            /** @enum {string} */
-            decision: "ACCEPTED" | "REJECTED";
-            note?: string;
-        };
-        PlatformAvailabilityDto: {
-            enabled?: boolean;
-            /** @enum {string} */
-            workspaceMode?: "ALL" | "SELECTED";
-            maxRetentionDays?: number;
-            minIntervalSeconds?: number;
-        };
-        PlatformProvidersDto: {
-            /** @enum {string} */
-            tileProvider?: "NONE" | "XYZ" | "GOOGLE_MAPS";
-            googleMapId?: Record<string, never>;
-            googlePlacesDailyLimit?: number;
-            googleRoutesDailyLimit?: number;
-            tileUrlTemplate?: Record<string, never>;
-            tileAttribution?: Record<string, never>;
-            /** @enum {string} */
-            geocodingProvider?: "NONE" | "NOMINATIM" | "GOOGLE_MAPS";
-            geocodingBaseUrl?: Record<string, never>;
-            /** @description Write-only; empty string removes it */
-            geocodingApiKey?: string;
-            geocodingDailyLimit?: number;
-        };
-        PlatformWorkspaceAccessDto: {
-            allowed: boolean;
-            note?: string;
-        };
-        GoogleServiceTestDto: {
-            /** @enum {string} */
-            service: "MAPS_JS" | "GEOCODING" | "PLACES" | "ROUTES";
         };
     };
     responses: never;
@@ -33947,6 +36234,1303 @@ export interface operations {
             };
         };
     };
+    FieldWorkforceController_getOverview: {
+        parameters: {
+            query?: {
+                date?: string;
+                from?: string;
+                to?: string;
+                departmentId?: string;
+                branchId?: string;
+                employeeId?: string;
+                projectId?: string;
+                clientId?: string;
+                taskId?: string;
+                status?: string;
+                workMode?: string;
+                availabilityState?: string;
+                search?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    FieldWorkforceController_getAvailabilityBoard: {
+        parameters: {
+            query?: {
+                date?: string;
+                from?: string;
+                to?: string;
+                departmentId?: string;
+                branchId?: string;
+                employeeId?: string;
+                projectId?: string;
+                clientId?: string;
+                taskId?: string;
+                status?: string;
+                workMode?: string;
+                availabilityState?: string;
+                search?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    FieldWorkforceController_listLocations: {
+        parameters: {
+            query?: {
+                date?: string;
+                from?: string;
+                to?: string;
+                departmentId?: string;
+                branchId?: string;
+                employeeId?: string;
+                projectId?: string;
+                clientId?: string;
+                taskId?: string;
+                status?: string;
+                workMode?: string;
+                availabilityState?: string;
+                search?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    FieldWorkforceController_createLocation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateFieldLocationDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    FieldWorkforceController_updateLocation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                locationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateFieldLocationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    FieldWorkforceController_listAuthorizations: {
+        parameters: {
+            query?: {
+                date?: string;
+                from?: string;
+                to?: string;
+                departmentId?: string;
+                branchId?: string;
+                employeeId?: string;
+                projectId?: string;
+                clientId?: string;
+                taskId?: string;
+                status?: string;
+                workMode?: string;
+                availabilityState?: string;
+                search?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    FieldWorkforceController_createAuthorization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateFieldAuthorizationDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    FieldWorkforceController_decideAuthorization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                authorizationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideFieldAuthorizationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    FieldWorkforceController_revokeAuthorization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                authorizationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevokeFieldAuthorizationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    FieldWorkforceController_listVisits: {
+        parameters: {
+            query?: {
+                date?: string;
+                from?: string;
+                to?: string;
+                departmentId?: string;
+                branchId?: string;
+                employeeId?: string;
+                projectId?: string;
+                clientId?: string;
+                taskId?: string;
+                status?: string;
+                workMode?: string;
+                availabilityState?: string;
+                search?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    FieldWorkforceController_createVisit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateFieldVisitDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    FieldWorkforceController_updateVisit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                visitId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateFieldVisitDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    FieldWorkforceController_startVisitTravel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                visitId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FieldVisitActionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    FieldWorkforceController_checkInVisit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                visitId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FieldVisitActionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    FieldWorkforceController_completeVisit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                visitId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FieldVisitActionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    FieldWorkforceController_linkPlaceVisit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                visitId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkPlaceVisitDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    FieldWorkforceController_supervisorVerifyVisit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                visitId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    FieldWorkforceController_getEmployeeFieldTimeline: {
+        parameters: {
+            query?: {
+                date?: string;
+                from?: string;
+                to?: string;
+                departmentId?: string;
+                branchId?: string;
+                employeeId?: string;
+                projectId?: string;
+                clientId?: string;
+                taskId?: string;
+                status?: string;
+                workMode?: string;
+                availabilityState?: string;
+                search?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    FieldWorkforceController_getFieldExceptions: {
+        parameters: {
+            query?: {
+                date?: string;
+                from?: string;
+                to?: string;
+                departmentId?: string;
+                branchId?: string;
+                employeeId?: string;
+                projectId?: string;
+                clientId?: string;
+                taskId?: string;
+                status?: string;
+                workMode?: string;
+                availabilityState?: string;
+                search?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    FieldWorkforceController_switchWorkMode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwitchWorkModeDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    FieldWorkforceController_submitWorkModeRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkModeCorrectionRequestDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_getOperationsOverview: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_previewManualAttendance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewManualAttendanceDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_submitManualAttendanceV3: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubmitManualAttendanceV3Dto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_previewBulkOperations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkAttendanceOperationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_executeBulkOperations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkAttendanceOperationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_listBulkOperationJobs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_getBulkOperationJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                jobId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_downloadImportTemplate: {
+        parameters: {
+            query: {
+                format: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_listImportTemplates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_upsertImportTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertImportTemplateDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_deleteImportTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                templateId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_previewImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportAttendanceRequestDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_executeImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportAttendanceRequestDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_listImportBatches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_getImportBatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                batchId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_downloadImportErrors: {
+        parameters: {
+            query: {
+                format: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+                batchId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_getMissingPunchQueue: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+                category: string;
+                departmentId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_resolveMissingPunch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                recordId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveMissingPunchDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_submitDispute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAttendanceDisputeDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_listUnifiedApprovals: {
+        parameters: {
+            query: {
+                tab: string;
+                requestType: string;
+                status: string;
+                employeeId: string;
+                departmentId: string;
+                from: string;
+                to: string;
+                search: string;
+                includeVerificationReviews: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_getUnifiedApprovalDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_decideUnifiedApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnifiedApprovalDecisionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_resubmitUnifiedApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnifiedApprovalResubmitDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_withdrawUnifiedApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_delegateUnifiedApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnifiedApprovalDelegateDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_escalateUnifiedApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_addApprovalComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnifiedApprovalCommentDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_runApprovalSlaSweep: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_getSupervisorRoster: {
+        parameters: {
+            query: {
+                date: string;
+                branchId: string;
+                departmentId: string;
+                teamId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_markSupervisorCrewAttendance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupervisorCrewMarkDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_listAdjustments: {
+        parameters: {
+            query: {
+                employeeId: string;
+                source: string;
+                from: string;
+                to: string;
+                limit: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_exportAdjustmentsCsv: {
+        parameters: {
+            query: {
+                employeeId: string;
+                source: string;
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AttendanceOperationsController_reverseAdjustment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReverseAdjustmentDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     HrController_listEmployees: {
         parameters: {
             query: {
@@ -34109,6 +37693,7 @@ export interface operations {
                 departmentId: string;
                 status: string;
                 discrepancyStatus: string;
+                limit: string;
             };
             header?: never;
             path: {
@@ -34424,6 +38009,1199 @@ export interface operations {
             };
         };
     };
+    HrController_getCommandCenterOverview: {
+        parameters: {
+            query?: {
+                period?: "TODAY" | "YESTERDAY" | "LAST_7_DAYS" | "THIS_WEEK" | "LAST_WEEK" | "THIS_MONTH" | "LAST_MONTH" | "THIS_QUARTER" | "THIS_YEAR" | "LAST_30_DAYS" | "LAST_90_DAYS" | "CUSTOM";
+                /** @description Start date YYYY-MM-DD (UTC / workspace calendar key) */
+                startDate?: string;
+                /** @description End date YYYY-MM-DD (UTC / workspace calendar key) */
+                endDate?: string;
+                /** @description Single operational date YYYY-MM-DD */
+                date?: string;
+                branchId?: string;
+                locationId?: string;
+                departmentId?: string;
+                teamId?: string;
+                employeeId?: string;
+                managerId?: string;
+                employmentType?: string;
+                shiftId?: string;
+                policyId?: string;
+                workMode?: string;
+                status?: string;
+                liveStatus?: string;
+                verificationMethod?: string;
+                verificationStatus?: string;
+                captureSource?: string;
+                search?: string;
+                groupBy?: "DEPARTMENT" | "BRANCH" | "TEAM";
+                sortBy?: "date" | "employeeName" | "status" | "checkInAt" | "checkOutAt" | "workMinutes" | "lateMinutes" | "overtimeMinutes" | "verificationStatus" | "riskScore";
+                sortOrder?: "asc" | "desc";
+                page?: number;
+                pageSize?: number;
+                limit?: number;
+                cursor?: string;
+                category?: string;
+                severity?: string;
+                fresh?: boolean;
+                format?: "json" | "csv";
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_getCommandCenterLiveBoard: {
+        parameters: {
+            query?: {
+                period?: "TODAY" | "YESTERDAY" | "LAST_7_DAYS" | "THIS_WEEK" | "LAST_WEEK" | "THIS_MONTH" | "LAST_MONTH" | "THIS_QUARTER" | "THIS_YEAR" | "LAST_30_DAYS" | "LAST_90_DAYS" | "CUSTOM";
+                /** @description Start date YYYY-MM-DD (UTC / workspace calendar key) */
+                startDate?: string;
+                /** @description End date YYYY-MM-DD (UTC / workspace calendar key) */
+                endDate?: string;
+                /** @description Single operational date YYYY-MM-DD */
+                date?: string;
+                branchId?: string;
+                locationId?: string;
+                departmentId?: string;
+                teamId?: string;
+                employeeId?: string;
+                managerId?: string;
+                employmentType?: string;
+                shiftId?: string;
+                policyId?: string;
+                workMode?: string;
+                status?: string;
+                liveStatus?: string;
+                verificationMethod?: string;
+                verificationStatus?: string;
+                captureSource?: string;
+                search?: string;
+                groupBy?: "DEPARTMENT" | "BRANCH" | "TEAM";
+                sortBy?: "date" | "employeeName" | "status" | "checkInAt" | "checkOutAt" | "workMinutes" | "lateMinutes" | "overtimeMinutes" | "verificationStatus" | "riskScore";
+                sortOrder?: "asc" | "desc";
+                page?: number;
+                pageSize?: number;
+                limit?: number;
+                cursor?: string;
+                category?: string;
+                severity?: string;
+                fresh?: boolean;
+                format?: "json" | "csv";
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_getCommandCenterActivityFeed: {
+        parameters: {
+            query?: {
+                period?: "TODAY" | "YESTERDAY" | "LAST_7_DAYS" | "THIS_WEEK" | "LAST_WEEK" | "THIS_MONTH" | "LAST_MONTH" | "THIS_QUARTER" | "THIS_YEAR" | "LAST_30_DAYS" | "LAST_90_DAYS" | "CUSTOM";
+                /** @description Start date YYYY-MM-DD (UTC / workspace calendar key) */
+                startDate?: string;
+                /** @description End date YYYY-MM-DD (UTC / workspace calendar key) */
+                endDate?: string;
+                /** @description Single operational date YYYY-MM-DD */
+                date?: string;
+                branchId?: string;
+                locationId?: string;
+                departmentId?: string;
+                teamId?: string;
+                employeeId?: string;
+                managerId?: string;
+                employmentType?: string;
+                shiftId?: string;
+                policyId?: string;
+                workMode?: string;
+                status?: string;
+                liveStatus?: string;
+                verificationMethod?: string;
+                verificationStatus?: string;
+                captureSource?: string;
+                search?: string;
+                groupBy?: "DEPARTMENT" | "BRANCH" | "TEAM";
+                sortBy?: "date" | "employeeName" | "status" | "checkInAt" | "checkOutAt" | "workMinutes" | "lateMinutes" | "overtimeMinutes" | "verificationStatus" | "riskScore";
+                sortOrder?: "asc" | "desc";
+                page?: number;
+                pageSize?: number;
+                limit?: number;
+                cursor?: string;
+                category?: string;
+                severity?: string;
+                fresh?: boolean;
+                format?: "json" | "csv";
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_getCommandCenterOrgBreakdown: {
+        parameters: {
+            query?: {
+                period?: "TODAY" | "YESTERDAY" | "LAST_7_DAYS" | "THIS_WEEK" | "LAST_WEEK" | "THIS_MONTH" | "LAST_MONTH" | "THIS_QUARTER" | "THIS_YEAR" | "LAST_30_DAYS" | "LAST_90_DAYS" | "CUSTOM";
+                /** @description Start date YYYY-MM-DD (UTC / workspace calendar key) */
+                startDate?: string;
+                /** @description End date YYYY-MM-DD (UTC / workspace calendar key) */
+                endDate?: string;
+                /** @description Single operational date YYYY-MM-DD */
+                date?: string;
+                branchId?: string;
+                locationId?: string;
+                departmentId?: string;
+                teamId?: string;
+                employeeId?: string;
+                managerId?: string;
+                employmentType?: string;
+                shiftId?: string;
+                policyId?: string;
+                workMode?: string;
+                status?: string;
+                liveStatus?: string;
+                verificationMethod?: string;
+                verificationStatus?: string;
+                captureSource?: string;
+                search?: string;
+                groupBy?: "DEPARTMENT" | "BRANCH" | "TEAM";
+                sortBy?: "date" | "employeeName" | "status" | "checkInAt" | "checkOutAt" | "workMinutes" | "lateMinutes" | "overtimeMinutes" | "verificationStatus" | "riskScore";
+                sortOrder?: "asc" | "desc";
+                page?: number;
+                pageSize?: number;
+                limit?: number;
+                cursor?: string;
+                category?: string;
+                severity?: string;
+                fresh?: boolean;
+                format?: "json" | "csv";
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_getCommandCenterAnalytics: {
+        parameters: {
+            query?: {
+                period?: "TODAY" | "YESTERDAY" | "LAST_7_DAYS" | "THIS_WEEK" | "LAST_WEEK" | "THIS_MONTH" | "LAST_MONTH" | "THIS_QUARTER" | "THIS_YEAR" | "LAST_30_DAYS" | "LAST_90_DAYS" | "CUSTOM";
+                /** @description Start date YYYY-MM-DD (UTC / workspace calendar key) */
+                startDate?: string;
+                /** @description End date YYYY-MM-DD (UTC / workspace calendar key) */
+                endDate?: string;
+                /** @description Single operational date YYYY-MM-DD */
+                date?: string;
+                branchId?: string;
+                locationId?: string;
+                departmentId?: string;
+                teamId?: string;
+                employeeId?: string;
+                managerId?: string;
+                employmentType?: string;
+                shiftId?: string;
+                policyId?: string;
+                workMode?: string;
+                status?: string;
+                liveStatus?: string;
+                verificationMethod?: string;
+                verificationStatus?: string;
+                captureSource?: string;
+                search?: string;
+                groupBy?: "DEPARTMENT" | "BRANCH" | "TEAM";
+                sortBy?: "date" | "employeeName" | "status" | "checkInAt" | "checkOutAt" | "workMinutes" | "lateMinutes" | "overtimeMinutes" | "verificationStatus" | "riskScore";
+                sortOrder?: "asc" | "desc";
+                page?: number;
+                pageSize?: number;
+                limit?: number;
+                cursor?: string;
+                category?: string;
+                severity?: string;
+                fresh?: boolean;
+                format?: "json" | "csv";
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_getCommandCenterExceptions: {
+        parameters: {
+            query?: {
+                period?: "TODAY" | "YESTERDAY" | "LAST_7_DAYS" | "THIS_WEEK" | "LAST_WEEK" | "THIS_MONTH" | "LAST_MONTH" | "THIS_QUARTER" | "THIS_YEAR" | "LAST_30_DAYS" | "LAST_90_DAYS" | "CUSTOM";
+                /** @description Start date YYYY-MM-DD (UTC / workspace calendar key) */
+                startDate?: string;
+                /** @description End date YYYY-MM-DD (UTC / workspace calendar key) */
+                endDate?: string;
+                /** @description Single operational date YYYY-MM-DD */
+                date?: string;
+                branchId?: string;
+                locationId?: string;
+                departmentId?: string;
+                teamId?: string;
+                employeeId?: string;
+                managerId?: string;
+                employmentType?: string;
+                shiftId?: string;
+                policyId?: string;
+                workMode?: string;
+                status?: string;
+                liveStatus?: string;
+                verificationMethod?: string;
+                verificationStatus?: string;
+                captureSource?: string;
+                search?: string;
+                groupBy?: "DEPARTMENT" | "BRANCH" | "TEAM";
+                sortBy?: "date" | "employeeName" | "status" | "checkInAt" | "checkOutAt" | "workMinutes" | "lateMinutes" | "overtimeMinutes" | "verificationStatus" | "riskScore";
+                sortOrder?: "asc" | "desc";
+                page?: number;
+                pageSize?: number;
+                limit?: number;
+                cursor?: string;
+                category?: string;
+                severity?: string;
+                fresh?: boolean;
+                format?: "json" | "csv";
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_getCommandCenterRecords: {
+        parameters: {
+            query?: {
+                period?: "TODAY" | "YESTERDAY" | "LAST_7_DAYS" | "THIS_WEEK" | "LAST_WEEK" | "THIS_MONTH" | "LAST_MONTH" | "THIS_QUARTER" | "THIS_YEAR" | "LAST_30_DAYS" | "LAST_90_DAYS" | "CUSTOM";
+                /** @description Start date YYYY-MM-DD (UTC / workspace calendar key) */
+                startDate?: string;
+                /** @description End date YYYY-MM-DD (UTC / workspace calendar key) */
+                endDate?: string;
+                /** @description Single operational date YYYY-MM-DD */
+                date?: string;
+                branchId?: string;
+                locationId?: string;
+                departmentId?: string;
+                teamId?: string;
+                employeeId?: string;
+                managerId?: string;
+                employmentType?: string;
+                shiftId?: string;
+                policyId?: string;
+                workMode?: string;
+                status?: string;
+                liveStatus?: string;
+                verificationMethod?: string;
+                verificationStatus?: string;
+                captureSource?: string;
+                search?: string;
+                groupBy?: "DEPARTMENT" | "BRANCH" | "TEAM";
+                sortBy?: "date" | "employeeName" | "status" | "checkInAt" | "checkOutAt" | "workMinutes" | "lateMinutes" | "overtimeMinutes" | "verificationStatus" | "riskScore";
+                sortOrder?: "asc" | "desc";
+                page?: number;
+                pageSize?: number;
+                limit?: number;
+                cursor?: string;
+                category?: string;
+                severity?: string;
+                fresh?: boolean;
+                format?: "json" | "csv";
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_exportCommandCenterRecords: {
+        parameters: {
+            query?: {
+                period?: "TODAY" | "YESTERDAY" | "LAST_7_DAYS" | "THIS_WEEK" | "LAST_WEEK" | "THIS_MONTH" | "LAST_MONTH" | "THIS_QUARTER" | "THIS_YEAR" | "LAST_30_DAYS" | "LAST_90_DAYS" | "CUSTOM";
+                /** @description Start date YYYY-MM-DD (UTC / workspace calendar key) */
+                startDate?: string;
+                /** @description End date YYYY-MM-DD (UTC / workspace calendar key) */
+                endDate?: string;
+                /** @description Single operational date YYYY-MM-DD */
+                date?: string;
+                branchId?: string;
+                locationId?: string;
+                departmentId?: string;
+                teamId?: string;
+                employeeId?: string;
+                managerId?: string;
+                employmentType?: string;
+                shiftId?: string;
+                policyId?: string;
+                workMode?: string;
+                status?: string;
+                liveStatus?: string;
+                verificationMethod?: string;
+                verificationStatus?: string;
+                captureSource?: string;
+                search?: string;
+                groupBy?: "DEPARTMENT" | "BRANCH" | "TEAM";
+                sortBy?: "date" | "employeeName" | "status" | "checkInAt" | "checkOutAt" | "workMinutes" | "lateMinutes" | "overtimeMinutes" | "verificationStatus" | "riskScore";
+                sortOrder?: "asc" | "desc";
+                page?: number;
+                pageSize?: number;
+                limit?: number;
+                cursor?: string;
+                category?: string;
+                severity?: string;
+                fresh?: boolean;
+                format?: "json" | "csv";
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_getCommandCenterFilterOptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_getCommandCenterEmployeeDetail: {
+        parameters: {
+            query?: {
+                period?: "TODAY" | "YESTERDAY" | "LAST_7_DAYS" | "THIS_WEEK" | "LAST_WEEK" | "THIS_MONTH" | "LAST_MONTH" | "THIS_QUARTER" | "THIS_YEAR" | "LAST_30_DAYS" | "LAST_90_DAYS" | "CUSTOM";
+                /** @description Start date YYYY-MM-DD (UTC / workspace calendar key) */
+                startDate?: string;
+                /** @description End date YYYY-MM-DD (UTC / workspace calendar key) */
+                endDate?: string;
+                /** @description Single operational date YYYY-MM-DD */
+                date?: string;
+                branchId?: string;
+                locationId?: string;
+                departmentId?: string;
+                teamId?: string;
+                employeeId?: string;
+                managerId?: string;
+                employmentType?: string;
+                shiftId?: string;
+                policyId?: string;
+                workMode?: string;
+                status?: string;
+                liveStatus?: string;
+                verificationMethod?: string;
+                verificationStatus?: string;
+                captureSource?: string;
+                search?: string;
+                groupBy?: "DEPARTMENT" | "BRANCH" | "TEAM";
+                sortBy?: "date" | "employeeName" | "status" | "checkInAt" | "checkOutAt" | "workMinutes" | "lateMinutes" | "overtimeMinutes" | "verificationStatus" | "riskScore";
+                sortOrder?: "asc" | "desc";
+                page?: number;
+                pageSize?: number;
+                limit?: number;
+                cursor?: string;
+                category?: string;
+                severity?: string;
+                fresh?: boolean;
+                format?: "json" | "csv";
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_getEmployeeAttendanceCalendar: {
+        parameters: {
+            query?: {
+                period?: "TODAY" | "YESTERDAY" | "LAST_7_DAYS" | "THIS_WEEK" | "LAST_WEEK" | "THIS_MONTH" | "LAST_MONTH" | "THIS_QUARTER" | "THIS_YEAR" | "LAST_30_DAYS" | "LAST_90_DAYS" | "CUSTOM";
+                /** @description Start date YYYY-MM-DD (UTC / workspace calendar key) */
+                startDate?: string;
+                /** @description End date YYYY-MM-DD (UTC / workspace calendar key) */
+                endDate?: string;
+                /** @description Single operational date YYYY-MM-DD */
+                date?: string;
+                branchId?: string;
+                locationId?: string;
+                departmentId?: string;
+                teamId?: string;
+                employeeId?: string;
+                managerId?: string;
+                employmentType?: string;
+                shiftId?: string;
+                policyId?: string;
+                workMode?: string;
+                status?: string;
+                liveStatus?: string;
+                verificationMethod?: string;
+                verificationStatus?: string;
+                captureSource?: string;
+                search?: string;
+                groupBy?: "DEPARTMENT" | "BRANCH" | "TEAM";
+                sortBy?: "date" | "employeeName" | "status" | "checkInAt" | "checkOutAt" | "workMinutes" | "lateMinutes" | "overtimeMinutes" | "verificationStatus" | "riskScore";
+                sortOrder?: "asc" | "desc";
+                page?: number;
+                pageSize?: number;
+                limit?: number;
+                cursor?: string;
+                category?: string;
+                severity?: string;
+                fresh?: boolean;
+                format?: "json" | "csv";
+                view?: "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY" | "CUSTOM";
+                displayMode?: "ATTENDANCE" | "WORKING_HOURS" | "SHIFT" | "LEAVE_HOLIDAY" | "VERIFICATION" | "PAYROLL";
+                /** @description Calendar year (2000-2100) */
+                year?: number;
+                /** @description Calendar month (1-12) */
+                month?: number;
+                matrixGroupBy?: "NONE" | "DEPARTMENT" | "BRANCH" | "TEAM" | "SHIFT";
+                density?: "COMPACT" | "STANDARD" | "COMFORTABLE";
+                /** @description Leave overlay filter: APPROVED, PENDING, NONE */
+                leaveStatus?: string;
+                /** @description Payroll period filter: OPEN, DRAFT, UNDER_REVIEW, PENDING_APPROVAL, APPROVED, LOCKED, REOPENED */
+                payrollPeriodStatus?: string;
+                /** @description Filter days/employees with open exceptions or pending verification/correction */
+                hasExceptions?: boolean;
+                heatmapMetric?: "STATUS" | "WORK_HOURS" | "CONSISTENCY" | "LATE" | "OVERTIME" | "ABSENT" | "LEAVE" | "EXCEPTIONS";
+                /** @description Comma-separated YYYY-MM-DD dates for scoped export */
+                selectedDates?: string;
+                /** @description Comma-separated employee UUIDs for scoped matrix/export */
+                selectedEmployeeIds?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_getYearlyAttendanceHeatmap: {
+        parameters: {
+            query?: {
+                period?: "TODAY" | "YESTERDAY" | "LAST_7_DAYS" | "THIS_WEEK" | "LAST_WEEK" | "THIS_MONTH" | "LAST_MONTH" | "THIS_QUARTER" | "THIS_YEAR" | "LAST_30_DAYS" | "LAST_90_DAYS" | "CUSTOM";
+                /** @description Start date YYYY-MM-DD (UTC / workspace calendar key) */
+                startDate?: string;
+                /** @description End date YYYY-MM-DD (UTC / workspace calendar key) */
+                endDate?: string;
+                /** @description Single operational date YYYY-MM-DD */
+                date?: string;
+                branchId?: string;
+                locationId?: string;
+                departmentId?: string;
+                teamId?: string;
+                employeeId?: string;
+                managerId?: string;
+                employmentType?: string;
+                shiftId?: string;
+                policyId?: string;
+                workMode?: string;
+                status?: string;
+                liveStatus?: string;
+                verificationMethod?: string;
+                verificationStatus?: string;
+                captureSource?: string;
+                search?: string;
+                groupBy?: "DEPARTMENT" | "BRANCH" | "TEAM";
+                sortBy?: "date" | "employeeName" | "status" | "checkInAt" | "checkOutAt" | "workMinutes" | "lateMinutes" | "overtimeMinutes" | "verificationStatus" | "riskScore";
+                sortOrder?: "asc" | "desc";
+                page?: number;
+                pageSize?: number;
+                limit?: number;
+                cursor?: string;
+                category?: string;
+                severity?: string;
+                fresh?: boolean;
+                format?: "json" | "csv";
+                view?: "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY" | "CUSTOM";
+                displayMode?: "ATTENDANCE" | "WORKING_HOURS" | "SHIFT" | "LEAVE_HOLIDAY" | "VERIFICATION" | "PAYROLL";
+                /** @description Calendar year (2000-2100) */
+                year?: number;
+                /** @description Calendar month (1-12) */
+                month?: number;
+                matrixGroupBy?: "NONE" | "DEPARTMENT" | "BRANCH" | "TEAM" | "SHIFT";
+                density?: "COMPACT" | "STANDARD" | "COMFORTABLE";
+                /** @description Leave overlay filter: APPROVED, PENDING, NONE */
+                leaveStatus?: string;
+                /** @description Payroll period filter: OPEN, DRAFT, UNDER_REVIEW, PENDING_APPROVAL, APPROVED, LOCKED, REOPENED */
+                payrollPeriodStatus?: string;
+                /** @description Filter days/employees with open exceptions or pending verification/correction */
+                hasExceptions?: boolean;
+                heatmapMetric?: "STATUS" | "WORK_HOURS" | "CONSISTENCY" | "LATE" | "OVERTIME" | "ABSENT" | "LEAVE" | "EXCEPTIONS";
+                /** @description Comma-separated YYYY-MM-DD dates for scoped export */
+                selectedDates?: string;
+                /** @description Comma-separated employee UUIDs for scoped matrix/export */
+                selectedEmployeeIds?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_getOrganizationAttendanceMatrix: {
+        parameters: {
+            query?: {
+                period?: "TODAY" | "YESTERDAY" | "LAST_7_DAYS" | "THIS_WEEK" | "LAST_WEEK" | "THIS_MONTH" | "LAST_MONTH" | "THIS_QUARTER" | "THIS_YEAR" | "LAST_30_DAYS" | "LAST_90_DAYS" | "CUSTOM";
+                /** @description Start date YYYY-MM-DD (UTC / workspace calendar key) */
+                startDate?: string;
+                /** @description End date YYYY-MM-DD (UTC / workspace calendar key) */
+                endDate?: string;
+                /** @description Single operational date YYYY-MM-DD */
+                date?: string;
+                branchId?: string;
+                locationId?: string;
+                departmentId?: string;
+                teamId?: string;
+                employeeId?: string;
+                managerId?: string;
+                employmentType?: string;
+                shiftId?: string;
+                policyId?: string;
+                workMode?: string;
+                status?: string;
+                liveStatus?: string;
+                verificationMethod?: string;
+                verificationStatus?: string;
+                captureSource?: string;
+                search?: string;
+                groupBy?: "DEPARTMENT" | "BRANCH" | "TEAM";
+                sortBy?: "date" | "employeeName" | "status" | "checkInAt" | "checkOutAt" | "workMinutes" | "lateMinutes" | "overtimeMinutes" | "verificationStatus" | "riskScore";
+                sortOrder?: "asc" | "desc";
+                page?: number;
+                pageSize?: number;
+                limit?: number;
+                cursor?: string;
+                category?: string;
+                severity?: string;
+                fresh?: boolean;
+                format?: "json" | "csv";
+                view?: "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY" | "CUSTOM";
+                displayMode?: "ATTENDANCE" | "WORKING_HOURS" | "SHIFT" | "LEAVE_HOLIDAY" | "VERIFICATION" | "PAYROLL";
+                /** @description Calendar year (2000-2100) */
+                year?: number;
+                /** @description Calendar month (1-12) */
+                month?: number;
+                matrixGroupBy?: "NONE" | "DEPARTMENT" | "BRANCH" | "TEAM" | "SHIFT";
+                density?: "COMPACT" | "STANDARD" | "COMFORTABLE";
+                /** @description Leave overlay filter: APPROVED, PENDING, NONE */
+                leaveStatus?: string;
+                /** @description Payroll period filter: OPEN, DRAFT, UNDER_REVIEW, PENDING_APPROVAL, APPROVED, LOCKED, REOPENED */
+                payrollPeriodStatus?: string;
+                /** @description Filter days/employees with open exceptions or pending verification/correction */
+                hasExceptions?: boolean;
+                heatmapMetric?: "STATUS" | "WORK_HOURS" | "CONSISTENCY" | "LATE" | "OVERTIME" | "ABSENT" | "LEAVE" | "EXCEPTIONS";
+                /** @description Comma-separated YYYY-MM-DD dates for scoped export */
+                selectedDates?: string;
+                /** @description Comma-separated employee UUIDs for scoped matrix/export */
+                selectedEmployeeIds?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_getAttendanceCalendarDayDetail: {
+        parameters: {
+            query?: {
+                employeeId?: string;
+                /** @description Operational date YYYY-MM-DD */
+                date?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_exportAttendanceCalendar: {
+        parameters: {
+            query?: {
+                period?: "TODAY" | "YESTERDAY" | "LAST_7_DAYS" | "THIS_WEEK" | "LAST_WEEK" | "THIS_MONTH" | "LAST_MONTH" | "THIS_QUARTER" | "THIS_YEAR" | "LAST_30_DAYS" | "LAST_90_DAYS" | "CUSTOM";
+                /** @description Start date YYYY-MM-DD (UTC / workspace calendar key) */
+                startDate?: string;
+                /** @description End date YYYY-MM-DD (UTC / workspace calendar key) */
+                endDate?: string;
+                /** @description Single operational date YYYY-MM-DD */
+                date?: string;
+                branchId?: string;
+                locationId?: string;
+                departmentId?: string;
+                teamId?: string;
+                employeeId?: string;
+                managerId?: string;
+                employmentType?: string;
+                shiftId?: string;
+                policyId?: string;
+                workMode?: string;
+                status?: string;
+                liveStatus?: string;
+                verificationMethod?: string;
+                verificationStatus?: string;
+                captureSource?: string;
+                search?: string;
+                groupBy?: "DEPARTMENT" | "BRANCH" | "TEAM";
+                sortBy?: "date" | "employeeName" | "status" | "checkInAt" | "checkOutAt" | "workMinutes" | "lateMinutes" | "overtimeMinutes" | "verificationStatus" | "riskScore";
+                sortOrder?: "asc" | "desc";
+                page?: number;
+                pageSize?: number;
+                limit?: number;
+                cursor?: string;
+                category?: string;
+                severity?: string;
+                fresh?: boolean;
+                format?: "json" | "csv";
+                view?: "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY" | "CUSTOM";
+                displayMode?: "ATTENDANCE" | "WORKING_HOURS" | "SHIFT" | "LEAVE_HOLIDAY" | "VERIFICATION" | "PAYROLL";
+                /** @description Calendar year (2000-2100) */
+                year?: number;
+                /** @description Calendar month (1-12) */
+                month?: number;
+                matrixGroupBy?: "NONE" | "DEPARTMENT" | "BRANCH" | "TEAM" | "SHIFT";
+                density?: "COMPACT" | "STANDARD" | "COMFORTABLE";
+                /** @description Leave overlay filter: APPROVED, PENDING, NONE */
+                leaveStatus?: string;
+                /** @description Payroll period filter: OPEN, DRAFT, UNDER_REVIEW, PENDING_APPROVAL, APPROVED, LOCKED, REOPENED */
+                payrollPeriodStatus?: string;
+                /** @description Filter days/employees with open exceptions or pending verification/correction */
+                hasExceptions?: boolean;
+                heatmapMetric?: "STATUS" | "WORK_HOURS" | "CONSISTENCY" | "LATE" | "OVERTIME" | "ABSENT" | "LEAVE" | "EXCEPTIONS";
+                /** @description Comma-separated YYYY-MM-DD dates for scoped export */
+                selectedDates?: string;
+                /** @description Comma-separated employee UUIDs for scoped matrix/export */
+                selectedEmployeeIds?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_listAttendanceCalendarViews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_createAttendanceCalendarView: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveAttendanceCalendarViewDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_deleteAttendanceCalendarView: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                viewId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_getAttendanceCalendarPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_updateAttendanceCalendarPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAttendanceCalendarPreferencesDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_issueCaptureChallenge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueCaptureChallengeDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_listMyTrustedDevices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_registerMyTrustedDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegisterTrustedDeviceDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_revokeMyTrustedDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                deviceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevokeOwnDeviceDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_listWorkspaceTrustedDevices: {
+        parameters: {
+            query: {
+                employeeId: string;
+                status: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_getTrustedDeviceActivity: {
+        parameters: {
+            query: {
+                limit: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+                deviceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_decideTrustedDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                deviceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideDeviceTrustDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_listVerificationReviews: {
+        parameters: {
+            query: {
+                status: string;
+                queueCategory: string;
+                riskLevel: string;
+                employeeId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_decideVerificationReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                reviewId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideVerificationReviewDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_appealVerificationReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                reviewId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppealVerificationReviewDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_purgeExpiredSelfies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrController_getVerificationTimeline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                recordId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     HrController_resolveDiscrepancy: {
         parameters: {
             query?: never;
@@ -34675,6 +39453,28 @@ export interface operations {
             };
         };
     };
+    HrController_listQrVerificationHistory: {
+        parameters: {
+            query: {
+                terminalId: string;
+                limit: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     HrController_toggleQrTerminal: {
         parameters: {
             query?: never;
@@ -34697,7 +39497,9 @@ export interface operations {
     };
     HrController_issueQrToken: {
         parameters: {
-            query?: never;
+            query: {
+                action: string;
+            };
             header?: never;
             path: {
                 workspaceId: string;
@@ -35506,30 +40308,7 @@ export interface operations {
             };
         };
     };
-    ClientsController_listWorkspaceClients: {
-        parameters: {
-            query: {
-                search: string;
-                status: string;
-                clientType: string;
-            };
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClientsController_createClient: {
+    LocationIntelController_me: {
         parameters: {
             query?: never;
             header?: never;
@@ -35538,30 +40317,6 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateClientDto"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClientsController_getClient: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-                clientId: string;
-            };
-            cookie?: never;
-        };
         requestBody?: never;
         responses: {
             200: {
@@ -35572,632 +40327,13 @@ export interface operations {
             };
         };
     };
-    ClientsController_updateClient: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-                clientId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateClientDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClientsController_archiveClient: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-                clientId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClientsController_addContact: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-                clientId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ClientContactInputDto"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClientsController_removeContact: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-                clientId: string;
-                contactId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClientsController_listProjectClients: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClientsController_attachClient: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AttachExistingClientDto"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClientsController_inviteNewClient: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["InviteNewProjectClientDto"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClientsController_removeProjectClient: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                projectClientId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClientsController_updateProjectClient: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                projectClientId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateProjectClientAccessDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClientsController_resendClientInvitation: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                invitationId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClientsController_revokeClientInvitation: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                invitationId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClientsController_requestClientApproval: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateClientApprovalRequestDto"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClientsController_resubmitClientApproval: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                approvalId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ResubmitClientApprovalDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClientsController_verifyClientInvitationToken: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                token: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClientsController_acceptClientInvitation: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                token: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AcceptClientInvitationDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClientsController_listPortalProjects: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClientsController_getPortalProject: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClientsController_submitTaskRequest: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ClientPortalTaskRequestDto"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClientsController_postPortalComment: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ClientPortalCommentDto"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClientsController_uploadPortalFile: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClientsController_downloadPortalFile: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                fileId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClientsController_decideApproval: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                approvalId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DecideClientApprovalDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClientsController_updatePortalPreferences: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ClientPortalPreferencesDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClientsController_listPortalNotifications: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClientsController_getPortalProfile: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClientsController_updatePortalProfile: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    CustomFieldsController_listCustomFields: {
+    LocationIntelController_myHistory: {
         parameters: {
             query?: {
-                /** @description Optional Project UUID filter */
-                projectId?: string;
-                /** @description Optional Department UUID filter */
+                from?: string;
+                to?: string;
                 departmentId?: string;
-                /** @description Optional Task type filter */
-                taskType?: string;
-                /** @description Include archived fields */
-                includeArchived?: string;
-            };
-            header?: never;
-            path: {
-                /** @description Workspace UUID */
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    CustomFieldsController_createCustomField: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Workspace UUID */
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateCustomFieldDto"];
-            };
-        };
-        responses: {
-            /** @description Custom field created successfully. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    CustomFieldsController_managementContext: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    CustomFieldsController_applicableFields: {
-        parameters: {
-            query?: {
-                projectId?: string;
-                /** @description Comma-separated department IDs */
-                departmentIds?: string;
-                taskType?: string;
+                userId?: string;
             };
             header?: never;
             path: {
@@ -36215,7 +40351,7 @@ export interface operations {
             };
         };
     };
-    CustomFieldsController_reorderCustomFields: {
+    LocationIntelController_ingest: {
         parameters: {
             query?: never;
             header?: never;
@@ -36226,7 +40362,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ReorderCustomFieldsDto"];
+                "application/json": components["schemas"]["IngestPointsDto"];
             };
         };
         responses: {
@@ -36238,255 +40374,22 @@ export interface operations {
             };
         };
     };
-    CustomFieldsController_duplicateCustomField: {
+    LocationIntelController_deviceStatus: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                fieldId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    CustomFieldsController_getTaskFieldForm: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                taskId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    CustomFieldsController_getTaskFieldValues: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Task ID */
-                taskId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    CustomFieldsController_setTaskFieldValues: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                taskId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SetTaskFieldValuesDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    CustomFieldsController_deleteCustomField: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Custom Field UUID */
-                fieldId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    CustomFieldsController_updateCustomField: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Custom Field UUID */
-                fieldId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateCustomFieldDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    CustomFieldsController_archiveCustomField: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                fieldId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    CustomFieldsController_restoreCustomField: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                fieldId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    CustomFieldsController_setTaskFieldValue: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Task UUID */
-                taskId: string;
-                /** @description Custom Field UUID */
-                fieldId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SetCustomFieldValueDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    CustomFieldsController_deleteTaskFieldValue: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Task UUID */
-                taskId: string;
-                /** @description Custom Field UUID */
-                fieldId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_listProjects: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Workspace UUID */
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_createProject: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Workspace UUID */
                 workspaceId: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateProjectDto"];
+                "application/json": components["schemas"]["DeviceStatusDto"];
             };
         };
         responses: {
-            /** @description Project successfully created. */
-            201: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -36494,7 +40397,53 @@ export interface operations {
             };
         };
     };
-    ProjectsController_getWorkspaceProjectSummary: {
+    LocationIntelController_consent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsentDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_pause: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PauseDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_resume: {
         parameters: {
             query?: never;
             header?: never;
@@ -36513,7 +40462,7 @@ export interface operations {
             };
         };
     };
-    ProjectsController_listTemplates: {
+    LocationIntelController_myGaps: {
         parameters: {
             query?: never;
             header?: never;
@@ -36532,418 +40481,18 @@ export interface operations {
             };
         };
     };
-    ProjectsController_getPermissionMatrix: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_getProject: {
+    LocationIntelController_reportGap: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description Project UUID */
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_deleteProject: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_updateProject: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Project UUID */
-                projectId: string;
+                workspaceId: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UpdateProjectDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_updateProjectAccess: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateProjectAccessDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_getProjectOverview: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_getProjectWorkload: {
-        parameters: {
-            query: {
-                departmentId: string;
-            };
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_getProjectReports: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_listActivity: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_exportProjectData: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_bookmarkProject: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_unbookmarkProject: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_updateManualProgress: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ManualProgressUpdateDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_getProgressHistory: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_getEligibleAssignees: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_getNotificationPreferences: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_updateNotificationPreferences: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ProjectNotificationPreferenceDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_getDeleteImpact: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_archiveProject: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_restoreProject: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_duplicateProject: {
-        parameters: {
-            query: {
-                name: string;
-            };
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DuplicateProjectDto"];
+                "application/json": components["schemas"]["GapReportDto"];
             };
         };
         responses: {
@@ -36955,22 +40504,22 @@ export interface operations {
             };
         };
     };
-    ProjectsController_saveAsTemplate: {
+    LocationIntelController_attendanceIn: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                projectId: string;
+                workspaceId: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SaveProjectTemplateDto"];
+                "application/json": components["schemas"]["AttendanceReadingDto"];
             };
         };
         responses: {
-            201: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -36978,16 +40527,35 @@ export interface operations {
             };
         };
     };
-    ProjectsController_listMembers: {
+    LocationIntelController_attendanceOut: {
         parameters: {
-            query: {
-                search: string;
-                role: string;
-                source: string;
-            };
+            query?: never;
             header?: never;
             path: {
-                projectId: string;
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttendanceReadingDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_getConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
             };
             cookie?: never;
         };
@@ -37001,42 +40569,18 @@ export interface operations {
             };
         };
     };
-    ProjectsController_addMembers: {
+    LocationIntelController_updateConfig: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                projectId: string;
+                workspaceId: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["AddProjectMembersDto"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_updateMemberRole: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                userId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateProjectMemberRoleDto"];
+                "application/json": components["schemas"]["WorkspaceConfigDto"];
             };
         };
         responses: {
@@ -37048,141 +40592,14 @@ export interface operations {
             };
         };
     };
-    ProjectsController_updateMemberPermissions: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                userId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateMemberCustomPermissionsDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_removeMember: {
-        parameters: {
-            query: {
-                transferTasksToUserId: string;
-            };
-            header?: never;
-            path: {
-                projectId: string;
-                userId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_getMemberHistory: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_listDepartments: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_assignDepartments: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AssignProjectDepartmentsDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_removeDepartment: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                departmentId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_listTaskGroups: {
+    LocationIntelController_listPolicies: {
         parameters: {
             query: {
                 includeArchived: string;
             };
             header?: never;
             path: {
-                projectId: string;
+                workspaceId: string;
             };
             cookie?: never;
         };
@@ -37196,18 +40613,18 @@ export interface operations {
             };
         };
     };
-    ProjectsController_createTaskGroup: {
+    LocationIntelController_createPolicy: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                projectId: string;
+                workspaceId: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateTaskGroupDto"];
+                "application/json": components["schemas"]["PolicyDto"];
             };
         };
         responses: {
@@ -37219,18 +40636,19 @@ export interface operations {
             };
         };
     };
-    ProjectsController_reorderTaskGroups: {
+    LocationIntelController_updatePolicy: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                projectId: string;
+                workspaceId: string;
+                policyId: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ReorderTaskGroupsDto"];
+                "application/json": components["schemas"]["PolicyDto"];
             };
         };
         responses: {
@@ -37242,15 +40660,14 @@ export interface operations {
             };
         };
     };
-    ProjectsController_deleteTaskGroup: {
+    LocationIntelController_listPlaces: {
         parameters: {
             query: {
-                moveTasksToGroupId: string;
+                includeArchived: string;
             };
             header?: never;
             path: {
-                projectId: string;
-                groupId: string;
+                workspaceId: string;
             };
             cookie?: never;
         };
@@ -37264,61 +40681,18 @@ export interface operations {
             };
         };
     };
-    ProjectsController_updateTaskGroup: {
+    LocationIntelController_createPlace: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                projectId: string;
-                groupId: string;
+                workspaceId: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UpdateTaskGroupDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_listMilestones: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_createMilestone: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateMilestoneDto"];
+                "application/json": components["schemas"]["PlaceDto"];
             };
         };
         responses: {
@@ -37330,18 +40704,19 @@ export interface operations {
             };
         };
     };
-    ProjectsController_reorderMilestones: {
+    LocationIntelController_updatePlace: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                projectId: string;
+                workspaceId: string;
+                placeId: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ReorderMilestonesDto"];
+                "application/json": components["schemas"]["PlaceDto"];
             };
         };
         responses: {
@@ -37353,410 +40728,15 @@ export interface operations {
             };
         };
     };
-    ProjectsController_deleteMilestone: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                milestoneId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_updateMilestone: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                milestoneId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateMilestoneDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_assignTasksToMilestone: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                milestoneId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AssignMilestoneTasksDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_listFiles: {
-        parameters: {
-            query: {
-                search: string;
-                mimePrefix: string;
-                uploadedBy: string;
-            };
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_uploadFile: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateProjectFileDto"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_downloadFile: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                fileId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_deleteFile: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                fileId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_updateFileMetadata: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                fileId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateProjectFileDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_uploadFileVersion: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                fileId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateProjectFileDto"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_addMilestoneDependency: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                milestoneId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MilestoneDependencyDto"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_removeMilestoneDependency: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                milestoneId: string;
-                dependsOnMilestoneId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_listProjectComments: {
-        parameters: {
-            query: {
-                search: string;
-                visibility: string;
-            };
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_createProjectComment: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ProjectCommentDto"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_deleteProjectComment: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                commentId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_updateProjectComment: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                commentId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateProjectCommentDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_toggleProjectCommentReaction: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                commentId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_togglePinProjectComment: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-                commentId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ProjectsController_markProjectCommentsRead: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    TaskStatusesController_listStatuses: {
+    LocationIntelController_live: {
         parameters: {
             query?: {
-                /** @description Optional Project UUID filter */
-                projectId?: string;
+                departmentId?: string;
+                search?: string;
+                status?: string;
             };
             header?: never;
             path: {
-                /** @description Workspace UUID */
                 workspaceId: string;
             };
             cookie?: never;
@@ -37771,41 +40751,18 @@ export interface operations {
             };
         };
     };
-    TaskStatusesController_createStatus: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Workspace UUID */
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateTaskStatusDto"];
-            };
-        };
-        responses: {
-            /** @description Status created successfully. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    TaskStatusesController_deleteStatus: {
+    LocationIntelController_history: {
         parameters: {
             query?: {
-                /** @description UUID of status to reassign tasks to */
-                replacementStatusId?: string;
+                from?: string;
+                to?: string;
+                departmentId?: string;
+                userId?: string;
             };
             header?: never;
             path: {
-                /** @description Task Status UUID */
-                statusId: string;
+                workspaceId: string;
+                userId: string;
             };
             cookie?: never;
         };
@@ -37819,19 +40776,19 @@ export interface operations {
             };
         };
     };
-    TaskStatusesController_updateStatus: {
+    LocationIntelController_erase: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description Task Status UUID */
-                statusId: string;
+                workspaceId: string;
+                userId: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UpdateTaskStatusDto"];
+                "application/json": components["schemas"]["EraseDto"];
             };
         };
         responses: {
@@ -37843,59 +40800,21 @@ export interface operations {
             };
         };
     };
-    UserContextController_getContext: {
+    LocationIntelController_dashboard: {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Context snapshot returned. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
+            query?: {
+                from?: string;
+                to?: string;
+                departmentId?: string;
+                userId?: string;
             };
-        };
-    };
-    UserContextController_switchWorkspace: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SwitchWorkspaceDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    UserContextController_updateWorkspacePreference: {
-        parameters: {
-            query?: never;
             header?: never;
             path: {
                 workspaceId: string;
             };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateWorkspacePreferenceDto"];
-            };
-        };
+        requestBody?: never;
         responses: {
             200: {
                 headers: {
@@ -37905,16 +40824,91 @@ export interface operations {
             };
         };
     };
-    UserContextController_reorderWorkspaces: {
+    LocationIntelController_heatmap: {
+        parameters: {
+            query?: {
+                from?: string;
+                to?: string;
+                departmentId?: string;
+                userId?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_export: {
+        parameters: {
+            query?: {
+                from?: string;
+                to?: string;
+                departmentId?: string;
+                userId?: string;
+                type?: "SUMMARY" | "VISITS" | "JOURNEYS" | "EVENTS" | "ATTENDANCE";
+                format?: "csv" | "pdf";
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_listGaps: {
+        parameters: {
+            query?: {
+                status?: string;
+                userId?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_reviewGap: {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                workspaceId: string;
+                gapId: string;
+            };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ReorderWorkspacesDto"];
+                "application/json": components["schemas"]["GapReviewDto"];
             };
         };
         responses: {
@@ -37926,13 +40920,16 @@ export interface operations {
             };
         };
     };
-    UserContextController_getGlobalMyWork: {
+    LocationIntelController_geocode: {
         parameters: {
             query: {
-                workspaceIds: string;
+                latitude: number;
+                longitude: number;
             };
             header?: never;
-            path?: never;
+            path: {
+                workspaceId: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -37945,11 +40942,13 @@ export interface operations {
             };
         };
     };
-    UserContextController_getOrganizations: {
+    LocationIntelController_mapConfig: {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                workspaceId: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -37962,28 +40961,182 @@ export interface operations {
             };
         };
     };
-    UserContextController_getWorkspaces: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    UserContextController_resolveDashboards: {
+    LocationIntelController_googleAutocomplete: {
         parameters: {
             query: {
+                input: string;
+                sessionToken?: string;
+                latitude?: number;
+                longitude?: number;
+            };
+            header?: never;
+            path: {
                 workspaceId: string;
-                view: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_googleDetails: {
+        parameters: {
+            query: {
+                placeId: string;
+                sessionToken?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    LocationIntelController_estimatedRoutes: {
+        parameters: {
+            query?: {
+                from?: string;
+                to?: string;
+                departmentId?: string;
+                userId?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskLocationIntelController_visits: {
+        parameters: {
+            query?: {
+                from?: string;
+                to?: string;
+                departmentId?: string;
+                userId?: string;
+            };
+            header?: never;
+            path: {
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformLocationIntelController_getConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformLocationIntelController_availability: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformAvailabilityDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformLocationIntelController_providers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformProvidersDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformLocationIntelController_testGeocoding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformLocationIntelController_workspaces: {
+        parameters: {
+            query?: {
+                search?: string;
+                take?: number;
             };
             header?: never;
             path?: never;
@@ -37999,7 +41152,30 @@ export interface operations {
             };
         };
     };
-    UserContextController_getPendingInvitations: {
+    PlatformLocationIntelController_setWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformWorkspaceAccessDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformLocationIntelController_usage: {
         parameters: {
             query?: never;
             header?: never;
@@ -38016,44 +41192,20 @@ export interface operations {
             };
         };
     };
-    FoldersController_listFolders: {
+    PlatformLocationIntelController_testGoogle: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                /** @description Project UUID */
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    FoldersController_createFolder: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Project UUID */
-                projectId: string;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateFolderDto"];
+                "application/json": components["schemas"]["GoogleServiceTestDto"];
             };
         };
         responses: {
-            /** @description Folder successfully created. */
-            201: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -38061,262 +41213,14 @@ export interface operations {
             };
         };
     };
-    FoldersController_getFolder: {
+    PlatformLocationIntelController_runRetention: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                /** @description Folder UUID */
-                folderId: string;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    FoldersController_deleteFolder: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Folder UUID */
-                folderId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    FoldersController_updateFolder: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Folder UUID */
-                folderId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateFolderDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    FoldersController_moveFolder: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Folder UUID */
-                folderId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MoveFolderDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    TaskListsController_listTaskLists: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Project UUID */
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    TaskListsController_createTaskList: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Project UUID */
-                projectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateTaskListDto"];
-            };
-        };
-        responses: {
-            /** @description Task List successfully created. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    TaskListsController_getOrCreateInbox: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Workspace UUID */
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    TaskListsController_getTaskList: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Task List UUID */
-                taskListId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    TaskListsController_deleteTaskList: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Task List UUID */
-                taskListId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    TaskListsController_updateTaskList: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Task List UUID */
-                taskListId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateTaskListDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    TaskListsController_moveTaskList: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Task List UUID */
-                taskListId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MoveTaskListDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    TaskListsController_reorderTaskList: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Task List UUID */
-                taskListId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ReorderTaskListDto"];
-            };
-        };
         responses: {
             200: {
                 headers: {
@@ -40043,6 +42947,1400 @@ export interface operations {
             };
         };
     };
+    TaskStatusesController_listStatuses: {
+        parameters: {
+            query?: {
+                /** @description Optional Project UUID filter */
+                projectId?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Workspace UUID */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskStatusesController_createStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Workspace UUID */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTaskStatusDto"];
+            };
+        };
+        responses: {
+            /** @description Status created successfully. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskStatusesController_deleteStatus: {
+        parameters: {
+            query?: {
+                /** @description UUID of status to reassign tasks to */
+                replacementStatusId?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Task Status UUID */
+                statusId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskStatusesController_updateStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Task Status UUID */
+                statusId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTaskStatusDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_listProjects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Workspace UUID */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_createProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Workspace UUID */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProjectDto"];
+            };
+        };
+        responses: {
+            /** @description Project successfully created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_getWorkspaceProjectSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_listTemplates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_getPermissionMatrix: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_getProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project UUID */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_deleteProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_updateProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project UUID */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProjectDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_updateProjectAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProjectAccessDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_getProjectOverview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_getProjectWorkload: {
+        parameters: {
+            query: {
+                departmentId: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_getProjectReports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_listActivity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_exportProjectData: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_bookmarkProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_unbookmarkProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_updateManualProgress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManualProgressUpdateDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_getProgressHistory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_getEligibleAssignees: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_getNotificationPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_updateNotificationPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectNotificationPreferenceDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_getDeleteImpact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_archiveProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_restoreProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_duplicateProject: {
+        parameters: {
+            query: {
+                name: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DuplicateProjectDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_saveAsTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveProjectTemplateDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_listMembers: {
+        parameters: {
+            query: {
+                search: string;
+                role: string;
+                source: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_addMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddProjectMembersDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_updateMemberRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProjectMemberRoleDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_updateMemberPermissions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMemberCustomPermissionsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_removeMember: {
+        parameters: {
+            query: {
+                transferTasksToUserId: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_getMemberHistory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_listDepartments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_assignDepartments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignProjectDepartmentsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_removeDepartment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                departmentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_listTaskGroups: {
+        parameters: {
+            query: {
+                includeArchived: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_createTaskGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTaskGroupDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_reorderTaskGroups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReorderTaskGroupsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_deleteTaskGroup: {
+        parameters: {
+            query: {
+                moveTasksToGroupId: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_updateTaskGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTaskGroupDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_listMilestones: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_createMilestone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateMilestoneDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_reorderMilestones: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReorderMilestonesDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_deleteMilestone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                milestoneId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_updateMilestone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                milestoneId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMilestoneDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_assignTasksToMilestone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                milestoneId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignMilestoneTasksDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_listFiles: {
+        parameters: {
+            query: {
+                search: string;
+                mimePrefix: string;
+                uploadedBy: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_uploadFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProjectFileDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_downloadFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                fileId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_deleteFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                fileId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_updateFileMetadata: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                fileId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProjectFileDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_uploadFileVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                fileId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProjectFileDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_addMilestoneDependency: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                milestoneId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MilestoneDependencyDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_removeMilestoneDependency: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                milestoneId: string;
+                dependsOnMilestoneId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_listProjectComments: {
+        parameters: {
+            query: {
+                search: string;
+                visibility: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_createProjectComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectCommentDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_deleteProjectComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_updateProjectComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProjectCommentDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_toggleProjectCommentReaction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_togglePinProjectComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ProjectsController_markProjectCommentsRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     DepartmentsController_listDepartments: {
         parameters: {
             query?: {
@@ -40388,6 +44686,183 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskListsController_listTaskLists: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project UUID */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskListsController_createTaskList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project UUID */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTaskListDto"];
+            };
+        };
+        responses: {
+            /** @description Task List successfully created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskListsController_getOrCreateInbox: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Workspace UUID */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskListsController_getTaskList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Task List UUID */
+                taskListId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskListsController_deleteTaskList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Task List UUID */
+                taskListId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskListsController_updateTaskList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Task List UUID */
+                taskListId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTaskListDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskListsController_moveTaskList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Task List UUID */
+                taskListId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveTaskListDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    TaskListsController_reorderTaskList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Task List UUID */
+                taskListId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReorderTaskListDto"];
+            };
+        };
         responses: {
             200: {
                 headers: {
@@ -42079,6 +46554,337 @@ export interface operations {
             };
         };
     };
+    CustomFieldsController_listCustomFields: {
+        parameters: {
+            query?: {
+                /** @description Optional Project UUID filter */
+                projectId?: string;
+                /** @description Optional Department UUID filter */
+                departmentId?: string;
+                /** @description Optional Task type filter */
+                taskType?: string;
+                /** @description Include archived fields */
+                includeArchived?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Workspace UUID */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CustomFieldsController_createCustomField: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Workspace UUID */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCustomFieldDto"];
+            };
+        };
+        responses: {
+            /** @description Custom field created successfully. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CustomFieldsController_managementContext: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CustomFieldsController_applicableFields: {
+        parameters: {
+            query?: {
+                projectId?: string;
+                /** @description Comma-separated department IDs */
+                departmentIds?: string;
+                taskType?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CustomFieldsController_reorderCustomFields: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReorderCustomFieldsDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CustomFieldsController_duplicateCustomField: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                fieldId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CustomFieldsController_getTaskFieldForm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CustomFieldsController_getTaskFieldValues: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Task ID */
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CustomFieldsController_setTaskFieldValues: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetTaskFieldValuesDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CustomFieldsController_deleteCustomField: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Custom Field UUID */
+                fieldId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CustomFieldsController_updateCustomField: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Custom Field UUID */
+                fieldId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCustomFieldDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CustomFieldsController_archiveCustomField: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                fieldId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CustomFieldsController_restoreCustomField: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                fieldId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CustomFieldsController_setTaskFieldValue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Task UUID */
+                taskId: string;
+                /** @description Custom Field UUID */
+                fieldId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetCustomFieldValueDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CustomFieldsController_deleteTaskFieldValue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Task UUID */
+                taskId: string;
+                /** @description Custom Field UUID */
+                fieldId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     LabelsController_listLabels: {
         parameters: {
             query?: never;
@@ -42487,6 +47293,618 @@ export interface operations {
                 taskId: string;
                 targetUserId: string;
             };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_listWorkspaceClients: {
+        parameters: {
+            query: {
+                search: string;
+                status: string;
+                clientType: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_createClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateClientDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_getClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                clientId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_updateClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                clientId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateClientDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_archiveClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                clientId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_addContact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                clientId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClientContactInputDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_removeContact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                clientId: string;
+                contactId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_listProjectClients: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_attachClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachExistingClientDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_inviteNewClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InviteNewProjectClientDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_removeProjectClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                projectClientId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_updateProjectClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                projectClientId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProjectClientAccessDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_resendClientInvitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                invitationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_revokeClientInvitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                invitationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_requestClientApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateClientApprovalRequestDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_resubmitClientApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                approvalId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResubmitClientApprovalDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_verifyClientInvitationToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_acceptClientInvitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptClientInvitationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_listPortalProjects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_getPortalProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_submitTaskRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClientPortalTaskRequestDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_postPortalComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClientPortalCommentDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_uploadPortalFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_downloadPortalFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                fileId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_decideApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                approvalId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideClientApprovalDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_updatePortalPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClientPortalPreferencesDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_listPortalNotifications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_getPortalProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientsController_updatePortalProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -45598,6 +51016,312 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["GlobalAutomationTemplateDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    UserContextController_getContext: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Context snapshot returned. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    UserContextController_switchWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwitchWorkspaceDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    UserContextController_updateWorkspacePreference: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateWorkspacePreferenceDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    UserContextController_reorderWorkspaces: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReorderWorkspacesDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    UserContextController_getGlobalMyWork: {
+        parameters: {
+            query: {
+                workspaceIds: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    UserContextController_getOrganizations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    UserContextController_getWorkspaces: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    UserContextController_resolveDashboards: {
+        parameters: {
+            query: {
+                workspaceId: string;
+                view: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    UserContextController_getPendingInvitations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    FoldersController_listFolders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project UUID */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    FoldersController_createFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project UUID */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateFolderDto"];
+            };
+        };
+        responses: {
+            /** @description Folder successfully created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    FoldersController_getFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Folder UUID */
+                folderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    FoldersController_deleteFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Folder UUID */
+                folderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    FoldersController_updateFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Folder UUID */
+                folderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateFolderDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    FoldersController_moveFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Folder UUID */
+                folderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveFolderDto"];
             };
         };
         responses: {
@@ -50572,6 +56296,124 @@ export interface operations {
             };
         };
     };
+    HrmsController_listLeaveAttendanceConflicts: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+                severity: string;
+                conflictType: string;
+                status: string;
+                employeeId: string;
+                departmentId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_resolveLeaveAttendanceConflict: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveLeaveConflictDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_getCompOffLedger: {
+        parameters: {
+            query: {
+                employeeId: string;
+                mineOnly: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_sweepCompOffExpiry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SweepCompOffExpiryDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_adjustCompOffLedger: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdjustCompOffLedgerDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     HrmsController_getLeaveCalendar: {
         parameters: {
             query: {
@@ -51938,6 +57780,97 @@ export interface operations {
             };
         };
     };
+    HrmsController_verifyAttendancePeriodSnapshots: {
+        parameters: {
+            query: {
+                version: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+                periodKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_getConsistencyDiagnostics: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_repairConsistency: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsistencyRepairDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsController_getAttendanceVsTaskUtilization: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+                departmentId: string;
+                branchId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     HrmsController_submitAttendancePeriod: {
         parameters: {
             query?: never;
@@ -52040,7 +57973,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrantHolidayCompOffDto"];
+            };
+        };
         responses: {
             200: {
                 headers: {
@@ -52056,6 +57993,7 @@ export interface operations {
                 from: string;
                 to: string;
                 userIds: string;
+                employeeIds: string;
             };
             header?: never;
             path: {
@@ -52823,6 +58761,52 @@ export interface operations {
             };
         };
     };
+    HrmsPayrollController_getPayrollReadiness: {
+        parameters: {
+            query: {
+                periodKey: string;
+                departmentId: string;
+                branchId: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_previewSalaryImpact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SalaryImpactPreviewDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     HrmsPayrollController_listRetroAdjustments: {
         parameters: {
             query: {
@@ -52831,6 +58815,26 @@ export interface operations {
             header?: never;
             path: {
                 workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_previewRetroAdjustment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                adjustmentId: string;
             };
             cookie?: never;
         };
@@ -52855,6 +58859,30 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    HrmsPayrollController_reverseRetroAdjustment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                adjustmentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReverseRetroAdjustmentDto"];
+            };
+        };
         responses: {
             200: {
                 headers: {
@@ -58442,6 +64470,157 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateAttendancePlatformDto"];
+            };
+        };
+        responses: {
+            /** @description REAUTH_REQUIRED: step-up verification needed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAdminController_attendanceWorkspaces: {
+        parameters: {
+            query?: {
+                search?: string;
+                status?: string;
+                type?: string;
+                plan?: string;
+                category?: string;
+                workspaceId?: string;
+                from?: string;
+                to?: string;
+                sort?: string;
+                order?: string;
+                page?: number;
+                limit?: number;
+                billingMode?: string;
+                health?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAdminController_attendanceWorkspaceDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAdminController_updateAttendanceWorkspaceGovernance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateWorkspaceAttendanceGovernanceDto"];
+            };
+        };
+        responses: {
+            /** @description REAUTH_REQUIRED: step-up verification needed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAdminController_runAttendanceWorkspaceMaintenance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttendanceWorkspaceMaintenanceDto"];
+            };
+        };
+        responses: {
+            /** @description REAUTH_REQUIRED: step-up verification needed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAdminController_attendanceAuditLogs: {
+        parameters: {
+            query?: {
+                search?: string;
+                status?: string;
+                type?: string;
+                plan?: string;
+                category?: string;
+                workspaceId?: string;
+                from?: string;
+                to?: string;
+                sort?: string;
+                order?: string;
+                page?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    PlatformAdminController_invalidateAttendanceCaches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReasonDto"];
             };
         };
         responses: {
@@ -65699,928 +71878,6 @@ export interface operations {
                 "application/json": components["schemas"]["ChecklistDto"];
             };
         };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_me: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_myHistory: {
-        parameters: {
-            query?: {
-                from?: string;
-                to?: string;
-                departmentId?: string;
-                userId?: string;
-            };
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_ingest: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["IngestPointsDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_deviceStatus: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DeviceStatusDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_consent: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ConsentDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_pause: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PauseDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_resume: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_myGaps: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_reportGap: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["GapReportDto"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_attendanceIn: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AttendanceReadingDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_attendanceOut: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AttendanceReadingDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_getConfig: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_updateConfig: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["WorkspaceConfigDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_listPolicies: {
-        parameters: {
-            query: {
-                includeArchived: string;
-            };
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_createPolicy: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PolicyDto"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_updatePolicy: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-                policyId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PolicyDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_listPlaces: {
-        parameters: {
-            query: {
-                includeArchived: string;
-            };
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_createPlace: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PlaceDto"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_updatePlace: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-                placeId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PlaceDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_live: {
-        parameters: {
-            query?: {
-                departmentId?: string;
-                search?: string;
-                status?: string;
-            };
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_history: {
-        parameters: {
-            query?: {
-                from?: string;
-                to?: string;
-                departmentId?: string;
-                userId?: string;
-            };
-            header?: never;
-            path: {
-                workspaceId: string;
-                userId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_erase: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-                userId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EraseDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_dashboard: {
-        parameters: {
-            query?: {
-                from?: string;
-                to?: string;
-                departmentId?: string;
-                userId?: string;
-            };
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_heatmap: {
-        parameters: {
-            query?: {
-                from?: string;
-                to?: string;
-                departmentId?: string;
-                userId?: string;
-            };
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_export: {
-        parameters: {
-            query?: {
-                from?: string;
-                to?: string;
-                departmentId?: string;
-                userId?: string;
-                type?: "SUMMARY" | "VISITS" | "JOURNEYS" | "EVENTS" | "ATTENDANCE";
-                format?: "csv" | "pdf";
-            };
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_listGaps: {
-        parameters: {
-            query?: {
-                status?: string;
-                userId?: string;
-            };
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_reviewGap: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-                gapId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["GapReviewDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_geocode: {
-        parameters: {
-            query: {
-                latitude: number;
-                longitude: number;
-            };
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_mapConfig: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_googleAutocomplete: {
-        parameters: {
-            query: {
-                input: string;
-                sessionToken?: string;
-                latitude?: number;
-                longitude?: number;
-            };
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_googleDetails: {
-        parameters: {
-            query: {
-                placeId: string;
-                sessionToken?: string;
-            };
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    LocationIntelController_estimatedRoutes: {
-        parameters: {
-            query?: {
-                from?: string;
-                to?: string;
-                departmentId?: string;
-                userId?: string;
-            };
-            header?: never;
-            path: {
-                workspaceId: string;
-                userId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    TaskLocationIntelController_visits: {
-        parameters: {
-            query?: {
-                from?: string;
-                to?: string;
-                departmentId?: string;
-                userId?: string;
-            };
-            header?: never;
-            path: {
-                taskId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    PlatformLocationIntelController_getConfig: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    PlatformLocationIntelController_availability: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PlatformAvailabilityDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    PlatformLocationIntelController_providers: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PlatformProvidersDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    PlatformLocationIntelController_testGeocoding: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    PlatformLocationIntelController_workspaces: {
-        parameters: {
-            query?: {
-                search?: string;
-                take?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    PlatformLocationIntelController_setWorkspace: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PlatformWorkspaceAccessDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    PlatformLocationIntelController_usage: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    PlatformLocationIntelController_testGoogle: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["GoogleServiceTestDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    PlatformLocationIntelController_runRetention: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
         responses: {
             200: {
                 headers: {

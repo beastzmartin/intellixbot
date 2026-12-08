@@ -318,6 +318,16 @@ export class LocationAdminService {
       projectId: r.projectId,
       clientId: r.clientId,
       googlePlaceId: r.googlePlaceId ?? null,
+      referenceCode: r.referenceCode ?? null,
+      status: r.status ?? (r.archivedAt ? 'ARCHIVED' : 'ACTIVE'),
+      effectiveFrom: r.effectiveFrom ? new Date(r.effectiveFrom).toISOString() : null,
+      effectiveTo: r.effectiveTo ? new Date(r.effectiveTo).toISOString() : null,
+      permittedMethods: Array.isArray(r.permittedMethods) ? r.permittedMethods : null,
+      verificationRules: r.verificationRules ?? null,
+      assignedDepartmentIds: Array.isArray(r.assignedDepartmentIds) ? r.assignedDepartmentIds : [],
+      assignedEmployeeIds: Array.isArray(r.assignedEmployeeIds) ? r.assignedEmployeeIds : [],
+      isTemporary: Boolean(r.isTemporary),
+      isRemoteAuthorized: Boolean(r.isRemoteAuthorized),
       notes: r.notes,
       archivedAt: r.archivedAt,
       version: r.version,
@@ -406,6 +416,48 @@ export class LocationAdminService {
       }
       data.clientId = dto.clientId || null;
     }
+    if (has('referenceCode')) {
+      data.referenceCode = dto.referenceCode ? String(dto.referenceCode).trim().slice(0, 64) : null;
+    }
+    if (has('status')) {
+      const st = String(dto.status || 'ACTIVE').toUpperCase();
+      if (!['ACTIVE', 'SCHEDULED', 'INACTIVE', 'ARCHIVED'].includes(st)) {
+        throw new BadRequestException({ code: 'INVALID_PLACE', field: 'status', message: 'Status must be ACTIVE, SCHEDULED, INACTIVE or ARCHIVED.' });
+      }
+      data.status = st;
+      if (st === 'ARCHIVED') data.archivedAt = new Date();
+    }
+    if (has('effectiveFrom')) {
+      data.effectiveFrom = dto.effectiveFrom ? new Date(dto.effectiveFrom) : null;
+    }
+    if (has('effectiveTo')) {
+      data.effectiveTo = dto.effectiveTo ? new Date(dto.effectiveTo) : null;
+    }
+    const effFrom = data.effectiveFrom !== undefined ? data.effectiveFrom : current?.effectiveFrom;
+    const effTo = data.effectiveTo !== undefined ? data.effectiveTo : current?.effectiveTo;
+    if (effFrom && effTo && new Date(effTo).getTime() < new Date(effFrom).getTime()) {
+      throw new BadRequestException({ code: 'INVALID_PLACE', field: 'effectiveTo', message: 'Effective end date cannot precede start date.' });
+    }
+    if (has('permittedMethods')) {
+      data.permittedMethods = Array.isArray(dto.permittedMethods)
+        ? Array.from(new Set(dto.permittedMethods.map((m: any) => String(m).toUpperCase().trim()).filter(Boolean)))
+        : null;
+    }
+    if (has('verificationRules')) {
+      data.verificationRules = dto.verificationRules && typeof dto.verificationRules === 'object' ? dto.verificationRules : null;
+    }
+    if (has('assignedDepartmentIds')) {
+      data.assignedDepartmentIds = Array.isArray(dto.assignedDepartmentIds)
+        ? Array.from(new Set(dto.assignedDepartmentIds.map(String).filter(Boolean)))
+        : [];
+    }
+    if (has('assignedEmployeeIds')) {
+      data.assignedEmployeeIds = Array.isArray(dto.assignedEmployeeIds)
+        ? Array.from(new Set(dto.assignedEmployeeIds.map(String).filter(Boolean)))
+        : [];
+    }
+    if (has('isTemporary')) data.isTemporary = Boolean(dto.isTemporary);
+    if (has('isRemoteAuthorized')) data.isRemoteAuthorized = Boolean(dto.isRemoteAuthorized);
     const merged = { ...current, ...data };
     const box = bboxOf(placeShapeOf(merged));
     Object.assign(data, { bboxMinLat: box.minLat, bboxMaxLat: box.maxLat, bboxMinLng: box.minLng, bboxMaxLng: box.maxLng });
@@ -492,6 +544,21 @@ export class LocationAdminService {
         where: { workspaceId, userId },
         data: { lastPointId: null, latitude: null, longitude: null, accuracyMeters: null, speedMps: null, headingDeg: null, recordedAt: null, motion: null },
       });
+      const empRow = await tx.employee.findFirst({ where: { workspaceId, userId }, select: { id: true } });
+      if (empRow && (tx as any).fieldClientVisit?.updateMany) {
+        await (tx as any).fieldClientVisit.updateMany({
+          where: { workspaceId, employeeId: empRow.id, coordinatesPurgedAt: null },
+          data: {
+            checkInLatitude: null,
+            checkInLongitude: null,
+            checkInAccuracyMeters: null,
+            checkOutLatitude: null,
+            checkOutLongitude: null,
+            checkOutAccuracyMeters: null,
+            coordinatesPurgedAt: new Date(),
+          },
+        });
+      }
       return { points: points.count, visits: visits.count, events: events.count, attendanceStamps: stamps.count };
     });
     await this.audit.logEvent({

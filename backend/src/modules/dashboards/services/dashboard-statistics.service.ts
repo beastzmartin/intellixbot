@@ -39,6 +39,7 @@ import {
 import { DashboardOverviewQueryDto } from '../dto/dashboard.dto';
 import { DashboardTelemetryService } from './dashboard-telemetry.service';
 import { SmartActionCenterService } from './smart-action-center.service';
+import { AttendanceCommandCenterService } from '../../hr/services/attendance-command-center.service';
 import { ideaVisibilityWhere, loadIdeaViewerSafe } from '../../ideas/idea-visibility';
 
 interface CachedDashboardEntry {
@@ -66,6 +67,7 @@ export class DashboardStatisticsService implements OnModuleInit {
     @Optional() private readonly outboxService?: OutboxService,
     @Optional() private readonly telemetry?: DashboardTelemetryService,
     @Optional() private readonly actionCenter?: SmartActionCenterService,
+    @Optional() private readonly commandCenter?: AttendanceCommandCenterService,
   ) { }
 
   onModuleInit() {
@@ -1265,6 +1267,14 @@ export class DashboardStatisticsService implements OnModuleInit {
         : [];
     const biometricAvailable = activeAdapters.length > 0;
 
+    const ccOverview =
+      this.commandCenter &&
+      (await this.commandCenter
+        .getOverview(actorId, secCtx.workspaceId, {
+          departmentId: query.departmentId,
+        } as any)
+        .catch(() => null));
+
     // Build 7-day trend from real records
     const trendDays: Array<{ date: string; present: number; late: number; onLeave: number; absent: number }> = [];
     for (let i = 6; i >= 0; i--) {
@@ -1311,7 +1321,22 @@ export class DashboardStatisticsService implements OnModuleInit {
         ...summary,
         pendingLeaveRequests: pendingLeaves.length,
         pendingAttendanceApprovals: todayRecords.filter((r) => !r.approvedAt).length,
+        ...(ccOverview?.summary
+          ? {
+              currentlyWorking: ccOverview.summary.currentlyWorking,
+              employeesOnBreak: ccOverview.summary.employeesOnBreak,
+              checkedOutEmployees: ccOverview.summary.checkedOutEmployees,
+              remoteAndWfhEmployees: ccOverview.summary.remoteAndWfhEmployees,
+              fieldEmployees: ccOverview.summary.fieldEmployees,
+              onDutyEmployees: ccOverview.summary.onDutyEmployees,
+              attendanceRate: ccOverview.summary.attendanceRate,
+              scheduleAdherence: ccOverview.summary.scheduleAdherence,
+              pendingVerification: ccOverview.summary.pendingVerification,
+              approvedOvertimeHours: ccOverview.summary.approvedOvertimeHours,
+            }
+          : {}),
       },
+      commandCenter: ccOverview || null,
       charts: {
         dailyTrend: trendDays,
         departmentAttendance: Array.from(deptAttMap.values()),
@@ -2085,7 +2110,14 @@ export class DashboardStatisticsService implements OnModuleInit {
             },
           }),
           this.prisma.employee.findMany({
-            where: { workspaceId: wsId, deletedAt: null, userId: { in: authorizedUserIds } },
+            where: {
+              workspaceId: wsId,
+              deletedAt: null,
+              OR: [
+                { userId: { in: authorizedUserIds } },
+                ...(deptIds.length > 0 ? [{ departmentId: { in: deptIds } }] : []),
+              ],
+            },
             include: { department: { select: { id: true, name: true } } },
           }),
           this.prisma.project.findMany({

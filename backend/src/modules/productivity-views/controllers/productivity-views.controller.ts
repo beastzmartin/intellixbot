@@ -95,9 +95,11 @@ export class ProductivityViewsController {
     @Query('projectId') projectId?: string,
     @Query('viewType') viewType?: string,
   ) {
-    // Filters of the approval inbox are no task views
+    // Keep Approval inbox & Attendance Calendar views isolated from generic Task views
     const views: any[] = await this.viewsService.listSavedViews(userId, workspaceId, projectId);
-    return views.filter((v) => (viewType === 'APPROVALS' ? v.viewType === 'APPROVALS' : v.viewType !== 'APPROVALS'));
+    if (viewType === 'APPROVALS') return views.filter((v) => v.viewType === 'APPROVALS');
+    if (viewType === 'ATTENDANCE_CALENDAR') return views.filter((v) => v.viewType === 'ATTENDANCE_CALENDAR');
+    return views.filter((v) => v.viewType !== 'APPROVALS' && v.viewType !== 'ATTENDANCE_CALENDAR');
   }
 
   @Get('views/:viewId')

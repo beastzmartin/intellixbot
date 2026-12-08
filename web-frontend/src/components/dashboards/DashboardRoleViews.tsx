@@ -1216,15 +1216,19 @@ export function HrAttendanceOverviewView({
         <DashboardMetricCard
           label="Active Employees"
           value={s.totalEmployees ?? 0}
-          sublabel={`${s.presentToday ?? 0} present · ${s.lateArrivals ?? 0} late`}
+          sublabel={
+            s.currentlyWorking != null
+              ? `${s.currentlyWorking} working · ${s.employeesOnBreak ?? 0} on break · ${s.attendanceRate != null ? `${s.attendanceRate}% rate` : ''}`
+              : `${s.presentToday ?? 0} present · ${s.lateArrivals ?? 0} late`
+          }
           icon={Users}
           tone="indigo"
-          href="/attendance/employees"
+          href="/attendance"
         />
         <DashboardMetricCard
           label="Not Yet Checked In"
           value={s.notCheckedIn ?? 0}
-          sublabel={`${s.absentToday ?? 0} marked absent (post-shift)`}
+          sublabel={`${s.absentToday ?? 0} absent · ${s.remoteAndWfhEmployees ?? 0} remote/WFH`}
           icon={Clock}
           tone="sky"
           href="/attendance"
@@ -1232,18 +1236,18 @@ export function HrAttendanceOverviewView({
         <DashboardMetricCard
           label="Pending Leave Requests"
           value={s.pendingLeaveRequests ?? 0}
-          sublabel={`${s.onLeave ?? 0} on leave today`}
+          sublabel={`${s.onLeave ?? 0} on leave · ${s.pendingVerification ?? 0} verification reviews`}
           icon={UserCheck}
-          tone={s.pendingLeaveRequests > 0 ? 'amber' : 'emerald'}
+          tone={s.pendingLeaveRequests > 0 || (s.pendingVerification ?? 0) > 0 ? 'amber' : 'emerald'}
           href="/attendance/leave"
         />
         <DashboardMetricCard
           label="Work Hours Today"
           value={`${Math.floor((s.totalWorkMinutesToday || 0) / 60)}h ${(s.totalWorkMinutesToday || 0) % 60}m`}
-          sublabel={`Overtime: ${Math.floor((s.overtimeMinutesToday || 0) / 60)}h ${(s.overtimeMinutesToday || 0) % 60}m`}
+          sublabel={`Approved OT: ${s.approvedOvertimeHours ?? Math.round(((s.overtimeMinutesToday || 0) / 60) * 10) / 10}h`}
           icon={TrendingUp}
           tone="emerald"
-          href="/attendance/reports"
+          href="/attendance"
         />
       </div>
 

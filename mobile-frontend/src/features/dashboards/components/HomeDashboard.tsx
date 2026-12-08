@@ -130,7 +130,33 @@ export function HomeDashboard({
 
       {home.can.attendance && (
         <Panel title="Today’s attendance" action={{label: 'Open', onPress: nav.openAttendance}}>
-          <TodayAttendanceCard today={home.attendance} canAct={home.can.checkIn} online={online} compact />
+          <TodayAttendanceCard
+            scope={scope}
+            today={home.attendance}
+            canAct={home.can.checkIn}
+            online={online}
+            compact
+            allowedMethods={home.policyAllowances.data?.effectivePolicy?.allowedMethods ?? undefined}
+            policyHints={
+              home.policyAllowances.data?.effectivePolicy != null
+                ? {
+                    gpsMode: home.policyAllowances.data.effectivePolicy.gpsMode,
+                    qrVerificationMode: home.policyAllowances.data.effectivePolicy.qrVerificationMode,
+                    selfieVerificationMode: home.policyAllowances.data.effectivePolicy.selfieVerificationMode,
+                    livenessMode: home.policyAllowances.data.effectivePolicy.livenessMode,
+                    deviceTrustMode: home.policyAllowances.data.effectivePolicy.deviceTrustMode,
+                    networkVerificationMode: home.policyAllowances.data.effectivePolicy.networkVerificationMode,
+                    checkOutVerificationPolicy: home.policyAllowances.data.effectivePolicy.checkOutVerificationPolicy,
+                    verificationCombinations: home.policyAllowances.data.effectivePolicy.verificationCombinations,
+                    checkOutVerificationCombinations:
+                      home.policyAllowances.data.effectivePolicy.checkOutVerificationCombinations,
+                    allowOfflineCheckIn: home.policyAllowances.data.effectivePolicy.allowOfflineCheckIn,
+                    offlineMaxAgeHours: home.policyAllowances.data.effectivePolicy.offlineMaxAgeHours,
+                  }
+                : undefined
+            }
+            selfServiceOverview={home.commandCenterOverview.data?.selfService ?? null}
+          />
         </Panel>
       )}
 
@@ -233,8 +259,44 @@ export function HomeDashboard({
       )}
 
       {home.can.teamAttendance && (
-        <Panel title="Team attendance today" action={{label: 'Open', onPress: nav.openTeamAttendance}}>
-          {home.teamAttendance.data == null ? (
+        <Panel title="Team attendance today" action={{label: 'Command Center', onPress: nav.openTeamAttendance}}>
+          {home.commandCenterOverview.data != null ? (
+            <>
+              <View style={styles.bleed}>
+                <MetricGrid>
+                  <MetricCard
+                    label="Working"
+                    value={home.commandCenterOverview.data.summary.currentlyWorking}
+                    onPress={nav.openTeamAttendance}
+                  />
+                  <MetricCard
+                    label="On break"
+                    value={home.commandCenterOverview.data.summary.employeesOnBreak}
+                    onPress={nav.openTeamAttendance}
+                  />
+                  <MetricCard
+                    label="Late"
+                    value={home.commandCenterOverview.data.summary.lateArrivals}
+                    tone={home.commandCenterOverview.data.summary.lateArrivals > 0 ? 'warning' : 'default'}
+                    onPress={nav.openTeamAttendance}
+                  />
+                  <MetricCard
+                    label="Remote / WFH"
+                    value={home.commandCenterOverview.data.summary.remoteAndWfhEmployees}
+                    onPress={nav.openTeamAttendance}
+                  />
+                </MetricGrid>
+              </View>
+              <Text variant="caption" color="muted">
+                Attendance rate:{' '}
+                {home.commandCenterOverview.data.summary.attendanceRate != null
+                  ? `${home.commandCenterOverview.data.summary.attendanceRate}%`
+                  : 'N/A'}{' '}
+                · Absent: {home.commandCenterOverview.data.summary.absentEmployees} · On leave:{' '}
+                {home.commandCenterOverview.data.summary.approvedLeave}
+              </Text>
+            </>
+          ) : home.teamAttendance.data == null ? (
             <Text variant="bodySm" color="muted">
               {home.teamAttendance.status === 'loading' ? 'Loading…' : home.teamAttendance.error ?? 'Couldn’t load team attendance.'}
             </Text>

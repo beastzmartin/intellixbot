@@ -983,6 +983,9 @@ export interface PayrollItemCalculationInput {
   hourlyRate?: Prisma.Decimal.Value | null;
   dailyRate?: Prisma.Decimal.Value | null;
   overtimeHourlyMultiplier?: Prisma.Decimal.Value;
+  weekendOvertimeMultiplier?: Prisma.Decimal.Value;
+  holidayOvertimeMultiplier?: Prisma.Decimal.Value;
+  nightOvertimeMultiplier?: Prisma.Decimal.Value;
   lopDayBasis: LopDayBasisKey;
   roundingMode: RoundingModeKey;
   calendarDays: Prisma.Decimal.Value;
@@ -991,6 +994,16 @@ export interface PayrollItemCalculationInput {
   lopDays: Prisma.Decimal.Value;
   paidHours?: Prisma.Decimal.Value;
   overtimeHours?: Prisma.Decimal.Value;
+  weekdayOvertimeHours?: Prisma.Decimal.Value;
+  weekendOvertimeHours?: Prisma.Decimal.Value;
+  holidayOvertimeHours?: Prisma.Decimal.Value;
+  nightOvertimeHours?: Prisma.Decimal.Value;
+  shiftAllowanceAmount?: Prisma.Decimal.Value;
+  nightAllowanceAmount?: Prisma.Decimal.Value;
+  weekendAllowanceAmount?: Prisma.Decimal.Value;
+  holidayAllowanceAmount?: Prisma.Decimal.Value;
+  fieldAllowanceAmount?: Prisma.Decimal.Value;
+  allowanceExplanations?: Array<{ code: string; label: string; amount: number; reason: string; units: number; rate: number }>;
   standardDailyHours?: Prisma.Decimal.Value;
   tenureMonths?: number;
   components: CompensationComponentSpec[];
@@ -1256,29 +1269,59 @@ export function calculatePayrollItem(input: PayrollItemCalculationInput): Payrol
     }
   }
 
-  // Overtime pay
+  // Overtime pay (categorized or fallback unified multiplier)
   const otMultiplier = D(input.overtimeHourlyMultiplier ?? 1.5);
-  const overtimePay = overtimeHours.greaterThan(0)
-    ? roundMoney(overtimeHours.times(effectiveHourlyRate).times(otMultiplier), input.roundingMode)
-    : zero;
-  if (overtimePay.greaterThan(0)) {
+  const wdOtHrs = Decimal.max(D(input.weekdayOvertimeHours || 0), zero);
+  const wkOtHrs = Decimal.max(D(input.weekendOvertimeHours || 0), zero);
+  const holOtHrs = Decimal.max(D(input.holidayOvertimeHours || 0), zero);
+  const ngOtHrs = Decimal.max(D(input.nightOvertimeHours || 0), zero);
+  const hasCategorizedOt = wdOtHrs.plus(wkOtHrs).plus(holOtHrs).plus(ngOtHrs).greaterThan(0);
+
+  let overtimePay = zero;
+  const otSubLines: Array<{ code: string; name: string; amt: Dec }> = [];
+  if (hasCategorizedOt) {
+    const wdPay = wdOtHrs.greaterThan(0)
+      ? roundMoney(wdOtHrs.times(effectiveHourlyRate).times(otMultiplier), input.roundingMode)
+      : zero;
+    const wkPay = wkOtHrs.greaterThan(0)
+      ? roundMoney(wkOtHrs.times(effectiveHourlyRate).times(D(input.weekendOvertimeMultiplier ?? 2.0)), input.roundingMode)
+      : zero;
+    const holPay = holOtHrs.greaterThan(0)
+      ? roundMoney(holOtHrs.times(effectiveHourlyRate).times(D(input.holidayOvertimeMultiplier ?? 2.5)), input.roundingMode)
+      : zero;
+    const ngPay = ngOtHrs.greaterThan(0)
+      ? roundMoney(ngOtHrs.times(effectiveHourlyRate).times(D(input.nightOvertimeMultiplier ?? 1.75)), input.roundingMode)
+      : zero;
+    if (wdPay.greaterThan(0)) otSubLines.push({ code: 'OVERTIME_WEEKDAY', name: `Overtime Pay (Weekday ×${toMoneyString(otMultiplier)})`, amt: wdPay });
+    if (wkPay.greaterThan(0)) otSubLines.push({ code: 'OVERTIME_WEEKEND', name: `Overtime Pay (Weekend ×${toMoneyString(D(input.weekendOvertimeMultiplier ?? 2.0))})`, amt: wkPay });
+    if (holPay.greaterThan(0)) otSubLines.push({ code: 'OVERTIME_HOLIDAY', name: `Overtime Pay (Holiday ×${toMoneyString(D(input.holidayOvertimeMultiplier ?? 2.5))})`, amt: holPay });
+    if (ngPay.greaterThan(0)) otSubLines.push({ code: 'OVERTIME_NIGHT', name: `Overtime Pay (Night ×${toMoneyString(D(input.nightOvertimeMultiplier ?? 1.75))})`, amt: ngPay });
+    overtimePay = wdPay.plus(wkPay).plus(holPay).plus(ngPay);
+  } else if (overtimeHours.greaterThan(0)) {
+    overtimePay = roundMoney(overtimeHours.times(effectiveHourlyRate).times(otMultiplier), input.roundingMode);
+    if (overtimePay.greaterThan(0)) {
+      otSubLines.push({ code: 'OVERTIME', name: 'Overtime Pay', amt: overtimePay });
+    }
+  }
+
+  for (const otLine of otSubLines) {
     earningsLines.push({
-      code: 'OVERTIME',
-      name: 'Overtime Pay',
+      code: otLine.code,
+      name: otLine.name,
       componentType: 'EARNING',
       subCategory: 'OVERTIME',
-      fullAmount: toMoneyString(overtimePay),
-      amount: toMoneyString(overtimePay),
+      fullAmount: toMoneyString(otLine.amt),
+      amount: toMoneyString(otLine.amt),
       isTaxable: true,
       showOnPayslip: true,
     });
-    grossPay = grossPay.plus(overtimePay);
-    esiEligibleWage = esiEligibleWage.plus(overtimePay);
-    ptEligibleWage = ptEligibleWage.plus(overtimePay);
-    taxableEarnings = taxableEarnings.plus(overtimePay);
+    grossPay = grossPay.plus(otLine.amt);
+    esiEligibleWage = esiEligibleWage.plus(otLine.amt);
+    ptEligibleWage = ptEligibleWage.plus(otLine.amt);
+    taxableEarnings = taxableEarnings.plus(otLine.amt);
   }
 
-  // Variable / adhoc inputs
+  // Variable / adhoc inputs & specialized attendance-derived allowances
   const addEarningLine = (code: string, name: string, subCategory: string, amt: Dec, taxable = true) => {
     if (amt.lessThanOrEqualTo(0)) return;
     earningsLines.push({
@@ -1295,6 +1338,12 @@ export function calculatePayrollItem(input: PayrollItemCalculationInput): Payrol
     ptEligibleWage = ptEligibleWage.plus(amt);
     if (taxable) taxableEarnings = taxableEarnings.plus(amt);
   };
+
+  addEarningLine('SHIFT_ALLOWANCE', 'Shift Allowance', 'ALLOWANCE', roundMoney(D(input.shiftAllowanceAmount || 0), input.roundingMode));
+  addEarningLine('NIGHT_ALLOWANCE', 'Night Duty Allowance', 'ALLOWANCE', roundMoney(D(input.nightAllowanceAmount || 0), input.roundingMode));
+  addEarningLine('WEEKEND_ALLOWANCE', 'Weekend Duty Allowance', 'ALLOWANCE', roundMoney(D(input.weekendAllowanceAmount || 0), input.roundingMode));
+  addEarningLine('HOLIDAY_ALLOWANCE', 'Holiday Duty Allowance', 'ALLOWANCE', roundMoney(D(input.holidayAllowanceAmount || 0), input.roundingMode));
+  addEarningLine('FIELD_ALLOWANCE', 'Field / On-Duty Allowance', 'ALLOWANCE', roundMoney(D(input.fieldAllowanceAmount || 0), input.roundingMode));
 
   addEarningLine('INCENTIVE', 'Performance Incentive', 'INCENTIVE', roundMoney(D(input.incentiveAmount || 0), input.roundingMode));
   addEarningLine('BONUS', 'Bonus', 'BONUS', roundMoney(D(input.bonusAmount || 0), input.roundingMode));

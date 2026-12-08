@@ -11,13 +11,10 @@ import {
   TaskDetailSchema,
   CreateUnifiedResponseSchema,
   TaskFieldFormSchema,
-  TimeEntrySchema,
   ActiveTimerSchema,
   DependenciesSchema,
-  RelationshipsSchema,
   ChecklistsSchema,
   MyTasksResponseSchema,
-  RemovedTasksResponseSchema,
   TaskQueryResponseSchema,
   InboxListSchema,
   CreateContextSchema,
@@ -25,6 +22,12 @@ import {
   TaskIdentitySchema,
   AckSchema,
 } from '../../../src/features/tasks/api/schemas';
+
+/** Typed data of a successful parse; fails the test when the parse did not succeed. */
+function parsed<T>(result: {success: true; data: T} | {success: false}): T {
+  if (!result.success) {throw new Error('parse failed');}
+  return result.data;
+}
 
 // Minimal valid payloads mirroring what the backend returns
 
@@ -45,8 +48,8 @@ test('TaskRowSchema: strips unknown fields', () => {
   const withExtra = {...minimalTaskRow, phoneNumber: '+1234567890', secret: 'x'};
   const result = TaskRowSchema.safeParse(withExtra);
   expect(result.success).toBe(true);
-  expect((result as any).data.phoneNumber).toBeUndefined();
-  expect((result as any).data.secret).toBeUndefined();
+  expect(parsed(result)).not.toHaveProperty('phoneNumber');
+  expect(parsed(result)).not.toHaveProperty('secret');
 });
 
 test('TaskRowSchema: parses full row', () => {
@@ -107,7 +110,7 @@ test('TaskDetailSchema: extends row with detail fields', () => {
   };
   const result = TaskDetailSchema.safeParse(detail);
   expect(result.success).toBe(true);
-  expect((result as any).data.subtasks).toHaveLength(1);
+  expect(parsed(result).subtasks).toHaveLength(1);
 });
 
 test('TaskDetailSchema: strips phoneNumber from assignments', () => {
@@ -118,8 +121,8 @@ test('TaskDetailSchema: strips phoneNumber from assignments', () => {
   };
   const result = TaskDetailSchema.safeParse(detail);
   expect(result.success).toBe(true);
-  const assignment = (result as any).data.assignments[0];
-  expect(assignment.user.phoneNumber).toBeUndefined();
+  const assignment = parsed(result).assignments?.[0];
+  expect(assignment?.user).not.toHaveProperty('phoneNumber');
 });
 
 test('CreateUnifiedResponseSchema: parses COLLABORATIVE mode', () => {
@@ -144,7 +147,7 @@ test('CreateUnifiedResponseSchema: parses deduplicated response', () => {
   };
   const result = CreateUnifiedResponseSchema.safeParse(payload);
   expect(result.success).toBe(true);
-  expect((result as any).data.deduplicated).toBe(true);
+  expect(parsed(result).deduplicated).toBe(true);
 });
 
 test('TaskFieldFormSchema: parses 14 field definitions', () => {
@@ -172,13 +175,13 @@ test('TaskFieldFormSchema: parses 14 field definitions', () => {
   };
   const result = TaskFieldFormSchema.safeParse(payload);
   expect(result.success).toBe(true);
-  expect((result as any).data.fields).toHaveLength(14);
+  expect(parsed(result).fields).toHaveLength(14);
 });
 
 test('ActiveTimerSchema: parses null (no active timer)', () => {
   const result = ActiveTimerSchema.safeParse(null);
   expect(result.success).toBe(true);
-  expect((result as any).data).toBeNull();
+  expect(parsed(result)).toBeNull();
 });
 
 test('ActiveTimerSchema: parses running timer', () => {
@@ -198,7 +201,7 @@ test('ActiveTimerSchema: parses running timer', () => {
   };
   const result = ActiveTimerSchema.safeParse(timer);
   expect(result.success).toBe(true);
-  expect((result as any).data.taskId).toBe('task-1');
+  expect(parsed(result)?.taskId).toBe('task-1');
 });
 
 test('DependenciesSchema: parses predecessors and successors', () => {
@@ -230,13 +233,13 @@ test('ChecklistsSchema: parses checklist with items', () => {
   }];
   const result = ChecklistsSchema.safeParse(checklists);
   expect(result.success).toBe(true);
-  expect((result as any).data[0].items).toHaveLength(2);
+  expect(parsed(result)[0]?.items).toHaveLength(2);
 });
 
 test('MyTasksResponseSchema: parses empty array', () => {
   const result = MyTasksResponseSchema.safeParse([]);
   expect(result.success).toBe(true);
-  expect((result as any).data).toHaveLength(0);
+  expect(parsed(result)).toHaveLength(0);
 });
 
 test('TaskQueryResponseSchema: parses paginated response', () => {
@@ -246,7 +249,7 @@ test('TaskQueryResponseSchema: parses paginated response', () => {
   };
   const result = TaskQueryResponseSchema.safeParse(payload);
   expect(result.success).toBe(true);
-  expect((result as any).data.meta.total).toBe(50);
+  expect(parsed(result).meta.total).toBe(50);
 });
 
 test('AckSchema: accepts any value and returns true', () => {
@@ -322,8 +325,8 @@ test('Field matrix: all 14 types survive schema parse and re-serialize', () => {
   const form = {taskId: 't-1', taskVersion: 1, timezone: 'UTC', canEdit: true, fields, history: [], members: []};
   const result = TaskFieldFormSchema.safeParse(form);
   expect(result.success).toBe(true);
-  expect((result as any).data.fields).toHaveLength(14);
+  expect(parsed(result).fields).toHaveLength(14);
   types.forEach((ft, i) => {
-    expect((result as any).data.fields[i].value).toBe(values[ft]);
+    expect(parsed(result).fields[i]?.value).toBe(values[ft]);
   });
 });

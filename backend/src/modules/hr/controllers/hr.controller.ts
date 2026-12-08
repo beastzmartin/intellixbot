@@ -3,12 +3,14 @@ import {
   Controller,
   Delete,
   Get,
+  Optional,
   Post,
   Put,
   Patch,
   Param,
   Body,
   Query,
+  Req,
   Res,
   UploadedFile,
   UseGuards,
@@ -24,9 +26,21 @@ import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { EmployeesService } from '../services/employees.service';
 import { AttendanceAutomationService } from '../services/attendance-automation.service';
 import { AttendanceChannelsService } from '../services/attendance-channels.service';
+import { AttendanceReconciliationService } from '../services/attendance-reconciliation.service';
 import { AttendanceService } from '../services/attendance.service';
+import { AttendanceCommandCenterService } from '../services/attendance-command-center.service';
+import { AttendanceCommandCenterQueryDto } from '../dto/attendance-command-center.dto';
+import { AttendanceCalendarService } from '../services/attendance-calendar.service';
+import {
+  AttendanceCalendarQueryDto,
+  AttendanceDayDetailQueryDto,
+  SaveAttendanceCalendarViewDto,
+  UpdateAttendanceCalendarPreferencesDto,
+} from '../dto/attendance-calendar.dto';
+import { AttendanceVerificationService, RequestVerificationContext } from '../services/attendance-verification.service';
 import { LeaveService } from '../services/leave.service';
 import {
+  AppealVerificationReviewDto,
   BulkAttendanceCorrectionDto,
   CheckInDto,
   CreateAttendanceCorrectionDto,
@@ -35,11 +49,16 @@ import {
   CreateLeaveRequestDto,
   CreateQrTerminalDto,
   DecideAttendanceCorrectionDto,
+  DecideDeviceTrustDto,
+  DecideVerificationReviewDto,
   EnrollEmployeeCredentialDto,
+  IssueCaptureChallengeDto,
   ManualAttendanceDto,
   OfflineAttendanceSyncDto,
+  RegisterTrustedDeviceDto,
   ResolveDiscrepancyDto,
   ReviewLeaveRequestDto,
+  RevokeOwnDeviceDto,
   UpdateAttendanceSettingsDto,
   UpdateEmployeeDto,
   UpdateLocationConsentDto,
@@ -56,7 +75,38 @@ export class HrController {
     private readonly leaveService: LeaveService,
     private readonly channelsService: AttendanceChannelsService,
     private readonly attendanceAutomation: AttendanceAutomationService,
+    @Optional() private readonly verificationService?: AttendanceVerificationService,
+    @Optional() private readonly reconciliation?: AttendanceReconciliationService,
+    @Optional() private readonly commandCenter?: AttendanceCommandCenterService,
+    @Optional() private readonly calendarService?: AttendanceCalendarService,
   ) {}
+
+  private extractReqContext(
+    req: any,
+    dto?: {
+      deviceId?: string;
+      platform?: string;
+      appVersion?: string;
+      osVersion?: string;
+      attestationStatus?: string;
+      attestationProvider?: string;
+    },
+  ): RequestVerificationContext {
+    return {
+      socketIp: req?.socket?.remoteAddress || req?.connection?.remoteAddress || null,
+      expressReqIp: req?.ip || null,
+      forwardedForHeader: req?.headers?.['x-forwarded-for'] || null,
+      realIpHeader: req?.headers?.['x-real-ip'] || null,
+      rawDeviceIdHeader: dto?.deviceId || (req?.headers?.['x-device-id'] as string) || null,
+      deviceCookie: req?.cookies?.device_id || null,
+      userAgent: (req?.headers?.['user-agent'] as string) || null,
+      platform: (dto?.platform?.toUpperCase() as any) || undefined,
+      appVersion: dto?.appVersion || null,
+      osVersion: dto?.osVersion || null,
+      attestationStatus: dto?.attestationStatus || null,
+      attestationProvider: dto?.attestationProvider || null,
+    };
+  }
 
   // --- Employees ---
 
@@ -175,6 +225,7 @@ export class HrController {
     @Query('departmentId') departmentId?: string,
     @Query('status') status?: string,
     @Query('discrepancyStatus') discrepancyStatus?: string,
+    @Query('limit') limit?: string,
   ) {
     return this.attendanceService.listAttendance(userId, workspaceId, {
       from,
@@ -184,6 +235,7 @@ export class HrController {
       departmentId,
       status,
       discrepancyStatus,
+      limit: limit ? Number(limit) : undefined,
     });
   }
 
@@ -194,8 +246,9 @@ export class HrController {
     @CurrentUser('id') userId: string,
     @Param('workspaceId') workspaceId: string,
     @Body() dto?: CheckInDto,
+    @Req() req?: any,
   ) {
-    return this.attendanceService.checkIn(userId, workspaceId, dto);
+    return this.attendanceService.checkIn(userId, workspaceId, dto, this.extractReqContext(req, dto));
   }
 
   @Post('attendance/check-out')
@@ -205,8 +258,9 @@ export class HrController {
     @CurrentUser('id') userId: string,
     @Param('workspaceId') workspaceId: string,
     @Body() dto?: CheckInDto,
+    @Req() req?: any,
   ) {
-    return this.attendanceService.checkOut(userId, workspaceId, dto);
+    return this.attendanceService.checkOut(userId, workspaceId, dto, this.extractReqContext(req, dto));
   }
 
   @Post('attendance/break-start')
@@ -215,9 +269,12 @@ export class HrController {
   async startBreak(
     @CurrentUser('id') userId: string,
     @Param('workspaceId') workspaceId: string,
-    @Body() dto?: { notes?: string; breakCategory?: string },
+    @Body() dto?: { notes?: string; breakCategory?: string; platform?: 'WEB' | 'ANDROID' | 'IOS' | 'API'; deviceId?: string },
+    @Req() req?: any,
   ) {
-    return this.attendanceService.startBreak(userId, workspaceId, dto?.notes, 'WEB', undefined, dto?.breakCategory);
+    const reqCtx = this.extractReqContext(req, dto);
+    const chMethod = reqCtx?.platform === 'ANDROID' || reqCtx?.platform === 'IOS' ? 'MOBILE' : 'WEB';
+    return this.attendanceService.startBreak(userId, workspaceId, dto?.notes, chMethod, undefined, dto?.breakCategory, reqCtx);
   }
 
   @Post('attendance/break-end')
@@ -226,8 +283,12 @@ export class HrController {
   async endBreak(
     @CurrentUser('id') userId: string,
     @Param('workspaceId') workspaceId: string,
+    @Body() dto?: { platform?: 'WEB' | 'ANDROID' | 'IOS' | 'API'; deviceId?: string },
+    @Req() req?: any,
   ) {
-    return this.attendanceService.endBreak(userId, workspaceId);
+    const reqCtx = this.extractReqContext(req, dto);
+    const chMethod = reqCtx?.platform === 'ANDROID' || reqCtx?.platform === 'IOS' ? 'MOBILE' : 'WEB';
+    return this.attendanceService.endBreak(userId, workspaceId, chMethod, undefined, reqCtx);
   }
 
   @Get('attendance/settings')
@@ -332,6 +393,411 @@ export class HrController {
     return this.attendanceService.upsertManualAttendance(userId, workspaceId, dto);
   }
 
+  // --- Part 05 Attendance Command Center (static routes placed before :recordId wildcard) ---
+
+  @Get('attendance/command-center/overview')
+  @ApiOperation({ summary: 'Attendance Command Center: Permission-Aware Live Overview & Self-Service Bundle' })
+  async getCommandCenterOverview(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query() query: AttendanceCommandCenterQueryDto,
+  ) {
+    return this.commandCenter!.getOverview(userId, workspaceId, query);
+  }
+
+  @Get('attendance/command-center/live-board')
+  @ApiOperation({ summary: 'Attendance Command Center: Live Workforce Presence & State Board' })
+  async getCommandCenterLiveBoard(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query() query: AttendanceCommandCenterQueryDto,
+  ) {
+    return this.commandCenter!.getLiveWorkforceBoard(userId, workspaceId, query);
+  }
+
+  @Get('attendance/command-center/activity-feed')
+  @ApiOperation({ summary: 'Attendance Command Center: Scoped Live Activity & Punch Stream' })
+  async getCommandCenterActivityFeed(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query() query: AttendanceCommandCenterQueryDto,
+  ) {
+    return this.commandCenter!.getActivityFeed(userId, workspaceId, query);
+  }
+
+  @Get('attendance/command-center/org-breakdown')
+  @ApiOperation({ summary: 'Attendance Command Center: Department, Branch & Team Breakdown' })
+  async getCommandCenterOrgBreakdown(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query() query: AttendanceCommandCenterQueryDto,
+  ) {
+    return this.commandCenter!.getOrgBreakdown(userId, workspaceId, query);
+  }
+
+  @Get('attendance/command-center/analytics')
+  @ApiOperation({ summary: 'Attendance Command Center: 14-Chart Server-Side Analytics Suite' })
+  async getCommandCenterAnalytics(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query() query: AttendanceCommandCenterQueryDto,
+  ) {
+    return this.commandCenter!.getAnalytics(userId, workspaceId, query);
+  }
+
+  @Get('attendance/command-center/exceptions')
+  @ApiOperation({ summary: 'Attendance Command Center: Unified Prioritized Exception & Action Inbox' })
+  async getCommandCenterExceptions(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query() query: AttendanceCommandCenterQueryDto,
+  ) {
+    return this.commandCenter!.getExceptionInbox(userId, workspaceId, query);
+  }
+
+  @Get('attendance/command-center/records')
+  @ApiOperation({ summary: 'Attendance Command Center: Full Server-Paginated Attendance Records Table' })
+  async getCommandCenterRecords(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query() query: AttendanceCommandCenterQueryDto,
+  ) {
+    return this.commandCenter!.listRecordsPaginated(userId, workspaceId, query);
+  }
+
+  @Get('attendance/command-center/export')
+  @ApiOperation({ summary: 'Attendance Command Center: Scoped Attendance Export (JSON or CSV)' })
+  async exportCommandCenterRecords(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query() query: AttendanceCommandCenterQueryDto,
+    @Query('format') format: string = 'json',
+    @Res({ passthrough: true }) res?: Response,
+  ) {
+    const mode = format?.toLowerCase() === 'csv' ? 'csv' : 'json';
+    const result = await this.commandCenter!.exportRecords(userId, workspaceId, query, mode);
+    if (mode === 'csv' && 'csv' in result && res) {
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
+      return result.csv;
+    }
+    return result;
+  }
+
+  @Get('attendance/command-center/filters')
+  @ApiOperation({ summary: 'Attendance Command Center: Scope-Filtered Global Filter Options' })
+  async getCommandCenterFilterOptions(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+  ) {
+    return this.commandCenter!.getFilterOptions(userId, workspaceId);
+  }
+
+  @Get('attendance/command-center/employees/:employeeId')
+  @ApiOperation({ summary: 'Attendance Command Center: Employee Attendance Detail Drawer Data' })
+  async getCommandCenterEmployeeDetail(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('employeeId') employeeId: string,
+    @Query() query: AttendanceCommandCenterQueryDto,
+  ) {
+    return this.commandCenter!.getEmployeeDetail(userId, workspaceId, employeeId, query);
+  }
+
+  // --- Part 06 Attendance Calendar, Timeline & Matrix (static routes placed before :recordId wildcard) ---
+
+  @Get('attendance/calendar/employee')
+  @ApiOperation({ summary: 'Attendance Calendar: Scoped Employee Daily/Weekly/Monthly Calendar & Summary' })
+  async getEmployeeAttendanceCalendar(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query() query: AttendanceCalendarQueryDto,
+  ) {
+    return this.calendarService!.getEmployeeCalendar(userId, workspaceId, query);
+  }
+
+  @Get('attendance/calendar/heatmap')
+  @ApiOperation({ summary: 'Attendance Calendar: Yearly Attendance Heatmap & Monthly Metrics' })
+  async getYearlyAttendanceHeatmap(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query() query: AttendanceCalendarQueryDto,
+  ) {
+    return this.calendarService!.getYearlyHeatmap(userId, workspaceId, query);
+  }
+
+  @Get('attendance/calendar/matrix')
+  @ApiOperation({ summary: 'Attendance Calendar: Paginated Organization-Wide Employee x Date Matrix' })
+  async getOrganizationAttendanceMatrix(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query() query: AttendanceCalendarQueryDto,
+  ) {
+    return this.calendarService!.getMatrix(userId, workspaceId, query);
+  }
+
+  @Get('attendance/calendar/day-detail')
+  @ApiOperation({ summary: 'Attendance Calendar: Daily Attendance Detail, Interactive Timeline & Period Status' })
+  async getAttendanceCalendarDayDetail(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query() query: AttendanceDayDetailQueryDto,
+  ) {
+    return this.calendarService!.getDayDetail(userId, workspaceId, query);
+  }
+
+  @Get('attendance/calendar/export')
+  @ApiOperation({ summary: 'Attendance Calendar: Employee or Scoped Matrix Export (CSV or JSON)' })
+  async exportAttendanceCalendar(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query() query: AttendanceCalendarQueryDto,
+    @Query('format') format: string = 'csv',
+    @Res({ passthrough: true }) res?: Response,
+  ) {
+    const mode = format?.toLowerCase() === 'json' ? 'json' : 'csv';
+    const result = await this.calendarService!.exportCalendar(userId, workspaceId, query, mode);
+    if (mode === 'csv' && 'csv' in result && res) {
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
+      return result.csv;
+    }
+    return result;
+  }
+
+  @Get('attendance/calendar/views')
+  @ApiOperation({ summary: 'Attendance Calendar: List Saved Views' })
+  async listAttendanceCalendarViews(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+  ) {
+    return this.calendarService!.listSavedViews(userId, workspaceId);
+  }
+
+  @Post('attendance/calendar/views')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Attendance Calendar: Save Custom View or Filter Preset' })
+  async createAttendanceCalendarView(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: SaveAttendanceCalendarViewDto,
+  ) {
+    return this.calendarService!.createSavedView(userId, workspaceId, dto);
+  }
+
+  @Delete('attendance/calendar/views/:viewId')
+  @ApiOperation({ summary: 'Attendance Calendar: Delete Saved View' })
+  async deleteAttendanceCalendarView(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('viewId') viewId: string,
+  ) {
+    return this.calendarService!.deleteSavedView(userId, workspaceId, viewId);
+  }
+
+  @Get('attendance/calendar/preferences')
+  @ApiOperation({ summary: 'Attendance Calendar: Get Display Mode & Indicator Preferences' })
+  async getAttendanceCalendarPreferences(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+  ) {
+    return this.calendarService!.getPreferences(userId, workspaceId);
+  }
+
+  @Put('attendance/calendar/preferences')
+  @ApiOperation({ summary: 'Attendance Calendar: Save Display Mode & Indicator Preferences' })
+  async updateAttendanceCalendarPreferences(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: UpdateAttendanceCalendarPreferencesDto,
+  ) {
+    return this.calendarService!.updatePreferences(userId, workspaceId, dto);
+  }
+
+  // --- Part 04 Verification, Trusted Devices, Review Queue & Retention (placed before :recordId wildcard) ---
+
+  @Post('attendance/capture-challenges')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Issue Short-Lived Live Selfie / Optional Liveness Capture Challenge' })
+  async issueCaptureChallenge(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto?: IssueCaptureChallengeDto,
+  ) {
+    let livenessMode: 'OFF' | 'RANDOMIZED_PROMPT' | 'PROVIDER' = 'OFF';
+    let ttlSeconds = 180;
+    if (this.reconciliation) {
+      const emp = await this.employeesService.resolveEmployeeForActor(workspaceId, userId).catch(() => null);
+      if (emp) {
+        const eff = await this.reconciliation.resolveEffectivePolicyForEmployee(workspaceId, emp, new Date()).catch(() => null);
+        if (eff) {
+          livenessMode = eff.livenessMode || 'OFF';
+          ttlSeconds = eff.selfieChallengeTtlSeconds || 180;
+        }
+      }
+    }
+    return this.channelsService.issueCaptureChallenge(userId, workspaceId, {
+      purpose: dto?.purpose,
+      accessibilityFallback: dto?.accessibilityFallback,
+      accessibilityReason: dto?.accessibilityReason,
+      livenessMode,
+      ttlSeconds,
+    });
+  }
+
+  @Get('attendance/trusted-devices/me')
+  @ApiOperation({ summary: 'List My Registered Trusted Attendance Devices' })
+  async listMyTrustedDevices(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+  ) {
+    if (!this.verificationService) return [];
+    return this.verificationService.listMyDevices(userId, workspaceId);
+  }
+
+  @Post('attendance/trusted-devices/me')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Register or Replace My Attendance Device' })
+  async registerMyTrustedDevice(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: RegisterTrustedDeviceDto,
+    @Req() req?: any,
+  ) {
+    if (!this.verificationService) {
+      throw new BadRequestException({ code: 'VERIFICATION_UNAVAILABLE', message: 'Device trust service unavailable.' });
+    }
+    return this.verificationService.registerMyDevice(userId, workspaceId, dto, this.extractReqContext(req, dto));
+  }
+
+  @Post('attendance/trusted-devices/me/:deviceId/revoke')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Revoke or Report Lost My Trusted Device' })
+  async revokeMyTrustedDevice(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('deviceId') deviceId: string,
+    @Body() dto?: RevokeOwnDeviceDto,
+  ) {
+    if (!this.verificationService) {
+      throw new BadRequestException({ code: 'VERIFICATION_UNAVAILABLE', message: 'Device trust service unavailable.' });
+    }
+    return this.verificationService.revokeOwnDevice(userId, workspaceId, deviceId, dto?.reason);
+  }
+
+  @Get('attendance/trusted-devices')
+  @ApiOperation({ summary: 'List Workspace Employee Trusted Devices (Scope-Enforced)' })
+  async listWorkspaceTrustedDevices(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query('employeeId') employeeId?: string,
+    @Query('status') status?: string,
+  ) {
+    if (!this.verificationService) return [];
+    return this.verificationService.listWorkspaceDevices(userId, workspaceId, { employeeId, status });
+  }
+
+  @Get('attendance/trusted-devices/:deviceId/activity')
+  @ApiOperation({ summary: 'Get Trusted Attendance Device Punch Activity History (Scope & Privacy Enforced)' })
+  async getTrustedDeviceActivity(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('deviceId') deviceId: string,
+    @Query('limit') limit?: string,
+  ) {
+    if (!this.verificationService) return { device: null, events: [] };
+    return this.verificationService.getDeviceActivityHistory(userId, workspaceId, deviceId, limit ? Number(limit) : 50);
+  }
+
+  @Post('attendance/trusted-devices/:deviceId/decide')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Approve, Revoke, or Block an Employee Attendance Device' })
+  async decideTrustedDevice(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('deviceId') deviceId: string,
+    @Body() dto: DecideDeviceTrustDto,
+  ) {
+    if (!this.verificationService) {
+      throw new BadRequestException({ code: 'VERIFICATION_UNAVAILABLE', message: 'Device trust service unavailable.' });
+    }
+    return this.verificationService.decideDeviceTrust(userId, workspaceId, deviceId, dto);
+  }
+
+  @Get('attendance/verification-reviews')
+  @ApiOperation({ summary: 'List Verification Exception & Risk Review Queue' })
+  async listVerificationReviews(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query('status') status?: string,
+    @Query('queueCategory') queueCategory?: string,
+    @Query('riskLevel') riskLevel?: string,
+    @Query('employeeId') employeeId?: string,
+  ) {
+    if (!this.verificationService) return [];
+    return this.verificationService.listVerificationReviews(userId, workspaceId, {
+      status,
+      queueCategory,
+      riskLevel,
+      employeeId,
+    });
+  }
+
+  @Post('attendance/verification-reviews/:reviewId/decide')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Approve, Reject, or Request Evidence on a Verification Exception' })
+  async decideVerificationReview(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('reviewId') reviewId: string,
+    @Body() dto: DecideVerificationReviewDto,
+  ) {
+    if (!this.verificationService) {
+      throw new BadRequestException({ code: 'VERIFICATION_UNAVAILABLE', message: 'Verification review service unavailable.' });
+    }
+    return this.verificationService.decideVerificationReview(userId, workspaceId, reviewId, dto);
+  }
+
+  @Post('attendance/verification-reviews/:reviewId/appeal')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Submit Employee Appeal for Flagged / Rejected Verification' })
+  async appealVerificationReview(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('reviewId') reviewId: string,
+    @Body() dto: AppealVerificationReviewDto,
+  ) {
+    if (!this.verificationService) {
+      throw new BadRequestException({ code: 'VERIFICATION_UNAVAILABLE', message: 'Verification review service unavailable.' });
+    }
+    return this.verificationService.appealVerificationReview(userId, workspaceId, reviewId, dto.reason);
+  }
+
+  @Post('attendance/purge-expired-selfies')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Purge Retention-Expired Selfie Photos While Preserving Audit Outcomes' })
+  async purgeExpiredSelfies(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+  ) {
+    await this.attendanceService.getAttendanceSettings(userId, workspaceId);
+    if (!this.verificationService) return { purgedCount: 0, preservedHoldCount: 0 };
+    return this.verificationService.purgeExpiredSelfieEvidence(workspaceId, userId);
+  }
+
+  @Get('attendance/:recordId/verification-timeline')
+  @ApiOperation({ summary: 'Get Immutable Verification Evidence & Risk Timeline (Scope-Enforced)' })
+  async getVerificationTimeline(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('recordId') recordId: string,
+  ) {
+    if (!this.verificationService) {
+      throw new BadRequestException({ code: 'VERIFICATION_UNAVAILABLE', message: 'Verification timeline service unavailable.' });
+    }
+    return this.verificationService.getVerificationTimeline(userId, workspaceId, recordId);
+  }
+
   @Post('attendance/:recordId/resolve-discrepancy')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Resolve or Waive an Attendance Discrepancy' })
@@ -365,11 +831,35 @@ export class HrController {
     @CurrentUser('id') userId: string,
     @Param('workspaceId') workspaceId: string,
     @UploadedFile() file: any,
+    @Body() body?: Record<string, any>,
   ) {
     if (!file || !file.buffer) {
       throw new BadRequestException({ code: 'FILE_REQUIRED', message: 'Attach a selfie image under form field "file".' });
     }
-    return this.channelsService.uploadSelfie(userId, workspaceId, file);
+    let eff: any = null;
+    if (this.reconciliation) {
+      const emp = await this.employeesService.resolveEmployeeForActor(workspaceId, userId).catch(() => null);
+      if (emp) {
+        eff = await this.reconciliation.resolveEffectivePolicyForEmployee(workspaceId, emp, new Date()).catch(() => null);
+      } else {
+        eff = await this.reconciliation.getAttendanceSettings(workspaceId).catch(() => null);
+      }
+    }
+    return this.channelsService.uploadSelfie(userId, workspaceId, file, {
+      challengeId: body?.challengeId || undefined,
+      challengeNonce: body?.challengeNonce || undefined,
+      captureSource: body?.captureSource || undefined,
+      livenessScore: body?.livenessScore != null ? Number(body.livenessScore) : undefined,
+      accessibilityFallback: body?.accessibilityFallback === true || body?.accessibilityFallback === 'true',
+      accessibilityReason: body?.accessibilityReason || undefined,
+      requireChallenge: Boolean(eff?.selfieChallengeRequired),
+      requireLiveCapture: Boolean(eff?.selfieRequireLiveCapture),
+      livenessMode: eff?.livenessMode || 'OFF',
+      livenessMinConfidence: eff?.livenessMinConfidence ?? 0.8,
+      livenessInconclusivePolicy: eff?.livenessInconclusivePolicy || 'FLAG_REVIEW',
+      retentionDays: eff?.selfieRetentionDays ?? null,
+      platformMaxRetentionDays: eff?.platformRestrictions?.maxSelfieRetentionDays ?? eff?.maxPlatformSelfieRetentionDays ?? null,
+    });
   }
 
   @Get('attendance/selfie/:assetId')
@@ -394,8 +884,9 @@ export class HrController {
     @CurrentUser('id') userId: string,
     @Param('workspaceId') workspaceId: string,
     @Body() dto: OfflineAttendanceSyncDto,
+    @Req() req?: any,
   ) {
-    return this.attendanceService.syncOfflineEvents(userId, workspaceId, dto);
+    return this.attendanceService.syncOfflineEvents(userId, workspaceId, dto, this.extractReqContext(req));
   }
 
   @Get('attendance/punch-events')
@@ -469,6 +960,20 @@ export class HrController {
     return this.channelsService.listQrTerminals(userId, workspaceId);
   }
 
+  @Get('attendance/qr-terminals/history')
+  @ApiOperation({ summary: 'List Office / Branch QR Verification Scan History (Scope-Enforced)' })
+  async listQrVerificationHistory(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query('terminalId') terminalId?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.channelsService.listQrVerificationHistory(userId, workspaceId, {
+      terminalId,
+      limit: limit ? Number(limit) : 50,
+    });
+  }
+
   @Post('attendance/qr-terminals')
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Create Office / Branch QR Attendance Terminal' })
@@ -498,8 +1003,11 @@ export class HrController {
     @CurrentUser('id') userId: string,
     @Param('workspaceId') workspaceId: string,
     @Param('terminalId') terminalId: string,
+    @Query('action') action?: 'CHECK_IN' | 'CHECK_OUT',
   ) {
-    return this.channelsService.issueQrToken(userId, workspaceId, terminalId);
+    return this.channelsService.issueQrToken(userId, workspaceId, terminalId, {
+      action: action === 'CHECK_IN' || action === 'CHECK_OUT' ? action : null,
+    });
   }
 
   @Get('attendance/device-adapters')

@@ -1,4 +1,10 @@
 import {
+  DEFAULT_FIELD_POLICY_CONFIG,
+  FieldPolicyConfig,
+  computeFieldTimeBreakdown,
+  normalizeFieldPolicyConfig,
+} from './field-workforce.domain';
+import {
   dateKeyToUtcDate,
   formatDateKeyInTz,
   localDateTimeInTzToUtc,
@@ -108,6 +114,7 @@ export interface EffectiveAttendancePolicy {
   missingPunchGraceHours?: number;
   autoCheckoutAfterHours?: number | null;
   geofenceEnforcement: 'WARN' | 'BLOCK' | 'FLAG_DISCREPANCY';
+  geofenceBoundaryToleranceMeters?: number;
   maxGpsAccuracyMeters?: number | null;
   allowedLocationIds?: string[];
   allowRemoteCheckIn: boolean;
@@ -118,8 +125,54 @@ export interface EffectiveAttendancePolicy {
   biometricMode?: 'OFF' | 'OPTIONAL' | 'REQUIRED_ON_SITE';
   manualEntryMode?: 'ALLOWED' | 'APPROVAL_REQUIRED' | 'PROHIBITED';
   verificationCombinations?: Record<string, string[][]>;
+  gpsMaxAgeSeconds?: number;
+  gpsFutureSkewSeconds?: number;
+  mockLocationPolicy?: 'ALLOW_LOG' | 'WARN' | 'REQUIRE_ADDITIONAL_VERIFICATION' | 'FLAG_REVIEW' | 'BLOCK';
+  checkOutVerificationPolicy?: 'INHERIT' | 'GPS_ONLY' | 'CUSTOM';
+  checkOutVerificationCombinations?: Record<string, string[][]>;
+  networkVerificationMode?: 'OFF' | 'OPTIONAL' | 'REQUIRED_ON_SITE' | 'REQUIRED_ALL';
+  allowedNetworkCidrs?: string[];
+  branchNetworkCidrs?: Record<string, string[]>;
+  networkVpnExceptionModes?: string[];
+  networkFailurePolicy?: 'ALLOW_LOG' | 'WARN' | 'REQUIRE_ADDITIONAL_VERIFICATION' | 'FLAG_REVIEW' | 'BLOCK';
+  deviceTrustMode?: 'OFF' | 'OPTIONAL_REGISTER' | 'REQUIRED_EXISTING' | 'REQUIRE_APPROVAL';
+  maxRegisteredDevicesPerEmployee?: number;
+  autoTrustFirstDevice?: boolean;
+  requireApprovalForNewDevice?: boolean;
+  deviceTrustExpiryDays?: number | null;
+  selfieChallengeRequired?: boolean;
+  selfieChallengeTtlSeconds?: number;
+  selfieRequireLiveCapture?: boolean;
+  selfieAllowAccessibilityFallback?: boolean;
+  selfieRetentionDays?: number | null;
+  livenessMode?: 'OFF' | 'RANDOMIZED_PROMPT' | 'PROVIDER';
+  livenessMinConfidence?: number;
+  livenessInconclusivePolicy?: 'FLAG_REVIEW' | 'BLOCK';
+  riskPolicy?: {
+    enabled: boolean;
+    lowMaxScore: number;
+    mediumMaxScore: number;
+    highMaxScore: number;
+    impossibleTravelSpeedKmh: number;
+    impossibleTravelMinDistanceMeters: number;
+    repeatedCoordThreshold: number;
+    deviceChangeWindowDays: number;
+    deviceChangeAlertThreshold: number;
+    lowAction: 'PERMIT_AND_LOG' | 'WARN_EMPLOYEE' | 'REQUIRE_ADDITIONAL_VERIFICATION' | 'FLAG_FOR_REVIEW' | 'BLOCK_BY_POLICY';
+    mediumAction: 'PERMIT_AND_LOG' | 'WARN_EMPLOYEE' | 'REQUIRE_ADDITIONAL_VERIFICATION' | 'FLAG_FOR_REVIEW' | 'BLOCK_BY_POLICY';
+    highAction: 'PERMIT_AND_LOG' | 'WARN_EMPLOYEE' | 'REQUIRE_ADDITIONAL_VERIFICATION' | 'FLAG_FOR_REVIEW' | 'BLOCK_BY_POLICY';
+    criticalAction: 'PERMIT_AND_LOG' | 'WARN_EMPLOYEE' | 'REQUIRE_ADDITIONAL_VERIFICATION' | 'FLAG_FOR_REVIEW' | 'BLOCK_BY_POLICY';
+  };
+  platformRestrictions?: {
+    allowedMethods?: string[];
+    locationConsentRequired?: boolean;
+    maxLocationRetentionDays?: number | null;
+    maxSelfieRetentionDays?: number | null;
+    defaultOfflineMaxHours?: number | null;
+  };
   allowedWorkModes?: string[];
   allowedMethods?: string[];
+  fieldPolicy?: FieldPolicyConfig;
   allowOfflineCheckIn?: boolean;
   offlineMaxAgeHours?: number;
   absencePolicy?: 'AUTO_ABSENT_LOP' | 'FLAG_FOR_REVIEW';
@@ -137,6 +190,28 @@ export interface EffectiveAttendancePolicy {
   regularizationRequiresApproval?: boolean;
   repeatedViolationThreshold?: number;
   repeatedViolationWindowDays?: number;
+  makerChecker?: {
+    enabled: boolean;
+    manualEntryRequiresApproval: boolean;
+    manualEntryRequiresApprovalOnLockedOrClosingPeriod: boolean;
+    bulkActionRequiresApproval: boolean;
+    bulkThresholdRecords: number | null;
+    bulkThresholdEmployees: number | null;
+    importRequiresApproval: boolean;
+    importThresholdRows: number | null;
+    historicalCorrectionRequiresApprovalDays: number | null;
+    workMinutesDeltaApprovalThreshold: number | null;
+    overtimeMinutesDeltaApprovalThreshold: number | null;
+    payableUnitsDeltaApprovalThreshold: number | null;
+    blockSelfApproval: boolean;
+    requireReasonForManualAndBulk: boolean;
+    requireEvidenceForDisputes: boolean;
+    slaDeadlineHours: number;
+    slaReminderHours: number;
+    slaEscalationHours: number;
+    escalationTarget: 'MANAGERS_MANAGER' | 'DEPARTMENT_HEAD' | 'HR_ADMIN' | 'WORKSPACE_OWNER';
+    defaultChain: Array<'REPORTING_MANAGER' | 'BRANCH_HEAD' | 'DEPARTMENT_HEAD' | 'HR_MANAGER' | 'WORKSPACE_OWNER'>;
+  };
   waiverIds?: string[];
   resolutionTrace?: Array<{
     layer: string;
@@ -159,10 +234,14 @@ export interface EffectiveAttendancePolicy {
 
 export interface AttendanceSessionInput {
   id?: string;
-  sessionType: string; // WORK, BREAK, REMOTE, FIELD
+  sessionType: string; // WORK, BREAK, REMOTE, FIELD, TRAVEL, WAITING
   startedAt: Date;
   endedAt: Date | null;
   workMode?: string;
+  locationId?: string | null;
+  fieldVisitId?: string | null;
+  isPayableTravel?: boolean;
+  notes?: string | null;
   geofenceStatus?: string | null;
   distanceMeters?: number | null;
   locationFlags?: string | null;
@@ -273,8 +352,11 @@ export function deriveAttendanceLiveState(params: {
   const allowBreakCheckout = params.checkoutDuringBreakPolicy !== 'BLOCK';
 
   const verificationStatus = String(rec?.verificationStatus || 'NONE').toUpperCase();
-  const verificationFlagged = verificationStatus === 'FLAGGED';
-  const verificationPending = verificationStatus === 'PENDING' || verificationStatus === 'PENDING_REVIEW';
+  const verificationFlagged = verificationStatus === 'FLAGGED' || verificationStatus === 'FAILED';
+  const verificationPending =
+    verificationStatus === 'PENDING' ||
+    verificationStatus === 'PENDING_REVIEW' ||
+    verificationStatus === 'REVIEW_REQUIRED';
   const isMissingPunch =
     rec?.discrepancyCode === 'MISSING_PUNCH' && rec?.discrepancyStatus === 'OPEN';
 
@@ -338,14 +420,27 @@ export interface CalculatedAttendanceOutcome {
   overtimeMinutes: number;
   rawOvertimeMinutes: number;
   approvedOvertimeMinutes: number;
+  overtimeCategory?: 'HOLIDAY' | 'WEEKEND' | 'NIGHT' | 'WEEKDAY' | 'MIXED' | null;
+  weekdayOvertimeMinutes?: number;
+  weekendOvertimeMinutes?: number;
+  holidayOvertimeMinutes?: number;
+  nightOvertimeMinutes?: number;
+  nightWorkMinutes?: number;
   paidLeaveMinutes: number;
   unpaidLeaveMinutes: number;
   payableUnits: number;
+  fieldWorkMinutes?: number;
+  travelMinutes?: number;
+  officeMinutes?: number;
+  waitingMinutes?: number;
+  unclassifiedFieldMinutes?: number;
   isHoliday: boolean;
   isWeeklyOff: boolean;
   isWfh: boolean;
   isOnDuty: boolean;
   reconciledLeaveId: string | null;
+  leaveConflictStatus?: 'NONE' | 'DETECTED' | 'RESOLVED' | 'WAIVED';
+  leaveConflictSummary?: Record<string, unknown> | null;
   discrepancyCode: string | null;
   discrepancyStatus: 'NONE' | 'OPEN' | 'RESOLVED' | 'WAIVED';
   calculationMeta: Record<string, unknown>;
@@ -634,6 +729,7 @@ export function resolveAttendancePolicy(params: {
       latesPerHalfDay: toFiniteInt(lateDed.latesPerHalfDay, 3, 1, 31),
       latesPerFullDay: toFiniteInt(lateDed.latesPerFullDay, 6, 1, 31),
     },
+    fieldPolicy: normalizeFieldPolicyConfig(parseJsonObj(mergedRules.fieldPolicy), DEFAULT_FIELD_POLICY_CONFIG),
   };
 }
 
@@ -679,8 +775,15 @@ export function calculateAttendanceOutcome(input: CalculateAttendanceInput): Cal
   );
   const explicitBreakMinutes = sumIntervalMinutes(breakIntervals);
 
+  const isCoreWorkSessionType = (t: string): boolean => {
+    const upper = String(t || 'WORK').toUpperCase();
+    return upper !== 'BREAK' && upper !== 'TRAVEL' && upper !== 'WAITING';
+  };
+  const anyClosedSession = (input.sessions || []).some(
+    (s) => s.endedAt && s.endedAt.getTime() > s.startedAt.getTime(),
+  );
   const closedWorkSessions = (input.sessions || []).filter(
-    (s) => s.sessionType !== 'BREAK' && s.endedAt && s.endedAt.getTime() > s.startedAt.getTime(),
+    (s) => isCoreWorkSessionType(s.sessionType) && s.endedAt && s.endedAt.getTime() > s.startedAt.getTime(),
   );
   const mergedClosedWorkIntervals =
     closedWorkSessions.length > 0
@@ -691,7 +794,7 @@ export function calculateAttendanceOutcome(input: CalculateAttendanceInput): Cal
   const rawWorkIntervals =
     mergedClosedWorkIntervals.length > 0
       ? mergedClosedWorkIntervals
-      : checkInAt && checkOutAt && checkOutAt.getTime() > checkInAt.getTime()
+      : !anyClosedSession && checkInAt && checkOutAt && checkOutAt.getTime() > checkInAt.getTime()
         ? [{ startMs: checkInAt.getTime(), endMs: checkOutAt.getTime() }]
         : [];
 
@@ -736,10 +839,34 @@ export function calculateAttendanceOutcome(input: CalculateAttendanceInput): Cal
   const breakMinutes = explicitBreakMinutes > 0 ? explicitBreakMinutes : implicitBreakMinutes;
   const paidBreakMinutes = Math.min(breakMinutes, paidBreakAllowance);
   const unpaidBreakMinutes = Math.max(0, breakMinutes - paidBreakMinutes);
-  const workMinutes =
+  const coreWorkMinutes =
     explicitBreakMinutes > 0
       ? netWorkedExcludingBreaks + paidBreakMinutes
       : Math.max(0, netWorkedExcludingBreaks - unpaidBreakMinutes);
+
+  const effectiveWorkModeHint = Boolean(input.isWfhApproved || (input.workMode || '').toUpperCase() === 'REMOTE')
+    ? 'REMOTE'
+    : Boolean(input.isOnDutyApproved) && (!input.workMode || input.workMode.toUpperCase() === 'ON_SITE')
+      ? 'FIELD'
+      : (input.workMode || 'ON_SITE').toUpperCase();
+
+  const fieldBreakdown = computeFieldTimeBreakdown({
+    sessions: (input.sessions || []).map((s) => ({
+      id: s.id,
+      sessionType: s.sessionType,
+      startedAt: s.startedAt,
+      endedAt: s.endedAt,
+      workMode: s.workMode ?? effectiveWorkModeHint,
+      locationId: s.locationId,
+      fieldVisitId: s.fieldVisitId,
+      isPayableTravel: s.isPayableTravel,
+      notes: s.notes,
+    })),
+    fallbackWorkMinutes: coreWorkMinutes,
+    defaultWorkMode: effectiveWorkModeHint,
+    fieldPolicy: input.policy.fieldPolicy ?? DEFAULT_FIELD_POLICY_CONFIG,
+  });
+  const workMinutes = coreWorkMinutes + fieldBreakdown.totalPayableAdditionMinutes;
 
   // Leave normalization for dateKey
   const leaves = input.approvedLeaves || [];
@@ -831,6 +958,12 @@ export function calculateAttendanceOutcome(input: CalculateAttendanceInput): Cal
       overtimeMinutes: 0,
       rawOvertimeMinutes: 0,
       approvedOvertimeMinutes: 0,
+      overtimeCategory: null,
+      weekdayOvertimeMinutes: 0,
+      weekendOvertimeMinutes: 0,
+      holidayOvertimeMinutes: 0,
+      nightOvertimeMinutes: 0,
+      nightWorkMinutes: 0,
       paidLeaveMinutes: Math.min(minWorkMinutes, paidLeaveMinutes),
       unpaidLeaveMinutes: Math.min(minWorkMinutes, unpaidLeaveMinutes),
       payableUnits: Number(leaveUnits.toFixed(2)),
@@ -839,6 +972,19 @@ export function calculateAttendanceOutcome(input: CalculateAttendanceInput): Cal
       isWfh,
       isOnDuty,
       reconciledLeaveId: primaryLeave?.id || null,
+      leaveConflictStatus: hasRawPunch
+        ? input.existingDiscrepancyStatus === 'WAIVED' || input.existingDiscrepancyStatus === 'RESOLVED'
+          ? (input.existingDiscrepancyStatus as 'WAIVED' | 'RESOLVED')
+          : 'DETECTED'
+        : 'NONE',
+      leaveConflictSummary: hasRawPunch
+        ? {
+            code: 'PUNCH_ON_FULL_DAY_LEAVE',
+            leaveIds: leaves.map((l) => l.id),
+            workMinutes,
+            detail: 'Raw attendance punch recorded on full-day approved leave.',
+          }
+        : null,
       discrepancyCode,
       discrepancyStatus,
       calculationMeta: {
@@ -1215,10 +1361,14 @@ export function calculateAttendanceOutcome(input: CalculateAttendanceInput): Cal
     markDiscrepancy(splitMissingSegmentPunch && checkOutAt ? 'MISSING_SEGMENT_PUNCH' : 'MISSING_PUNCH');
   }
 
+  const overtimeEligibleWorkMinutes =
+    input.policy.fieldPolicy?.travelOvertimeEligible === false
+      ? Math.max(0, workMinutes - fieldBreakdown.payableTravelMinutes)
+      : workMinutes;
   const rawOvertimeMinutes = input.policy.overtimeEnabled
     ? input.isHoliday || input.isWeeklyOff
-      ? workMinutes
-      : Math.max(0, workMinutes - shiftWithPolicy.overtimeThresholdMinutes)
+      ? overtimeEligibleWorkMinutes
+      : Math.max(0, overtimeEligibleWorkMinutes - shiftWithPolicy.overtimeThresholdMinutes)
     : 0;
   const approvedOvertimeMinutes = input.policy.overtimeEnabled
     ? input.policy.overtimeRequiresApproval
@@ -1262,16 +1412,63 @@ export function calculateAttendanceOutcome(input: CalculateAttendanceInput): Cal
     status = 'LATE';
   }
 
+  let leaveConflictStatus: 'NONE' | 'DETECTED' | 'RESOLVED' | 'WAIVED' = 'NONE';
+  let leaveConflictSummary: Record<string, unknown> | null = null;
+
   if (halfDayLeaves.length === 1) {
     status = 'HALF_DAY';
     const expectedOtherHalf = Math.round(minWorkMinutes * 0.4);
     const workedHalfUnit = !checkOutAt || workMinutes >= expectedOtherHalf ? 0.5 : 0;
     const paidLeaveHalfUnit = halfDayLeaves[0].isPaid ? 0.5 : 0;
     workedUnits = Math.min(1, workedHalfUnit + paidLeaveHalfUnit);
+    if (checkInAt) {
+      const pStartMs = checkInAt.getTime();
+      const pEndMs = (checkOutAt || checkInAt).getTime();
+      const midMs = Math.round((anchors.startAnchor.getTime() + anchors.endAnchor.getTime()) / 2);
+      const slot = String(halfDayLeaves[0].halfDaySlot || 'FIRST_HALF').toUpperCase();
+      const lvStartMs = slot === 'SECOND_HALF' ? midMs : anchors.startAnchor.getTime();
+      const lvEndMs = slot === 'SECOND_HALF' ? anchors.endAnchor.getTime() : midMs;
+      if (Math.min(pEndMs, lvEndMs) > Math.max(pStartMs, lvStartMs) + 15 * 60_000) {
+        leaveConflictStatus =
+          input.existingDiscrepancyStatus === 'WAIVED' || input.existingDiscrepancyStatus === 'RESOLVED'
+            ? (input.existingDiscrepancyStatus as 'WAIVED' | 'RESOLVED')
+            : 'DETECTED';
+        leaveConflictSummary = {
+          code: 'PUNCH_DURING_HALF_DAY_LEAVE',
+          halfDaySlot: slot,
+          leaveIds: [halfDayLeaves[0].id],
+          detail: `Work punch overlapped ${slot} half-day leave window.`,
+        };
+      }
+    }
   } else if (hourlyLeaves.length > 0 && checkOutAt) {
     const leavePaidUnits = paidLeaveMinutes / minWorkMinutes;
     const workedRatio = Math.min(1, workMinutes / minWorkMinutes);
     workedUnits = Math.min(1, workedRatio + leavePaidUnits);
+    if (checkInAt) {
+      const pStartMs = checkInAt.getTime();
+      const pEndMs = checkOutAt.getTime();
+      const overlappingIds: string[] = [];
+      for (const hl of hourlyLeaves) {
+        if (!hl.startTime || !hl.endTime) continue;
+        const hS = localDateTimeInTzToUtc(input.dateKey, hl.startTime, tz).getTime();
+        const hE = localDateTimeInTzToUtc(input.dateKey, hl.endTime, tz).getTime();
+        if (Math.min(pEndMs, hE) > Math.max(pStartMs, hS) + 5 * 60_000) {
+          overlappingIds.push(hl.id);
+        }
+      }
+      if (overlappingIds.length > 0) {
+        leaveConflictStatus =
+          input.existingDiscrepancyStatus === 'WAIVED' || input.existingDiscrepancyStatus === 'RESOLVED'
+            ? (input.existingDiscrepancyStatus as 'WAIVED' | 'RESOLVED')
+            : 'DETECTED';
+        leaveConflictSummary = {
+          code: 'PUNCH_DURING_HOURLY_LEAVE',
+          leaveIds: overlappingIds,
+          detail: 'Work punch overlapped hourly leave window.',
+        };
+      }
+    }
   }
 
   return {
@@ -1293,11 +1490,18 @@ export function calculateAttendanceOutcome(input: CalculateAttendanceInput): Cal
     paidLeaveMinutes,
     unpaidLeaveMinutes,
     payableUnits: Number(workedUnits.toFixed(2)),
+    fieldWorkMinutes: fieldBreakdown.fieldWorkMinutes,
+    travelMinutes: fieldBreakdown.payableTravelMinutes,
+    officeMinutes: fieldBreakdown.officeMinutes,
+    waitingMinutes: fieldBreakdown.payableWaitingMinutes,
+    unclassifiedFieldMinutes: fieldBreakdown.unclassifiedFieldMinutes,
     isHoliday: input.isHoliday,
     isWeeklyOff: input.isWeeklyOff,
     isWfh,
     isOnDuty,
     reconciledLeaveId: primaryLeave?.id || null,
+    leaveConflictStatus,
+    leaveConflictSummary,
     discrepancyCode,
     discrepancyStatus,
     calculationMeta: {
@@ -1318,6 +1522,16 @@ export function calculateAttendanceOutcome(input: CalculateAttendanceInput): Cal
       regularized: Boolean(input.regularized),
       onDutyApproved: isOnDuty,
       geofenceInside: input.locationEvidence?.insidePlace ?? null,
+      fieldBreakdown: {
+        coreWorkMinutes,
+        fieldWorkMinutes: fieldBreakdown.fieldWorkMinutes,
+        officeMinutes: fieldBreakdown.officeMinutes,
+        rawTravelMinutes: fieldBreakdown.rawTravelMinutes,
+        payableTravelMinutes: fieldBreakdown.payableTravelMinutes,
+        waitingMinutes: fieldBreakdown.waitingMinutes,
+        payableWaitingMinutes: fieldBreakdown.payableWaitingMinutes,
+        unclassifiedFieldMinutes: fieldBreakdown.unclassifiedFieldMinutes,
+      },
     },
   };
 }

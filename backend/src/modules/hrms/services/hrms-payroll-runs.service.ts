@@ -15,6 +15,7 @@ const Decimal = Prisma.Decimal;
 import { PrismaService } from '../../../core/database/prisma.service';
 import { SecretBoxService } from '../../auth/services/secret-box.service';
 import { ApprovalEngineService } from '../../approvals/services/approval-engine.service';
+import { OutboxService } from '../../events/services/outbox.service';
 import { NotificationEngineService } from '../../notifications/services/notification-engine.service';
 import { PermissionKey } from '../../rbac/constants/permissions.constant';
 import { generateSanitizedCsv, generateSanitizedExcel } from '../../reports/services/report-export.helper';
@@ -43,6 +44,13 @@ import { HrmsCompensationService } from './hrms-compensation.service';
 import { HrmsStatutoryService } from './hrms-statutory.service';
 import { AttendanceReconciliationService } from '../../hr/services/attendance-reconciliation.service';
 import { resolveAssignedShiftAssignment, resolveAttendancePolicy } from '../../hr/domain/attendance-calculator';
+import {
+  categorizeOvertimeMinutes,
+  computeLateDeductionDays,
+  computeShiftAndWorkAllowances,
+  computeUnifiedPayableAndLop,
+  resolveLeaveDurationUnits,
+} from '../domain/hrms-attendance-integration.domain';
 import { eachDateKey, formatDateKeyInTz, getIsoWeekdayForKey, resolveTimeZone } from '../domain/workforce-calculator';
 
 @Injectable()
@@ -59,6 +67,7 @@ export class HrmsPayrollRunsService {
     private readonly approvalEngine?: ApprovalEngineService,
     @Optional() private readonly notifications?: NotificationEngineService,
     @Optional() private readonly attendanceReconciliation?: AttendanceReconciliationService,
+    @Optional() private readonly outbox?: OutboxService,
   ) {}
 
   private sealPayroll(workspaceId: string, kind: 'run_item' | 'payslip', id: string, value: unknown): string {
@@ -590,33 +599,54 @@ export class HrmsPayrollRunsService {
     const statusFilter =
       run.runType === 'FULL_AND_FINAL'
         ? ['RESIGNED', 'TERMINATED']
-        : ['ACTIVE', 'PROBATION', 'CONTRACTUAL', 'INTERNSHIP', 'ON_LEAVE'];
+        : ['ACTIVE', 'PROBATION', 'CONTRACTUAL', 'INTERNSHIP', 'ON_LEAVE', 'SUSPENDED'];
 
-    const employees = await this.prisma.employee.findMany({
-      where: {
-        workspaceId,
-        deletedAt: null,
-        archivedAt: null,
-        status: { in: statusFilter },
-        ...(run.legalEntityId ? { legalEntityId: run.legalEntityId } : {}),
-        ...(run.branchId ? { branchId: run.branchId } : {}),
-        ...(run.departmentId ? { departmentId: run.departmentId } : {}),
-        ...(targetEmployeeIds && targetEmployeeIds.length > 0 ? { id: { in: targetEmployeeIds } } : {}),
-      },
-      include: {
-        branch: { select: { id: true, name: true, state: true } },
-        compensations: {
-          where: { status: 'ACTIVE', effectiveFrom: { lte: periodEnd } },
-          orderBy: { version: 'desc' },
-          take: 1,
+    const [rawEmployees, fnfSettledItems] = await Promise.all([
+      this.prisma.employee.findMany({
+        where: {
+          workspaceId,
+          deletedAt: null,
+          ...(run.legalEntityId ? { legalEntityId: run.legalEntityId } : {}),
+          ...(run.branchId ? { branchId: run.branchId } : {}),
+          ...(run.departmentId ? { departmentId: run.departmentId } : {}),
+          ...(targetEmployeeIds && targetEmployeeIds.length > 0 ? { id: { in: targetEmployeeIds } } : {}),
+          OR: [
+            { ...(run.runType !== 'FULL_AND_FINAL' ? { archivedAt: null } : {}), status: { in: statusFilter } },
+            ...(run.runType !== 'FULL_AND_FINAL'
+              ? [
+                  { exitDate: { gte: periodStart, lte: periodEnd } },
+                  { attendanceRecords: { some: { workspaceId, date: { gte: periodStart, lte: periodEnd } } } },
+                ]
+              : []),
+          ],
         },
-        leaveBalances: {
-          where: { year },
-          include: { leaveType: { select: { code: true, isPaid: true } } },
+        include: {
+          branch: { select: { id: true, name: true, state: true } },
+          compensations: {
+            where: { status: 'ACTIVE', effectiveFrom: { lte: periodEnd } },
+            orderBy: { version: 'desc' },
+            take: 1,
+          },
+          leaveBalances: {
+            where: { year },
+            include: { leaveType: { select: { code: true, isPaid: true } } },
+          },
         },
-      },
-      orderBy: { fullName: 'asc' },
-    });
+        orderBy: { fullName: 'asc' },
+      }),
+      run.runType === 'REGULAR'
+        ? this.prisma.hrmsPayrollRunItem.findMany({
+            where: {
+              workspaceId,
+              payrollRun: { workspaceId, periodKey: run.periodKey, runType: 'FULL_AND_FINAL', status: 'FINALIZED', reversedByRunId: null },
+            },
+            select: { employeeId: true },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const fnfSettledSet = new Set(fnfSettledItems.map((i) => i.employeeId));
+    const employees = run.runType === 'REGULAR' ? rawEmployees.filter((e) => !fnfSettledSet.has(e.id)) : rawEmployees;
 
     const empIds = employees.map((e) => e.id);
 
@@ -652,8 +682,13 @@ export class HrmsPayrollRunsService {
               id: true,
               code: true,
               name: true,
+              isOvernight: true,
               shiftAllowanceAmount: true,
               shiftAllowanceMode: true,
+              nightAllowanceAmount: true,
+              weekendAllowanceAmount: true,
+              holidayAllowanceAmount: true,
+              fieldAllowanceAmount: true,
               minWorkMinutes: true,
             },
           },
@@ -787,7 +822,7 @@ export class HrmsPayrollRunsService {
       // default weekly offs
     }
 
-    const [benefitEnrollments, lockedSnapshots] = await Promise.all([
+    const [benefitEnrollments, lockedSnapshots, allLeavePolicies, allShifts] = await Promise.all([
       this.prisma.hrmsEmployeeBenefitEnrollment.findMany({
         where: { workspaceId, employeeId: { in: empIds }, status: 'ENROLLED', effectiveFrom: { lte: periodEnd } },
       }),
@@ -796,6 +831,25 @@ export class HrmsPayrollRunsService {
             where: { periodId: lockedPeriod.id, version: lockedPeriod.version, employeeId: { in: empIds } },
           })
         : Promise.resolve([]),
+      this.prisma.hrmsLeavePolicy.findMany({
+        where: { workspaceId, deletedAt: null, isActive: true },
+        orderBy: { priority: 'asc' },
+      }),
+      this.prisma.hrmsShiftDefinition.findMany({
+        where: { workspaceId, deletedAt: null },
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          isOvernight: true,
+          shiftAllowanceAmount: true,
+          shiftAllowanceMode: true,
+          nightAllowanceAmount: true,
+          weekendAllowanceAmount: true,
+          holidayAllowanceAmount: true,
+          fieldAllowanceAmount: true,
+        },
+      }),
     ]);
     const snapshotByEmp = new Map<string, any>(lockedSnapshots.map((s: any) => [s.employeeId, s]));
     const publishedRosterMap = new Map<string, any>(
@@ -931,17 +985,38 @@ export class HrmsPayrollRunsService {
 
         let attWorkMins = 0;
         let attOtMins = 0;
-        let lateIncidents = 0;
+        let weekdayOtMins = 0;
+        let weekendOtMins = 0;
+        let holidayOtMins = 0;
+        let nightOtMins = 0;
         let openEmpDiscrepancies = 0;
-        let shiftAllowanceAmt = D(0);
-        const monthlyAllowanceSeen = new Set<string>();
+        let scheduledWorkingDaysEmp = 0;
+        let workedOnScheduledDaysEmp = 0;
+        let paidOffsAndHolidaysEmp = 0;
 
-        // Index approved OT requests by dateKey so approved OT is counted cleanly without double-counting AttendanceRecord.approvedOvertimeMinutes
-        const approvedOtReqByDate = new Map<string, number>();
+        const shiftsMapForAllowances = new Map<string, any>();
+        for (const sh of allShifts as any[]) {
+          shiftsMapForAllowances.set(sh.id, {
+            ...sh,
+            shiftAllowanceAmount: Number(sh.shiftAllowanceAmount || 0),
+            nightAllowanceAmount: Number(sh.nightAllowanceAmount || 0),
+            weekendAllowanceAmount: Number(sh.weekendAllowanceAmount || 0),
+            holidayAllowanceAmount: Number(sh.holidayAllowanceAmount || 0),
+            fieldAllowanceAmount: Number(sh.fieldAllowanceAmount || 0),
+          });
+        }
+
+        // Index approved OT requests by dateKey (preferring approvedMinutes over requestedMinutes)
+        const approvedOtReqByDate = new Map<string, { minutes: number; category?: string | null }>();
         for (const ot of empOt) {
           if (!ot.targetDate) continue;
           const otKey = ot.targetDate.toISOString().slice(0, 10);
-          approvedOtReqByDate.set(otKey, (approvedOtReqByDate.get(otKey) || 0) + Math.max(0, ot.requestedMinutes || 0));
+          const mins = Math.max(0, Number((ot as any).approvedMinutes ?? ot.requestedMinutes ?? 0));
+          const prev = approvedOtReqByDate.get(otKey);
+          approvedOtReqByDate.set(otKey, {
+            minutes: (prev?.minutes || 0) + mins,
+            category: (ot as any).overtimeCategory || prev?.category || null,
+          });
         }
         const countedOtDates = new Set<string>();
 
@@ -952,47 +1027,100 @@ export class HrmsPayrollRunsService {
             const approvedRecOt = effPolicy.overtimeRequiresApproval
               ? Number((a as any).approvedOvertimeMinutes ?? 0)
               : Number((a as any).approvedOvertimeMinutes || (a as any).rawOvertimeMinutes || a.overtimeMinutes || 0);
-            const approvedReqOt = approvedOtReqByDate.get(attDk) || 0;
-            attOtMins += Math.max(approvedRecOt, approvedReqOt);
+            const reqInfo = approvedOtReqByDate.get(attDk);
+            const approvedReqOt = reqInfo?.minutes || 0;
+            const dayOt = Math.max(approvedRecOt, approvedReqOt);
+            attOtMins += dayOt;
+
+            const savedSum =
+              Number((a as any).weekdayOvertimeMinutes || 0) +
+              Number((a as any).weekendOvertimeMinutes || 0) +
+              Number((a as any).holidayOvertimeMinutes || 0) +
+              Number((a as any).nightOvertimeMinutes || 0);
+            if (dayOt > 0 && savedSum > 0 && approvedRecOt >= approvedReqOt) {
+              weekdayOtMins += Number((a as any).weekdayOvertimeMinutes || 0);
+              weekendOtMins += Number((a as any).weekendOvertimeMinutes || 0);
+              holidayOtMins += Number((a as any).holidayOvertimeMinutes || 0);
+              nightOtMins += Number((a as any).nightOvertimeMinutes || 0);
+            } else if (dayOt > 0) {
+              const cat = categorizeOvertimeMinutes({
+                overtimeMinutes: dayOt,
+                workStart: a.checkInAt,
+                workEnd: a.checkOutAt,
+                isHoliday: Boolean(a.isHoliday),
+                isWeeklyOff: Boolean(a.isWeeklyOff),
+                nightWindowStart: effPolicy.nightWindowStart,
+                nightWindowEnd: effPolicy.nightWindowEnd,
+                timeZone: wsTz,
+                multipliers: {
+                  weekday: Number(comp?.overtimeHourlyMultiplier || 1.5),
+                  weekend: Number((settings as any).weekendOvertimeMultiplier || 2.0),
+                  holiday: Number((settings as any).holidayOvertimeMultiplier || 2.5),
+                  night: Number((settings as any).nightOvertimeMultiplier || 1.75),
+                },
+              });
+              weekdayOtMins += cat.weekdayMinutes;
+              weekendOtMins += cat.weekendMinutes;
+              holidayOtMins += cat.holidayMinutes;
+              nightOtMins += cat.nightMinutes;
+            }
             countedOtDates.add(attDk);
           }
           const baseDayMins = a.shift?.minWorkMinutes || Number(settings.standardDailyHours || 8) * 60 || 480;
-          if ((a.paidLeaveMinutes || 0) > 0) {
-            paidLeaveDays = paidLeaveDays.plus(D(a.paidLeaveMinutes / baseDayMins).toDecimalPlaces(2));
+          const pLeaveUnits = (a.paidLeaveMinutes || 0) > 0 ? Math.min(1, a.paidLeaveMinutes / baseDayMins) : 0;
+          if (pLeaveUnits > 0) {
+            paidLeaveDays = paidLeaveDays.plus(D(pLeaveUnits).toDecimalPlaces(2));
           }
           const units = Number(a.payableUnits ?? (a.status === 'ABSENT' ? 0 : a.status === 'HALF_DAY' ? 0.5 : 1));
-          if (units < 1) {
-            lopDays = lopDays.plus(D(1 - units).toDecimalPlaces(2));
-          }
-          if (effPolicy.lateDeduction.enabled && (a.lateMinutes || 0) >= effPolicy.lateDeduction.thresholdMinutes) {
-            lateIncidents++;
+          const isDayOff = Boolean(a.isHoliday || a.isWeeklyOff || a.status === 'HOLIDAY' || a.status === 'WEEKLY_OFF');
+          if (isDayOff) {
+            paidOffsAndHolidaysEmp += 1;
+          } else {
+            scheduledWorkingDaysEmp += 1;
+            workedOnScheduledDaysEmp += Math.max(0, units - pLeaveUnits);
+            if (units < 1) {
+              lopDays = lopDays.plus(D(1 - units).toDecimalPlaces(2));
+            }
           }
           if (a.discrepancyStatus === 'OPEN') {
             openEmpDiscrepancies++;
           }
-          const pinnedSnap =
-            a.shiftId && (a as any).shiftVersion != null
-              ? shiftVersionMap.get(`${a.shiftId}:${(a as any).shiftVersion}`)
-              : null;
-          const effShiftAmt = Number(pinnedSnap?.shiftAllowanceAmount ?? a.shift?.shiftAllowanceAmount ?? 0);
-          const effShiftMode = String(pinnedSnap?.shiftAllowanceMode ?? a.shift?.shiftAllowanceMode ?? 'NONE').toUpperCase();
-          if ((a.shift || pinnedSnap) && effShiftAmt > 0 && ['PRESENT', 'LATE', 'REMOTE', 'HALF_DAY'].includes(a.status)) {
-            const sAmt = D(effShiftAmt);
-            if (effShiftMode === 'PER_DAY' || effShiftMode === 'OVERNIGHT_BONUS') {
-              shiftAllowanceAmt = shiftAllowanceAmt.plus(a.status === 'HALF_DAY' ? sAmt.dividedBy(2) : sAmt);
-            } else if (effShiftMode === 'PER_HOUR') {
-              const hrs = D(a.workMinutes || 0).dividedBy(60);
-              shiftAllowanceAmt = shiftAllowanceAmt.plus(sAmt.times(hrs).toDecimalPlaces(2));
-            } else if (effShiftMode === 'PER_MONTH' && a.shift && !monthlyAllowanceSeen.has(a.shift.id)) {
-              monthlyAllowanceSeen.add(a.shift.id);
-              shiftAllowanceAmt = shiftAllowanceAmt.plus(sAmt);
+          if (a.shiftId && (a as any).shiftVersion != null) {
+            const pinnedSnap = shiftVersionMap.get(`${a.shiftId}:${(a as any).shiftVersion}`);
+            if (pinnedSnap) {
+              shiftsMapForAllowances.set(a.shiftId, {
+                id: a.shiftId,
+                code: a.shift?.code || pinnedSnap.code || null,
+                name: a.shift?.name || pinnedSnap.name || 'Shift',
+                isOvernight: Boolean(pinnedSnap.isOvernight ?? a.shift?.isOvernight),
+                shiftAllowanceAmount: Number(pinnedSnap.shiftAllowanceAmount ?? a.shift?.shiftAllowanceAmount ?? 0),
+                shiftAllowanceMode: String(pinnedSnap.shiftAllowanceMode ?? a.shift?.shiftAllowanceMode ?? 'NONE'),
+                nightAllowanceAmount: Number(pinnedSnap.nightAllowanceAmount ?? (a.shift as any)?.nightAllowanceAmount ?? 0),
+                weekendAllowanceAmount: Number(pinnedSnap.weekendAllowanceAmount ?? (a.shift as any)?.weekendAllowanceAmount ?? 0),
+                holidayAllowanceAmount: Number(pinnedSnap.holidayAllowanceAmount ?? (a.shift as any)?.holidayAllowanceAmount ?? 0),
+                fieldAllowanceAmount: Number(pinnedSnap.fieldAllowanceAmount ?? (a.shift as any)?.fieldAllowanceAmount ?? 0),
+              });
             }
           }
         }
 
+        const liveAllowanceResult = computeShiftAndWorkAllowances({
+          records: empAtt as any[],
+          shiftsById: shiftsMapForAllowances,
+          activeDaysInPeriod,
+          totalCalendarDaysInPeriod: calendarDays,
+        });
+        let shiftAllowanceAmt = D(liveAllowanceResult.totalAllowances);
+        let liveShiftAllowAmt = D(liveAllowanceResult.shiftAllowanceAmount);
+        let liveNightAllowAmt = D(liveAllowanceResult.nightAllowanceAmount);
+        let liveWeekendAllowAmt = D(liveAllowanceResult.weekendAllowanceAmount);
+        let liveHolidayAllowAmt = D(liveAllowanceResult.holidayAllowanceAmount);
+        let liveFieldAllowAmt = D(liveAllowanceResult.fieldAllowanceAmount);
+        let liveAllowanceExplanations = liveAllowanceResult.explanations;
+
         // Only fold in approved LeaveRequest days that do NOT already have a reconciled AttendanceRecord row (deduplicated per dateKey)
         const fallbackLeaveWeightByDate = new Map<string, number>();
-        const stdDailyHrs = Math.max(1, Number(settings.standardDailyHours || 8));
+          const stdDailyHrs = Math.max(1, Number(settings.standardDailyHours || 8));
         for (const lr of empLeaves) {
           const isPaid = lr.leaveTypeConfig ? lr.leaveTypeConfig.isPaid : lr.leaveType !== 'UNPAID';
           const lStart = lr.startDate.toISOString().slice(0, 10);
@@ -1000,19 +1128,13 @@ export class HrmsPayrollRunsService {
           const boundedStart = lStart < periodStartKey ? periodStartKey : lStart;
           const boundedEnd = lEnd > periodEndKey ? periodEndKey : lEnd;
           const keys = eachDateKey(boundedStart, boundedEnd, 45);
-          const mode = (lr.durationMode || 'FULL_DAY').toUpperCase();
-          let hourlyHours = typeof lr.totalHours === 'number' && lr.totalHours > 0 ? lr.totalHours : 0;
-          if (mode === 'HOURLY' && hourlyHours <= 0 && lr.startTime && lr.endTime) {
-            const [sh, sm] = lr.startTime.split(':').map(Number);
-            const [eh, em] = lr.endTime.split(':').map(Number);
-            if (Number.isFinite(sh) && Number.isFinite(sm) && Number.isFinite(eh) && Number.isFinite(em)) {
-              const diff = eh * 60 + em - (sh * 60 + sm);
-              if (diff > 0) hourlyHours = diff / 60;
-            }
-          }
-          if (mode === 'HOURLY' && hourlyHours <= 0) hourlyHours = 1;
-          const weightPerDay =
-            mode === 'HALF_DAY' ? 0.5 : mode === 'HOURLY' ? Math.min(1, hourlyHours / stdDailyHrs) : 1;
+          const weightPerDay = resolveLeaveDurationUnits({
+            durationMode: lr.durationMode || 'FULL_DAY',
+            totalHours: (lr as any).totalHours,
+            startTime: lr.startTime,
+            endTime: lr.endTime,
+            standardDailyHours: stdDailyHrs,
+          });
 
           for (const dk of keys) {
             if (!attByDateKey.has(dk)) {
@@ -1027,25 +1149,16 @@ export class HrmsPayrollRunsService {
           }
         }
 
-        // In Attendance-subscribed mode without a locked period snapshot, unlogged past scheduled working days are LOP (not silently paid 100%)
-        if (auth.state.features.attendanceModuleSubscribed && !snapshotByEmp.has(emp.id)) {
+        // Count scheduled working days & unlogged days cleanly across the active window when no locked snapshot exists
+        if (!snapshotByEmp.has(emp.id)) {
           const empOnDuty = onDutyRequests.filter((r) => r.employeeId === emp.id);
           const joinKey = emp.joiningDate ? emp.joiningDate.toISOString().slice(0, 10) : null;
           const exitKey = emp.exitDate ? emp.exitDate.toISOString().slice(0, 10) : null;
           let unloggedWorkingDays = 0;
 
           for (const dk of eachDateKey(periodStartKey, periodEndKey, 45)) {
-            if (dk > todayKey) continue;
             if ((joinKey && dk < joinKey) || (exitKey && dk > exitKey)) continue;
             if (attByDateKey.has(dk)) continue;
-
-            const isOnDuty = empOnDuty.some((r) => {
-              if (!r.targetDate) return false;
-              const s = r.targetDate.toISOString().slice(0, 10);
-              const e = (r.endDate || r.targetDate).toISOString().slice(0, 10);
-              return s <= dk && e >= dk;
-            });
-            if (isOnDuty) continue;
 
             const isHol = holidays.some(
               (h) =>
@@ -1055,7 +1168,8 @@ export class HrmsPayrollRunsService {
                   (h.calendar?.scopeType === 'DEPARTMENT' && emp.departmentId && h.calendar.departmentId === emp.departmentId)),
             );
             const publishedRoster = publishedRosterMap.get(`${emp.id}:${dk}`);
-            if (publishedRoster?.status === 'OFF' || publishedRoster?.status === 'HOLIDAY' || publishedRoster?.status === 'LEAVE') {
+            if (publishedRoster?.status === 'OFF' || publishedRoster?.status === 'HOLIDAY') {
+              paidOffsAndHolidaysEmp += 1;
               continue;
             }
             const matchedShiftAsg = publishedRoster?.shift ? null : resolveAssignedShiftAssignment(shiftAssignments, emp, new Date(`${dk}T00:00:00Z`));
@@ -1065,7 +1179,35 @@ export class HrmsPayrollRunsService {
               empWeeklyOffs = (empShift.weeklyOffDays as number[]).filter((n) => n >= 1 && n <= 7);
             }
             const isWeeklyOff = !isHol && empWeeklyOffs.includes(getIsoWeekdayForKey(dk));
-            if (isHol || isWeeklyOff) continue;
+            if (isHol || isWeeklyOff) {
+              paidOffsAndHolidaysEmp += 1;
+              continue;
+            }
+
+            scheduledWorkingDaysEmp += 1;
+
+            const isOnDuty = empOnDuty.some((r) => {
+              if (!r.targetDate) return false;
+              const s = r.targetDate.toISOString().slice(0, 10);
+              const e = (r.endDate || r.targetDate).toISOString().slice(0, 10);
+              return s <= dk && e >= dk;
+            });
+            if (isOnDuty) {
+              workedOnScheduledDaysEmp += 1;
+              continue;
+            }
+
+            if (!auth.state.features.attendanceModuleSubscribed) {
+              // In HRMS-only mode without attendance tracking, future/present scheduled days count as worked unless leave/LOP input exists
+              const coveredByLeave = fallbackLeaveWeightByDate.get(dk) || 0;
+              workedOnScheduledDaysEmp += Math.max(0, 1 - coveredByLeave);
+              continue;
+            }
+
+            if (dk > todayKey) {
+              workedOnScheduledDaysEmp += Math.max(0, 1 - (fallbackLeaveWeightByDate.get(dk) || 0));
+              continue;
+            }
 
             const coveredByLeave = fallbackLeaveWeightByDate.get(dk) || 0;
             const unloggedPortion = Math.max(0, 1 - coveredByLeave);
@@ -1085,21 +1227,16 @@ export class HrmsPayrollRunsService {
         }
 
         // Policy-driven late arrival LOP deduction
-        if (effPolicy.lateDeduction.enabled && lateIncidents > 0) {
-          const fullThresh = Math.max(1, effPolicy.lateDeduction.latesPerFullDay);
-          const halfThresh = Math.max(1, effPolicy.lateDeduction.latesPerHalfDay);
-          const fullFromLate = Math.floor(lateIncidents / fullThresh);
-          const rem = lateIncidents % fullThresh;
-          const halfFromLate = Math.floor(rem / halfThresh) * 0.5;
-          const lateLop = D(fullFromLate + halfFromLate);
-          if (lateLop.greaterThan(0)) {
-            lopDays = lopDays.plus(lateLop);
-            itemExceptions.push({
-              code: 'POLICY_LATE_DEDUCTION',
-              severity: 'WARNING',
-              message: `${lateIncidents} late arrival(s) triggered ${lateLop.toString()} LOP day(s) under attendance policy.`,
-            });
-          }
+        const lateDedRes = computeLateDeductionDays({
+          records: empAtt,
+          lateDeduction: effPolicy.lateDeduction,
+        });
+        if (lateDedRes.lateDeductionDays > 0) {
+          itemExceptions.push({
+            code: 'POLICY_LATE_DEDUCTION',
+            severity: 'WARNING',
+            message: `${lateDedRes.qualifyingLateCount} late arrival(s) triggered ${lateDedRes.lateDeductionDays} LOP day(s) under attendance policy.`,
+          });
         }
 
         if (openEmpDiscrepancies > 0) {
@@ -1113,21 +1250,44 @@ export class HrmsPayrollRunsService {
 
         // Include approved OT requests whose dates have no AttendanceRecord yet (never double-counting dates already covered above)
         if (effPolicy.overtimeEnabled) {
-          for (const [otDk, mins] of approvedOtReqByDate.entries()) {
+          for (const [otDk, reqInfo] of approvedOtReqByDate.entries()) {
             if (!countedOtDates.has(otDk)) {
-              attOtMins += mins;
+              attOtMins += reqInfo.minutes;
+              const cat = String(reqInfo.category || '').toUpperCase();
+              if (cat === 'HOLIDAY') holidayOtMins += reqInfo.minutes;
+              else if (cat === 'WEEKEND') weekendOtMins += reqInfo.minutes;
+              else if (cat === 'NIGHT') nightOtMins += reqInfo.minutes;
+              else weekdayOtMins += reqInfo.minutes;
             }
           }
         }
         paidHours = D(attWorkMins).dividedBy(60).toDecimalPlaces(2);
         overtimeHours = D(attOtMins).dividedBy(60).toDecimalPlaces(2);
 
-        let payableDays = Decimal.max(D(activeDaysInPeriod).minus(lopDays), D(0));
+        const unifiedLive = computeUnifiedPayableAndLop({
+          lopDayBasis: String(settings.lopDayBasis || 'CALENDAR_DAYS'),
+          calendarDaysInPeriod: calendarDays,
+          activeDaysInPeriod,
+          scheduledWorkingDays: scheduledWorkingDaysEmp || Number(settings.standardWorkingDays || 26),
+          standardWorkingDays: Number(settings.standardWorkingDays || 26),
+          rawCalendarPayableDays: Math.max(0, activeDaysInPeriod - lopDays.toNumber()),
+          rawLopDays: lopDays.toNumber(),
+          lateDeductionDays: lateDedRes.lateDeductionDays,
+          workedOnScheduledDays: workedOnScheduledDaysEmp,
+          paidLeaveDays: paidLeaveDays.toNumber(),
+          paidOffsAndHolidays: paidOffsAndHolidaysEmp,
+        });
+        let payableDays = D(unifiedLive.payableDays);
+        lopDays = D(unifiedLive.lopDays);
 
         // Retro adjustments carried forward from post-finalization corrections on earlier closed runs
         let retroEarningAmt = D(0);
         if (empRetro.length > 0 && comp) {
-          const perDayGross = D(comp.monthlyGross).dividedBy(D(settings.standardWorkingDays || 26));
+          const retroDiv =
+            settings.lopDayBasis === 'FIXED_30_DAYS'
+              ? D(30)
+              : D(settings.lopDayBasis === 'WORKING_DAYS' ? settings.standardWorkingDays || 26 : calendarDays || 30);
+          const perDayGross = D(comp.monthlyGross).dividedBy(retroDiv);
           for (const ra of empRetro) {
             if (Number(ra.deltaAmount || 0) !== 0) {
               retroEarningAmt = retroEarningAmt.plus(D(ra.deltaAmount));
@@ -1143,6 +1303,11 @@ export class HrmsPayrollRunsService {
           retroEarningAmt = roundMoney(retroEarningAmt, (settings.roundingMode as any) || 'NEAREST_UNIT');
         }
 
+        let weekdayOvertimeHours = D(weekdayOtMins).dividedBy(60).toDecimalPlaces(2);
+        let weekendOvertimeHours = D(weekendOtMins).dividedBy(60).toDecimalPlaces(2);
+        let holidayOvertimeHours = D(holidayOtMins).dividedBy(60).toDecimalPlaces(2);
+        let nightOvertimeHours = D(nightOtMins).dividedBy(60).toDecimalPlaces(2);
+
         const snap: any = snapshotByEmp.get(emp.id);
         if (snap) {
           attendanceSource = 'ATTENDANCE_PERIOD_SNAPSHOT';
@@ -1151,24 +1316,46 @@ export class HrmsPayrollRunsService {
           paidLeaveDays = D(snap.paidLeaveDays);
           paidHours = D(snap.totalWorkMinutes || 0).dividedBy(60).toDecimalPlaces(2);
           overtimeHours = D(snap.approvedOvertimeMinutes || 0).dividedBy(60).toDecimalPlaces(2);
+          weekdayOvertimeHours = D(snap.weekdayOvertimeMinutes || 0).dividedBy(60).toDecimalPlaces(2);
+          weekendOvertimeHours = D(snap.weekendOvertimeMinutes || 0).dividedBy(60).toDecimalPlaces(2);
+          holidayOvertimeHours = D(snap.holidayOvertimeMinutes || 0).dividedBy(60).toDecimalPlaces(2);
+          nightOvertimeHours = D(snap.nightOvertimeMinutes || 0).dividedBy(60).toDecimalPlaces(2);
+          liveShiftAllowAmt = D(snap.shiftAllowanceAmount || 0);
+          liveNightAllowAmt = D(snap.nightAllowanceAmount || 0);
+          liveWeekendAllowAmt = D(snap.weekendAllowanceAmount || 0);
+          liveHolidayAllowAmt = D(snap.holidayAllowanceAmount || 0);
+          liveFieldAllowAmt = D(snap.fieldAllowanceAmount || 0);
+          shiftAllowanceAmt = liveShiftAllowAmt
+            .plus(liveNightAllowAmt)
+            .plus(liveWeekendAllowAmt)
+            .plus(liveHolidayAllowAmt)
+            .plus(liveFieldAllowAmt);
+          if (Array.isArray(snap.allowanceBreakdownJson)) {
+            liveAllowanceExplanations = snap.allowanceBreakdownJson;
+          }
         }
 
         // Overlay authorized payroll inputs (required when Attendance module is unsubscribed or for manual overrides)
+        const basisCap = D(unifiedLive.basisDays || activeDaysInPeriod);
         if (empInput) {
-          attendanceSource = empAtt.length > 0 ? 'HYBRID' : 'AUTHORIZED_INPUT';
+          attendanceSource = empAtt.length > 0 || snap ? 'HYBRID' : 'AUTHORIZED_INPUT';
           if (empInput.lopDays !== null && empInput.lopDays !== undefined) {
             lopDays = D(empInput.lopDays);
-            payableDays = Decimal.max(D(activeDaysInPeriod).minus(lopDays), D(0));
+            payableDays = Decimal.max(basisCap.minus(lopDays), D(0));
           }
           if (empInput.payableDays !== null && empInput.payableDays !== undefined) {
             payableDays = D(empInput.payableDays);
-            lopDays = Decimal.max(D(activeDaysInPeriod).minus(payableDays), D(0));
+            lopDays = Decimal.max(basisCap.minus(payableDays), D(0));
           }
           if (empInput.paidHours !== null && empInput.paidHours !== undefined) {
             paidHours = D(empInput.paidHours);
           }
           if (empInput.overtimeHours !== null && empInput.overtimeHours !== undefined) {
             overtimeHours = D(empInput.overtimeHours);
+            weekdayOvertimeHours = D(0);
+            weekendOvertimeHours = D(0);
+            holidayOvertimeHours = D(0);
+            nightOvertimeHours = D(0);
           }
         }
 
@@ -1176,7 +1363,7 @@ export class HrmsPayrollRunsService {
         for (const adj of empAdj) {
           if (adj.adjustmentType === 'LOP_DAYS_OVERRIDE') {
             lopDays = Decimal.max(D(adj.amount), D(0));
-            payableDays = Decimal.max(D(activeDaysInPeriod).minus(lopDays), D(0));
+            payableDays = Decimal.max(basisCap.minus(lopDays), D(0));
           }
         }
 
@@ -1197,17 +1384,32 @@ export class HrmsPayrollRunsService {
         const benefitErCost = empBenefits.reduce((acc, b) => acc.plus(D(b.employerMonthlyAmount)), D(0));
         const benefitEmpDed = empBenefits.reduce((acc, b) => acc.plus(D(b.employeeMonthlyDeduction)), D(0));
 
-        // Full-and-Final leave encashment from paid leave balances
+        // Full-and-Final leave encashment strictly respects leave policy encashmentEnabled & maxEncashmentDays
         let leaveEncashmentAmt = D(0);
         if (run.runType === 'FULL_AND_FINAL' && comp) {
+          const policyByType = new Map<string, any>();
+          for (const p of (allLeavePolicies || []) as any[]) {
+            if (!policyByType.has(p.leaveTypeId)) policyByType.set(p.leaveTypeId, p);
+          }
           const encashableDays = emp.leaveBalances
-            .filter((b) => b.leaveType?.isPaid)
+            .filter((b) => {
+              if (!b.leaveType?.isPaid) return false;
+              const pol = policyByType.get(b.leaveTypeId);
+              if (pol && pol.encashmentEnabled === false) return false;
+              return true;
+            })
             .reduce((acc, b) => {
+              const pol = policyByType.get(b.leaveTypeId);
               const available = Math.max(0, (b.allocated + b.accrued + b.carriedForward + b.adjusted) - (b.used + b.encashed + b.expired));
-              return acc + available;
+              const cap = pol && Number(pol.maxEncashmentDays || 0) > 0 ? Math.min(available, Number(pol.maxEncashmentDays)) : available;
+              return acc + cap;
             }, 0);
           if (encashableDays > 0) {
-            const perDay = D(comp.monthlyGross).dividedBy(D(settings.standardWorkingDays || 26));
+            const perDayDiv =
+              settings.lopDayBasis === 'FIXED_30_DAYS'
+                ? D(30)
+                : D(settings.lopDayBasis === 'WORKING_DAYS' ? settings.standardWorkingDays || 26 : calendarDays || 30);
+            const perDay = D(comp.monthlyGross).dividedBy(perDayDiv);
             leaveEncashmentAmt = roundMoney(perDay.times(D(encashableDays)), (settings.roundingMode as any) || 'NEAREST_UNIT');
           }
         }
@@ -1226,6 +1428,19 @@ export class HrmsPayrollRunsService {
               hourlyRate: comp.hourlyRate,
               dailyRate: comp.dailyRate,
               overtimeHourlyMultiplier: comp.overtimeHourlyMultiplier,
+              weekendOvertimeMultiplier: (settings as any).weekendOvertimeMultiplier ?? 2.0,
+              holidayOvertimeMultiplier: (settings as any).holidayOvertimeMultiplier ?? 2.5,
+              nightOvertimeMultiplier: (settings as any).nightOvertimeMultiplier ?? 1.75,
+              weekdayOvertimeHours,
+              weekendOvertimeHours,
+              holidayOvertimeHours,
+              nightOvertimeHours,
+              shiftAllowanceAmount: liveShiftAllowAmt,
+              nightAllowanceAmount: liveNightAllowAmt,
+              weekendAllowanceAmount: liveWeekendAllowAmt,
+              holidayAllowanceAmount: liveHolidayAllowAmt,
+              fieldAllowanceAmount: liveFieldAllowAmt,
+              allowanceExplanations: liveAllowanceExplanations,
               lopDayBasis: (settings.lopDayBasis as any) || 'CALENDAR_DAYS',
               roundingMode: (settings.roundingMode as any) || 'NEAREST_UNIT',
               calendarDays,
@@ -1257,9 +1472,6 @@ export class HrmsPayrollRunsService {
                   amount: a.amount,
                   isTaxable: a.isTaxable,
                 })),
-                ...(shiftAllowanceAmt.greaterThan(0)
-                  ? [{ adjustmentType: 'EARNING', label: 'Shift Allowance', amount: shiftAllowanceAmt, isTaxable: true }]
-                  : []),
                 ...(retroEarningAmt.greaterThan(0)
                   ? [{ adjustmentType: 'EARNING', label: 'Attendance Retro Adjustment', amount: retroEarningAmt, isTaxable: true }]
                   : retroEarningAmt.isNegative()
@@ -1300,6 +1512,13 @@ export class HrmsPayrollRunsService {
           consumedArrearIds: empArrears.map((a) => a.id),
           consumedRetroAdjustmentIds: empRetro.map((r) => r.id),
           shiftAllowanceAmount: shiftAllowanceAmt.toString(),
+          allowanceExplanations: liveAllowanceExplanations,
+          overtimeCategories: {
+            weekdayHours: weekdayOvertimeHours.toString(),
+            weekendHours: weekendOvertimeHours.toString(),
+            holidayHours: holidayOvertimeHours.toString(),
+            nightHours: nightOvertimeHours.toString(),
+          },
           retroAdjustmentAmount: retroEarningAmt.toString(),
         };
         const sealedBreakdown = this.sealPayroll(workspaceId, 'run_item', itemId, breakdownPayload);
@@ -2014,6 +2233,25 @@ export class HrmsPayrollRunsService {
       summary: `Finalized immutable payroll run ${finalized.runNumber} (${finalized.employeeCount} employees, hash=${finalized.snapshotHash?.slice(0, 12)})`,
     });
 
+    await this.outbox
+      ?.recordEvent({
+        eventType: 'hrms.payroll.finalized',
+        workspaceId,
+        actorId,
+        resourceType: 'hrms_payroll_run',
+        resourceId: finalized.id,
+        data: {
+          runId: finalized.id,
+          runNumber: finalized.runNumber,
+          periodKey: finalized.periodKey,
+          runType: finalized.runType,
+          employeeCount: finalized.employeeCount,
+          totalNetPay: toMoneyString(finalized.totalNetPay),
+          snapshotHash: finalized.snapshotHash,
+        },
+      })
+      ?.catch(() => null);
+
     return this.serializeRunSummary(finalized);
   }
 
@@ -2195,7 +2433,7 @@ export class HrmsPayrollRunsService {
     const adj = await this.prisma.hrmsPayrollRetroAdjustment.findFirst({ where: { id: adjustmentId, workspaceId } });
     if (!adj) throw new NotFoundException({ code: 'RETRO_ADJUSTMENT_NOT_FOUND', message: 'Retro adjustment not found.' });
     if (adj.status !== 'PENDING_REVIEW') return adj;
-    return this.prisma.hrmsPayrollRetroAdjustment.update({
+    const updated = await this.prisma.hrmsPayrollRetroAdjustment.update({
       where: { id: adj.id },
       data: {
         status: decision === 'APPROVE' ? 'APPROVED' : 'REJECTED',
@@ -2204,6 +2442,166 @@ export class HrmsPayrollRunsService {
         reason: note ? `${adj.reason} | Review: ${note}` : adj.reason,
       },
     });
+    await this.audit.log({
+      workspaceId,
+      actorId,
+      category: 'PAYROLL',
+      action: decision === 'APPROVE' ? 'RETRO_ADJUSTMENT_APPROVED' : 'RETRO_ADJUSTMENT_REJECTED',
+      resourceType: 'HrmsPayrollRetroAdjustment',
+      resourceId: adj.id,
+      summary: `${decision === 'APPROVE' ? 'Approved' : 'Rejected'} retro adjustment (${adj.deltaPayableDays} days, ${adj.deltaOvertimeHours} OT hrs) for ${adj.targetPeriodKey}`,
+    });
+    await this.outbox
+      ?.recordEvent({
+        eventType: 'hrms.payroll.retro_decided',
+        workspaceId,
+        actorId,
+        resourceType: 'hrms_payroll_retro_adjustment',
+        resourceId: adj.id,
+        data: { decision, status: updated.status, employeeId: adj.employeeId, targetPeriodKey: adj.targetPeriodKey },
+      })
+      ?.catch(() => null);
+    return updated;
+  }
+
+  async previewRetroAdjustmentValuation(actorId: string, workspaceId: string, adjustmentId: string) {
+    await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_VIEW, PermissionKey.HRMS_PAYROLL_PREPARE, PermissionKey.HRMS_PAYROLL_APPROVE],
+      { feature: 'hrms_payroll' },
+    );
+    const [adj, settings] = await Promise.all([
+      this.prisma.hrmsPayrollRetroAdjustment.findFirst({
+        where: { id: adjustmentId, workspaceId },
+        include: { employee: { select: { id: true, employeeCode: true, fullName: true } } },
+      }),
+      this.statutory.ensureSettings(workspaceId),
+    ]);
+    if (!adj) throw new NotFoundException({ code: 'RETRO_ADJUSTMENT_NOT_FOUND', message: 'Retro adjustment not found.' });
+    const comp = await this.prisma.hrmsEmployeeCompensation.findFirst({
+      where: { workspaceId, employeeId: adj.employeeId, status: 'ACTIVE' },
+      orderBy: { effectiveFrom: 'desc' },
+    });
+    if (!comp) {
+      return {
+        adjustmentId: adj.id,
+        employee: adj.employee,
+        hasCompensation: false,
+        estimatedAmount: '0.00',
+        lopDayBasis: settings.lopDayBasis,
+      };
+    }
+    const { calendarDays } = this.parsePeriodRange(adj.targetPeriodKey || adj.sourcePeriodKey || '2026-01');
+    const divDays =
+      settings.lopDayBasis === 'FIXED_30_DAYS'
+        ? 30
+        : settings.lopDayBasis === 'WORKING_DAYS'
+          ? settings.standardWorkingDays || 26
+          : calendarDays;
+    const perDay = D(comp.monthlyGross).dividedBy(D(divDays));
+    const otRate = comp.hourlyRate
+      ? D(comp.hourlyRate).times(D(comp.overtimeHourlyMultiplier || 1.5))
+      : perDay.dividedBy(D(settings.standardDailyHours || 8)).times(D(comp.overtimeHourlyMultiplier || 1.5));
+    const dayVal = perDay.times(D(adj.deltaPayableDays || 0));
+    const otVal = otRate.times(D(adj.deltaOvertimeHours || 0));
+    const explicit = Number(adj.deltaAmount || 0) !== 0 ? D(adj.deltaAmount) : dayVal.plus(otVal);
+    return {
+      adjustmentId: adj.id,
+      employee: adj.employee,
+      hasCompensation: true,
+      lopDayBasis: settings.lopDayBasis,
+      basisDays: divDays,
+      perDayRate: toMoneyString(roundMoney(perDay, 'TWO_DECIMALS')),
+      otHourlyRate: toMoneyString(roundMoney(otRate, 'TWO_DECIMALS')),
+      dayDeltaAmount: toMoneyString(roundMoney(dayVal, 'TWO_DECIMALS')),
+      overtimeDeltaAmount: toMoneyString(roundMoney(otVal, 'TWO_DECIMALS')),
+      estimatedTotalAmount: toMoneyString(roundMoney(explicit, (settings.roundingMode as any) || 'NEAREST_UNIT')),
+    };
+  }
+
+  async reverseRetroAdjustment(actorId: string, workspaceId: string, adjustmentId: string, reason: string) {
+    await this.access.assertPayrollAccess(
+      actorId,
+      workspaceId,
+      [PermissionKey.HRMS_PAYROLL_APPROVE, PermissionKey.HRMS_PAYROLL_PREPARE],
+      { write: true, feature: 'hrms_payroll' },
+    );
+    const cleanReason = (reason || '').trim();
+    if (cleanReason.length < 3) {
+      throw new BadRequestException({ code: 'REVERSAL_REASON_REQUIRED', message: 'Reversal reason is required.' });
+    }
+    const adj = await this.prisma.hrmsPayrollRetroAdjustment.findFirst({
+      where: { id: adjustmentId, workspaceId },
+    });
+    if (!adj) throw new NotFoundException({ code: 'RETRO_ADJUSTMENT_NOT_FOUND', message: 'Retro adjustment not found.' });
+    if (adj.status === 'REVERSED' || (adj as any).reversedAt) {
+      throw new ConflictException({ code: 'RETRO_ALREADY_REVERSED', message: 'Retro adjustment is already reversed.' });
+    }
+
+    const now = new Date();
+    const res = await this.prisma.$transaction(async (tx) => {
+      const updated = await (tx.hrmsPayrollRetroAdjustment as any).update({
+        where: { id: adj.id },
+        data: {
+          status: 'REVERSED',
+          reversedAt: now,
+          reversedById: actorId,
+          reversalReason: cleanReason,
+        },
+      });
+      let counterEntry: any = null;
+      if (adj.status === 'APPLIED') {
+        counterEntry = await (tx.hrmsPayrollRetroAdjustment as any).create({
+          data: {
+            workspaceId,
+            employeeId: adj.employeeId,
+            sourceAttendanceRecordId: adj.sourceAttendanceRecordId,
+            sourcePeriodKey: adj.targetPeriodKey,
+            targetPeriodKey: this.nextPeriodKey(adj.targetPeriodKey),
+            deltaPayableDays: -Number(adj.deltaPayableDays || 0),
+            deltaOvertimeHours: -Number(adj.deltaOvertimeHours || 0),
+            deltaAmount: -Number(adj.deltaAmount || 0),
+            deltaCategory: 'REVERSAL',
+            reversalOfId: adj.id,
+            idempotencyKey: `retro_rev:${adj.id}`,
+            status: 'APPROVED',
+            reason: `Reversal of applied retro ${adj.id}: ${cleanReason}`,
+            createdById: actorId,
+            approvedById: actorId,
+            approvedAt: now,
+          },
+        });
+      }
+      return { reversed: updated, counterEntry };
+    });
+
+    await this.audit.log({
+      workspaceId,
+      actorId,
+      category: 'PAYROLL',
+      action: 'RETRO_ADJUSTMENT_REVERSED',
+      resourceType: 'HrmsPayrollRetroAdjustment',
+      resourceId: adj.id,
+      summary: `Reversed retro adjustment ${adj.id} (${adj.status}): ${cleanReason}`,
+    });
+
+    return res;
+  }
+
+  private nextPeriodKey(periodKey: string): string {
+    const m = /^(\d{4})-(\d{2})$/.exec((periodKey || '').trim());
+    if (!m) {
+      const d = new Date();
+      return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+    }
+    let y = Number(m[1]);
+    let mo = Number(m[2]) + 1;
+    if (mo > 12) {
+      mo = 1;
+      y += 1;
+    }
+    return `${y}-${String(mo).padStart(2, '0')}`;
   }
 
   /**

@@ -11,8 +11,23 @@ import type {ConfirmedScope} from '../../features/workspaces/types';
 import {getPersistentStorage} from './storageAdapter';
 
 const OUTBOX_KEY = '@atmp/offline_outbox/v1';
+const RECEIPTS_KEY = '@atmp/offline_sync_receipts/v1';
 
-export type OutboxItemStatus = 'queued' | 'syncing' | 'conflict' | 'failed';
+export type OutboxItemStatus = 'queued' | 'syncing' | 'conflict' | 'failed' | 'expired';
+
+export interface SyncedReceipt {
+  readonly idempotencyKey: string;
+  readonly clientEventId: string;
+  readonly eventType: AttendancePunchPayload['eventType'];
+  readonly occurredAt: string;
+  readonly syncedAt: string;
+  readonly outcome: 'SYNCED' | 'DUPLICATE_IDEMPOTENT';
+  readonly serverDateKey?: string | undefined;
+  readonly verificationStatus?: string | undefined;
+  readonly accountId: string;
+  readonly workspaceId: string;
+  readonly organizationId: string | null;
+}
 
 /**
  * Allowlisted queued writes. Approval decisions (Part 8); task comments and
@@ -133,7 +148,14 @@ export interface LocationReadingPayload {
 }
 export type LocationReadingOutboxMutation = OutboxBase & {readonly kind: 'location.reading'; readonly payload: LocationReadingPayload};
 export interface AttendancePunchPayload {
-  readonly eventType: 'CHECK_IN' | 'CHECK_OUT' | 'BREAK_START' | 'BREAK_END';
+  readonly eventType:
+    | 'CHECK_IN'
+    | 'CHECK_OUT'
+    | 'BREAK_START'
+    | 'BREAK_END'
+    | 'WORK_MODE_SWITCH'
+    | 'FIELD_VISIT_CHECK_IN'
+    | 'FIELD_VISIT_COMPLETE';
   readonly occurredAt: string;
   readonly clientEventId: string;
   readonly workMode?: 'ON_SITE' | 'REMOTE' | 'HYBRID' | 'FIELD' | undefined;
@@ -141,7 +163,21 @@ export interface AttendancePunchPayload {
   readonly latitude?: number | undefined;
   readonly longitude?: number | undefined;
   readonly accuracyMeters?: number | undefined;
+  readonly isMocked?: boolean | undefined;
+  readonly clientRecordedAt?: string | undefined;
   readonly qrToken?: string | undefined;
+  readonly selfieAssetId?: string | undefined;
+  readonly captureChallengeId?: string | undefined;
+  readonly accessibilityFallback?: boolean | undefined;
+  readonly accessibilityReason?: string | undefined;
+  readonly deviceId?: string | undefined;
+  readonly platform?: string | undefined;
+  readonly locationId?: string | undefined;
+  readonly fieldVisitId?: string | undefined;
+  readonly sessionType?: string | undefined;
+  readonly isPayableTravel?: boolean | undefined;
+  readonly visitOutcome?: string | undefined;
+  readonly breakCategory?: 'LUNCH' | 'TEA' | 'PERSONAL' | 'REST' | undefined;
 }
 export type AttendancePunchOutboxMutation = OutboxBase & {readonly kind: 'attendance.punch'; readonly payload: AttendancePunchPayload};
 export type OutboxMutation =
@@ -182,6 +218,7 @@ export function generateUuidV4(): string {
 
 class OfflineOutboxQueueImpl {
   private items: OutboxMutation[] = [];
+  private receipts: SyncedReceipt[] = [];
   private loaded = false;
   private readonly listeners = new Set<OutboxListener>();
 
@@ -196,7 +233,10 @@ class OfflineOutboxQueueImpl {
     if (this.loaded) {
       return [...this.items];
     }
-    const raw = await getPersistentStorage().getItem(OUTBOX_KEY);
+    const [raw, rawReceipts] = await Promise.all([
+      getPersistentStorage().getItem(OUTBOX_KEY),
+      getPersistentStorage().getItem(RECEIPTS_KEY),
+    ]);
     if (raw != null) {
       try {
         const parsed = JSON.parse(raw) as OutboxMutation[];
@@ -210,12 +250,27 @@ class OfflineOutboxQueueImpl {
         this.items = [];
       }
     }
+    if (rawReceipts != null) {
+      try {
+        const parsedReceipts = JSON.parse(rawReceipts) as SyncedReceipt[];
+        if (Array.isArray(parsedReceipts)) {
+          this.receipts = parsedReceipts.slice(0, 50);
+        }
+      } catch {
+        this.receipts = [];
+      }
+    }
     this.loaded = true;
     return [...this.items];
   }
 
   private async persist(): Promise<void> {
     await getPersistentStorage().setItem(OUTBOX_KEY, JSON.stringify(this.items));
+    this.notify();
+  }
+
+  private async persistReceipts(): Promise<void> {
+    await getPersistentStorage().setItem(RECEIPTS_KEY, JSON.stringify(this.receipts.slice(0, 50)));
     this.notify();
   }
 
@@ -364,9 +419,19 @@ class OfflineOutboxQueueImpl {
   }
 
   /** Queues an offline attendance punch preserving exact client occurredAt timestamp & idempotency key. */
-  async enqueueAttendancePunch(scope: ConfirmedScope, payload: AttendancePunchPayload): Promise<AttendancePunchOutboxMutation> {
+  async enqueueAttendancePunch(
+    scope: ConfirmedScope,
+    payload: AttendancePunchPayload,
+    options?: {idempotencyKey?: string | undefined},
+  ): Promise<AttendancePunchOutboxMutation> {
     await this.ensureLoaded();
-    const entry: AttendancePunchOutboxMutation = {...this.baseFor(scope), kind: 'attendance.punch', payload};
+    const base = this.baseFor(scope);
+    const entry: AttendancePunchOutboxMutation = {
+      ...base,
+      idempotencyKey: options?.idempotencyKey ?? base.idempotencyKey,
+      kind: 'attendance.punch',
+      payload,
+    };
     this.items = [...this.items, entry];
     await this.persist();
     return entry;
@@ -456,16 +521,73 @@ class OfflineOutboxQueueImpl {
     await this.persist();
   }
 
+  getReceiptsForScope(scope: ConfirmedScope): ReadonlyArray<SyncedReceipt> {
+    return this.receipts.filter(
+      r =>
+        r.accountId === scope.accountId &&
+        r.workspaceId === scope.workspaceId &&
+        r.organizationId === scope.organizationId,
+    );
+  }
+
+  async recordSyncedReceipt(receipt: SyncedReceipt): Promise<void> {
+    await this.ensureLoaded();
+    const filtered = this.receipts.filter(r => r.idempotencyKey !== receipt.idempotencyKey);
+    this.receipts = [receipt, ...filtered].slice(0, 50);
+    await this.persistReceipts();
+  }
+
+  async expireStaleAttendanceForScope(scope: ConfirmedScope, maxAgeHours: number, nowMs = Date.now()): Promise<number> {
+    await this.ensureLoaded();
+    const maxAgeMs = Math.max(1, maxAgeHours) * 3_600_000;
+    let changed = 0;
+    this.items = this.items.map(item => {
+      if (
+        item.kind === 'attendance.punch' &&
+        item.accountId === scope.accountId &&
+        item.workspaceId === scope.workspaceId &&
+        item.organizationId === scope.organizationId &&
+        item.status === 'queued'
+      ) {
+        const occ = Date.parse(item.payload.occurredAt);
+        if (Number.isFinite(occ) && nowMs - occ > maxAgeMs) {
+          changed += 1;
+          return {
+            ...item,
+            status: 'expired' as const,
+            conflictCode: 'OFFLINE_EVENT_EXPIRED',
+            lastError: `Offline evidence exceeded policy window (${maxAgeHours}h). Submit a regularization request instead.`,
+          };
+        }
+      }
+      return item;
+    });
+    if (changed > 0) {
+      await this.persist();
+    }
+    return changed;
+  }
+
   async clearForAccount(accountId: string): Promise<void> {
     await this.ensureLoaded();
     this.items = this.items.filter(item => item.accountId !== accountId);
-    await this.persist();
+    this.receipts = this.receipts.filter(r => r.accountId !== accountId);
+    await Promise.all([
+      getPersistentStorage().setItem(OUTBOX_KEY, JSON.stringify(this.items)),
+      getPersistentStorage().setItem(RECEIPTS_KEY, JSON.stringify(this.receipts)),
+    ]);
+    this.notify();
   }
 
   async __resetForTests(): Promise<void> {
     this.items = [];
+    this.receipts = [];
     this.loaded = true;
-    await this.persist();
+    await Promise.all([
+      getPersistentStorage().setItem(OUTBOX_KEY, JSON.stringify(this.items)),
+      getPersistentStorage().setItem(RECEIPTS_KEY, JSON.stringify(this.receipts)),
+    ]);
+    this.notify();
   }
 }
 

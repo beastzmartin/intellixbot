@@ -45,6 +45,10 @@ export class UpdatePayrollSettingsDto {
   @ApiPropertyOptional() @IsOptional() @IsBoolean() requireStatutoryVerification?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() requireSeparateApprover?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) @Max(100) varianceAlertThresholdPct?: number;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(1) @Max(5) weekendOvertimeMultiplier?: number;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(1) @Max(5) holidayOvertimeMultiplier?: number;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(1) @Max(5) nightOvertimeMultiplier?: number;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() overtimePayWithCompOffAllowed?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() autoPublishPayslipsOnFinalize?: boolean;
   @ApiPropertyOptional({ enum: ['CSV_GENERIC', 'INDIA_NEFT', 'ACH_BATCH'] })
   @IsOptional()

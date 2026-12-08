@@ -80,6 +80,12 @@ export const ENTITLEMENT_CATALOG: EntitlementDefinition[] = [
   f('completion_proof', 'Completion Proof', 'Tasks'),
   f('whatsapp_reminders', 'WhatsApp Reminders', 'Tasks'),
   f('advanced_reports', 'Advanced Reports', 'Tasks'),
+  f('attendance_policies', 'Attendance Policies & Versioning', 'Attendance', true),
+  f('attendance_shifts', 'Shifts & Rosters', 'Attendance', true),
+  f('attendance_calendar', 'Attendance Calendar & Matrix', 'Attendance', true),
+  f('attendance_manual', 'Manual & Regularized Attendance', 'Attendance', true),
+  f('attendance_bulk_import', 'Bulk Operations & Data Imports', 'Attendance', true),
+  f('attendance_field', 'Field Workforce & On-Duty', 'Attendance', true),
   f('attendance_corrections', 'Attendance Corrections', 'Attendance', true),
   f('attendance_geofencing', 'GPS & Geofencing', 'Attendance', true),
   f('attendance_qr', 'QR Code Check-In', 'Attendance', true),
@@ -108,6 +114,42 @@ export const ENTITLEMENT_CATALOG: EntitlementDefinition[] = [
   l('report_exports', 'Report exports', 'exports', true),
   l('api_requests', 'API requests', 'requests', true, false),
   l('attendance_devices', 'Attendance devices', 'devices', false, true),
+  l('attendance_policies_max', 'Attendance policies', 'policies'),
+  l('attendance_shifts_max', 'Shifts & schedules', 'shifts'),
+  l('attendance_locations_max', 'Authorized work locations', 'locations'),
+  l('attendance_trusted_devices_per_employee_max', 'Trusted devices per employee', 'devices'),
+  l('attendance_bulk_records_max', 'Bulk attendance batch records', 'records'),
+  l('attendance_import_rows_max', 'Attendance import rows per batch', 'rows'),
+];
+
+/** Newly introduced Attendance sub-features auto-inherited when base `attendance` is granted unless explicitly revoked or flagged off. */
+export const ATTENDANCE_AUTO_INHERITED_FEATURE_KEYS: readonly string[] = [
+  'attendance_policies',
+  'attendance_shifts',
+  'attendance_calendar',
+  'attendance_manual',
+  'attendance_bulk_import',
+  'attendance_field',
+];
+
+/** Complete ordered list of catalog keys governed by the Attendance Module & Super Admin console. */
+export const ATTENDANCE_GOVERNANCE_FEATURE_KEYS: readonly string[] = [
+  'attendance',
+  'attendance_policies',
+  'attendance_shifts',
+  'attendance_calendar',
+  'attendance_manual',
+  'attendance_bulk_import',
+  'attendance_field',
+  'attendance_corrections',
+  'attendance_geofencing',
+  'attendance_qr',
+  'attendance_selfie',
+  'attendance_offline',
+  'attendance_overtime',
+  'attendance_automation',
+  'hr_reports',
+  'fingerprint_devices',
 ];
 
 export const CATALOG_BY_KEY = new Map(ENTITLEMENT_CATALOG.map((e) => [e.key, e]));

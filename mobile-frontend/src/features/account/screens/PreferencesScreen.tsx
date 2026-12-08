@@ -4,6 +4,7 @@ import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 import React from 'react';
 
 import {ScreenState} from '../../../design/components/ScreenState';
+import {displayPrefsStore} from '../../../i18n';
 import type {AccountStackParamList} from '../../../navigation/types';
 import {useOptionalScope, workspaceContext} from '../../workspaces';
 import {useAction, useResource} from '../hooks';
@@ -26,7 +27,8 @@ export function PreferencesScreen({navigation}: Props): React.JSX.Element {
     if (timeFormat === format) {
       return;
     }
-    void action.run('Save time format', 'Your preferences', () => updateProfile({timeFormat}), async () => {
+    void action.run('Save time format', 'Your preferences', () => updateProfile({timeFormat}), async next => {
+      displayPrefsStore.update({timeFormat: next.timeFormat ?? timeFormat, locale: next.locale});
       await Promise.all([profile.reload(), workspaceContext.revalidate()]);
       action.setNotice({tone: 'success', text: 'Saved.'});
     });

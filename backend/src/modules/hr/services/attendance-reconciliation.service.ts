@@ -3,7 +3,11 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { OutboxService } from '../../events/services/outbox.service';
 import { ATTENDANCE_PLATFORM_METHODS } from '../../saas/platform/platform.dto';
-import { EntitlementsService } from '../../saas/core/entitlements.service';
+import {
+  DEVICE_TRUST_FLOOR_RANK,
+  DeviceTrustFloorMode,
+  EntitlementsService,
+} from '../../saas/core/entitlements.service';
 import {
   dateKeyToUtcDate,
   eachDateKey,
@@ -33,6 +37,12 @@ import {
   expandRotationPattern,
   mergeShiftAndAttendancePolicy,
 } from '../../hrms/domain/scheduling-engine.domain';
+import { resolveProrationBasisDays } from '../../hrms/domain/hrms-attendance-integration.domain';
+import {
+  AttendanceComparisonState,
+  buildBeforeAfterDiff,
+  computeAttendanceStateHash,
+} from '../domain/attendance-operations.domain';
 
 export interface UpdateAttendanceSettingsInput {
   workStartTime?: string;
@@ -80,6 +90,33 @@ export interface UpdateAttendanceSettingsInput {
   implicitBreakMinWorkedMinutes?: number | null;
   syncHrmsPolicy?: boolean;
   scopePriorityOrder?: PolicyScopeType[];
+  verificationCombinations?: Record<string, string[][]>;
+  checkOutVerificationCombinations?: Record<string, string[][]>;
+  gpsMaxAgeSeconds?: number;
+  gpsFutureSkewSeconds?: number;
+  mockLocationPolicy?: 'ALLOW_LOG' | 'WARN' | 'REQUIRE_ADDITIONAL_VERIFICATION' | 'FLAG_REVIEW' | 'BLOCK';
+  checkOutVerificationPolicy?: 'INHERIT' | 'GPS_ONLY' | 'CUSTOM';
+  networkVerificationMode?: 'OFF' | 'OPTIONAL' | 'REQUIRED_ON_SITE' | 'REQUIRED_ALL';
+  allowedNetworkCidrs?: string[];
+  branchNetworkCidrs?: Record<string, string[]>;
+  networkVpnExceptionModes?: string[];
+  networkFailurePolicy?: 'ALLOW_LOG' | 'WARN' | 'REQUIRE_ADDITIONAL_VERIFICATION' | 'FLAG_REVIEW' | 'BLOCK';
+  deviceTrustMode?: 'OFF' | 'OPTIONAL_REGISTER' | 'REQUIRED_EXISTING' | 'REQUIRE_APPROVAL';
+  maxRegisteredDevicesPerEmployee?: number;
+  autoTrustFirstDevice?: boolean;
+  requireApprovalForNewDevice?: boolean;
+  deviceTrustExpiryDays?: number | null;
+  geofenceBoundaryToleranceMeters?: number;
+  selfieRetentionDays?: number;
+  selfieChallengeRequired?: boolean;
+  selfieChallengeTtlSeconds?: number;
+  selfieRequireLiveCapture?: boolean;
+  selfieAllowAccessibilityFallback?: boolean;
+  livenessMode?: 'OFF' | 'RANDOMIZED_PROMPT' | 'PROVIDER';
+  livenessMinConfidence?: number;
+  livenessInconclusivePolicy?: 'FLAG_REVIEW' | 'BLOCK';
+  riskPolicy?: Record<string, unknown>;
+  makerChecker?: Record<string, unknown>;
 }
 
 @Injectable()
@@ -586,7 +623,7 @@ export class AttendanceReconciliationService {
    * Respects finalized payroll locks cleanly: creates a PENDING_REVIEW HrmsPayrollRetroAdjustment
    * instead of mutating locked payroll period snapshots when post-finalization corrections arrive.
    */
-  async recalculateEmployeeDay(
+  private async computeDayCalculation(
     workspaceId: string,
     employeeId: string,
     dateKey: string,
@@ -594,6 +631,20 @@ export class AttendanceReconciliationService {
       actorId?: string | null;
       overrideCheckInAt?: Date | null;
       overrideCheckOutAt?: Date | null;
+      overrideStatus?: string | null;
+      overrideWorkMode?: string | null;
+      overrideSessions?: Array<{
+        id?: string;
+        sessionType: string;
+        breakCategory?: string | null;
+        isPaidBreak?: boolean;
+        startedAt: Date;
+        endedAt: Date | null;
+        workMode?: string;
+        geofenceStatus?: string | null;
+        distanceMeters?: number | null;
+        locationFlags?: string | null;
+      }> | null;
       regularized?: boolean;
       regularizationRequestId?: string | null;
       reason?: string | null;
@@ -644,7 +695,7 @@ export class AttendanceReconciliationService {
     const pinnedShiftVersion =
       !options?.useCurrentShiftVersion && ((existing as any)?.shiftVersion ?? (existing?.calculationMeta as any)?.shiftVersion ?? null);
 
-    const [shiftRes, rawPolicy, holidays, approvedLeavesRaw, approvedRequests, locStamp, lockedPeriod] = await Promise.all([
+    const [shiftRes, rawPolicy, holidays, approvedLeavesRaw, approvedRequests, locStamp, periodRow, payrollSettingsRow] = await Promise.all([
       this.resolveEffectiveShift(workspaceId, employee, dateKey, wsMeta, db, {
         pinnedShiftId,
         pinnedShiftVersion: typeof pinnedShiftVersion === 'number' ? pinnedShiftVersion : null,
@@ -701,11 +752,18 @@ export class AttendanceReconciliationService {
         : Promise.resolve(null),
       typeof (db as any).hrmsAttendancePeriod?.findFirst === 'function'
         ? (db as any).hrmsAttendancePeriod.findFirst({
-            where: { workspaceId, periodKey: dateKey.slice(0, 7), status: 'LOCKED' },
-            select: { id: true, version: true },
+            where: { workspaceId, periodKey: dateKey.slice(0, 7) },
+            select: { id: true, version: true, status: true, periodKey: true },
           })
         : Promise.resolve(null),
+      typeof (db as any).hrmsPayrollSettings?.findUnique === 'function'
+        ? (db as any).hrmsPayrollSettings
+            .findUnique({ where: { workspaceId }, select: { overtimePayWithCompOffAllowed: true } })
+            .catch(() => null)
+        : Promise.resolve(null),
     ]);
+    const lockedPeriod = periodRow?.status === 'LOCKED' ? periodRow : null;
+    const isClosingPeriod = periodRow?.status === 'CLOSING' || periodRow?.status === 'PENDING_APPROVAL';
 
     const { shift: rawShift, rosterEntry, rotationOff } = shiftRes;
     const combinedShiftPolicy = mergeShiftAndAttendancePolicy(rawShift, rawPolicy);
@@ -740,9 +798,16 @@ export class AttendanceReconciliationService {
     const onDutyReqs = approvedRequests.filter((r) => r.requestType === 'ON_DUTY' && matchesDateSpan(r));
     const onDutyApproved = rosterEntry?.status === 'ON_DUTY' || onDutyReqs.length > 0;
 
+    const dualOtCompOffAllowed = payrollSettingsRow?.overtimePayWithCompOffAllowed ?? false;
     const approvedOtReqMins = approvedRequests
-      .filter((r) => r.requestType === 'OVERTIME' && r.targetDate && r.targetDate.toISOString().slice(0, 10) === dateKey)
-      .reduce((acc, r) => acc + Math.max(0, r.requestedMinutes || 0), 0);
+      .filter(
+        (r: any) =>
+          r.requestType === 'OVERTIME' &&
+          r.targetDate &&
+          r.targetDate.toISOString().slice(0, 10) === dateKey &&
+          (!r.grantCompOff || dualOtCompOffAllowed),
+      )
+      .reduce((acc, r: any) => acc + Math.max(0, Number(r.approvedMinutes ?? r.requestedMinutes ?? 0)), 0);
 
     const regApproved =
       Boolean(options?.regularized) ||
@@ -786,7 +851,25 @@ export class AttendanceReconciliationService {
     }
     const approvedLeaves: ApprovedLeaveSlice[] = dedupedLeaves;
 
-    const openWorkSess = (existing?.sessions || []).find((s) => s.sessionType !== 'BREAK' && !s.endedAt);
+    const effectiveSessionsSource = options?.overrideSessions
+      ? options.overrideSessions
+      : (existing?.sessions || []).map((s) => ({
+          id: s.id,
+          sessionType: s.sessionType,
+          breakCategory: (s as any).breakCategory ?? null,
+          startedAt: s.startedAt,
+          endedAt: s.endedAt,
+          workMode: s.workMode,
+          locationId: (s as any).locationId ?? null,
+          fieldVisitId: (s as any).fieldVisitId ?? null,
+          isPayableTravel: (s as any).isPayableTravel ?? true,
+          notes: (s as any).notes ?? null,
+          geofenceStatus: s.geofenceStatus,
+          distanceMeters: s.distanceMeters,
+          locationFlags: s.locationFlags,
+        }));
+
+    const openWorkSess = effectiveSessionsSource.find((s) => s.sessionType !== 'BREAK' && !s.endedAt);
     const rawIn = existing?.rawCheckInAt ?? existing?.checkInAt ?? null;
     const rawOut = existing?.rawCheckOutAt ?? existing?.checkOutAt ?? null;
     const effIn = options?.overrideCheckInAt !== undefined ? options.overrideCheckInAt : (existing?.checkInAt ?? rawIn);
@@ -805,16 +888,19 @@ export class AttendanceReconciliationService {
       !effIn &&
       !wfhApproved &&
       !onDutyApproved &&
-      approvedOtReqMins <= 0
+      approvedOtReqMins <= 0 &&
+      !options?.overrideStatus
     ) {
       return null;
     }
 
-    const preferredWorkMode = wfhApproved
-      ? 'REMOTE'
-      : onDutyApproved
-        ? onDutyReqs[0]?.workMode || existing?.workMode || 'FIELD'
-        : existing?.workMode || employee.workMode || 'ON_SITE';
+    const preferredWorkMode = options?.overrideWorkMode
+      ? options.overrideWorkMode
+      : wfhApproved
+        ? 'REMOTE'
+        : onDutyApproved
+          ? onDutyReqs[0]?.workMode || existing?.workMode || 'FIELD'
+          : existing?.workMode || employee.workMode || 'ON_SITE';
 
     // Aggregate geofence evidence from both LocationAttendanceStamp and AttendanceSession
     const sessionGeofenceEvidence = (() => {
@@ -870,16 +956,20 @@ export class AttendanceReconciliationService {
       rawCheckOutAt: rawOut,
       effectiveCheckInAt: effIn,
       effectiveCheckOutAt: effOut,
-      sessions: (existing?.sessions || []).map((s) => ({
-        id: s.id,
+      sessions: effectiveSessionsSource.map((s) => ({
+        id: s.id || 'preview',
         sessionType: s.sessionType,
-        breakCategory: (s as any).breakCategory ?? null,
+        breakCategory: s.breakCategory ?? null,
         startedAt: s.startedAt,
         endedAt: s.endedAt,
-        workMode: s.workMode,
-        geofenceStatus: s.geofenceStatus,
-        distanceMeters: s.distanceMeters,
-        locationFlags: s.locationFlags,
+        workMode: s.workMode || preferredWorkMode,
+        locationId: (s as any).locationId ?? null,
+        fieldVisitId: (s as any).fieldVisitId ?? null,
+        isPayableTravel: (s as any).isPayableTravel ?? true,
+        notes: (s as any).notes ?? null,
+        geofenceStatus: s.geofenceStatus ?? null,
+        distanceMeters: s.distanceMeters ?? null,
+        locationFlags: s.locationFlags ?? null,
       })),
       shift,
       policy,
@@ -898,36 +988,390 @@ export class AttendanceReconciliationService {
       absencePolicyOverride: options?.absencePolicyOverride,
     });
 
+    if (
+      options?.overrideStatus &&
+      !options?.overrideCheckInAt &&
+      !options?.overrideCheckOutAt &&
+      !['PRESENT', 'REMOTE'].includes(options.overrideStatus.toUpperCase())
+    ) {
+      const upperStatus = options.overrideStatus.toUpperCase();
+      (calc as any).status = upperStatus;
+      calc.payableUnits =
+        upperStatus === 'ABSENT'
+          ? 0
+          : upperStatus === 'HALF_DAY'
+            ? 0.5
+            : upperStatus === 'HOLIDAY' || upperStatus === 'WEEKLY_OFF' || upperStatus === 'ON_LEAVE'
+              ? 1
+              : calc.payableUnits;
+    }
+
+    return {
+      db,
+      employee,
+      wsMeta,
+      dateUtc,
+      existing,
+      shift,
+      policy,
+      lockedPeriod,
+      isClosingPeriod,
+      periodRow,
+      rawIn,
+      regApproved,
+      calc,
+    };
+  }
+
+  /**
+   * Side-effect-free simulation of attendance recalculation returning Before vs After diff.
+   */
+  async previewEmployeeDay(
+    workspaceId: string,
+    employeeId: string,
+    dateKey: string,
+    options?: {
+      overrideCheckInAt?: Date | null;
+      overrideCheckOutAt?: Date | null;
+      overrideStatus?: string | null;
+      overrideWorkMode?: string | null;
+      overrideSessions?: Array<{
+        id?: string;
+        sessionType: string;
+        breakCategory?: string | null;
+        isPaidBreak?: boolean;
+        startedAt: Date;
+        endedAt: Date | null;
+        workMode?: string;
+      }> | null;
+      regularized?: boolean;
+      includePayrollEstimate?: boolean;
+    },
+  ) {
+    const computed = await this.computeDayCalculation(workspaceId, employeeId, dateKey, {
+      ...options,
+      createIfMissing: true,
+    });
+    if (!computed) return null;
+
+    const { db, employee, existing, shift, policy, lockedPeriod, isClosingPeriod, periodRow, calc } = computed;
+
+    let payrollMeta: { currency: string; dailyRate: number; source: string } | null = null;
+    if (options?.includePayrollEstimate && typeof (db as any).hrmsEmployeeCompensation?.findFirst === 'function') {
+      const comp = await (db as any).hrmsEmployeeCompensation
+        .findFirst({
+          where: {
+            workspaceId,
+            employeeId,
+            status: 'ACTIVE',
+            effectiveFrom: { lte: dateKeyToUtcDate(dateKey) },
+            OR: [{ effectiveTo: null }, { effectiveTo: { gte: dateKeyToUtcDate(dateKey) } }],
+          },
+          orderBy: { version: 'desc' },
+          select: { currency: true, dailyRate: true, monthlyGross: true },
+        })
+        .catch(() => null);
+      if (comp) {
+        const pSettings =
+          typeof (db as any).hrmsPayrollSettings?.findUnique === 'function'
+            ? await (db as any).hrmsPayrollSettings
+                .findUnique({ where: { workspaceId }, select: { lopDayBasis: true, standardWorkingDays: true } })
+                .catch(() => null)
+            : null;
+        const yr = Number(dateKey.slice(0, 4));
+        const mo = Number(dateKey.slice(5, 7));
+        const calDays = Number.isFinite(yr) && Number.isFinite(mo) ? new Date(Date.UTC(yr, mo, 0)).getUTCDate() : 30;
+        const divDays = resolveProrationBasisDays({
+          lopDayBasis: String(pSettings?.lopDayBasis || 'CALENDAR_DAYS'),
+          calendarDaysInPeriod: calDays,
+          standardWorkingDays: Number(pSettings?.standardWorkingDays || 26),
+        });
+        const daily = comp.dailyRate
+          ? Number(comp.dailyRate)
+          : comp.monthlyGross
+            ? Math.round((Number(comp.monthlyGross) / Math.max(1, divDays)) * 100) / 100
+            : 0;
+        if (daily > 0) {
+          payrollMeta = {
+            currency: comp.currency || 'INR',
+            dailyRate: daily,
+            source: 'HRMS_ACTIVE_COMPENSATION',
+          };
+        }
+      }
+    }
+
+    const toPayEstimate = (units: number) =>
+      payrollMeta
+        ? {
+            currency: payrollMeta.currency,
+            dailyRate: payrollMeta.dailyRate,
+            estimatedPay: Math.round((units * payrollMeta.dailyRate + Number.EPSILON) * 100) / 100,
+            source: payrollMeta.source,
+          }
+        : null;
+
+    const before: AttendanceComparisonState = existing
+      ? {
+          status: existing.status,
+          workMode: existing.workMode,
+          checkInAt: existing.checkInAt ? existing.checkInAt.toISOString() : null,
+          checkOutAt: existing.checkOutAt ? existing.checkOutAt.toISOString() : null,
+          workMinutes: existing.workMinutes,
+          expectedMinutes: existing.expectedMinutes,
+          breakMinutes: existing.breakMinutes,
+          paidBreakMinutes: existing.paidBreakMinutes,
+          unpaidBreakMinutes: existing.unpaidBreakMinutes,
+          lateMinutes: existing.lateMinutes,
+          earlyLeaveMinutes: existing.earlyLeaveMinutes,
+          undertimeMinutes: existing.undertimeMinutes,
+          overtimeMinutes: existing.overtimeMinutes,
+          approvedOvertimeMinutes: existing.approvedOvertimeMinutes,
+          payableUnits: Number(existing.payableUnits ?? 0),
+          discrepancyCode: existing.discrepancyCode ?? null,
+          discrepancyStatus: existing.discrepancyStatus,
+          verificationStatus: existing.verificationStatus,
+          shiftId: existing.shiftId ?? null,
+          shiftName: shift.name,
+          shiftVersion: (existing as any).shiftVersion ?? shift.shiftVersion ?? null,
+          policyId: (existing.calculationMeta as any)?.policyId ?? policy.policyId ?? null,
+          policyVersion: (existing.calculationMeta as any)?.policyVersion ?? policy.policyVersion ?? null,
+          payrollImpactEstimate: toPayEstimate(Number(existing.payableUnits ?? 0)),
+        }
+      : {
+          status: 'ABSENT',
+          workMode: employee.workMode || 'ON_SITE',
+          checkInAt: null,
+          checkOutAt: null,
+          workMinutes: 0,
+          expectedMinutes: calc.expectedMinutes,
+          breakMinutes: 0,
+          paidBreakMinutes: 0,
+          unpaidBreakMinutes: 0,
+          lateMinutes: 0,
+          earlyLeaveMinutes: 0,
+          undertimeMinutes: 0,
+          overtimeMinutes: 0,
+          approvedOvertimeMinutes: 0,
+          payableUnits: 0,
+          discrepancyCode: null,
+          discrepancyStatus: 'NONE',
+          verificationStatus: 'NONE',
+          shiftId: shift.id,
+          shiftName: shift.name,
+          shiftVersion: shift.shiftVersion ?? null,
+          policyId: policy.policyId ?? null,
+          policyVersion: policy.policyVersion ?? null,
+          payrollImpactEstimate: toPayEstimate(0),
+        };
+
+    const after: AttendanceComparisonState = {
+      status: calc.status,
+      workMode: calc.workMode,
+      checkInAt: calc.checkInAt ? calc.checkInAt.toISOString() : null,
+      checkOutAt: calc.checkOutAt ? calc.checkOutAt.toISOString() : null,
+      workMinutes: calc.workMinutes,
+      expectedMinutes: calc.expectedMinutes,
+      breakMinutes: calc.breakMinutes,
+      paidBreakMinutes: calc.paidBreakMinutes,
+      unpaidBreakMinutes: calc.unpaidBreakMinutes,
+      lateMinutes: calc.lateMinutes,
+      earlyLeaveMinutes: calc.earlyLeaveMinutes,
+      undertimeMinutes: calc.undertimeMinutes,
+      overtimeMinutes: calc.overtimeMinutes,
+      approvedOvertimeMinutes: calc.approvedOvertimeMinutes,
+      payableUnits: calc.payableUnits,
+      discrepancyCode: calc.discrepancyCode ?? null,
+      discrepancyStatus: calc.discrepancyStatus,
+      verificationStatus: existing?.verificationStatus || 'NONE',
+      shiftId: shift.id,
+      shiftName: shift.name,
+      shiftVersion: shift.shiftVersion ?? null,
+      policyId: policy.policyId ?? null,
+      policyVersion: policy.policyVersion ?? null,
+      payrollImpactEstimate: toPayEstimate(calc.payableUnits),
+    };
+
+    const diff = buildBeforeAfterDiff(before, after);
+    return {
+      dateKey,
+      employeeId,
+      existingRecordId: existing?.id ?? null,
+      existingSnapshotHash: computeAttendanceStateHash(existing || null),
+      diff,
+      shift: {
+        id: shift.id,
+        name: shift.name,
+        code: shift.code,
+        version: shift.shiftVersion ?? null,
+      },
+      policy: {
+        id: policy.policyId ?? null,
+        name: policy.policyName ?? null,
+        code: policy.policyCode ?? null,
+        version: policy.policyVersion ?? null,
+        makerChecker: policy.makerChecker || null,
+      },
+      period: {
+        periodKey: dateKey.slice(0, 7),
+        status: periodRow?.status || 'OPEN',
+        isLocked: Boolean(existing?.payrollLockedAt || (existing as any)?.periodLockedAt || lockedPeriod),
+        isClosing: Boolean(isClosingPeriod),
+        version: periodRow?.version ?? null,
+      },
+    };
+  }
+
+  async recalculateEmployeeDay(
+    workspaceId: string,
+    employeeId: string,
+    dateKey: string,
+    options?: {
+      actorId?: string | null;
+      overrideCheckInAt?: Date | null;
+      overrideCheckOutAt?: Date | null;
+      overrideStatus?: string | null;
+      overrideWorkMode?: string | null;
+      overrideSessions?: Array<{
+        id?: string;
+        sessionType: string;
+        breakCategory?: string | null;
+        isPaidBreak?: boolean;
+        startedAt: Date;
+        endedAt: Date | null;
+        workMode?: string;
+      }> | null;
+      regularized?: boolean;
+      regularizationRequestId?: string | null;
+      reason?: string | null;
+      createIfMissing?: boolean;
+      now?: Date;
+      prismaTx?: Prisma.TransactionClient;
+      absencePolicyOverride?: 'AUTO_ABSENT_LOP' | 'FLAG_FOR_REVIEW';
+      sourceOverride?: string;
+      useCurrentPolicyVersion?: boolean;
+      useCurrentShiftVersion?: boolean;
+    },
+  ) {
+    const computed = await this.computeDayCalculation(workspaceId, employeeId, dateKey, options);
+    if (!computed) return null;
+    const { db, employee, dateUtc, existing, shift, lockedPeriod, rawIn, regApproved, calc } = computed;
+
     // Freeze Lock Check: if already locked inside a FINALIZED payroll run or LOCKED attendance period, emit Retro Adjustment instead of mutating!
     if (existing?.payrollLockedAt || (existing as any)?.periodLockedAt || lockedPeriod) {
       const prevPayable = Number(existing?.payableUnits ?? 0);
       const nextPayable = calc.payableUnits;
-      const prevOtHrs = Number(((existing?.overtimeMinutes ?? 0)) / 60);
-      const nextOtHrs = Number((calc.overtimeMinutes / 60));
+      const prevOtHrs = Number(((existing?.approvedOvertimeMinutes ?? 0) / 60).toFixed(2));
+      const nextOtHrs = Number(((calc.approvedOvertimeMinutes ?? 0) / 60).toFixed(2));
       const deltaPayable = Number((nextPayable - prevPayable).toFixed(2));
       const deltaOt = Number((nextOtHrs - prevOtHrs).toFixed(2));
+      const nextCalcVer = (existing?.calculationVersion ?? 0) + 1;
+      const sourcePeriodKey = dateKey.slice(0, 7);
+      const minTarget = nextMonthPeriodKey(dateKey);
+      const latestFinalizedRun =
+        typeof (this.prisma as any).hrmsPayrollRun?.findFirst === 'function'
+          ? await (this.prisma as any).hrmsPayrollRun
+              .findFirst({
+                where: {
+                  workspaceId,
+                  periodKey: { gte: minTarget },
+                  status: 'FINALIZED',
+                  reversedByRunId: null,
+                },
+                orderBy: { periodKey: 'desc' },
+                select: { periodKey: true },
+              })
+              .catch(() => null)
+          : null;
+      const resolvedTargetPeriod = latestFinalizedRun?.periodKey
+        ? nextMonthPeriodKey(`${latestFinalizedRun.periodKey}-01`)
+        : minTarget;
+      const idempKey = `retro:${existing?.id || `${employeeId}:${dateKey}`}:v${nextCalcVer}:${deltaPayable}:${deltaOt}`;
 
       if (Math.abs(deltaPayable) > 0.001 || Math.abs(deltaOt) > 0.01) {
-        const nextPeriod = nextMonthPeriodKey(dateKey);
-        await db.hrmsPayrollRetroAdjustment.create({
-          data: {
-            workspaceId,
-            employeeId,
-            sourceAttendanceRecordId: existing?.id || null,
-            sourceRequestId: options?.regularizationRequestId || calc.reconciledLeaveId || null,
-            sourceRunId: existing?.payrollRunId || null,
-            targetPeriodKey: nextPeriod,
-            deltaPayableDays: deltaPayable,
-            deltaLopDays: deltaPayable < 0 ? Math.abs(deltaPayable) : -Math.max(0, deltaPayable),
-            deltaOvertimeHours: deltaOt,
-            deltaAmount: 0,
-            reason:
-              options?.reason ||
-              `Post-closing attendance/leave update on ${dateKey} (${lockedPeriod ? `locked period v${lockedPeriod.version}` : `frozen run ${existing?.payrollRunId || ''}`})`.trim(),
-            status: 'PENDING_REVIEW',
-            createdById: options?.actorId || null,
-          },
-        });
+        const retroRepo = (this.prisma as any).hrmsPayrollRetroAdjustment;
+        if (typeof retroRepo?.findFirst === 'function') {
+          const existingPending = existing?.id
+            ? await retroRepo
+                .findFirst({
+                  where: {
+                    workspaceId,
+                    sourceAttendanceRecordId: existing.id,
+                    status: 'PENDING_REVIEW',
+                  },
+                })
+                .catch(() => null)
+            : null;
+          const deltaCategory =
+            Math.abs(deltaOt) > 0.01 && Math.abs(deltaPayable) <= 0.001 ? 'OVERTIME_CHANGE' : 'ATTENDANCE_CHANGE';
+          const deltaBreakdown = {
+            dateKey,
+            sourcePeriodKey,
+            prevPayableDays: prevPayable,
+            nextPayableDays: nextPayable,
+            prevApprovedOvertimeHours: prevOtHrs,
+            nextApprovedOvertimeHours: nextOtHrs,
+            prevOvertimeCategory: (existing as any)?.overtimeCategory || null,
+            nextOvertimeCategory: (calc as any).overtimeCategory || null,
+          };
+          if (existingPending) {
+            await retroRepo
+              .update({
+                where: { id: existingPending.id },
+                data: {
+                  deltaPayableDays: Number((Number(existingPending.deltaPayableDays || 0) + deltaPayable).toFixed(2)),
+                  deltaLopDays: Number((Number(existingPending.deltaLopDays || 0) - deltaPayable).toFixed(2)),
+                  deltaOvertimeHours: Number((Number(existingPending.deltaOvertimeHours || 0) + deltaOt).toFixed(2)),
+                  deltaCategory,
+                  deltaBreakdown,
+                  reason: options?.reason || `Post-lock attendance correction (${dateKey})`,
+                },
+              })
+              .catch(() => null);
+          } else {
+            await retroRepo
+              .upsert({
+                where: { workspaceId_idempotencyKey: { workspaceId, idempotencyKey: idempKey } },
+                create: {
+                  workspaceId,
+                  employeeId,
+                  sourceAttendanceRecordId: existing?.id || null,
+                  sourceRunId: existing?.payrollRunId || null,
+                  sourcePeriodKey,
+                  targetPeriodKey: resolvedTargetPeriod,
+                  idempotencyKey: idempKey,
+                  deltaCategory,
+                  deltaBreakdown,
+                  deltaPayableDays: deltaPayable,
+                  deltaLopDays: Number((-deltaPayable).toFixed(2)),
+                  deltaOvertimeHours: deltaOt,
+                  deltaAmount: 0,
+                  reason: options?.reason || `Post-lock attendance recalculation (${dateKey})`,
+                  createdById: options?.actorId || null,
+                },
+                update: {},
+              })
+              .catch(() => null);
+          }
+          await this.outbox
+            ?.recordEvent({
+              eventType: 'hrms.payroll.retro_created',
+              workspaceId,
+              actorId: options?.actorId || null,
+              resourceType: 'hrms_payroll_retro_adjustment',
+              resourceId: existing?.id || employeeId,
+              data: {
+                employeeId,
+                dateKey,
+                sourcePeriodKey,
+                targetPeriodKey: resolvedTargetPeriod,
+                deltaPayableDays: deltaPayable,
+                deltaOvertimeHours: deltaOt,
+                deltaCategory,
+              },
+            })
+            ?.catch(() => null);
+        }
       }
       return {
         record: existing,
@@ -953,9 +1397,22 @@ export class AttendanceReconciliationService {
       overtimeMinutes: calc.overtimeMinutes,
       rawOvertimeMinutes: calc.rawOvertimeMinutes,
       approvedOvertimeMinutes: calc.approvedOvertimeMinutes,
+      overtimeCategory: (calc as any).overtimeCategory ?? null,
+      weekdayOvertimeMinutes: (calc as any).weekdayOvertimeMinutes ?? 0,
+      weekendOvertimeMinutes: (calc as any).weekendOvertimeMinutes ?? 0,
+      holidayOvertimeMinutes: (calc as any).holidayOvertimeMinutes ?? 0,
+      nightOvertimeMinutes: (calc as any).nightOvertimeMinutes ?? 0,
+      nightWorkMinutes: (calc as any).nightWorkMinutes ?? 0,
       paidLeaveMinutes: calc.paidLeaveMinutes,
       unpaidLeaveMinutes: calc.unpaidLeaveMinutes,
       payableUnits: calc.payableUnits,
+      leaveConflictStatus: (calc as any).leaveConflictStatus ?? 'NONE',
+      leaveConflictSummary: ((calc as any).leaveConflictSummary ?? undefined) as any,
+      fieldWorkMinutes: calc.fieldWorkMinutes ?? 0,
+      travelMinutes: calc.travelMinutes ?? 0,
+      officeMinutes: calc.officeMinutes ?? 0,
+      waitingMinutes: calc.waitingMinutes ?? 0,
+      unclassifiedFieldMinutes: calc.unclassifiedFieldMinutes ?? 0,
       isHoliday: calc.isHoliday,
       isWeeklyOff: calc.isWeeklyOff,
       isWfh: calc.isWfh,
@@ -1041,25 +1498,41 @@ export class AttendanceReconciliationService {
     const startUtc = dateKeyToUtcDate(keys[0]);
     const endUtc = dateKeyToUtcDate(keys[keys.length - 1]);
 
-    const existingRecords = await this.prisma.attendanceRecord.findMany({
-      where: {
-        workspaceId,
-        date: { gte: startUtc, lte: endUtc },
-        ...(options?.employeeIds?.length ? { employeeId: { in: options.employeeIds } } : {}),
-      },
-      select: { employeeId: true, date: true },
-    });
-
-    const approvedLeaves = await this.prisma.leaveRequest.findMany({
-      where: {
-        workspaceId,
-        status: 'APPROVED',
-        startDate: { lte: endUtc },
-        endDate: { gte: startUtc },
-        ...(options?.employeeIds?.length ? { employeeId: { in: options.employeeIds } } : {}),
-      },
-      select: { employeeId: true, startDate: true, endDate: true },
-    });
+    const [existingRecords, approvedLeaves, approvedWorkforce] = await Promise.all([
+      this.prisma.attendanceRecord.findMany({
+        where: {
+          workspaceId,
+          date: { gte: startUtc, lte: endUtc },
+          ...(options?.employeeIds?.length ? { employeeId: { in: options.employeeIds } } : {}),
+        },
+        select: { employeeId: true, date: true },
+      }),
+      this.prisma.leaveRequest.findMany({
+        where: {
+          workspaceId,
+          status: 'APPROVED',
+          startDate: { lte: endUtc },
+          endDate: { gte: startUtc },
+          ...(options?.employeeIds?.length ? { employeeId: { in: options.employeeIds } } : {}),
+        },
+        select: { employeeId: true, startDate: true, endDate: true },
+      }),
+      typeof (this.prisma as any).hrmsWorkforceRequest?.findMany === 'function'
+        ? (this.prisma as any).hrmsWorkforceRequest
+            .findMany({
+              where: {
+                workspaceId,
+                status: 'APPROVED',
+                requestType: { in: ['WORK_FROM_HOME', 'ON_DUTY', 'OVERTIME', 'ATTENDANCE_REGULARIZATION'] },
+                targetDate: { lte: endUtc },
+                OR: [{ endDate: null }, { endDate: { gte: startUtc } }],
+                ...(options?.employeeIds?.length ? { employeeId: { in: options.employeeIds } } : {}),
+              },
+              select: { employeeId: true, targetDate: true, endDate: true },
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+    ]);
 
     const targetPairs = new Set<string>();
     for (const r of existingRecords) {
@@ -1070,6 +1543,15 @@ export class AttendanceReconciliationService {
       const lEnd = l.endDate.toISOString().slice(0, 10);
       for (const k of eachDateKey(lStart < keys[0] ? keys[0] : lStart, lEnd > keys[keys.length - 1] ? keys[keys.length - 1] : lEnd)) {
         targetPairs.add(`${l.employeeId}::${k}`);
+      }
+    }
+    for (const wr of approvedWorkforce || []) {
+      if (!wr.targetDate) continue;
+      const wStart = new Date(wr.targetDate).toISOString().slice(0, 10);
+      const wEnd = new Date(wr.endDate || wr.targetDate).toISOString().slice(0, 10);
+      if (wEnd < keys[0] || wStart > keys[keys.length - 1]) continue;
+      for (const k of eachDateKey(wStart < keys[0] ? keys[0] : wStart, wEnd > keys[keys.length - 1] ? keys[keys.length - 1] : wEnd)) {
+        targetPairs.add(`${wr.employeeId}::${k}`);
       }
     }
     if (options?.createHolidayAndLeaveRows) {
@@ -1112,26 +1594,40 @@ export class AttendanceReconciliationService {
       },
       orderBy: { version: 'desc' },
     });
-    const platformPolicy = this.entitlements
-      ? await this.entitlements.getAttendancePlatformPolicy().catch(() => null)
-      : null;
+    const platformPolicy =
+      typeof (this.entitlements as any)?.getAttendancePlatformPolicy === 'function'
+        ? await this.entitlements!.getAttendancePlatformPolicy().catch(() => null)
+        : null;
+    const effLimits =
+      typeof (this.entitlements as any)?.getEffectiveAttendanceLimits === 'function'
+        ? await this.entitlements!.getEffectiveAttendanceLimits(workspaceId).catch(() => null)
+        : null;
+    const governance =
+      typeof (this.entitlements as any)?.getWorkspaceAttendanceGovernance === 'function'
+        ? await this.entitlements!.getWorkspaceAttendanceGovernance(workspaceId).catch(() => null)
+        : null;
 
     const platformAllowedMethods = Array.isArray(platformPolicy?.allowedMethods)
       ? platformPolicy.allowedMethods
       : [...ATTENDANCE_PLATFORM_METHODS];
+    const workspaceDisallowedSet = new Set<string>(
+      (effLimits?.restrictions?.disallowedMethods || []).map((m: string) => String(m).toUpperCase()),
+    );
     const configuredMethods = Array.isArray(rules.allowedMethods)
       ? (rules.allowedMethods as string[]).map((m) => String(m).toUpperCase())
       : [...ATTENDANCE_PLATFORM_METHODS];
-    const effectiveAllowedMethods = configuredMethods.filter((m) => platformAllowedMethods.includes(m));
-    const maxPlatformRetention = platformPolicy?.maxLocationRetentionDays ?? 90;
+    const effectiveAllowedMethods = configuredMethods.filter(
+      (m) => platformAllowedMethods.includes(m) && !workspaceDisallowedSet.has(m),
+    );
+    const maxPlatformRetention = effLimits?.locationRetentionDaysMax ?? platformPolicy?.maxLocationRetentionDays ?? 90;
     const rawLocationPolicy = (rules.locationPolicy && typeof rules.locationPolicy === 'object' ? rules.locationPolicy : {}) as Record<string, any>;
     const rawRetention = Number(rawLocationPolicy.retentionDays ?? Math.min(30, maxPlatformRetention));
     const clampedRetention = Math.min(
       maxPlatformRetention,
       Math.max(1, Number.isFinite(rawRetention) ? Math.round(rawRetention) : 30),
     );
-    const consentRequired =
-      Boolean(platformPolicy?.locationConsentRequired) || rawLocationPolicy.consentRequired === true;
+    const consentLocked = Boolean(platformPolicy?.locationConsentRequired || effLimits?.restrictions?.forceLocationConsentRequired);
+    const consentRequired = consentLocked || rawLocationPolicy.consentRequired === true;
 
     const approvalChainConfig = {
       regularizationAutoCreateFlow: rules.approvalChainConfig?.regularizationAutoCreateFlow !== false,
@@ -1155,8 +1651,31 @@ export class AttendanceReconciliationService {
         : ['OWNER', 'ADMIN', 'HR_ADMIN'],
     };
 
+    const maxPlatformSelfieRetention =
+      effLimits?.selfieRetentionDaysMax ?? (platformPolicy as any)?.maxSelfieRetentionDays ?? 90;
+    const rawSelfieRet = rules.selfieRetentionDays != null ? Number(rules.selfieRetentionDays) : maxPlatformSelfieRetention;
+    const clampedSelfieRetention = Math.min(
+      maxPlatformSelfieRetention,
+      Math.max(1, Number.isFinite(rawSelfieRet) ? Math.round(rawSelfieRet) : maxPlatformSelfieRetention),
+    );
+
     const configuredOfflineMax = Number(rules.offlineMaxAgeHours ?? 72);
-    const platformMaxOffline = platformPolicy?.defaultOfflineMaxHours ?? 72;
+    const platformMaxOffline = effLimits?.offlineMaxHours ?? platformPolicy?.defaultOfflineMaxHours ?? 72;
+    const maxTrustedDevices = effLimits?.trustedDevicesPerEmployeeMax ?? (platformPolicy as any)?.maxTrustedDevicesPerEmployee ?? 5;
+    const configuredDevicesMax = Number(rules.maxRegisteredDevicesPerEmployee ?? 3);
+
+    const floorMockLock = Boolean((platformPolicy as any)?.enforceMockLocationBlock || effLimits?.restrictions?.forceMockLocationBlock);
+    const effectiveMockPolicy = floorMockLock ? 'BLOCK' : (rules.mockLocationPolicy || 'BLOCK');
+    const platformDtFloor = ((effLimits?.restrictions?.minDeviceTrustMode as DeviceTrustFloorMode | undefined) ||
+      ((platformPolicy as any)?.minDeviceTrustMode as DeviceTrustFloorMode | undefined) ||
+      'OFF') as DeviceTrustFloorMode;
+    const configuredDtMode = (rules.deviceTrustMode || 'OFF') as DeviceTrustFloorMode;
+    const effectiveDeviceTrustMode =
+      (DEVICE_TRUST_FLOOR_RANK[configuredDtMode] ?? 0) >= (DEVICE_TRUST_FLOOR_RANK[platformDtFloor] ?? 0)
+        ? configuredDtMode
+        : platformDtFloor;
+    const selfieChallengeLocked = Boolean((platformPolicy as any)?.requireSelfieChallenge);
+    const effectiveSelfieChallenge = selfieChallengeLocked || rules.selfieChallengeRequired === true;
 
     return {
       workspaceId,
@@ -1193,6 +1712,41 @@ export class AttendanceReconciliationService {
         rules.implicitBreakMinWorkedMinutes !== undefined && rules.implicitBreakMinWorkedMinutes !== null
           ? Number(rules.implicitBreakMinWorkedMinutes)
           : null,
+      selfieRetentionDays: clampedSelfieRetention,
+      maxPlatformSelfieRetentionDays: maxPlatformSelfieRetention,
+      verificationCombinations:
+        rules.verificationCombinations && typeof rules.verificationCombinations === 'object' ? rules.verificationCombinations : {},
+      checkOutVerificationCombinations:
+        rules.checkOutVerificationCombinations && typeof rules.checkOutVerificationCombinations === 'object'
+          ? rules.checkOutVerificationCombinations
+          : {},
+      gpsMaxAgeSeconds: Number(rules.gpsMaxAgeSeconds ?? 900),
+      gpsFutureSkewSeconds: Number(rules.gpsFutureSkewSeconds ?? 300),
+      networkVerificationMode: rules.networkVerificationMode || 'OFF',
+      allowedNetworkCidrs: Array.isArray(rules.allowedNetworkCidrs) ? rules.allowedNetworkCidrs : [],
+      branchNetworkCidrs:
+        rules.branchNetworkCidrs && typeof rules.branchNetworkCidrs === 'object' ? rules.branchNetworkCidrs : {},
+      networkVpnExceptionModes: Array.isArray(rules.networkVpnExceptionModes)
+        ? rules.networkVpnExceptionModes
+        : ['REMOTE', 'WFH', 'FIELD'],
+      networkFailurePolicy: rules.networkFailurePolicy || 'REQUIRE_ADDITIONAL_VERIFICATION',
+      deviceTrustMode: effectiveDeviceTrustMode,
+      maxRegisteredDevicesPerEmployee: Math.min(configuredDevicesMax, maxTrustedDevices),
+      autoTrustFirstDevice: rules.autoTrustFirstDevice !== false,
+      requireApprovalForNewDevice: rules.requireApprovalForNewDevice === true,
+      deviceTrustExpiryDays: rules.deviceTrustExpiryDays != null ? Number(rules.deviceTrustExpiryDays) : null,
+      geofenceBoundaryToleranceMeters: Number(rules.geofenceBoundaryToleranceMeters ?? 0),
+      selfieChallengeRequired: effectiveSelfieChallenge,
+      selfieChallengeTtlSeconds: Number(rules.selfieChallengeTtlSeconds ?? 180),
+      selfieRequireLiveCapture: rules.selfieRequireLiveCapture === true,
+      selfieAllowAccessibilityFallback: rules.selfieAllowAccessibilityFallback !== false,
+      livenessMode: rules.livenessMode || 'OFF',
+      livenessMinConfidence: Number(rules.livenessMinConfidence ?? 0.8),
+      livenessInconclusivePolicy: rules.livenessInconclusivePolicy || 'FLAG_REVIEW',
+      mockLocationPolicy: effectiveMockPolicy,
+      checkOutVerificationPolicy: rules.checkOutVerificationPolicy || 'GPS_ONLY',
+      riskPolicy: rules.riskPolicy && typeof rules.riskPolicy === 'object' ? rules.riskPolicy : undefined,
+      makerChecker: rules.makerChecker && typeof rules.makerChecker === 'object' ? rules.makerChecker : undefined,
       lateDeduction: rules.lateDeduction || {
         enabled: false,
         thresholdMinutes: 15,
@@ -1202,6 +1756,24 @@ export class AttendanceReconciliationService {
       approvalChainConfig,
       locationPolicy,
       platformPolicy,
+      platformLocks: {
+        locationConsentLocked: consentLocked,
+        mockLocationBlockLocked: floorMockLock,
+        minDeviceTrustMode: platformDtFloor,
+        selfieChallengeLocked,
+        maxOfflineMaxHours: platformMaxOffline,
+        maxOfflineBatchSize: effLimits?.offlineBatchSizeMax ?? (platformPolicy as any)?.maxOfflineBatchSize ?? 200,
+        maxLocationRetentionDays: maxPlatformRetention,
+        maxSelfieRetentionDays: maxPlatformSelfieRetention,
+        maxTrustedDevicesPerEmployee: maxTrustedDevices,
+        maxBulkOperationRecords: effLimits?.bulkRecordsMax ?? (platformPolicy as any)?.maxBulkOperationRecords ?? 500,
+        maxImportRows: effLimits?.importRowsMax ?? (platformPolicy as any)?.maxImportRows ?? 2000,
+        maxPoliciesPerWorkspace: effLimits?.policiesMax ?? (platformPolicy as any)?.maxPoliciesPerWorkspace ?? 50,
+        maxShiftsPerWorkspace: effLimits?.shiftsMax ?? (platformPolicy as any)?.maxShiftsPerWorkspace ?? 100,
+        maxLocationsPerWorkspace: effLimits?.locationsMax ?? (platformPolicy as any)?.maxLocationsPerWorkspace ?? 200,
+        workspaceDisallowedMethods: Array.from(workspaceDisallowedSet),
+      },
+      governance,
       activePolicyVersion: activeWsPolicy
         ? { id: activeWsPolicy.id, code: activeWsPolicy.code, version: activeWsPolicy.version, title: activeWsPolicy.title }
         : null,
@@ -1213,10 +1785,12 @@ export class AttendanceReconciliationService {
    */
   async updateAttendanceSettings(actorId: string, workspaceId: string, dto: UpdateAttendanceSettingsInput) {
     const current = await this.getAttendanceSettings(workspaceId);
+    const locks = (current as any).platformLocks || {};
+    const disallowedByWorkspace = new Set<string>(locks.workspaceDisallowedMethods || []);
     const platformAllowed = new Set<string>(
       Array.isArray(current.platformPolicy?.allowedMethods)
-        ? current.platformPolicy.allowedMethods
-        : [...ATTENDANCE_PLATFORM_METHODS],
+        ? current.platformPolicy.allowedMethods.filter((m: string) => !disallowedByWorkspace.has(String(m).toUpperCase()))
+        : [...ATTENDANCE_PLATFORM_METHODS].filter((m) => !disallowedByWorkspace.has(m)),
     );
     let nextAllowedMethods = current.allowedMethods;
     if (dto.allowedMethods !== undefined) {
@@ -1225,13 +1799,13 @@ export class AttendanceReconciliationService {
       if (disallowed.length) {
         throw new BadRequestException({
           code: 'METHOD_DISALLOWED_BY_PLATFORM',
-          message: `Methods disallowed by platform settings: ${disallowed.join(', ')}`,
+          message: `Methods disallowed by platform or workspace governance: ${disallowed.join(', ')}`,
         });
       }
       nextAllowedMethods = requested;
     }
 
-    const maxPlatformRetention = current.platformPolicy?.maxLocationRetentionDays ?? 90;
+    const maxPlatformRetention = locks.maxLocationRetentionDays ?? current.platformPolicy?.maxLocationRetentionDays ?? 90;
     const requestedRetention = dto.locationPolicy?.retentionDays ?? current.locationPolicy.retentionDays;
     if (
       dto.locationPolicy?.retentionDays !== undefined &&
@@ -1240,6 +1814,58 @@ export class AttendanceReconciliationService {
       throw new BadRequestException({
         code: 'RETENTION_EXCEEDS_PLATFORM_MAX',
         message: `Location retention days must be between 1 and ${maxPlatformRetention}.`,
+      });
+    }
+
+    const maxPlatformOffline = locks.maxOfflineMaxHours ?? current.platformPolicy?.defaultOfflineMaxHours ?? 72;
+    if (dto.offlineMaxAgeHours !== undefined && (dto.offlineMaxAgeHours < 1 || dto.offlineMaxAgeHours > maxPlatformOffline)) {
+      throw new BadRequestException({
+        code: 'OFFLINE_WINDOW_EXCEEDS_PLATFORM_MAX',
+        message: `Offline sync max age (${dto.offlineMaxAgeHours}h) must be between 1 and ${maxPlatformOffline} hours.`,
+      });
+    }
+
+    const maxSelfieRet = locks.maxSelfieRetentionDays ?? current.maxPlatformSelfieRetentionDays ?? 90;
+    if (dto.selfieRetentionDays !== undefined && (dto.selfieRetentionDays < 1 || dto.selfieRetentionDays > maxSelfieRet)) {
+      throw new BadRequestException({
+        code: 'SELFIE_RETENTION_EXCEEDS_PLATFORM_MAX',
+        message: `Selfie retention days (${dto.selfieRetentionDays}d) must be between 1 and ${maxSelfieRet} days.`,
+      });
+    }
+
+    const maxTrustedDevices = locks.maxTrustedDevicesPerEmployee ?? 5;
+    if (
+      (dto as any).maxRegisteredDevicesPerEmployee !== undefined &&
+      ((dto as any).maxRegisteredDevicesPerEmployee < 1 || (dto as any).maxRegisteredDevicesPerEmployee > maxTrustedDevices)
+    ) {
+      throw new BadRequestException({
+        code: 'DEVICE_LIMIT_EXCEEDS_PLATFORM_MAX',
+        message: `Max registered trusted devices per employee cannot exceed platform ceiling of ${maxTrustedDevices}.`,
+      });
+    }
+
+    if (locks.mockLocationBlockLocked && (dto as any).mockLocationPolicy && (dto as any).mockLocationPolicy !== 'BLOCK') {
+      throw new BadRequestException({
+        code: 'MOCK_LOCATION_POLICY_LOCKED_BY_PLATFORM',
+        message: 'Blocking mocked GPS locations is mandatory under current Platform security policy.',
+      });
+    }
+
+    const minDtFloor = (locks.minDeviceTrustMode || 'OFF') as DeviceTrustFloorMode;
+    if ((dto as any).deviceTrustMode) {
+      const reqDt = (dto as any).deviceTrustMode as DeviceTrustFloorMode;
+      if ((DEVICE_TRUST_FLOOR_RANK[reqDt] ?? 0) < (DEVICE_TRUST_FLOOR_RANK[minDtFloor] ?? 0)) {
+        throw new BadRequestException({
+          code: 'DEVICE_TRUST_FLOOR_VIOLATION',
+          message: `Device trust mode "${reqDt}" cannot be weaker than platform security floor "${minDtFloor}".`,
+        });
+      }
+    }
+
+    if (locks.selfieChallengeLocked && (dto as any).selfieChallengeRequired === false) {
+      throw new BadRequestException({
+        code: 'SELFIE_CHALLENGE_LOCKED_BY_PLATFORM',
+        message: 'Live selfie capture challenge is enforced globally by Platform Administration.',
       });
     }
 
@@ -1286,6 +1912,52 @@ export class AttendanceReconciliationService {
         coordinateViewerRoles:
           dto.locationPolicy?.coordinateViewerRoles ?? current.locationPolicy.coordinateViewerRoles,
       },
+      verificationCombinations: dto.verificationCombinations ?? (current as any).verificationCombinations ?? {},
+      checkOutVerificationCombinations:
+        dto.checkOutVerificationCombinations ?? (current as any).checkOutVerificationCombinations ?? {},
+      gpsMaxAgeSeconds: dto.gpsMaxAgeSeconds ?? (current as any).gpsMaxAgeSeconds ?? 900,
+      gpsFutureSkewSeconds: dto.gpsFutureSkewSeconds ?? (current as any).gpsFutureSkewSeconds ?? 300,
+      mockLocationPolicy: dto.mockLocationPolicy ?? current.mockLocationPolicy,
+      checkOutVerificationPolicy: dto.checkOutVerificationPolicy ?? (current as any).checkOutVerificationPolicy ?? 'GPS_ONLY',
+      networkVerificationMode: dto.networkVerificationMode ?? current.networkVerificationMode,
+      allowedNetworkCidrs: dto.allowedNetworkCidrs ?? current.allowedNetworkCidrs,
+      branchNetworkCidrs: dto.branchNetworkCidrs ?? (current as any).branchNetworkCidrs ?? {},
+      networkVpnExceptionModes:
+        dto.networkVpnExceptionModes ?? (current as any).networkVpnExceptionModes ?? ['REMOTE', 'WFH', 'FIELD'],
+      networkFailurePolicy:
+        dto.networkFailurePolicy ?? (current as any).networkFailurePolicy ?? 'REQUIRE_ADDITIONAL_VERIFICATION',
+      deviceTrustMode: dto.deviceTrustMode ?? current.deviceTrustMode,
+      maxRegisteredDevicesPerEmployee:
+        dto.maxRegisteredDevicesPerEmployee ?? (current as any).maxRegisteredDevicesPerEmployee ?? 3,
+      autoTrustFirstDevice: dto.autoTrustFirstDevice ?? (current as any).autoTrustFirstDevice ?? true,
+      requireApprovalForNewDevice:
+        dto.requireApprovalForNewDevice ?? (current as any).requireApprovalForNewDevice ?? false,
+      deviceTrustExpiryDays:
+        dto.deviceTrustExpiryDays !== undefined ? dto.deviceTrustExpiryDays : ((current as any).deviceTrustExpiryDays ?? null),
+      geofenceBoundaryToleranceMeters:
+        dto.geofenceBoundaryToleranceMeters ?? (current as any).geofenceBoundaryToleranceMeters ?? 0,
+      selfieRetentionDays: Math.min(
+        current.maxPlatformSelfieRetentionDays ?? 90,
+        Math.max(1, Math.round(dto.selfieRetentionDays ?? current.selfieRetentionDays ?? 90)),
+      ),
+      selfieChallengeRequired: dto.selfieChallengeRequired ?? (current as any).selfieChallengeRequired ?? false,
+      selfieChallengeTtlSeconds:
+        dto.selfieChallengeTtlSeconds ?? (current as any).selfieChallengeTtlSeconds ?? 180,
+      selfieRequireLiveCapture: dto.selfieRequireLiveCapture ?? (current as any).selfieRequireLiveCapture ?? false,
+      selfieAllowAccessibilityFallback:
+        dto.selfieAllowAccessibilityFallback ?? (current as any).selfieAllowAccessibilityFallback ?? true,
+      livenessMode: dto.livenessMode ?? (current as any).livenessMode ?? 'OFF',
+      livenessMinConfidence: dto.livenessMinConfidence ?? (current as any).livenessMinConfidence ?? 0.8,
+      livenessInconclusivePolicy:
+        dto.livenessInconclusivePolicy ?? (current as any).livenessInconclusivePolicy ?? 'FLAG_REVIEW',
+      riskPolicy:
+        dto.riskPolicy !== undefined
+          ? { ...(((current as any).riskPolicy || {}) as Record<string, unknown>), ...dto.riskPolicy }
+          : (current as any).riskPolicy,
+      makerChecker:
+        dto.makerChecker !== undefined
+          ? { ...(((current as any).makerChecker || {}) as Record<string, unknown>), ...dto.makerChecker }
+          : (current as any).makerChecker,
     };
 
     await this.prisma.workspaceSettings.upsert({
@@ -1417,7 +2089,12 @@ export class AttendanceReconciliationService {
     const dateKeys = eachDateKey(fromKey, todayKey, 32);
 
     const employees = await this.prisma.employee.findMany({
-      where: { workspaceId, deletedAt: null, archivedAt: null, status: 'ACTIVE' },
+      where: {
+        workspaceId,
+        deletedAt: null,
+        archivedAt: null,
+        status: { in: ['ACTIVE', 'PROBATION', 'CONTRACTUAL', 'INTERNSHIP'] },
+      },
       select: {
         id: true,
         employeeCode: true,

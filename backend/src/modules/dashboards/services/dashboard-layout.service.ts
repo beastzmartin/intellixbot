@@ -15,6 +15,7 @@ import {
 import {
   PART3_WIDGET_REGISTRY,
   DashboardWidgetPlacement,
+  WidgetDashboardKey,
   buildDynamicDefaultLayoutForContext,
   reconcileSavedLayout,
   resolveAuthorizedWidgetsForContext,
@@ -24,7 +25,7 @@ import { DashboardTelemetryService } from './dashboard-telemetry.service';
 
 export interface ResolvedLayoutResponse {
   workspaceId: string;
-  perspective: DashboardPerspectiveKey;
+  perspective: WidgetDashboardKey;
   isCustomized: boolean;
   revision: number;
   presetVersion: number;
@@ -74,9 +75,34 @@ export class DashboardLayoutService {
       clientAccess: secCtx.clientAccess,
     });
 
-    const perspective = (
-      perspectiveInput ? perspectiveInput.toUpperCase() : resolved.activeDashboard
-    ) as DashboardPerspectiveKey;
+    const requestedUpper = perspectiveInput ? perspectiveInput.toUpperCase() : resolved.activeDashboard;
+    const isCommandCenter = requestedUpper === 'ATTENDANCE_COMMAND_CENTER';
+
+    if (isCommandCenter) {
+      const enabledModSet = new Set((secCtx.enabledModules || []).map((m) => m.toLowerCase()));
+      const isExternalClientOnly =
+        secCtx.memberType === 'EXTERNAL_CLIENT' ||
+        (!secCtx.membershipId && (secCtx.clientAccess || []).length > 0);
+      const permSet = new Set(secCtx.effectivePermissions || []);
+      const attendanceAllowed =
+        !isExternalClientOnly &&
+        !secCtx.guestAccess?.isGuest &&
+        (secCtx.workspaceType || '').toUpperCase() !== 'PERSONAL' &&
+        enabledModSet.has('attendance') &&
+        (!secCtx.memberModuleAccess || secCtx.memberModuleAccess.attendance !== false) &&
+        (secCtx.isOwner || permSet.has('attendance.view'));
+
+      if (!attendanceAllowed) {
+        this.telemetry?.recordAuthDenial('DASHBOARD_PERSPECTIVE_FORBIDDEN', workspaceId, userId);
+        throw new ForbiddenException({
+          code: 'DASHBOARD_PERSPECTIVE_FORBIDDEN',
+          message: `You are not authorized to access layout for perspective '${requestedUpper}'.`,
+        });
+      }
+      return { secCtx, perspective: 'ATTENDANCE_COMMAND_CENTER' as WidgetDashboardKey };
+    }
+
+    const perspective = requestedUpper as DashboardPerspectiveKey;
 
     if (!resolved.eligibleDashboards.some((d) => d.key === perspective)) {
       this.telemetry?.recordAuthDenial('DASHBOARD_PERSPECTIVE_FORBIDDEN', workspaceId, userId);
@@ -86,7 +112,7 @@ export class DashboardLayoutService {
       });
     }
 
-    return { secCtx, perspective };
+    return { secCtx, perspective: perspective as WidgetDashboardKey };
   }
 
   async getAuthorizedWidgetCatalog(

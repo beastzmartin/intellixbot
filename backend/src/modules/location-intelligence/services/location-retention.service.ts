@@ -109,6 +109,24 @@ export class LocationRetentionService implements OnModuleInit, OnModuleDestroy {
               .catch(() => ({ count: 0 }))
           ).count;
         }
+        if ((this.prisma as any).fieldClientVisit?.updateMany) {
+          result.stampsPurged += (
+            await (this.prisma as any).fieldClientVisit
+              .updateMany({
+                where: { workspaceId, plannedArrivalAt: { lt: cutoff }, coordinatesPurgedAt: null },
+                data: {
+                  checkInLatitude: null,
+                  checkInLongitude: null,
+                  checkInAccuracyMeters: null,
+                  checkOutLatitude: null,
+                  checkOutLongitude: null,
+                  checkOutAccuracyMeters: null,
+                  coordinatesPurgedAt: now,
+                },
+              })
+              .catch(() => ({ count: 0 }))
+          ).count;
+        }
         // The live "last known" position goes too once it is older than retention
         await this.prisma.locationTrackerState.updateMany({
           where: { workspaceId, recordedAt: { lt: cutoff } },

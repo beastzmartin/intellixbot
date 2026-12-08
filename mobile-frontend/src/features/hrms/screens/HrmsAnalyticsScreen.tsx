@@ -9,7 +9,12 @@ import {ScreenState} from '../../../design/components/ScreenState';
 import {Text} from '../../../design/components/Text';
 import {spacing, useTheme} from '../../../design/theme';
 import {useScope} from '../../workspaces';
-import {fetchHrmsAnalyticsDashboard, type HrmsAnalyticsDashboard} from '../api';
+import {
+  fetchHrmsAnalyticsDashboard,
+  fetchHrmsAttendanceUtilization,
+  type HrmsAnalyticsDashboard,
+  type HrmsAttendanceTaskUtilization,
+} from '../api';
 
 export function HrmsAnalyticsScreen(): React.JSX.Element {
   const scope = useScope();
@@ -17,17 +22,24 @@ export function HrmsAnalyticsScreen(): React.JSX.Element {
   const canView = useCapability('hrms.analytics') === 'allowed';
 
   const [data, setData] = useState<HrmsAnalyticsDashboard | null>(null);
+  const [util, setUtil] = useState<HrmsAttendanceTaskUtilization | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true);
     setError(null);
-    const res = await fetchHrmsAnalyticsDashboard(scope);
+    const [res, utilRes] = await Promise.all([
+      fetchHrmsAnalyticsDashboard(scope),
+      fetchHrmsAttendanceUtilization(scope).catch(() => null),
+    ]);
     if (res?.ok) {
       setData(res.data);
     } else if (res && !res.ok) {
       setError(res.problem.detail ?? res.problem.title);
+    }
+    if (utilRes?.ok) {
+      setUtil(utilRes.data);
     }
     setLoading(false);
   }, [scope]);
@@ -116,6 +128,23 @@ export function HrmsAnalyticsScreen(): React.JSX.Element {
             <ListRow key={dept.name} title={dept.name} meta={String(dept.count)} />
           ))}
         </>
+      )}
+
+      {util != null && (
+        <Panel title="Task utilization (advisory · no payroll impact)">
+          {util.tasksModuleSubscribed && util.summary != null ? (
+            <MetricGrid>
+              <MetricCard label="Attended hrs" value={`${util.summary.attendedHours}h`} />
+              <MetricCard label="Task logged" value={`${util.summary.loggedTaskHours}h`} />
+              <MetricCard label="Utilization" value={`${util.summary.overallUtilizationPct}%`} />
+              <MetricCard label="Billable hrs" value={`${util.summary.billableHours}h`} />
+            </MetricGrid>
+          ) : (
+            <Text variant="bodySm" color="secondary">
+              {util.message ?? 'Tasks module not subscribed; payroll runs strictly from Attendance & Leave.'}
+            </Text>
+          )}
+        </Panel>
       )}
     </ScrollView>
   );

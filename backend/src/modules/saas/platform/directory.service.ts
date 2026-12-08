@@ -401,6 +401,7 @@ export class PlatformDirectoryService {
       this.prisma.wallet.findMany({ where: { workspaceId: id } }),
       this.prisma.supportAccessGrant.findMany({ where: { workspaceId: id }, orderBy: { createdAt: 'desc' }, take: 10 }),
     ]);
+    const attendanceGovernance = await this.entitlements.getWorkspaceAttendanceGovernance(id).catch(() => null);
     return {
       id: w.id,
       name: w.name,
@@ -415,6 +416,7 @@ export class PlatformDirectoryService {
       subscription: sub && { ...sub, status: this.subscriptions.effectiveStatus(sub), terms: parseJson(sub.terms, null), overrides: parseJson(sub.overrides, {}), pendingChange: parseJson(sub.pendingChange, null) },
       entitlements: e && { access: e.access, modules: [...e.modules], denied: e.denied, limits: e.limits },
       usage,
+      attendanceGovernance,
       events,
       payments,
       invoices,

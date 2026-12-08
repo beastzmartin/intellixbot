@@ -15,9 +15,6 @@ import { AdminContext, mfaOptional } from './platform-admin.guard';
 import { ATTENDANCE_PLATFORM_METHODS, ListQuery, UpdateAttendancePlatformDto } from './platform.dto';
 import { pageOf, paging, range } from './util';
 
-/** Loading screen styles the web app knows how to draw. */
-export const LOADER_STYLES = ['BAR', 'SPINNER', 'DOTS', 'LOGO', 'SKELETON'];
-
 const contains = (s: string) => ({ contains: s, mode: 'insensitive' as const });
 const DAY = 86_400_000;
 
@@ -591,6 +588,11 @@ export class OperationsService {
         ? Array.from(new Set(v))
         : bad(`choose allowed attendance methods from ${ATTENDANCE_PLATFORM_METHODS.join(', ')}.`);
     }
+    if (key === 'attendance.platform.trustedProxyCidrs') {
+      return Array.isArray(v) && v.every((c) => typeof c === 'string' && c.trim().length > 0 && c.length <= 64)
+        ? Array.from(new Set(v.map((c) => c.trim())))
+        : bad('enter valid trusted proxy CIDR entries.');
+    }
     if (key === 'saas.defaultPlanCode') {
       const plan = await this.prisma.subscriptionPlan.findFirst({ where: { code: String(v), status: 'PUBLISHED', isSystem: false } });
       return plan ? v : bad('choose a published plan.');
@@ -612,7 +614,6 @@ export class OperationsService {
       if (key === 'billing.taxRateBps' && n > 10_000) bad('the rate cannot be above 100%.');
       if (key === 'affiliate.defaultCommissionBps' && n > 9_000) bad('the rate cannot be above 90%.');
       if (key === 'security.adminSessionHours' && (n < 1 || n > 24)) bad('choose between 1 and 24 hours.');
-      if (key === 'ui.loader.delayMs' && (n < 0 || n > 2000)) bad('choose between 0 and 2000 milliseconds.');
       if (key === 'auth.security.requireRecentAuthMinutes' && (n < 1 || n > 60)) bad('choose between 1 and 60 minutes.');
       if (key === 'auth.security.maxFailedAttempts' && (n < 3 || n > 20)) bad('choose between 3 and 20 attempts.');
       if (key === 'auth.security.lockoutMinutes' && (n < 1 || n > 1440)) bad('choose between 1 and 1440 minutes.');
@@ -626,20 +627,19 @@ export class OperationsService {
       if (key === 'auth.session.absoluteTtlSeconds' && (n < 86400 || n > 31536000)) bad('choose between 86400 and 31536000 seconds.');
       if (key === 'auth.session.maxConcurrentSessions' && (n < 1 || n > 50)) bad('choose between 1 and 50 concurrent sessions.');
       if (key === 'attendance.platform.defaultOfflineMaxHours' && (n < 1 || n > 720)) bad('choose between 1 and 720 hours.');
+      if (key === 'attendance.platform.maxOfflineBatchSize' && (n < 1 || n > 1000)) bad('choose between 1 and 1000 events.');
       if (key === 'attendance.platform.maxLocationRetentionDays' && (n < 1 || n > 3650)) bad('choose between 1 and 3650 days.');
+      if (key === 'attendance.platform.maxSelfieRetentionDays' && (n < 1 || n > 365)) bad('choose between 1 and 365 days.');
+      if (key === 'attendance.platform.maxSelfieSizeKb' && (n < 64 || n > 10240)) bad('choose between 64 and 10240 KB.');
+      if (key === 'attendance.platform.maxTrustedDevicesPerEmployee' && (n < 1 || n > 25)) bad('choose between 1 and 25 devices.');
+      if (key === 'attendance.platform.maxPoliciesPerWorkspace' && (n < 1 || n > 500)) bad('choose between 1 and 500 policies.');
+      if (key === 'attendance.platform.maxShiftsPerWorkspace' && (n < 1 || n > 500)) bad('choose between 1 and 500 shifts.');
+      if (key === 'attendance.platform.maxLocationsPerWorkspace' && (n < 1 || n > 2000)) bad('choose between 1 and 2000 locations.');
+      if (key === 'attendance.platform.maxBulkOperationRecords' && (n < 1 || n > 5000)) bad('choose between 1 and 5000 records.');
+      if (key === 'attendance.platform.maxImportRows' && (n < 1 || n > 10000)) bad('choose between 1 and 10000 rows.');
       return v;
     }
     if (typeof def === 'boolean') return typeof v === 'boolean' ? v : bad('must be on or off.');
-    if (key === 'ui.loader.style') {
-      return typeof v === 'string' && LOADER_STYLES.includes(v) ? v : bad(`choose one of ${LOADER_STYLES.join(', ')}.`);
-    }
-    if (key === 'ui.loader.color' && typeof v === 'string' && v && !/^#[0-9a-fA-F]{6}$/.test(v)) bad('enter a colour such as #4f46e5, or leave empty for the brand colour.');
-    if (key === 'ui.loader.text' && typeof v === 'string') {
-      const t = v.trim();
-      // eslint-disable-next-line no-control-regex
-      if (t.length > 60 || /[\u0000-\u001f\u007f]/.test(t)) bad('enter up to 60 plain text characters.');
-      return t;
-    }
     if (key === 'maintenance.scheduledStart' || key === 'maintenance.scheduledEnd') {
       return v === null || (typeof v === 'string' && !Number.isNaN(Date.parse(v))) ? v : bad('enter a valid date.');
     }
@@ -667,6 +667,9 @@ export class OperationsService {
       bad('must start with https:// or /');
     }
     if (key === 'branding.defaultCurrency' && !/^[A-Z]{3}$/.test(s)) bad('enter a 3-letter currency code.');
+    if (key === 'attendance.platform.minDeviceTrustMode' && !['OFF', 'OPTIONAL_REGISTER', 'REQUIRED_EXISTING', 'REQUIRE_APPROVAL'].includes(s)) {
+      bad('choose OFF, OPTIONAL_REGISTER, REQUIRED_EXISTING, or REQUIRE_APPROVAL.');
+    }
     if (key === 'billing.invoicePrefix' && !/^[A-Z0-9-]{1,12}$/.test(s)) bad('use capital letters and digits.');
     return s;
   }
@@ -687,6 +690,8 @@ export class OperationsService {
       defaultOfflineMaxHours,
       locationConsentRequired,
       maxLocationRetentionDays,
+      maxSelfieRetentionDays,
+      trustedProxyCidrs,
       expiredAccess,
       billingModule,
       activeModuleSubscriptions,
@@ -704,6 +709,8 @@ export class OperationsService {
       this.settings.get('attendance.platform.defaultOfflineMaxHours'),
       this.settings.get('attendance.platform.locationConsentRequired'),
       this.settings.get('attendance.platform.maxLocationRetentionDays'),
+      this.settings.get('attendance.platform.maxSelfieRetentionDays'),
+      this.settings.get('attendance.platform.trustedProxyCidrs'),
       this.settings.get('attendance.platform.expiredAccess'),
       this.prisma.billingModule.findUnique({ where: { code: 'ATTENDANCE_MANAGEMENT' } }),
       this.prisma.subscriptionItem.count({
@@ -756,27 +763,29 @@ export class OperationsService {
         defaultOfflineMaxHours,
         locationConsentRequired,
         maxLocationRetentionDays,
+        maxSelfieRetentionDays,
+        trustedProxyCidrs,
         expiredAccess,
       },
       billingModule: billingModule
         ? {
-            id: billingModule.id,
-            code: billingModule.code,
-            name: billingModule.name,
-            description: billingModule.description,
-            status: billingModule.status,
-            currency: billingModule.currency,
-            baseMonthlyMinor: billingModule.baseMonthlyMinor,
-            baseYearlyMinor: billingModule.baseYearlyMinor,
-            seatMonthlyMinor: billingModule.seatMonthlyMinor,
-            seatYearlyMinor: billingModule.seatYearlyMinor,
-            minSeats: billingModule.minSeats,
-            includedSeats: billingModule.includedSeats,
-            maxSeats: billingModule.maxSeats,
-            trialEligible: billingModule.trialEligible,
-            entitlementKeys: parseJson<string[]>(billingModule.entitlementKeys, []),
-            activeSubscriptions: activeModuleSubscriptions,
-          }
+          id: billingModule.id,
+          code: billingModule.code,
+          name: billingModule.name,
+          description: billingModule.description,
+          status: billingModule.status,
+          currency: billingModule.currency,
+          baseMonthlyMinor: billingModule.baseMonthlyMinor,
+          baseYearlyMinor: billingModule.baseYearlyMinor,
+          seatMonthlyMinor: billingModule.seatMonthlyMinor,
+          seatYearlyMinor: billingModule.seatYearlyMinor,
+          minSeats: billingModule.minSeats,
+          includedSeats: billingModule.includedSeats,
+          maxSeats: billingModule.maxSeats,
+          trialEligible: billingModule.trialEligible,
+          entitlementKeys: parseJson<string[]>(billingModule.entitlementKeys, []),
+          activeSubscriptions: activeModuleSubscriptions,
+        }
         : null,
       flags: (flags as Array<any>).map((f) => ({
         ...f,
@@ -795,14 +804,28 @@ export class OperationsService {
     };
   }
 
-  /** Updates Super Admin Attendance 2.0 platform controls with full audit logging and entitlement cache invalidation. */
+  /** Updates Super Admin Attendance platform controls with full audit logging and entitlement cache invalidation. */
   async updateAttendanceConfig(admin: AdminContext, dto: UpdateAttendancePlatformDto) {
     const values: Record<string, unknown> = {};
     if (dto.enabled !== undefined) values['attendance.platform.enabled'] = dto.enabled;
     if (dto.allowedMethods !== undefined) values['attendance.platform.allowedMethods'] = dto.allowedMethods;
     if (dto.defaultOfflineMaxHours !== undefined) values['attendance.platform.defaultOfflineMaxHours'] = dto.defaultOfflineMaxHours;
+    if (dto.maxOfflineBatchSize !== undefined) values['attendance.platform.maxOfflineBatchSize'] = dto.maxOfflineBatchSize;
     if (dto.locationConsentRequired !== undefined) values['attendance.platform.locationConsentRequired'] = dto.locationConsentRequired;
     if (dto.maxLocationRetentionDays !== undefined) values['attendance.platform.maxLocationRetentionDays'] = dto.maxLocationRetentionDays;
+    if (dto.maxSelfieRetentionDays !== undefined) values['attendance.platform.maxSelfieRetentionDays'] = dto.maxSelfieRetentionDays;
+    if (dto.maxSelfieSizeKb !== undefined) values['attendance.platform.maxSelfieSizeKb'] = dto.maxSelfieSizeKb;
+    if (dto.maxTrustedDevicesPerEmployee !== undefined)
+      values['attendance.platform.maxTrustedDevicesPerEmployee'] = dto.maxTrustedDevicesPerEmployee;
+    if (dto.maxPoliciesPerWorkspace !== undefined) values['attendance.platform.maxPoliciesPerWorkspace'] = dto.maxPoliciesPerWorkspace;
+    if (dto.maxShiftsPerWorkspace !== undefined) values['attendance.platform.maxShiftsPerWorkspace'] = dto.maxShiftsPerWorkspace;
+    if (dto.maxLocationsPerWorkspace !== undefined) values['attendance.platform.maxLocationsPerWorkspace'] = dto.maxLocationsPerWorkspace;
+    if (dto.maxBulkOperationRecords !== undefined) values['attendance.platform.maxBulkOperationRecords'] = dto.maxBulkOperationRecords;
+    if (dto.maxImportRows !== undefined) values['attendance.platform.maxImportRows'] = dto.maxImportRows;
+    if (dto.enforceMockLocationBlock !== undefined) values['attendance.platform.enforceMockLocationBlock'] = dto.enforceMockLocationBlock;
+    if (dto.minDeviceTrustMode !== undefined) values['attendance.platform.minDeviceTrustMode'] = dto.minDeviceTrustMode;
+    if (dto.requireSelfieChallenge !== undefined) values['attendance.platform.requireSelfieChallenge'] = dto.requireSelfieChallenge;
+    if (dto.trustedProxyCidrs !== undefined) values['attendance.platform.trustedProxyCidrs'] = dto.trustedProxyCidrs;
     if (dto.expiredAccess !== undefined) values['attendance.platform.expiredAccess'] = dto.expiredAccess;
     await this.setSettings(admin, values, dto.reason, 'SETTINGS');
     this.entitlements?.invalidate();

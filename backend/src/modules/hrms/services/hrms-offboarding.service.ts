@@ -26,6 +26,7 @@ import {
 import { HrmsAccessService } from './hrms-access.service';
 import { HrmsAuditService } from './hrms-audit.service';
 import { HrmsPayrollRunsService } from './hrms-payroll-runs.service';
+import { releaseEmployeeExitLeavesInTx } from './hrms-leave-lifecycle.helper';
 
 const DEFAULT_CLEARANCE_ITEMS = [
   { departmentType: 'MANAGER', title: 'Knowledge transfer & project handover sign-off' },
@@ -502,9 +503,12 @@ export class HrmsOffboardingService {
         where: { workspaceId, employeeId: offCase.employeeId, isActive: true, OR: [{ effectiveTo: null }, { effectiveTo: { gt: exitDate } }] },
         data: { effectiveTo: exitDate, isActive: false },
       });
-      await tx.leaveRequest.updateMany({
-        where: { workspaceId, employeeId: offCase.employeeId, status: 'PENDING', startDate: { gt: exitDate } },
-        data: { status: 'CANCELLED', cancelledById: actorId, cancelledAt: new Date(), cancellationReason: 'Auto-cancelled on offboarding exit' },
+      await releaseEmployeeExitLeavesInTx(tx, {
+        workspaceId,
+        employeeId: offCase.employeeId,
+        exitDate,
+        actorId,
+        reason: `Auto-cancelled on offboarding exit (${offCase.caseNumber})`,
       });
       await tx.hrmsWorkforceRequest.updateMany({
         where: { workspaceId, employeeId: offCase.employeeId, status: 'PENDING', targetDate: { gt: exitDate } },

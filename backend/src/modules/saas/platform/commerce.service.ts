@@ -256,7 +256,13 @@ export class CommerceService {
 
   async setOverrides(admin: AdminContext, workspaceId: string, dto: OverridesDto) {
     const sub = await this.sub(workspaceId);
-    const o: PlanOverrides = { grant: dto.grant || [], revoke: dto.revoke || [], limits: dto.limits || {} };
+    const existing = parseJson<PlanOverrides>(sub.overrides, {});
+    const o: PlanOverrides = {
+      grant: dto.grant || [],
+      revoke: dto.revoke || [],
+      limits: dto.limits || {},
+      ...(existing.attendanceRestrictions ? { attendanceRestrictions: existing.attendanceRestrictions } : {}),
+    };
     for (const k of [...o.grant!, ...o.revoke!]) {
       const d = CATALOG_BY_KEY.get(k);
       if (!d || d.kind === 'LIMIT' || !d.available) throw new BadRequestException({ code: 'UNKNOWN_ENTITLEMENT', message: `Not an available feature: ${k}` });

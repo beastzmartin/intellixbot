@@ -39,7 +39,8 @@ export const label = (s: string | null | undefined): string =>
 export type Tone = 'success' | 'warning' | 'destructive' | 'secondary' | 'default';
 const TONES: Record<string, Tone> = {
   ACTIVE: 'success', SUCCEEDED: 'success', PAID: 'success', PUBLISHED: 'success', APPROVED: 'success', SENT: 'success',
-  CONNECTED: 'success', SUCCESS: 'success',
+  CONNECTED: 'success', SUCCESS: 'success', HEALTHY: 'success', MATCHING: 'success',
+  DEGRADED: 'warning', BEHIND: 'warning', UNMANAGED: 'warning', OFFLINE: 'destructive', DIVERGED: 'destructive', AHEAD: 'destructive',
   ACCEPTED: 'success', RESOLVED: 'success', ON: 'success', up: 'success', COMPLIMENTARY: 'default', TRIAL: 'default',
   CONFIGURED: 'default', DISABLED: 'secondary',
   PENDING: 'warning', PENDING_PAYMENT: 'warning', PAST_DUE: 'warning', GRACE_PERIOD: 'warning', PENDING_ACTIVATION: 'warning',

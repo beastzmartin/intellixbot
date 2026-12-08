@@ -52,7 +52,21 @@ export async function replayAttendancePunch(
       latitude: p.latitude,
       longitude: p.longitude,
       accuracyMeters: p.accuracyMeters,
+      isMocked: p.isMocked,
+      clientRecordedAt: p.clientRecordedAt,
       qrToken: p.qrToken,
+      selfieAssetId: p.selfieAssetId,
+      captureChallengeId: p.captureChallengeId,
+      accessibilityFallback: p.accessibilityFallback,
+      accessibilityReason: p.accessibilityReason,
+      deviceId: p.deviceId,
+      platform: p.platform,
+      locationId: p.locationId,
+      fieldVisitId: p.fieldVisitId,
+      sessionType: p.sessionType,
+      isPayableTravel: p.isPayableTravel,
+      visitOutcome: p.visitOutcome,
+      breakCategory: p.breakCategory,
     },
   ]);
 
@@ -66,13 +80,27 @@ export async function replayAttendancePunch(
   invalidateScoped(['attendance'], scope);
   const item = sent.result.data.outcomes[0];
   if (!item || item.outcome === 'SYNCED' || item.outcome === 'DUPLICATE_IDEMPOTENT') {
-    return {outcome: 'succeeded'};
+    const syncOutcome: 'SYNCED' | 'DUPLICATE_IDEMPOTENT' =
+      item?.outcome === 'DUPLICATE_IDEMPOTENT' ? 'DUPLICATE_IDEMPOTENT' : 'SYNCED';
+    return {
+      outcome: 'succeeded',
+      syncOutcome,
+      serverDateKey: item?.dateKey,
+      verificationStatus: item?.verificationStatus,
+    };
   }
   if (item.outcome === 'CONFLICT') {
     return {
       outcome: 'conflict',
       code: item.code ?? 'ATTENDANCE_CONFLICT',
       message: item.message ?? 'Offline punch conflicts with existing server attendance record.',
+    };
+  }
+  if (item.code === 'OFFLINE_EVENT_EXPIRED') {
+    return {
+      outcome: 'expired',
+      code: item.code,
+      message: item.message ?? 'Offline capture evidence expired before sync.',
     };
   }
   return {

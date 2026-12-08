@@ -2,10 +2,11 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { SlidersHorizontal, ArrowLeft, Check, AlertCircle } from 'lucide-react';
+import { SlidersHorizontal, ArrowLeft, Check, AlertCircle, ShieldCheck } from 'lucide-react';
 import { useWorkspace } from '@/lib/workspace/WorkspaceContext';
 import { hrApi, AttendancePrivacyOverview, AttendanceSettingsData } from '@/lib/api/hr.api';
 import { AttendancePoliciesHub } from '@/components/attendance/policies/AttendancePoliciesHub';
+import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
@@ -150,6 +151,22 @@ export default function AttendanceSettingsPage() {
     }
   };
 
+  const handlePurgeSelfies = async () => {
+    if (!activeWorkspaceId || !canManage) return;
+    setBusyPrivacy(true);
+    try {
+      const res = await hrApi.purgeExpiredSelfies(activeWorkspaceId);
+      setNotice({
+        type: 'success',
+        text: `Purged ${res.purgedCount} retention-expired selfie photo(s) (preserved ${res.preservedHoldCount} held for active review).`,
+      });
+    } catch (err: any) {
+      setNotice({ type: 'error', text: err?.message || 'Unable to purge expired selfies.' });
+    } finally {
+      setBusyPrivacy(false);
+    }
+  };
+
   const handleRunSweep = async () => {
     if (!activeWorkspaceId || !canManage) return;
     setBusySweep(true);
@@ -239,6 +256,27 @@ export default function AttendanceSettingsPage() {
             <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.5} />
           )}
           <span>{notice.text}</span>
+        </div>
+      )}
+
+      {form.governance && (!form.governance.available || form.governance.readOnly) && (
+        <div
+          role="alert"
+          className="p-3.5 rounded-lg border border-amber-500/35 bg-amber-500/10 text-xs flex items-start justify-between gap-3"
+        >
+          <div className="space-y-0.5">
+            <div className="font-semibold text-foreground">
+              {form.governance.readOnly
+                ? 'Attendance is in Read-Only Mode (Historical Records Preserved)'
+                : 'Attendance Governance Restriction Active'}
+            </div>
+            <p className="text-muted-foreground">
+              {form.governance.unavailableReason || 'Your subscription or platform settings restrict modifications right now.'}
+            </p>
+          </div>
+          <Link href="/billing" className="shrink-0 font-medium text-primary hover:underline">
+            Billing &amp; Plan →
+          </Link>
         </div>
       )}
 
@@ -572,7 +610,260 @@ export default function AttendanceSettingsPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label htmlFor="ws-checkout-pol" className="block font-medium text-foreground mb-1">
+                    Check-Out Verification
+                  </label>
+                  <select
+                    id="ws-checkout-pol"
+                    disabled={!canManage}
+                    value={form.checkOutVerificationPolicy || 'GPS_ONLY'}
+                    onChange={(e) => setForm({ ...form, checkOutVerificationPolicy: e.target.value as any })}
+                    className="w-full h-9 rounded-lg border border-border bg-input px-3 text-xs text-foreground"
+                  >
+                    <option value="GPS_ONLY">GPS / Geofence Only</option>
+                    <option value="INHERIT">Same Full Rules as Check-In</option>
+                    <option value="CUSTOM">Custom Check-Out Mode Combos</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="ws-gps-age" className="block font-medium text-foreground mb-1">
+                    Max GPS Fix Age (seconds)
+                  </label>
+                  <Input
+                    id="ws-gps-age"
+                    type="number"
+                    min={30}
+                    max={3600}
+                    disabled={!canManage}
+                    value={form.gpsMaxAgeSeconds ?? 900}
+                    onChange={(e) => setForm({ ...form, gpsMaxAgeSeconds: Number(e.target.value) })}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="ws-mock-gps" className="block font-medium text-foreground mb-1">
+                    Mock Location Policy
+                    {form.platformLocks?.mockLocationBlockLocked && (
+                      <span className="ml-1.5 text-[11px] font-normal text-amber-600 dark:text-amber-400">
+                        (Locked BLOCK by Platform)
+                      </span>
+                    )}
+                  </label>
+                  <select
+                    id="ws-mock-gps"
+                    disabled={!canManage || Boolean(form.platformLocks?.mockLocationBlockLocked) || Boolean(form.governance?.readOnly)}
+                    value={form.platformLocks?.mockLocationBlockLocked ? 'BLOCK' : form.mockLocationPolicy || 'FLAG_REVIEW'}
+                    onChange={(e) => setForm({ ...form, mockLocationPolicy: e.target.value as any })}
+                    className="w-full h-9 rounded-lg border border-border bg-input px-3 text-xs text-foreground disabled:opacity-60"
+                  >
+                    <option value="ALLOW_LOG">Allow & Log Signal</option>
+                    <option value="WARN">Warn Only</option>
+                    <option value="REQUIRE_ADDITIONAL_VERIFICATION">Require Extra Factor (QR / Selfie)</option>
+                    <option value="FLAG_REVIEW">Hold for Review</option>
+                    <option value="BLOCK">Block Punch</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 border-t border-border pt-3">
+                <div>
+                  <label htmlFor="ws-dev-trust" className="block font-medium text-foreground mb-1">
+                    Device Trust Mode
+                    {form.platformLocks?.minDeviceTrustMode && form.platformLocks.minDeviceTrustMode !== 'OFF' && (
+                      <span className="ml-1.5 text-[11px] font-normal text-amber-600 dark:text-amber-400">
+                        (Floor: {form.platformLocks.minDeviceTrustMode.replace(/_/g, ' ')})
+                      </span>
+                    )}
+                  </label>
+                  <select
+                    id="ws-dev-trust"
+                    disabled={!canManage || Boolean(form.governance?.readOnly)}
+                    value={form.deviceTrustMode || 'OFF'}
+                    onChange={(e) => setForm({ ...form, deviceTrustMode: e.target.value as any })}
+                    className="w-full h-9 rounded-lg border border-border bg-input px-3 text-xs text-foreground"
+                  >
+                    {(['OFF', 'OPTIONAL_REGISTER', 'REQUIRED_EXISTING', 'REQUIRE_APPROVAL'] as const).map((m, idx) => {
+                      const floorIdx = ['OFF', 'OPTIONAL_REGISTER', 'REQUIRED_EXISTING', 'REQUIRE_APPROVAL'].indexOf(
+                        form.platformLocks?.minDeviceTrustMode || 'OFF',
+                      );
+                      const belowFloor = idx < floorIdx;
+                      const labels: Record<string, string> = {
+                        OFF: 'Off',
+                        OPTIONAL_REGISTER: 'Optional Registration (Log Device)',
+                        REQUIRED_EXISTING: 'Require Registered Trusted Device',
+                        REQUIRE_APPROVAL: 'Require Admin-Approved Trusted Device',
+                      };
+                      return (
+                        <option key={m} value={m} disabled={belowFloor}>
+                          {labels[m]}{belowFloor ? ' (Below platform floor)' : ''}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="ws-max-dev" className="block font-medium text-foreground mb-1">
+                    Max Trusted Devices / Employee (cap {form.platformLocks?.maxTrustedDevicesPerEmployee ?? 5})
+                  </label>
+                  <Input
+                    id="ws-max-dev"
+                    type="number"
+                    min={1}
+                    max={form.platformLocks?.maxTrustedDevicesPerEmployee ?? 20}
+                    disabled={!canManage || Boolean(form.governance?.readOnly)}
+                    value={form.maxRegisteredDevicesPerEmployee ?? 3}
+                    onChange={(e) => setForm({ ...form, maxRegisteredDevicesPerEmployee: Number(e.target.value) })}
+                  />
+                </div>
+                <label className="flex items-center justify-between gap-3 cursor-pointer self-end pb-2">
+                  <span className="font-medium text-foreground">Require Admin Device Approval</span>
+                  <input
+                    type="checkbox"
+                    disabled={!canManage}
+                    checked={Boolean(form.requireApprovalForNewDevice)}
+                    onChange={(e) => setForm({ ...form, requireApprovalForNewDevice: e.target.checked })}
+                  />
+                </label>
+
+                <div>
+                  <label htmlFor="ws-geo-tol" className="block font-medium text-foreground mb-1">
+                    Geofence Boundary Tolerance (0–250m)
+                  </label>
+                  <Input
+                    id="ws-geo-tol"
+                    type="number"
+                    min={0}
+                    max={250}
+                    disabled={!canManage}
+                    value={form.geofenceBoundaryToleranceMeters ?? 0}
+                    onChange={(e) => setForm({ ...form, geofenceBoundaryToleranceMeters: Number(e.target.value) })}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="ws-dev-exp" className="block font-medium text-foreground mb-1">
+                    Device Trust Expiry (days, empty = permanent)
+                  </label>
+                  <Input
+                    id="ws-dev-exp"
+                    type="number"
+                    min={1}
+                    max={365}
+                    disabled={!canManage}
+                    placeholder="Never expires"
+                    value={form.deviceTrustExpiryDays ?? ''}
+                    onChange={(e) => setForm({ ...form, deviceTrustExpiryDays: e.target.value ? Number(e.target.value) : null })}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="ws-net-mode" className="block font-medium text-foreground mb-1">
+                    Network / Office IP Check
+                  </label>
+                  <select
+                    id="ws-net-mode"
+                    disabled={!canManage}
+                    value={form.networkVerificationMode || 'OFF'}
+                    onChange={(e) => setForm({ ...form, networkVerificationMode: e.target.value as any })}
+                    className="w-full h-9 rounded-lg border border-border bg-input px-3 text-xs text-foreground"
+                  >
+                    <option value="OFF">Off</option>
+                    <option value="OPTIONAL">Optional Signal</option>
+                    <option value="REQUIRED_ON_SITE">Required On-Site</option>
+                    <option value="REQUIRED_ALL">Required Always</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="ws-net-fail" className="block font-medium text-foreground mb-1">
+                    Network / VPN Mismatch Policy
+                  </label>
+                  <select
+                    id="ws-net-fail"
+                    disabled={!canManage}
+                    value={form.networkFailurePolicy || 'REQUIRE_ADDITIONAL_VERIFICATION'}
+                    onChange={(e) => setForm({ ...form, networkFailurePolicy: e.target.value as any })}
+                    className="w-full h-9 rounded-lg border border-border bg-input px-3 text-xs text-foreground"
+                  >
+                    <option value="ALLOW_LOG">Allow & Log</option>
+                    <option value="WARN">Warn Only</option>
+                    <option value="REQUIRE_ADDITIONAL_VERIFICATION">Require QR / Selfie Step-Up</option>
+                    <option value="FLAG_REVIEW">Hold for Review</option>
+                    <option value="BLOCK">Block Punch</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="ws-net-cidrs" className="block font-medium text-foreground mb-1">
+                    Allowed Office CIDRs
+                  </label>
+                  <Input
+                    id="ws-net-cidrs"
+                    disabled={!canManage}
+                    placeholder="203.0.113.0/24, 10.20.0.0/16"
+                    value={Array.isArray(form.allowedNetworkCidrs) ? form.allowedNetworkCidrs.join(', ') : ''}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        allowedNetworkCidrs: e.target.value
+                          .split(/[\s,]+/)
+                          .map((x) => x.trim())
+                          .filter(Boolean),
+                      })
+                    }
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="ws-liveness" className="block font-medium text-foreground mb-1">
+                    Selfie Liveness Mode
+                  </label>
+                  <select
+                    id="ws-liveness"
+                    disabled={!canManage}
+                    value={form.livenessMode || 'OFF'}
+                    onChange={(e) => setForm({ ...form, livenessMode: e.target.value as any })}
+                    className="w-full h-9 rounded-lg border border-border bg-input px-3 text-xs text-foreground"
+                  >
+                    <option value="OFF">Off</option>
+                    <option value="RANDOMIZED_PROMPT">Randomized Prompt</option>
+                    <option value="PROVIDER">External Liveness Provider</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="ws-selfie-ret" className="block font-medium text-foreground mb-1">
+                    Selfie Retention Days
+                  </label>
+                  <Input
+                    id="ws-selfie-ret"
+                    type="number"
+                    min={1}
+                    max={90}
+                    disabled={!canManage}
+                    value={form.selfieRetentionDays ?? 30}
+                    onChange={(e) => setForm({ ...form, selfieRetentionDays: Number(e.target.value) })}
+                  />
+                </div>
+                <div className="flex flex-col justify-end gap-1.5 pb-1">
+                  <label className="flex items-center justify-between gap-2 cursor-pointer">
+                    <span className="font-medium text-foreground">Require Selfie Challenge</span>
+                    <input
+                      type="checkbox"
+                      disabled={!canManage}
+                      checked={Boolean(form.selfieChallengeRequired)}
+                      onChange={(e) => setForm({ ...form, selfieChallengeRequired: e.target.checked })}
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-2 cursor-pointer">
+                    <span className="font-medium text-foreground">Require Live Camera Capture</span>
+                    <input
+                      type="checkbox"
+                      disabled={!canManage}
+                      checked={Boolean(form.selfieRequireLiveCapture)}
+                      onChange={(e) => setForm({ ...form, selfieRequireLiveCapture: e.target.checked })}
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-border">
                 <label className="flex items-center justify-between gap-3 cursor-pointer">
                   <span className="font-medium text-foreground">Allow Offline Mobile Check-In/Out Queue</span>
                   <input
@@ -603,17 +894,19 @@ export default function AttendanceSettingsPage() {
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {(['WEB', 'MOBILE', 'GPS', 'QR', 'SELFIE', 'OFFLINE_SYNC', 'MANUAL', 'BIOMETRIC_WEBHOOK'] as const).map((m) => {
                     const platformAllowed = !form.platformPolicy?.allowedMethods?.length || form.platformPolicy.allowedMethods.includes(m);
-                    const checked = (form.allowedMethods || []).includes(m) && platformAllowed;
+                    const wsBlocked = Boolean(form.platformLocks?.workspaceDisallowedMethods?.includes(m));
+                    const allowed = platformAllowed && !wsBlocked;
+                    const checked = (form.allowedMethods || []).includes(m) && allowed;
                     return (
-                      <label key={m} htmlFor={`ws-method-${m}`} className={`flex items-center gap-2 text-xs ${platformAllowed ? 'cursor-pointer text-foreground' : 'opacity-50 cursor-not-allowed text-muted-foreground'}`}>
+                      <label key={m} htmlFor={`ws-method-${m}`} className={`flex items-center gap-2 text-xs ${allowed ? 'cursor-pointer text-foreground' : 'opacity-50 cursor-not-allowed text-muted-foreground'}`}>
                         <input
                           id={`ws-method-${m}`}
                           type="checkbox"
-                          disabled={!canManage || !platformAllowed}
+                          disabled={!canManage || !allowed || Boolean(form.governance?.readOnly)}
                           checked={checked}
                           onChange={() => toggleAllowedMethod(m)}
                         />
-                        <span>{m.replace('_', ' ')}</span>
+                        <span>{m.replace('_', ' ')}{wsBlocked ? ' (Blocked)' : !platformAllowed ? ' (Platform off)' : ''}</span>
                       </label>
                     );
                   })}
@@ -756,9 +1049,14 @@ export default function AttendanceSettingsPage() {
                       </Button>
                     )}
                     {canManage && (
-                      <Button type="button" size="sm" variant="ghost" disabled={busyPrivacy} onClick={() => void handlePurgeLocations()}>
-                        Purge Expired Coordinates
-                      </Button>
+                      <>
+                        <Button type="button" size="sm" variant="ghost" disabled={busyPrivacy} onClick={() => void handlePurgeLocations()}>
+                          Purge Expired Coordinates
+                        </Button>
+                        <Button type="button" size="sm" variant="ghost" disabled={busyPrivacy} onClick={() => void handlePurgeSelfies()}>
+                          Purge Expired Selfies
+                        </Button>
+                      </>
                     )}
                   </div>
                 </div>
@@ -820,9 +1118,63 @@ export default function AttendanceSettingsPage() {
             </CardContent>
           </Card>
 
+          {form.governance && (
+            <Card>
+              <CardHeader>
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <CardTitle className="text-base flex items-center gap-2">
+                      <ShieldCheck className="w-4 h-4 text-muted-foreground" strokeWidth={1.5} />
+                      <span>Plan Entitlements, Effective Limits &amp; Platform Governance</span>
+                    </CardTitle>
+                    <CardDescription className="text-xs">
+                      Effective feature availability, resource utilization against plan/platform ceilings, and module integration readiness.
+                    </CardDescription>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-xs">
+                    <Badge variant="outline">{form.governance.subscription?.planName || 'Plan'}</Badge>
+                    <Badge variant="outline">{form.governance.channels?.webEnabled ? 'Web On' : 'Web Off'}</Badge>
+                    <Badge variant="outline">{form.governance.channels?.mobileEnabled ? 'Mobile On' : 'Mobile Off'}</Badge>
+                  </div>
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-4 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {(form.governance.features || []).map((feat) => (
+                    <div
+                      key={feat.key}
+                      className="flex items-start justify-between gap-2 rounded-lg border border-border px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-medium text-foreground truncate">{feat.name}</div>
+                        <div className="text-[11px] text-muted-foreground truncate">
+                          {feat.enabled ? `Enabled (${feat.source})` : feat.reason || 'Unavailable'}
+                        </div>
+                      </div>
+                      <Badge variant={feat.enabled ? 'outline' : 'secondary'}>
+                        {feat.enabled ? 'On' : 'Off'}
+                      </Badge>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 border-t border-border pt-3">
+                  {(form.governance.limits || []).map((lim) => (
+                    <div key={lim.key} className="rounded-lg border border-border px-3 py-2 space-y-1">
+                      <div className="text-[11px] text-muted-foreground truncate">{lim.label}</div>
+                      <div className="font-mono font-semibold text-foreground tabular-nums">
+                        {lim.used !== null ? `${lim.used} / ${lim.limit ?? '∞'}` : lim.limit != null ? `${lim.limit} ${lim.unit}` : 'Unlimited'}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
           {canManage && (
             <div className="flex justify-end">
-              <Button type="submit" size="sm" loading={saving}>
+              <Button type="submit" size="sm" loading={saving} disabled={Boolean(form.governance?.readOnly)}>
                 Save Attendance Policy Settings
               </Button>
             </div>

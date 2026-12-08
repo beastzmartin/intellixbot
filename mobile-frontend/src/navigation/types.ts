@@ -81,8 +81,13 @@ export type WorkspaceStackParamList = {
   Workload: undefined;
   WorkloadMember: {workspaceId: string; userId: string; name: string};
   Attendance: undefined;
-  AttendanceHistory: undefined;
-  TeamAttendance: undefined;
+  AttendanceHistory: {initialTab?: 'CALENDAR' | 'PUNCHES' | 'CORRECTIONS' | undefined; targetDate?: string | undefined} | undefined;
+  AttendancePolicy: undefined;
+  AttendanceRequests:
+    | {initialType?: string | undefined; targetDate?: string | undefined; recordId?: string | undefined}
+    | undefined;
+  TeamAttendance: {initialTab?: 'DAILY' | 'MATRIX' | 'OPS' | 'CREW' | 'FIELD' | undefined} | undefined;
+  HrmsShifts: {initialTab?: 'ROSTER' | 'REQUESTS' | 'OPEN_SHIFTS' | 'AVAILABILITY' | 'HOLIDAYS' | undefined} | undefined;
   MyTracking: undefined;
   TeamLocation: undefined;
   Leave: undefined;
@@ -105,7 +110,6 @@ export type WorkspaceStackParamList = {
   HrmsOrgChart: undefined;
   HrmsDocuments: undefined;
   HrmsLeave: undefined;
-  HrmsShifts: undefined;
   HrmsPolicies: undefined;
   HrmsApprovals: undefined;
   HrmsPayslips: undefined;

@@ -20,6 +20,7 @@ import {
   isSupportedWidget,
   pickDashboard,
 } from '../../../src/features/dashboards/api';
+import {HOME_REALTIME_PREFIXES} from '../../../src/features/dashboards/useHomeDashboard';
 import {WorkloadResponseSchema, matchesSearch, overdueCount, tierLabel} from '../../../src/features/workload/api';
 import type {ConfirmedScope} from '../../../src/features/workspaces/types';
 import {isDeepLinkInScope, parseDeepLink} from '../../../src/infrastructure/deep-linking';
@@ -184,5 +185,10 @@ describe('Part 9 deep links', () => {
     expect(t).toEqual({kind: 'report', workspaceId: 'ws-2', reportId: 'r-9'});
     expect(t != null && isDeepLinkInScope(t, 'ws-1')).toBe(false);
     expect(parseDeepLink('https://evil.test/workspaces/ws-1/reports/r-1')).toBeNull();
+  });
+
+  it('subscribes home dashboard realtime refreshes to attendance and leave event prefixes', () => {
+    expect(HOME_REALTIME_PREFIXES).toContain('attendance.');
+    expect(HOME_REALTIME_PREFIXES).toContain('leave.');
   });
 });

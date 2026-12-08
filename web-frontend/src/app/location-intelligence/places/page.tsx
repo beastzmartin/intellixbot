@@ -11,11 +11,16 @@ import { useGoogleState } from '@/lib/location-intel/google-loader';
 import { DAY_SHORT, locationApi, Place } from '@/lib/location-intel/api';
 
 const KINDS: Array<[string, string]> = [
+  ['HEAD_OFFICE', 'Head office'],
   ['OFFICE', 'Office'],
   ['BRANCH', 'Branch'],
   ['WAREHOUSE', 'Warehouse'],
   ['CLIENT_SITE', 'Client site'],
   ['PROJECT_SITE', 'Project site'],
+  ['CONSTRUCTION_SITE', 'Construction site'],
+  ['SERVICE_LOCATION', 'Service location'],
+  ['RETAIL_OUTLET', 'Retail outlet'],
+  ['REMOTE_AUTHORIZED', 'Authorized remote zone'],
   ['OTHER', 'Other'],
 ];
 
@@ -24,6 +29,8 @@ interface Draft {
   version?: number;
   name: string;
   kind: string;
+  referenceCode: string;
+  status: string;
   address: string;
   googlePlaceId: string | null;
   shape: 'CIRCLE' | 'POLYGON';
@@ -46,6 +53,8 @@ interface Draft {
 const blank = (): Draft => ({
   name: '',
   kind: 'OFFICE',
+  referenceCode: '',
+  status: 'ACTIVE',
   address: '',
   googlePlaceId: null,
   shape: 'CIRCLE',
@@ -70,6 +79,8 @@ const fromPlace = (p: Place): Draft => ({
   version: p.version,
   name: p.name,
   kind: p.kind,
+  referenceCode: p.referenceCode ?? '',
+  status: p.status ?? 'ACTIVE',
   address: p.address ?? '',
   googlePlaceId: p.googlePlaceId ?? null,
   shape: p.shape,
@@ -119,6 +130,8 @@ export default function PlacesPage() {
     const body: Record<string, unknown> = {
       name: draft.name.trim(),
       kind: draft.kind,
+      referenceCode: draft.referenceCode.trim() || null,
+      status: draft.status,
       address: draft.address.trim() || null,
       googlePlaceId: draft.googlePlaceId,
       shape: draft.shape,
@@ -210,6 +223,18 @@ export default function PlacesPage() {
                 />
               </Field>
             )}
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Reference code">
+                <input value={draft.referenceCode} onChange={(e) => setDraft({ ...draft, referenceCode: e.target.value })} placeholder="e.g. HQ-BLR-01" className={cn(inputCls, 'w-full')} />
+              </Field>
+              <Field label="Site status">
+                <select value={draft.status} onChange={(e) => setDraft({ ...draft, status: e.target.value })} className={cn(inputCls, 'w-full')}>
+                  <option value="ACTIVE">Active</option>
+                  <option value="SCHEDULED">Scheduled</option>
+                  <option value="INACTIVE">Inactive</option>
+                </select>
+              </Field>
+            </div>
             <Field label="Address"><input value={draft.address} onChange={(e) => setDraft({ ...draft, address: e.target.value })} className={cn(inputCls, 'w-full')} /></Field>
             {draft.shape === 'CIRCLE' ? (
               <>

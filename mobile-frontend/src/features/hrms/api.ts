@@ -211,6 +211,8 @@ export const HrmsLeaveRequestSchema = z.object({
   durationMode: z.string().default('FULL_DAY'),
   startDate: z.string(),
   endDate: z.string(),
+  startTime: nstr,
+  endTime: nstr,
   totalDays: z.number(),
   sandwichDaysCount: z.number().default(0),
   reason: nstr,
@@ -219,6 +221,32 @@ export const HrmsLeaveRequestSchema = z.object({
   leaveTypeConfig: z.object({id: z.string(), code: z.string(), name: z.string()}).nullable().optional(),
 }).passthrough();
 export type HrmsLeaveRequestItem = z.infer<typeof HrmsLeaveRequestSchema>;
+
+export const HrmsHolidayItemSchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    date: z.string(),
+    isOptional: z.boolean().default(false),
+    isHalfDay: z.boolean().optional(),
+    description: nstr,
+  })
+  .passthrough();
+export type HrmsHolidayItem = z.infer<typeof HrmsHolidayItemSchema>;
+
+export const HrmsHolidayCalendarSchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    year: z.number(),
+    scopeType: z.string().optional(),
+    isDefault: z.boolean().optional(),
+    branch: z.object({id: z.string(), name: z.string()}).nullable().optional(),
+    department: z.object({id: z.string(), name: z.string()}).nullable().optional(),
+    holidays: z.array(HrmsHolidayItemSchema).default([]),
+  })
+  .passthrough();
+export type HrmsHolidayCalendar = z.infer<typeof HrmsHolidayCalendarSchema>;
 
 export const HrmsRosterSchema = z
   .object({
@@ -482,6 +510,19 @@ export function fetchHrmsSchedulingConflicts(
 
 export function fetchHrmsPolicies(scope: ConfirmedScope, signal?: AbortSignal): Promise<ApiResult<HrmsPolicy[]> | null> {
   return scopedRead(scope, apiPaths.workspaceHrmsPolicies(scope.workspaceId), z.array(HrmsPolicySchema), {signal});
+}
+
+export function fetchHrmsHolidayCalendars(
+  scope: ConfirmedScope,
+  year?: number,
+  signal?: AbortSignal,
+): Promise<ApiResult<HrmsHolidayCalendar[]> | null> {
+  return scopedRead(
+    scope,
+    apiPaths.workspaceHrmsHolidays(scope.workspaceId),
+    z.array(HrmsHolidayCalendarSchema),
+    year !== undefined ? {signal, query: {year: String(year)}} : {signal},
+  );
 }
 
 export function acknowledgeHrmsPolicy(scope: ConfirmedScope, policyId: string): Promise<ScopedWriteResult<unknown>> {
@@ -1150,6 +1191,53 @@ export const HrmsEmployeeAttendanceSummarySchema = z
       })
       .nullable()
       .optional(),
+    currentPeriodProjection: z
+      .object({
+        periodKey: z.string(),
+        lopDayBasis: z.string(),
+        payableDays: z.number(),
+        lopDays: z.number(),
+        lateDeductionDays: z.number().optional(),
+        closingStatus: z.string().optional(),
+        snapshotLocked: z.boolean().optional(),
+        overtimeBreakdown: z
+          .object({
+            approvedTotalMinutes: z.number().optional(),
+            weekdayMinutes: z.number().optional(),
+            weekendMinutes: z.number().optional(),
+            holidayMinutes: z.number().optional(),
+            nightMinutes: z.number().optional(),
+          })
+          .optional(),
+        allowances: z
+          .object({
+            totalAmount: z.number().optional(),
+          })
+          .passthrough()
+          .optional(),
+      })
+      .nullable()
+      .optional(),
+    compOffSummary: z
+      .object({
+        activeDays: z.number().default(0),
+        expiredUnprocessedDays: z.number().default(0),
+        nextExpiryDate: nstr,
+        nextExpiringDays: z.number().default(0),
+      })
+      .nullable()
+      .optional(),
+    taskUtilizationSummary: z
+      .object({
+        periodKey: z.string(),
+        taskTimeEnabled: z.boolean().default(false),
+        loggedTaskMinutes: z.number().default(0),
+        attendanceWorkMinutes: z.number().default(0),
+        utilizationPct: z.number().default(0),
+        payrollImpact: z.string().default('NONE'),
+      })
+      .nullable()
+      .optional(),
   })
   .passthrough();
 
@@ -1164,6 +1252,120 @@ export function fetchHrmsEmployeeAttendanceSummary(
     scope,
     apiPaths.workspaceHrmsEmployeeAttendanceSummary(scope.workspaceId, employeeId),
     HrmsEmployeeAttendanceSummarySchema,
+    {signal},
+  );
+}
+
+// ============================================================================
+// Part 10 — Leave Conflicts, Comp-Off FIFO Ledger & Advisory Task Utilization
+// ============================================================================
+
+export const HrmsLeaveConflictsResponseSchema = z
+  .object({
+    summary: z
+      .object({
+        total: z.number().default(0),
+        blockingCount: z.number().default(0),
+        warningCount: z.number().default(0),
+        openCount: z.number().default(0),
+        resolvedCount: z.number().default(0),
+      })
+      .optional(),
+    items: z.array(z.any()).default([]),
+  })
+  .passthrough();
+export type HrmsLeaveConflictsResponse = z.infer<typeof HrmsLeaveConflictsResponseSchema>;
+
+export const HrmsCompOffLedgerResponseSchema = z
+  .object({
+    summary: z
+      .object({
+        employeeCount: z.number().default(0),
+        totalActiveDays: z.number().default(0),
+        totalExpiringSoonDays: z.number().default(0),
+        totalExpiredUnprocessedDays: z.number().default(0),
+      })
+      .optional(),
+    employees: z.array(z.any()).default([]),
+  })
+  .passthrough();
+export type HrmsCompOffLedgerResponse = z.infer<typeof HrmsCompOffLedgerResponseSchema>;
+
+export const HrmsAttendanceTaskUtilizationSchema = z
+  .object({
+    tasksModuleSubscribed: z.boolean().default(false),
+    payrollImpact: z.string().default('NONE'),
+    advisoryNotice: nstr,
+    message: nstr,
+    summary: z
+      .object({
+        employeeCount: z.number().default(0),
+        attendedHours: z.number().default(0),
+        loggedTaskHours: z.number().default(0),
+        billableHours: z.number().default(0),
+        overallUtilizationPct: z.number().default(0),
+      })
+      .optional(),
+  })
+  .passthrough();
+export type HrmsAttendanceTaskUtilization = z.infer<typeof HrmsAttendanceTaskUtilizationSchema>;
+
+export function fetchHrmsLeaveConflicts(
+  scope: ConfirmedScope,
+  signal?: AbortSignal,
+): Promise<ApiResult<HrmsLeaveConflictsResponse> | null> {
+  return scopedRead(scope, apiPaths.workspaceHrmsLeaveConflicts(scope.workspaceId), HrmsLeaveConflictsResponseSchema, {
+    signal,
+  });
+}
+
+export function resolveHrmsLeaveConflict(
+  scope: ConfirmedScope,
+  body: {
+    employeeId: string;
+    dateKey: string;
+    conflictType: string;
+    leaveRequestId?: string;
+    attendanceRecordId?: string;
+    action: 'WAIVE_CONFLICT' | 'MARK_RESOLVED' | 'RECONCILE_RECORD';
+    note?: string;
+  },
+): Promise<ScopedWriteResult<unknown>> {
+  return scopedWrite(scope, apiPaths.workspaceHrmsLeaveConflictResolve(scope.workspaceId), z.any(), {
+    method: 'POST',
+    body,
+  });
+}
+
+export function fetchHrmsCompOffLedger(
+  scope: ConfirmedScope,
+  params?: {employeeId?: string; mineOnly?: boolean},
+  signal?: AbortSignal,
+): Promise<ApiResult<HrmsCompOffLedgerResponse> | null> {
+  const q = new URLSearchParams();
+  if (params?.employeeId) {
+    q.set('employeeId', params.employeeId);
+  }
+  if (params?.mineOnly) {
+    q.set('mineOnly', 'true');
+  }
+  const qs = q.toString();
+  return scopedRead(
+    scope,
+    `${apiPaths.workspaceHrmsCompOffLedger(scope.workspaceId)}${qs ? `?${qs}` : ''}`,
+    HrmsCompOffLedgerResponseSchema,
+    {signal},
+  );
+}
+
+export function fetchHrmsAttendanceUtilization(
+  scope: ConfirmedScope,
+  signal?: AbortSignal,
+): Promise<ApiResult<HrmsAttendanceTaskUtilization> | null> {
+  return scopedRead(
+    scope,
+    apiPaths.workspaceHrmsAnalyticsUtilization(scope.workspaceId),
+    HrmsAttendanceTaskUtilizationSchema,
     {signal},
   );
 }

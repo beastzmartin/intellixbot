@@ -9,7 +9,7 @@ import { EmployeeCodeTag, HrmsAccessBanner, HrmsPageHeader } from '@/components/
 import { Dialog } from '@/components/ui/Dialog';
 import { cn } from '@/lib/utils';
 
-type LeaveTab = 'dashboard' | 'requests' | 'calendar' | 'balances' | 'policies';
+type LeaveTab = 'dashboard' | 'requests' | 'calendar' | 'balances' | 'conflicts' | 'policies';
 
 export default function HrmsLeavePage() {
   const { activeWorkspaceId, hasPermission } = useWorkspace();
@@ -35,6 +35,25 @@ export default function HrmsLeavePage() {
   const [typeModalOpen, setTypeModalOpen] = useState(false);
   const [adjustModalOpen, setAdjustModalOpen] = useState(false);
   const [blackoutModalOpen, setBlackoutModalOpen] = useState(false);
+
+  // Part 10 Conflicts & Comp-Off FIFO Lots state
+  const [conflictsData, setConflictsData] = useState<any | null>(null);
+  const [conflictFilter, setConflictFilter] = useState({ status: 'ALL', severity: 'ALL' });
+  const [compOffData, setCompOffData] = useState<any | null>(null);
+  const [compOffModalOpen, setCompOffModalOpen] = useState(false);
+  const [compOffForm, setCompOffForm] = useState<{
+    employeeId: string;
+    action: 'CREDIT' | 'REVOKE' | 'EXPIRE';
+    days: number;
+    expiresAt: string;
+    reason: string;
+  }>({
+    employeeId: '',
+    action: 'CREDIT',
+    days: 1,
+    expiresAt: '',
+    reason: '',
+  });
 
   // Apply form state
   const [applyForm, setApplyForm] = useState({
@@ -97,7 +116,7 @@ export default function HrmsLeavePage() {
         setDashboard(null);
         return;
       }
-      const [dash, reqs, bals, ledg, lts, pols, blks, cal] = await Promise.all([
+      const [dash, reqs, bals, ledg, lts, pols, blks, cal, confs, compOff] = await Promise.all([
         hrmsApi.getLeaveDashboard(activeWorkspaceId),
         hrmsApi.listLeaveRequests(activeWorkspaceId, { status: statusFilter }),
         hrmsApi.listLeaveBalances(activeWorkspaceId),
@@ -106,6 +125,8 @@ export default function HrmsLeavePage() {
         hrmsApi.listLeavePolicies(activeWorkspaceId),
         hrmsApi.listBlackouts(activeWorkspaceId),
         hrmsApi.getLeaveCalendar(activeWorkspaceId),
+        hrmsApi.listLeaveConflicts(activeWorkspaceId).catch(() => null),
+        hrmsApi.getCompOffLedger(activeWorkspaceId).catch(() => null),
       ]);
       setDashboard(dash);
       setRequests(reqs);
@@ -115,6 +136,8 @@ export default function HrmsLeavePage() {
       setLeavePolicies(pols);
       setBlackouts(blks);
       setCalendar(cal);
+      setConflictsData(confs);
+      setCompOffData(compOff);
       if (!applyForm.leaveTypeId && lts.length > 0) {
         setApplyForm((f) => ({ ...f, leaveTypeId: lts[0].id }));
       }
@@ -246,6 +269,12 @@ export default function HrmsLeavePage() {
     ['requests', 'Leave requests'],
     ['calendar', 'Team calendar'],
     ['balances', 'Balances & ledger'],
+    [
+      'conflicts',
+      conflictsData?.summary?.openCount
+        ? `Attendance conflicts (${conflictsData.summary.openCount})`
+        : 'Attendance conflicts',
+    ],
     ['policies', 'Types, policies & blackouts'],
   ];
 
@@ -684,6 +713,310 @@ export default function HrmsLeavePage() {
                   </table>
                 </div>
               </section>
+
+              {/* Part 10 Comp-Off FIFO Lots & Expiry Section */}
+              <section className="rounded-xl border border-border bg-surface p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-medium text-foreground">Comp-Off FIFO Lots &amp; Expiry Sweep</h2>
+                    <p className="text-xs text-muted-foreground">
+                      Tracks per-credit expiration dates on earliest-expiring FIFO order with audit-logged sweeps.
+                    </p>
+                  </div>
+                  {canManage && (
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void (async () => {
+                            if (!activeWorkspaceId) return;
+                            try {
+                              const res = await hrmsApi.sweepCompOffExpiry(activeWorkspaceId, { dryRun: true });
+                              flash('success', `Dry-run: ${res.lotCount || 0} expired comp-off lot(s) (${res.totalExpiredDays || 0}d) pending sweep.`);
+                            } catch (e: any) {
+                              flash('error', e?.message || 'Dry-run sweep failed');
+                            }
+                          })()
+                        }
+                        className="h-8 rounded-lg border border-border bg-background px-3 text-xs font-medium text-foreground hover:bg-surface-hover"
+                      >
+                        Dry-run expiry
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void (async () => {
+                            if (!activeWorkspaceId) return;
+                            try {
+                              const res = await hrmsApi.sweepCompOffExpiry(activeWorkspaceId, { dryRun: false });
+                              flash('success', `Expired ${res.totalExpiredDays || 0}d across ${res.lotCount || 0} comp-off lot(s).`);
+                              await load();
+                            } catch (e: any) {
+                              flash('error', e?.message || 'Comp-off sweep failed');
+                            }
+                          })()
+                        }
+                        className="h-8 rounded-lg border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-hover"
+                      >
+                        Sweep expired comp-off
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCompOffForm({
+                            employeeId: balances[0]?.employeeId || dashboard.myEmployeeId || '',
+                            action: 'CREDIT',
+                            days: 1,
+                            expiresAt: '',
+                            reason: '',
+                          });
+                          setCompOffModalOpen(true);
+                        }}
+                        className="h-8 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary-hover"
+                      >
+                        Adjust comp-off
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {compOffData?.summary && (
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
+                    <div className="rounded-lg border border-border p-3">
+                      <p className="text-muted-foreground">Active comp-off</p>
+                      <p className="mt-1 font-mono text-base font-semibold tabular-nums">{compOffData.summary.totalActiveDays} d</p>
+                    </div>
+                    <div className="rounded-lg border border-border p-3">
+                      <p className="text-muted-foreground">Next expiring lots</p>
+                      <p className="mt-1 font-mono text-base font-semibold tabular-nums">{compOffData.summary.totalExpiringSoonDays} d</p>
+                    </div>
+                    <div className="rounded-lg border border-border p-3">
+                      <p className="text-muted-foreground">Expired pending sweep</p>
+                      <p className="mt-1 font-mono text-base font-semibold text-amber-600 dark:text-amber-400 tabular-nums">
+                        {compOffData.summary.totalExpiredUnprocessedDays} d
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-border p-3">
+                      <p className="text-muted-foreground">Employees with lots</p>
+                      <p className="mt-1 font-mono text-base font-semibold tabular-nums">{compOffData.summary.employeeCount}</p>
+                    </div>
+                  </div>
+                )}
+
+                {(compOffData?.employees || []).length > 0 && (
+                  <div role="region" aria-label="Comp-off FIFO lots by employee" tabIndex={0} className="overflow-x-auto">
+                    <table className="w-full border-collapse text-left text-xs">
+                      <thead className="border-b border-border text-muted-foreground">
+                        <tr>
+                          <th className="py-2 pr-4">Employee</th>
+                          <th className="py-2 pr-4 text-right">Active</th>
+                          <th className="py-2 pr-4 text-right">Next expiring</th>
+                          <th className="py-2 pr-4">Next expiry date</th>
+                          <th className="py-2">Active FIFO lots</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {compOffData.employees.map((item: any) => (
+                          <tr key={item.employee?.id || item.nextExpiryDate}>
+                            <td className="py-2 pr-4 font-medium text-foreground">
+                              {item.employee?.employeeCode} · {item.employee?.fullName}
+                            </td>
+                            <td className="py-2 pr-4 text-right font-mono tabular-nums">{item.activeDays} d</td>
+                            <td className="py-2 pr-4 text-right font-mono tabular-nums">{item.nextExpiringDays} d</td>
+                            <td className="py-2 pr-4 font-mono text-muted-foreground tabular-nums">{item.nextExpiryDate || '—'}</td>
+                            <td className="py-2">
+                              <div className="flex flex-wrap gap-1.5">
+                                {(item.lots || [])
+                                  .filter((l: any) => !l.expired && l.remainingDays > 0)
+                                  .slice(0, 4)
+                                  .map((l: any, idx: number) => (
+                                    <span key={idx} className="rounded border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                                      {l.remainingDays}d {l.expiresAt ? `→ ${l.expiresAt}` : '(no expiry)'}
+                                    </span>
+                                  ))}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+
+          {tab === 'conflicts' && (
+            <div className="space-y-5">
+              {conflictsData?.summary && (
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 text-xs">
+                  <div className="rounded-xl border border-border bg-surface p-4">
+                    <p className="text-muted-foreground">Total conflicts</p>
+                    <p className="mt-1 text-xl font-semibold tabular-nums">{conflictsData.summary.total}</p>
+                  </div>
+                  <div className="rounded-xl border border-border bg-surface p-4">
+                    <p className="text-muted-foreground">Blocking (open)</p>
+                    <p className="mt-1 text-xl font-semibold text-destructive tabular-nums">{conflictsData.summary.blockingCount}</p>
+                  </div>
+                  <div className="rounded-xl border border-border bg-surface p-4">
+                    <p className="text-muted-foreground">Warning (open)</p>
+                    <p className="mt-1 text-xl font-semibold text-amber-600 dark:text-amber-400 tabular-nums">{conflictsData.summary.warningCount}</p>
+                  </div>
+                  <div className="rounded-xl border border-border bg-surface p-4">
+                    <p className="text-muted-foreground">Open total</p>
+                    <p className="mt-1 text-xl font-semibold tabular-nums">{conflictsData.summary.openCount}</p>
+                  </div>
+                  <div className="rounded-xl border border-border bg-surface p-4">
+                    <p className="text-muted-foreground">Resolved / waived</p>
+                    <p className="mt-1 text-xl font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">{conflictsData.summary.resolvedCount}</p>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-surface p-4 text-xs">
+                <div className="flex items-center gap-2">
+                  <label htmlFor="cf-status" className="font-medium text-muted-foreground">Status</label>
+                  <select
+                    id="cf-status"
+                    value={conflictFilter.status}
+                    onChange={(e) => setConflictFilter((f) => ({ ...f, status: e.target.value }))}
+                    className="h-8 rounded-lg border border-border bg-background px-2.5 text-xs"
+                  >
+                    <option value="ALL">All</option>
+                    <option value="OPEN">Open</option>
+                    <option value="RESOLVED">Resolved</option>
+                    <option value="WAIVED">Waived</option>
+                  </select>
+                </div>
+                <div className="flex items-center gap-2">
+                  <label htmlFor="cf-sev" className="font-medium text-muted-foreground">Severity</label>
+                  <select
+                    id="cf-sev"
+                    value={conflictFilter.severity}
+                    onChange={(e) => setConflictFilter((f) => ({ ...f, severity: e.target.value }))}
+                    className="h-8 rounded-lg border border-border bg-background px-2.5 text-xs"
+                  >
+                    <option value="ALL">All</option>
+                    <option value="BLOCKING">Blocking</option>
+                    <option value="WARNING">Warning</option>
+                  </select>
+                </div>
+              </div>
+
+              <div role="region" aria-label="Leave and attendance conflicts table" tabIndex={0} className="overflow-x-auto rounded-xl border border-border bg-surface">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead className="border-b border-border bg-muted/40 text-muted-foreground">
+                    <tr>
+                      <th className="px-4 py-3 font-medium">Date</th>
+                      <th className="px-4 py-3 font-medium">Employee</th>
+                      <th className="px-4 py-3 font-medium">Conflict</th>
+                      <th className="px-4 py-3 font-medium">Severity</th>
+                      <th className="px-4 py-3 font-medium">Details</th>
+                      <th className="px-4 py-3 font-medium">Status</th>
+                      {(canApprove || canManage) && <th className="px-4 py-3 text-right font-medium">Resolve</th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {(conflictsData?.items || [])
+                      .filter((cf: any) => {
+                        if (conflictFilter.status !== 'ALL' && cf.resolutionStatus !== conflictFilter.status) return false;
+                        if (conflictFilter.severity !== 'ALL' && cf.severity !== conflictFilter.severity) return false;
+                        return true;
+                      })
+                      .map((cf: any) => (
+                        <tr key={cf.conflictKey || `${cf.employeeId}:${cf.dateKey}:${cf.conflictType}`}>
+                          <td className="px-4 py-3 font-mono tabular-nums">{cf.dateKey}</td>
+                          <td className="px-4 py-3 font-medium text-foreground">
+                            {cf.employee?.employeeCode} · {cf.employee?.fullName}
+                          </td>
+                          <td className="px-4 py-3 font-mono">{String(cf.conflictType || cf.code).replace(/_/g, ' ')}</td>
+                          <td className="px-4 py-3">
+                            <span
+                              className={cn(
+                                'rounded px-1.5 py-0.5 font-mono text-[10px] font-medium',
+                                cf.severity === 'BLOCKING'
+                                  ? 'bg-destructive/10 text-destructive'
+                                  : 'bg-amber-500/10 text-amber-700 dark:text-amber-400',
+                              )}
+                            >
+                              {cf.severity}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-muted-foreground">{cf.message || cf.summary || 'Overlap detected between leave and attendance.'}</td>
+                          <td className="px-4 py-3 font-mono">{cf.resolutionStatus}</td>
+                          {(canApprove || canManage) && (
+                            <td className="px-4 py-3 text-right">
+                              {cf.resolutionStatus === 'OPEN' ? (
+                                <div className="inline-flex flex-wrap justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void (async () => {
+                                        if (!activeWorkspaceId) return;
+                                        try {
+                                          await hrmsApi.resolveLeaveConflict(activeWorkspaceId, {
+                                            employeeId: cf.employeeId,
+                                            dateKey: cf.dateKey,
+                                            conflictType: cf.conflictType || cf.code,
+                                            leaveRequestId: cf.leaveRequestId,
+                                            attendanceRecordId: cf.attendanceRecordId,
+                                            action: 'RECONCILE_RECORD',
+                                          });
+                                          flash('success', `Reconciled attendance & leave on ${cf.dateKey}.`);
+                                          await load();
+                                        } catch (e: any) {
+                                          flash('error', e?.message || 'Unable to reconcile conflict');
+                                        }
+                                      })()
+                                    }
+                                    className="h-7 rounded border border-border px-2 text-[11px] font-medium hover:bg-surface-hover"
+                                  >
+                                    Reconcile
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void (async () => {
+                                        if (!activeWorkspaceId) return;
+                                        try {
+                                          await hrmsApi.resolveLeaveConflict(activeWorkspaceId, {
+                                            employeeId: cf.employeeId,
+                                            dateKey: cf.dateKey,
+                                            conflictType: cf.conflictType || cf.code,
+                                            leaveRequestId: cf.leaveRequestId,
+                                            attendanceRecordId: cf.attendanceRecordId,
+                                            action: 'WAIVE_CONFLICT',
+                                            note: 'Waived after HR manager verification',
+                                          });
+                                          flash('success', `Waived conflict on ${cf.dateKey}.`);
+                                          await load();
+                                        } catch (e: any) {
+                                          flash('error', e?.message || 'Unable to waive conflict');
+                                        }
+                                      })()
+                                    }
+                                    className="h-7 rounded border border-border px-2 text-[11px] text-muted-foreground hover:bg-surface-hover"
+                                  >
+                                    Waive
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="text-[11px] text-muted-foreground">Closed</span>
+                              )}
+                            </td>
+                          )}
+                        </tr>
+                      ))}
+                    {(conflictsData?.items || []).length === 0 && (
+                      <tr>
+                        <td colSpan={canApprove || canManage ? 7 : 6} className="px-4 py-8 text-center text-muted-foreground">
+                          No leave vs attendance overlap conflicts detected.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
@@ -1087,6 +1420,108 @@ export default function HrmsLeavePage() {
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setBlackoutModalOpen(false)} className="h-9 rounded-lg border border-border px-3 text-xs">Cancel</button>
             <button type="submit" className="h-9 rounded-lg bg-primary px-4 text-xs font-medium text-primary-foreground">Save blackout</button>
+          </div>
+        </form>
+      </Dialog>
+
+      {/* Comp-Off Ledger Adjustment Modal */}
+      <Dialog open={compOffModalOpen} onClose={() => setCompOffModalOpen(false)} title="Comp-Off FIFO Ledger Adjustment">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!activeWorkspaceId || !compOffForm.employeeId) return;
+            void (async () => {
+              try {
+                await hrmsApi.adjustCompOffLedger(activeWorkspaceId, {
+                  employeeId: compOffForm.employeeId,
+                  action: compOffForm.action,
+                  days: Number(compOffForm.days),
+                  expiresAt: compOffForm.expiresAt || undefined,
+                  reason: compOffForm.reason.trim(),
+                });
+                setCompOffModalOpen(false);
+                flash('success', `Comp-off ${compOffForm.action.toLowerCase()} applied to FIFO ledger.`);
+                await load();
+              } catch (err: any) {
+                flash('error', err?.message || 'Comp-off adjustment failed.');
+              }
+            })();
+          }}
+          className="space-y-4"
+        >
+          <div className="flex flex-col gap-1">
+            <label htmlFor="co-emp" className="text-xs font-medium text-foreground">Employee</label>
+            <select
+              id="co-emp"
+              required
+              value={compOffForm.employeeId}
+              onChange={(e) => setCompOffForm((f) => ({ ...f, employeeId: e.target.value }))}
+              className="h-10 rounded-lg border border-border bg-surface px-3 text-sm"
+            >
+              {Array.from(new Map(balances.map((b) => [b.employeeId, b.employee])).values()).map((emp: any) =>
+                emp ? (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.employeeCode} · {emp.fullName}
+                  </option>
+                ) : null,
+              )}
+            </select>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="flex flex-col gap-1">
+              <label htmlFor="co-act" className="text-xs font-medium text-foreground">Action</label>
+              <select
+                id="co-act"
+                value={compOffForm.action}
+                onChange={(e) => setCompOffForm((f) => ({ ...f, action: e.target.value as 'CREDIT' | 'REVOKE' | 'EXPIRE' }))}
+                className="h-10 rounded-lg border border-border bg-surface px-3 text-sm"
+              >
+                <option value="CREDIT">Credit FIFO lot</option>
+                <option value="REVOKE">Revoke days (FIFO)</option>
+                <option value="EXPIRE">Expire days (FIFO)</option>
+              </select>
+            </div>
+            <div className="flex flex-col gap-1">
+              <label htmlFor="co-days" className="text-xs font-medium text-foreground">Days</label>
+              <input
+                id="co-days"
+                type="number"
+                step="0.5"
+                min={0.25}
+                max={365}
+                required
+                value={compOffForm.days}
+                onChange={(e) => setCompOffForm((f) => ({ ...f, days: Number(e.target.value) }))}
+                className="h-10 rounded-lg border border-border bg-surface px-3 text-sm font-mono tabular-nums"
+              />
+            </div>
+          </div>
+          {compOffForm.action === 'CREDIT' && (
+            <div className="flex flex-col gap-1">
+              <label htmlFor="co-exp" className="text-xs font-medium text-foreground">Expires on (optional)</label>
+              <input
+                id="co-exp"
+                type="date"
+                value={compOffForm.expiresAt}
+                onChange={(e) => setCompOffForm((f) => ({ ...f, expiresAt: e.target.value }))}
+                className="h-10 rounded-lg border border-border bg-surface px-3 text-sm"
+              />
+            </div>
+          )}
+          <div className="flex flex-col gap-1">
+            <label htmlFor="co-rsn" className="text-xs font-medium text-foreground">Reason *</label>
+            <input
+              id="co-rsn"
+              required
+              minLength={3}
+              value={compOffForm.reason}
+              onChange={(e) => setCompOffForm((f) => ({ ...f, reason: e.target.value }))}
+              className="h-10 rounded-lg border border-border bg-surface px-3 text-sm"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setCompOffModalOpen(false)} className="h-9 rounded-lg border border-border px-3 text-xs">Cancel</button>
+            <button type="submit" className="h-9 rounded-lg bg-primary px-4 text-xs font-medium text-primary-foreground">Save comp-off action</button>
           </div>
         </form>
       </Dialog>

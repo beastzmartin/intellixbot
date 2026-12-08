@@ -46,6 +46,8 @@ import { HrmsExpensesBenefitsService } from '../services/hrms-expenses-benefits.
 import { HrmsPayrollPdfService } from '../services/hrms-payroll-pdf.service';
 import { HrmsPayrollRunsService } from '../services/hrms-payroll-runs.service';
 import { HrmsStatutoryService } from '../services/hrms-statutory.service';
+import { HrmsWorkforceIntegrationService } from '../services/hrms-workforce-integration.service';
+import { ReverseRetroAdjustmentDto, SalaryImpactPreviewDto } from '../dto/hrms-part10.dto';
 
 @ApiTags('HRMS Payroll & Compensation')
 @Controller('workspaces/:workspaceId/hrms/payroll')
@@ -58,6 +60,7 @@ export class HrmsPayrollController {
     private readonly expenses: HrmsExpensesBenefitsService,
     private readonly runs: HrmsPayrollRunsService,
     private readonly pdf: HrmsPayrollPdfService,
+    private readonly integration: HrmsWorkforceIntegrationService,
   ) {}
 
   private reqMeta(req: Request) {
@@ -417,6 +420,29 @@ export class HrmsPayrollController {
     return this.runs.reconcileAttendanceForRun(userId, workspaceId, runId, body);
   }
 
+  @Get('readiness')
+  @ApiOperation({ summary: 'Get unified Payroll & Monthly Attendance Closing Readiness checklist for a period' })
+  getPayrollReadiness(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query('periodKey') periodKey?: string,
+    @Query('departmentId') departmentId?: string,
+    @Query('branchId') branchId?: string,
+  ) {
+    return this.integration.getPayrollReadinessCenter(userId, workspaceId, { periodKey, departmentId, branchId });
+  }
+
+  @Post('salary-impact-preview')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Simulate attendance/LOP/overtime/allowance impact on employee payroll without mutating DB' })
+  previewSalaryImpact(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() dto: SalaryImpactPreviewDto,
+  ) {
+    return this.integration.previewSalaryImpact(userId, workspaceId, dto);
+  }
+
   @Get('retro-adjustments')
   @ApiOperation({ summary: 'List post-finalization attendance retro payroll adjustments' })
   listRetroAdjustments(
@@ -425,6 +451,16 @@ export class HrmsPayrollController {
     @Query('status') status?: string,
   ) {
     return this.runs.listRetroAdjustments(userId, workspaceId, status);
+  }
+
+  @Get('retro-adjustments/:adjustmentId/preview')
+  @ApiOperation({ summary: 'Preview exact compensation-based monetary valuation of a retro payroll adjustment' })
+  previewRetroAdjustment(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('adjustmentId') adjustmentId: string,
+  ) {
+    return this.runs.previewRetroAdjustmentValuation(userId, workspaceId, adjustmentId);
   }
 
   @Post('retro-adjustments/:adjustmentId/decide')
@@ -437,6 +473,18 @@ export class HrmsPayrollController {
     @Body() body: { decision: 'APPROVE' | 'REJECT'; note?: string },
   ) {
     return this.runs.decideRetroAdjustment(userId, workspaceId, adjustmentId, body.decision, body.note);
+  }
+
+  @Post('retro-adjustments/:adjustmentId/reverse')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Reverse a retro payroll adjustment with audit trail and counter-entry if already applied' })
+  reverseRetroAdjustment(
+    @CurrentUser('id') userId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Param('adjustmentId') adjustmentId: string,
+    @Body() dto: ReverseRetroAdjustmentDto,
+  ) {
+    return this.runs.reverseRetroAdjustment(userId, workspaceId, adjustmentId, dto.reason);
   }
 
   @Post('runs/:runId/finalize')

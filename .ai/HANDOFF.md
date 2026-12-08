@@ -1,3 +1,126 @@
+# AI Agent Handoff Brief — 2026-12-08 (Attendance 3.0 Part 14 Complete — Parts 08, 11 & 12 Intentionally Deferred)
+
+- **Delivered (`ATTENDANCE_V3_PART_14_REPORT.md`)**: Complete Attendance Super Admin & Platform Governance across `backend/`, `contracts/api/openapi.json`, `web-frontend/`, and `mobile-frontend/`.
+  - **SaaS Core & Governance APIs**: Extended `catalog.ts`, `platform-settings.service.ts` (`11` `attendance.platform.*` settings), `saas-seed.service.ts`, and `entitlements.service.ts` (auto-inherited sub-features, suspension gating, `WEB`/`MOBILE` channels, ceiling clamping, security floors); built `AttendanceGovernanceService` and `/platform/attendance/*` routes with PII-free workspace listing (`PERSONAL` excluded), partial override merge, and audited Safe Maintenance actions.
+  - **Server Enforcement & Clients**: Enforced caps/floors/channels across HR/HRMS services, synced OpenAPI + mobile types/300 permission keys, upgraded Web Super Admin (`Attendance Governance` + `WorkspaceDrawer`) + customer `/attendance/settings` + `/attendance`, and enforced mobile channel/batch/read-only governance gates.
+- **Verified Post-Final-Edit**:
+  - Backend: `nest build` exit `0`, `10/10` unit suites (`79/79` tests) PASS (`task-10033`), `prisma validate` valid, `2/2` live PostgreSQL 16 E2E suites (`7/7` tests) PASS (`task-10048`).
+  - Web: `tsc --noEmit` exit `0`, `246/246` unit tests (`48/48` suites) PASS, `next build` exit `0` (`task-9990`).
+  - Mobile: `check:api-drift` + `check:permissions-drift` (`300` keys) PASS, `tsc --noEmit` `0` errors, `eslint` `0` errors (`21` warnings), Jest `70` passed / `12` skipped (`1123` passed / `72` skipped tests), Vite build exit `0` (`task-9977`), Metro iOS (`4` assets) & Android (`6` assets) release bundles exit `0` (`task-9983`).
+- **Pre-Existing Baseline Issues Left Untouched**: `backend/test/unit/platform-loader-settings.spec.ts` (`ui.loader.*`) and `backend/test/e2e/modular-billing.e2e-spec.ts:186` (`27/32` passing due to `HRMS` module count).
+- **Safe Constraints**: Parts **08**, **11**, and **12** remain deferred; zero DB resets or data-loss operations; zero unauthorized Central Wallet charges (`DEC-215`); zero new npm dependencies.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-08 (Multi-PostgreSQL Phase 1 Complete; Routing Not Started)
+
+- **Delivered**: database registry + Super Admin → Infrastructure → Databases. Read `docs/database/MULTI_DATABASE_PLAN.md` first: it has the audit (215 services on one `PrismaService`, 58 raw-SQL files, transaction-scoped advisory locks only), what Phase 1 does, env vars, deploy steps and Phases 2–6.
+- **Not active**: workspace routing. Nothing sends tenant data to registered databases; `assignedWorkspaces` is always 0 by design.
+- **Owner actions pending**: set `DB_REGISTRY_ENCRYPTION_KEYS` on the server after deploying; supply a least-privilege Voroa role/password; decide whether to move the application database to Voroa (data move, needs approval).
+- **Uncommitted tree**: this work sits on top of a large set of pre-existing uncommitted changes on `feat/mobile-app` (Attendance 3.0 parts). `prisma format` realigned whitespace in `schema.prisma`; ignoring whitespace only the two new models were added.
+- **Local**: migration applied to `task_management_dev` and `task_management_studio_redesign_test` with `prisma migrate deploy` (no resets).
+
+---
+
+# AI Agent Handoff Brief — 2026-12-08 (Attendance 3.0 Part 13 Complete — Parts 08, 11 & 12 Intentionally Deferred)
+
+## Current State (Part 13 Verified)
+
+- **Active Milestone**: **Attendance 3.0 Part 13 (Advanced Native Mobile Attendance & Workforce Experience)** is **COMPLETE** and verified across `backend/`, `contracts/api/openapi.json`, and `mobile-frontend/`, documented in [`ATTENDANCE_V3_PART_13_REPORT.md`](../ATTENDANCE_V3_PART_13_REPORT.md).
+- **Deferred Scope**: **Part 08** (biometric hardware/RFID/NFC/kiosks), **Part 11** (Central Report Center), and **Part 12** (Automation Studio) remain deferred and untouched.
+- **Database Safety**: Local PostgreSQL 16 was started via `~/.atmp-postgres/start.sh` without modifying or resetting data; production VPS rules (`AGENTS.md` §4: commit + push to `origin` first, `prisma migrate deploy`, never reset volumes) remain strictly in force.
+- **What Changed in Part 13**:
+  - `backend/` + `contracts/api/openapi.json`: Additive `OfflineAttendanceEventDto` fields (`breakCategory`, `captureChallengeId`, `accessibilityFallback`, `accessibilityReason`) persisted on `BREAK_START` offline sync in `backend/src/modules/hr/services/attendance.service.ts`; `workspaceTimezone`, `policyMeta`, and `authorizedLocations` in `backend/src/modules/hr/services/attendance-policies.service.ts`; `tomorrowSchedule` and `openExceptionsCount` in `backend/src/modules/hr/services/attendance-command-center.service.ts`; regenerated `mobile-frontend/src/api/generated/openapi.ts`.
+  - `mobile-frontend/`: Added routes (`workspaceAttendanceCommandCenterFilters`, `workspaceAttendanceUnifiedApprovalWithdraw`, `workspaceAttendanceFieldVisitSupervisorVerify`, `workspaceAttendanceFieldTimeline`), `HrmsHolidayCalendarSchema` + `fetchHrmsHolidayCalendars`, server-anchored timer (`timer.ts`), fail-closed verification helper (`verification.ts`), offline outbox lifecycle + `SyncedReceipt` + server-timestamp-gated expiry (`useTodayAttendance.ts`, `outboxQueue.ts`, `syncEngine.ts`, `cacheStore.ts`), `i18n` (`src/i18n/index.ts`), `src/infrastructure/deep-linking/deepLinkParser.ts` + `src/features/notifications/logic.ts` updates, new `AttendancePolicyScreen.tsx` & `AttendanceRequestsScreen.tsx`, upgrades across Attendance, HRMS Leave/Shifts, Dashboard, Preferences, and Profile, plus 5 unit suites under `tests/unit/part13-attendance/`.
+- **Verified Post-Final-Edit Checks**:
+  - `backend/`: `prisma validate`, `tsc -p tsconfig.build.json --noEmit` (0 errors), `nest build`, `16/16` unit suites (`148/148` tests), `6/6` PG16 E2E suites (`30/30` tests).
+  - `mobile-frontend/`: `check:api-drift` OK, `check:permissions-drift` OK (`300/300`), `tsc --noEmit` (0 errors), `eslint` (0 errors), `npm test -- --runInBand` (`69` passed / `12` skipped of `81` suites, `1,120` passed / `72` skipped of `1,192` tests; `5/5` `part13-attendance` suites / `39/39` tests PASS), Vite web build (`999 modules`, `5.90s`, `0` errors), Metro `v0.81.5` iOS (`4` assets) & Android (`6` assets) bundles (`0` errors).
+- **Important Environment Boundary**: `mobile-frontend/android/` and `mobile-frontend/ios/` currently hold `NATIVE_CONFIG.md` specifications only (no Gradle/`.xcodeproj` targets), so physical device / native bridge runtime execution cannot be performed in this repo without wrapping native projects.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-08 (Attendance 3.0 Part 10 Complete — Part 08 Intentionally Deferred)
+
+## Current State (Part 10 Verified)
+- **Active Branch:** `feat/mobile-app` (PostgreSQL 16 running cleanly on `127.0.0.1:5432`; `67` migrations applied cleanly across test and `task_management_dev` DBs with zero resets).
+- **Delivered Scope:** Attendance 3.0 Part 10 (Advanced HRMS, Attendance, Leave & Payroll Deep Integration) is complete and verified across Backend + OpenAPI + Web + Mobile (`ATTENDANCE_V3_PART_10_REPORT.md`):
+  - **Domain & Schema:** `20270110000000_hrms_attendance_payroll_deep_integration` + `hrms-attendance-integration.domain.ts` (dynamic shift/standard-hour leave conversion, TZ night overlap, 4-bucket non-overlapping OT, FIFO Comp-Off lots, itemized allowances, unified LOP/late deductions, weighted readiness scoring, advisory task utilization `payrollImpact: 'NONE'`).
+  - **Services & Bugfixes:** `hrms-workforce-integration.service.ts` (readiness center, RBAC-gated salary simulator, conflict list/resolve via `hrmsAuditLog`, Comp-Off FIFO adjust, consistency scan/repair without mutating locked periods, advisory task utilization), `hrms-attendance-period.service.ts` (`lockPeriod` timestamp order + canonical sorted-key SHA-256 verification + targeted filter prepare), `hrms-payroll-runs.service.ts` (OT multipliers, `overtimePayWithCompOffAllowed`, itemized allowances, retro preview/reverse), `hrms-leave.service.ts` (`compOffEnabled` default on `COMPENSATORY`, `sweepExpiredCompOffLots`), `hrms-leave-lifecycle.helper.ts` (`cancelledAt`/`resolvedAt` & `idempotencyKey` guards on exit leave release), `GrantHolidayCompOffDto`, and `attendance-reconciliation.service.ts` (`resolvedTargetPeriod` anchored to latest `FINALIZED` non-reversed run instead of wall-clock clamp).
+  - **UI:** Web (`payroll/settings`, `payroll/runs`, `leave`, `employees/[employeeId]`, `me`, `analytics`, `attendance/operations`) and Mobile (`openapi.ts`, `HrmsEmployeeProfileScreen`, `HrmsSelfServiceScreen`, `HrmsLeaveScreen`, `HrmsAnalyticsScreen`).
+- **Latest Post-Final-Edit Test Counts:**
+  - Backend `tsc`/`build` (`task-8434`): `0` errors; Unit (`task-8434`): `15/15` suites, `136/136` tests PASS.
+  - PG16 E2E Batch A (`task-8441`): `7/7`, `31/31` PASS; Batch B (`task-8427`): `7/7`, `31/31` PASS (incl. `attendance-v3-part10-postgres.e2e-spec.ts` `4/4`) — **14/14 E2E suites, 62/62 PASS**.
+  - Web `npm test` (`task-8427`): `48/48`, `246/246` PASS; `tsc`/`next build` (`task-8382`, unchanged since): `115/115` pages, `0` errors.
+  - Mobile (`task-8373`, unchanged since): `check:permissions-drift` (`300/300`), `check:api-drift` OK, `tsc` (`0` errors), targeted `eslint` (`0` errors / `0` warnings), Jest `64 passed, 12 pre-skipped (76 total) | 1,081 passed, 72 skipped (1,153 total)`.
+- **Constraint Reminder:** Never reset PostgreSQL volumes/DBs (`AGENTS.md` §4); use `NODE_OPTIONS="--max-old-space-size=6144"` for backend builds/tests; Part 08 hardware stays deferred.
+
+---
+
+## Previous Handoff Snapshot — 2026-12-07 (Attendance 3.0 Part 09 Complete — Part 08 Intentionally Deferred)
+
+## State
+- **Attendance 3.0 Part 09 (Field Workforce & Location-Based Attendance Integration)** is complete and verified across `backend/`, `web-frontend/`, `mobile-frontend/`, and `contracts/api/openapi.json` (uncommitted on `feat/mobile-app` — commit by explicit path slices only; see [`ATTENDANCE_V3_PART_09_REPORT.md`](ATTENDANCE_V3_PART_09_REPORT.md), `DEC-292`–`DEC-294`, `.ai/KNOWN_ISSUES.md` §77). **Part 08 biometric/hardware/RFID/NFC/kiosks remain intentionally deferred.**
+- **Database**: Migration `20270109000000_field_workforce_location_attendance` (with `migration.down.sql`) restored truncated `backend/prisma/schema.prisma` blocks and added `FieldLocationAuthorization`, `FieldClientVisit`, and extended columns on `WorkspaceLocation`, `AttendanceRecord`, and `AttendanceSession`. All `66` migrations applied cleanly to `task_management_hierarchy_test`, `task_management_location_intel_test`, and `task_management_test`. Run `npx prisma migrate deploy` on `task_management_dev` before starting local dev servers.
+- **Verified (Post-Final Edit)**:
+  - **Backend**: `NODE_OPTIONS="--max-old-space-size=6144" tsc -p tsconfig.build.json --noEmit && npm run build && NODE_ENV=test npm run openapi:export` exit `0`; Unit **14/15 suites, 138/139 PASS** (only failure is pre-existing `hrms-part05-ecosystem.spec.ts:364` expecting `6` vs `8` HRMS capabilities); **PG16 E2E**: **14/14 suites, 74/74 tests PASS** (`6/6` Batch 1 `39/39` + `8/8` Batch 2 `35/35`, incl. `attendance-v3-part09-postgres` `6/6` in `34.602 s`, zero `badQueries`/`serverErrors`).
+  - **Web**: `tsc --noEmit` `0` errors; `node --test` **48/48 suites, 246/246 PASS (`0` failed, `0` skipped)**; `next build` (`14.2.35`) **122 routes / 115/115 static pages** (`/attendance/field` `14.8 kB / 158 kB`), `0` errors.
+  - **Mobile**: `check:permissions-drift` (`300/300` OK); `check:api-drift` OK; `tsc --noEmit` `0` errors; targeted ESLint `0` errors (`10` warnings on pre-existing lines); Jest **64 passed, 12 skipped (RN render suites); 1,081 passed, 72 skipped (`1,153` total)** (`10.644 s`), incl. `tests/unit/part9/attendance-leave.test.ts` (`21/21` PASS).
+- **Next**: Apply non-destructive `prisma migrate deploy` on `task_management_dev`, run manual signed-in Web `/attendance/field` & physical Mobile device QA (`ATT-V3-P9-002`), and await explicit owner instruction before commit/deploy or Part 08.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-07 (Attendance 3.0 Part 07 Complete)
+
+## State
+- **Attendance 3.0 Part 07 (Advanced Workforce Operations, Attendance Corrections & Approval Center)** is implemented and verified across `backend/`, `web-frontend/`, `mobile-frontend/`, and `contracts/api/openapi.json` on `feat/mobile-app` (**uncommitted locally**, not yet pushed or deployed to VPS; see [`ATTENDANCE_V3_PART_07_REPORT.md`](ATTENDANCE_V3_PART_07_REPORT.md), `DEC-286`–`DEC-291`, `.ai/KNOWN_ISSUES.md` §76).
+- **Database**: Additive migration `20270108000000_attendance_workforce_ops_approval_center` (rollback `backend/prisma/migrations/20270108000000_attendance_workforce_ops_approval_center/migration.down.sql`) extends `HrmsWorkforceRequest` with snapshots/evidence/disputes/SLA columns and adds `AttendanceImportBatch`, `AttendanceImportTemplate`, `AttendanceBulkOperationJob`, and `AttendanceAdjustmentEntry`. Verified `npx prisma validate`, `schema.prisma` (`10,928` lines), and `65` migrations up to date on both `task_management_hierarchy_test` and `task_management_location_intel_test` (`task-6009`). Run `cd backend && npx prisma migrate deploy` onto `task_management_dev` before booting local dev servers (`ATT-V3-P7-002`).
+- **Verified (Post-Final Code & Schema Edits)**:
+  - **Backend**: `prisma validate` & `prisma migrate status` (`65` migrations OK on both PG16 test DBs), `tsc --noEmit` `0`, `nest build` `0` (`task-6009`); Backend Unit Batch (`13` suites run, `task-6009`): **11 PASS, 2 pre-existing unrelated FAIL** (`107 passed, 2 failed, 109 total`; `attendance-operations.domain.spec.ts` **7/7 PASS**); PG16 E2E sequential (`task-5776`, `task-5881`, `task-5927`, `task-5952`): **13/13 Attendance/HRMS/Location/Prompt6 suites (`60/60` tests PASS)** (`part07` **5/5**, `part06` **3/3**, `part05` **3/3**, `part04` **6/6**, `part03` **4/4**, `part02` **6/6**, `part01` **3/3**, `attendance-workforce-v2` **5/5**, `attendance-platform-ecosystem` **4/4**, `hrms-attendance-deep-integration` **5/5**, `hrms-attendance-v2-deep-integration` **4/4**, `location-intelligence-postgres` **10/10**, `prompt6-teams-roles-approvals-postgres` **2/2**); `approvals.e2e-spec.ts` (`task-5972`): **52/54 PASS** (2 pre-existing `APPROVALS-2` failures).
+  - **Web**: `tsc --noEmit` `0` errors; `node --test` **47/47 suites, 244/244 PASS** (`0` failed, `0` skipped); Next.js `14.2.35` build (`121` route entries, `/attendance/operations` `14.6 kB` / `144 kB`) `0` errors (`task-6030`).
+  - **Mobile**: `tsc --noEmit` `0` errors; `check:permissions-drift` (`300/300` OK); `check:api-drift` OK; targeted ESLint `0` errors (`7` minor return-type warnings); Jest **64 passed, 12 skipped (`1,080` tests passed, `72` skipped)** (`task-6038`).
+- **Next**: Apply `prisma migrate deploy` on `task_management_dev`, run manual signed-in Web/Mobile walkthrough (`ATT-V3-P7-001`), commit & push approved Parts 04–07 slices, and deploy backend via `infrastructure/deploy/deploy-backend.sh` when authorized.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-07 (Attendance 3.0 Part 06 Complete)
+
+## State
+- **Attendance 3.0 Part 06 (Advanced Attendance Calendar, Employee Timeline & Attendance Matrix)** is implemented and verified across `backend/`, `web-frontend/`, `mobile-frontend/`, and `contracts/api/openapi.json` on `feat/mobile-app` (**uncommitted locally**, not yet pushed or deployed to VPS; see [`ATTENDANCE_V3_PART_06_REPORT.md`](ATTENDANCE_V3_PART_06_REPORT.md), `DEC-281`–`DEC-285`, `.ai/KNOWN_ISSUES.md` §75).
+- **Database**: Additive migration `20270107000000_attendance_calendar_matrix_indexes` (rollback `backend/prisma/rollbacks/20270107000000_attendance_calendar_matrix_indexes.down.sql`) adds 4 composite PostgreSQL range/filter indexes on `leave_requests`, `hrms_shift_roster_entries`, and `hrms_workforce_requests`. Verified `npx prisma validate` exit 0, `schema.prisma` (`10,779` lines), and `64` migrations up to date on both `task_management_hierarchy_test` (`task-5126`) and `task_management_location_intel_test` (`task-5182`). Run `cd backend && npx prisma migrate deploy` onto `task_management_dev` before booting local dev servers (`ATT-V3-P6-002`).
+- **Verified (Post-Final Code & Schema Edits)**:
+  - **Backend**: `prisma validate` & `prisma migrate status` (`64` migrations OK on both PG16 test DBs) exit 0; `tsc --noEmit` & `nest build` exit 0 (`task-5126`, `task-5145`); `export-openapi.ts` updated `contracts/api/openapi.json`; Backend Unit **14/14 suites, 127/127 PASS** (`task-5159`); PG16 E2E sequential (`task-5167`, `task-5182`): **11/11 Attendance/HRMS/Location suites (`53/53` tests PASS)** (Batch 1 Parts 01–06: **6/6 suites, 25/25 PASS**; Batch 2 `workforce-v2` `5/5`, `platform-ecosystem` `4/4`, `hrms-attendance-deep-integration` `5/5`, `hrms-attendance-v2-deep-integration` `4/4`, `location-intelligence-postgres` `10/10`: **5/5 suites, 28/28 PASS**).
+  - **Web**: `tsc --noEmit` exit 0; `node --test` **46/46 suites, 241/241 PASS**, `0` failed, `0` skipped; Next.js `14.2.35` build (`119` route entries) `0` errors (`task-5123`).
+  - **Mobile**: `generate:api` + `check:api-drift` OK; `check:permissions-drift` (`300/300` OK); targeted ESLint `0` errors (`3` warnings); `tsc --noEmit` 0 errors; Jest **64 suites passed, 12 skipped (`1,079` tests passed, `72` skipped)** (`task-5155`).
+- **Next**: Apply `prisma migrate deploy` on `task_management_dev`, run manual signed-in Web/Mobile walkthrough (`ATT-V3-P6-001`), commit & push approved Parts 04–06 slices, and deploy backend via `infrastructure/deploy/deploy-backend.sh` when authorized.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-07 (Attendance 3.0 Part 05 Complete)
+
+## State
+- **Attendance 3.0 Part 05 (Advanced Attendance Command Center & Live Workforce Dashboard)** is implemented and verified across `backend/`, `web-frontend/`, `mobile-frontend/`, and `contracts/api/openapi.json` on `feat/mobile-app` (**uncommitted locally**, not yet pushed or deployed to VPS; see [`ATTENDANCE_V3_PART_05_REPORT.md`](ATTENDANCE_V3_PART_05_REPORT.md), `DEC-276`–`DEC-280`, `.ai/KNOWN_ISSUES.md` §74).
+- **Database**: Additive migration `20270106000000_attendance_command_center_indexes` (rollback `backend/prisma/rollbacks/20270106000000_attendance_command_center_indexes.down.sql`) adds 8 composite indexes across `attendance_records`, `attendance_sessions`, `attendance_punch_events`, and `attendance_verification_reviews`. Restored truncated trailing automation models in `schema.prisma`, validated via `npx prisma validate`, regenerated Prisma Client `v5.22.0`, and verified `63` migrations up to date on `task_management_hierarchy_test` (`63` also deployed on `task_management_location_intel_test`). Run `npx prisma migrate deploy` on `task_management_dev` before booting local dev servers (`ATT-V3-P5-002`).
+- **Verified (Post-Final Code & Schema Edits)**:
+  - **Backend**: `prisma validate`, `prisma generate`, and `prisma migrate status` (`task_management_hierarchy_test`: `63` migrations up to date) exit 0 (`task-4604`, `task-4624`); `tsc --noEmit` & `nest build` exit 0 (`task-4610`); `export-openapi.ts` (`task-4520`) exported `contracts/api/openapi.json`; Backend Unit **10/10 suites, 99/99 PASS** (`task-4629`: `attendance-command-center.domain`, `attendance-verification.domain`, `attendance-calculator`, `attendance-policy.domain`, `attendance-v3-part01`, `realtime-notifications`, `part1-role-dashboard-navigation`, `part2-dashboards-engine`, `part3-dashboard-ecosystem`, `attendance-platform-integration`); PG16 E2E sequential (`task-4624`, `task-4629`, `task-4635`): **9/9 Attendance/HRMS suites (`40/40` tests PASS)** (`part05` `3/3`, `workforce-v2` `5/5`, `hrms-attendance-deep` `5/5`, `part04` `6/6`, `part03` `4/4`, `part02` `6/6`, `part01` `3/3`, `platform-ecosystem` `4/4`, `hrms-attendance-v2-deep` `4/4`) + `location-intelligence-postgres` **10/10 PASS** (**10/10 suites, 50/50 tests PASS**).
+  - **Web**: `tsc --noEmit` exit 0; `node --test` **45/45 suites, 237/237 PASS**, `0` failed, `0` skipped (`task-4542`); Next.js `14.2.35` build (`112/112` pages) exit 0 (`task-4554`).
+  - **Mobile**: `generate:api` + `check:api-drift` OK; `check:permissions-drift` (`300/300` OK); targeted ESLint `0` errors (`3` warnings); `tsc --noEmit` 0 errors; Jest **64 suites passed, 12 skipped (`1,078` tests passed, `72` skipped)** (`task-4609`).
+- **Next**: Apply `prisma migrate deploy` on `task_management_dev`, run manual signed-in Web/Mobile walkthrough (`ATT-V3-P5-001`), commit & push approved Parts 04–05 slices, and deploy backend via `infrastructure/deploy/deploy-backend.sh` when authorized.
+
+---
+
+# AI Agent Handoff Brief — 2026-12-07 (Attendance 3.0 Part 04 Complete)
+
+## State
+- **Attendance 3.0 Part 04 (Smart Attendance Verification, Device Trust & Anti-Fraud Engine)** is implemented and verified across `backend/`, `web-frontend/`, `mobile-frontend/`, and `contracts/api/openapi.json` on `feat/mobile-app` (**uncommitted locally**, not yet pushed or deployed to VPS; see [`ATTENDANCE_V3_PART_04_REPORT.md`](ATTENDANCE_V3_PART_04_REPORT.md), `DEC-270`–`DEC-275`, `.ai/KNOWN_ISSUES.md` §73).
+- **Database**: Additive migrations `20270104000000_attendance_verification_trust_risk` and `20270105000000_attendance_v3_part04_trust_expiry_history` (rollbacks in `backend/prisma/rollbacks/`) add `attendance_trusted_devices` (with `trust_expires_at`), `attendance_capture_challenges`, and `attendance_verification_reviews`, upgrade `attendance_qr_nonces` unique index to `(terminal_id, employee_id, nonce)`, and extend `attendance_records`, `attendance_sessions`, `attendance_punch_events`, and `stored_file_assets`. Applied cleanly onto `task_management_hierarchy_test` (`62` migrations) and `task_management_location_intel_test` (`62` migrations). Run `npx prisma migrate deploy` on `task_management_dev` before booting local dev servers (`ATT-V3-P4-002`).
+- **Verified (Post-Final Code Edits)**:
+  - **Backend**: `prisma validate` & `prisma generate` exit 0 (`task-3573`); `tsc --noEmit` & `nest build` exit 0 (`task-3657`); `openapi:export` updated `contracts/api/openapi.json`; Backend Unit **5/5 suites, 50/50 PASS** (`attendance-verification.domain`, `attendance-calculator`, `attendance-policy.domain`, `attendance-v3-part01`, `attendance-platform-integration`); PG16 E2E sequential (`task-3688`): **8/8 Attendance/HRMS suites (`37/37` tests PASS)** on `task_management_hierarchy_test` + `location-intelligence-postgres` **10/10 PASS** on `task_management_location_intel_test` (**9/9 suites, 47/47 PASS**).
+  - **Web**: `tsc --noEmit` exit 0; Next.js `14.2.35` build (`112/112` pages) exit 0; Vitest **44/44 suites, 234/234 PASS**, `0` failed, `0` skipped (`task-3664`).
+  - **Mobile**: `generate:api` + `check:api-drift` OK; `check:permissions-drift` (`300/300` OK); `tsc --noEmit` 0 errors; targeted ESLint `0` errors (`21` warnings); Jest **64 suites passed, 12 skipped (`1,076` tests passed, `72` skipped)** (`task-3676`).
+- **Next**: Apply `prisma migrate deploy` on `task_management_dev`, run manual signed-in Web/Mobile & hardware QA (`ATT-V3-P4-001`, `ATT-V3-P4-003`), commit & push approved slices, and deploy backend via `infrastructure/deploy/deploy-backend.sh` when requested.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-07 (Release: Automation Studio 2–8 + Attendance 3.0 01–03 deployed to VPS)
 
 ## State

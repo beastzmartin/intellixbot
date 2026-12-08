@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { Button } from '@/components/ui/Button';
 import { Notice } from '@/components/auth/AuthShell';
 import { day, fromMinor, label, limitText, money, num, toMinor, when } from '@/lib/admin/format';
@@ -13,7 +14,7 @@ type Dialog = null | 'assign' | 'trial' | 'overrides' | 'offline' | 'wallet' | '
 export function WorkspaceDrawer({ id, onClose }: { id: string; onClose: () => void }) {
   const me = useAdminAccess();
   const { data: w, error, loading, reload } = useAdmin<any>(`/workspaces/${id}`);
-  const [tab, setTab] = useState<'overview' | 'modules' | 'usage' | 'features' | 'billing' | 'activity'>('overview');
+  const [tab, setTab] = useState<'overview' | 'modules' | 'attendance' | 'usage' | 'features' | 'billing' | 'activity'>('overview');
   const [dialog, setDialog] = useState<Dialog>(null);
   const close = () => setDialog(null);
   const s = w?.subscription;
@@ -27,7 +28,7 @@ export function WorkspaceDrawer({ id, onClose }: { id: string; onClose: () => vo
         {w?.private && <Notice tone="info">Personal workspaces are private. Nothing inside them can be opened from here.</Notice>}
         {w && !w.private && (
           <>
-            <Tabs tabs={[['overview', 'Overview'], ['modules', 'Modules & seats'], ['usage', 'Usage'], ['features', 'Features'], ['billing', 'Billing'], ['activity', 'Activity']]} value={tab} onChange={setTab} />
+            <Tabs tabs={[['overview', 'Overview'], ['modules', 'Modules & seats'], ['attendance', 'Attendance'], ['usage', 'Usage'], ['features', 'Features'], ['billing', 'Billing'], ['activity', 'Activity']]} value={tab} onChange={setTab} />
             {tab === 'overview' && (
               <>
                 <Facts
@@ -74,6 +75,39 @@ export function WorkspaceDrawer({ id, onClose }: { id: string; onClose: () => vo
               </>
             )}
             {tab === 'modules' && <ModularAccount workspaceId={id} />}
+            {tab === 'attendance' && (
+              w.attendanceGovernance ? (
+                <div className="space-y-4">
+                  <Facts
+                    items={[
+                      ['Attendance status', w.attendanceGovernance.available ? 'Active' : label(w.attendanceGovernance.unavailableCode)],
+                      ['Access mode', w.attendanceGovernance.readOnly ? 'Read-only (preserved)' : 'Full'],
+                      ['Web / Mobile', `${w.attendanceGovernance.channels?.webEnabled ? 'Web On' : 'Web Off'} · ${w.attendanceGovernance.channels?.mobileEnabled ? 'Mobile On' : 'Mobile Off'}`],
+                      ['HRMS employees', num(w.attendanceGovernance.usage?.activeEmployees)],
+                      ['Policies / Shifts / Locations', `${num(w.attendanceGovernance.usage?.policiesCount)} / ${num(w.attendanceGovernance.usage?.shiftsCount)} / ${num(w.attendanceGovernance.usage?.locationsCount)}`],
+                      ['Trusted devices', num(w.attendanceGovernance.usage?.trustedDevicesCount)],
+                    ]}
+                  />
+                  {w.attendanceGovernance.unavailableReason && (
+                    <Notice tone="info">{w.attendanceGovernance.unavailableReason}</Notice>
+                  )}
+                  <div className="space-y-3">
+                    {(w.attendanceGovernance.limits || [])
+                      .filter((l: any) => l.used !== null)
+                      .map((l: any) => (
+                        <Meter key={l.key} name={l.label} used={l.used} limit={l.limit} />
+                      ))}
+                  </div>
+                  <div className="pt-1">
+                    <Link href="/super-admin/attendance" className="text-xs font-medium text-primary hover:underline">
+                      Open Attendance Governance console to edit overrides &amp; run safe maintenance →
+                    </Link>
+                  </div>
+                </div>
+              ) : (
+                <p className="py-6 text-center text-sm text-muted-foreground">Attendance governance summary unavailable.</p>
+              )
+            )}
             {tab === 'usage' && <div className="space-y-4">{Object.entries(w.usage as Record<string, { used: number; limit: number | null }>).map(([k, u]) => <Meter key={k} name={label(k.replace(/_max$/, ''))} used={u.used} limit={u.limit} />)}</div>}
             {tab === 'features' && (
               <PlainTable

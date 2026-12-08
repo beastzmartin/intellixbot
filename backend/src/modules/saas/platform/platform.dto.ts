@@ -244,6 +244,20 @@ export const ATTENDANCE_PLATFORM_METHODS = [
   'BIOMETRIC_WEBHOOK',
 ] as const;
 
+export const ATTENDANCE_DEVICE_TRUST_MODES = [
+  'OFF',
+  'OPTIONAL_REGISTER',
+  'REQUIRED_EXISTING',
+  'REQUIRE_APPROVAL',
+] as const;
+
+export const ATTENDANCE_MAINTENANCE_ACTIONS = [
+  'INVALIDATE_GOVERNANCE_CACHE',
+  'RECOMPUTE_ATTENDANCE_SUMMARIES',
+  'PURGE_EXPIRED_EVIDENCE',
+  'REPAIR_STALE_OUTBOX_MARKERS',
+] as const;
+
 export class UpdateAttendancePlatformDto extends ReasonDto {
   @ApiPropertyOptional() @IsOptional() @IsBoolean() @bool() enabled?: boolean;
   @ApiPropertyOptional({ isArray: true })
@@ -252,7 +266,76 @@ export class UpdateAttendancePlatformDto extends ReasonDto {
   @IsIn(ATTENDANCE_PLATFORM_METHODS, { each: true })
   allowedMethods?: string[];
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(720) defaultOfflineMaxHours?: number;
+  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(1000) maxOfflineBatchSize?: number;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() @bool() locationConsentRequired?: boolean;
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(3650) maxLocationRetentionDays?: number;
+  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(365) maxSelfieRetentionDays?: number;
+  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(64) @Max(10240) maxSelfieSizeKb?: number;
+  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(25) maxTrustedDevicesPerEmployee?: number;
+  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(500) maxPoliciesPerWorkspace?: number;
+  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(500) maxShiftsPerWorkspace?: number;
+  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(2000) maxLocationsPerWorkspace?: number;
+  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(5000) maxBulkOperationRecords?: number;
+  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(10000) maxImportRows?: number;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() @bool() enforceMockLocationBlock?: boolean;
+  @ApiPropertyOptional({ enum: ATTENDANCE_DEVICE_TRUST_MODES })
+  @IsOptional()
+  @IsIn(ATTENDANCE_DEVICE_TRUST_MODES)
+  minDeviceTrustMode?: 'OFF' | 'OPTIONAL_REGISTER' | 'REQUIRED_EXISTING' | 'REQUIRE_APPROVAL';
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() @bool() requireSelfieChallenge?: boolean;
+  @ApiPropertyOptional({ isArray: true })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  trustedProxyCidrs?: string[];
   @ApiPropertyOptional() @IsOptional() @IsIn(['INHERIT', 'READ_ONLY', 'BLOCKED']) expiredAccess?: 'INHERIT' | 'READ_ONLY' | 'BLOCKED';
 }
+
+export class AttendanceRestrictionsDto {
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() @bool() suspended?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(240) @trim() suspensionReason?: string | null;
+  @ApiPropertyOptional({ isArray: true })
+  @IsOptional()
+  @IsArray()
+  @IsIn(ATTENDANCE_PLATFORM_METHODS, { each: true })
+  disallowedMethods?: string[];
+  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(720) offlineMaxHours?: number | null;
+  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(1000) maxOfflineBatchSize?: number | null;
+  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(5000) maxBulkOperationRecords?: number | null;
+  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(10000) maxImportRows?: number | null;
+  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(3650) maxLocationRetentionDays?: number | null;
+  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(365) maxSelfieRetentionDays?: number | null;
+  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(25) maxTrustedDevicesPerEmployee?: number | null;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() @bool() forceMockLocationBlock?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() @bool() forceLocationConsentRequired?: boolean;
+  @ApiPropertyOptional({ enum: ATTENDANCE_DEVICE_TRUST_MODES })
+  @IsOptional()
+  @IsIn(ATTENDANCE_DEVICE_TRUST_MODES)
+  minDeviceTrustMode?: 'OFF' | 'OPTIONAL_REGISTER' | 'REQUIRED_EXISTING' | 'REQUIRE_APPROVAL' | null;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(400) @trim() notes?: string | null;
+}
+
+export class UpdateWorkspaceAttendanceGovernanceDto extends ReasonDto {
+  @ApiPropertyOptional({ isArray: true }) @IsOptional() @IsArray() @IsString({ each: true }) grant?: string[];
+  @ApiPropertyOptional({ isArray: true }) @IsOptional() @IsArray() @IsString({ each: true }) revoke?: string[];
+  @ApiPropertyOptional() @IsOptional() @IsObject() limits?: Record<string, number | null>;
+  @ApiPropertyOptional({ type: AttendanceRestrictionsDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AttendanceRestrictionsDto)
+  attendanceRestrictions?: AttendanceRestrictionsDto;
+}
+
+export class AttendanceWorkspaceMaintenanceDto extends ReasonDto {
+  @ApiProperty({ enum: ATTENDANCE_MAINTENANCE_ACTIONS })
+  @IsIn(ATTENDANCE_MAINTENANCE_ACTIONS)
+  action!: 'INVALIDATE_GOVERNANCE_CACHE' | 'RECOMPUTE_ATTENDANCE_SUMMARIES' | 'PURGE_EXPIRED_EVIDENCE' | 'REPAIR_STALE_OUTBOX_MARKERS';
+  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(90) lookbackDays?: number;
+}
+
+export class AttendanceWorkspacesQueryDto extends ListQuery {
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(40) billingMode?: string;
+  @ApiPropertyOptional() @IsOptional() @IsIn(['ALL', 'HEALTHY', 'ATTENTION', 'SUSPENDED', 'UNSUBSCRIBED']) health?: string;
+}
+
+export class AttendanceAuditQueryDto extends ListQuery {}
