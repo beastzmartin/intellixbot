@@ -1,8 +1,8 @@
 # Prioritized Next Steps Queue
 
 ## Automation Studio
-1. Owner review of Part 1 (Quick Rules) on the branch; deploying needs owner approval (backend migration + web).
-2. Part 2 is done (DEC-302). Next: owner review; deploy (backend migrations 20270111/20270112 + web) needs owner approval; IntellixAPI bridge contract for CRM, WhatsApp inbox and commerce; first live registry contributor; WhatsApp session messages and media.
+1. Parts 1–2 are deployed (2026-12-08, `a7ae65e`). Next: try a real rule on production with a workspace's own email/WhatsApp connection; set plan limits per plan in Super Admin if wanted.
+2. IntellixAPI bridge contract for CRM, WhatsApp inbox and commerce; first live registry contributor; WhatsApp session messages and media.
 
 ## After the Automations removal (DEC-300)
 1. Confirm on production that `/automations` is gone, dashboards load, approvals save, Attendance and HRMS sweeps run.

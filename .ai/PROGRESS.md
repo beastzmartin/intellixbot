@@ -1,12 +1,12 @@
 # Project Milestone Progress & Verification Record
 
 ## Automation Studio Part 2 (2026-12-08, DEC-302)
-- **Status**: **COMPLETED locally, not deployed**. Report `docs/architecture/AUTOMATION_STUDIO_PART_02_REPORT.md` §2.
+- **Status**: **COMPLETED, deployed 2026-12-08** (backend `a7ae65e` on the VPS, migrations applied after backup; web promoted on Vercel). Report `docs/architecture/AUTOMATION_STUDIO_PART_02_REPORT.md` §2.
 - **Verification**: backend tsc 0; ESLint 0 on `modules/automations`; backend unit 69/70 suites (746/747; only pre-existing QR-005 fails); web tsc 0, tests 213/213, build ok; mobile tsc 0, part8 91/91, permissions 306 match; Part 2 API scenarios 36/36 + revoked sender 1/1; browser checks incl. 375 px and Super Admin policy round trip (audited).
 - **Not run**: PostgreSQL e2e suites; real WhatsApp send or Meta receipts; API-level quota exhaustion.
 
 ## Automation Studio Part 1 — Quick Rules (2026-12-07, DEC-301)
-- **Status**: **COMPLETED locally, not deployed** (brief: do not deploy). Handoff `docs/architecture/AUTOMATION_STUDIO_PART_01_HANDOFF.md` §8 has every check.
+- **Status**: **COMPLETED, deployed 2026-12-08** with Part 2 (owner approved). Handoff `docs/architecture/AUTOMATION_STUDIO_PART_01_HANDOFF.md` §8 has every check.
 - **Verification**: backend tsc 0; backend unit 68/69 suites (685/686; only pre-existing QR-005 fails); web tsc 0, tests 211/211, next build ok; mobile tsc 0, part8 77/77, permissions 306 match; API scenarios 20/20 on the local stack; browser Tests A, B, F on the built web app (desktop, 768, 375).
 - **Not run**: PostgreSQL e2e suites; WhatsApp, email, webhooks (Part 2).
 
