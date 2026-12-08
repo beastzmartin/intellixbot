@@ -1,3 +1,10 @@
+## 82. Release merge @ `8e79f16` (2026-12-08)
+
+- **DEPLOY-MPG-001** (`OPEN` — owner): `DB_REGISTRY_ENCRYPTION_KEYS` not set on the VPS; database registry credential storage disabled until set.
+- **ATT-P14-001** (`RESOLVED`): `platform-loader-settings.spec.ts` failed because the Attendance edit to `operations.service.ts` had deleted the `ui.loader.*` validation; restored in the merge. `multi-workspace-rbac-hr.spec.ts` fixture now carries employee ids (scope is by employee id).
+- **DOC-001** (`INFO`): `.ai/DECISIONS.md` still reuses some DEC numbers from older parallel branches (pre-existing on both parents); only the 5A and P14 collisions were renumbered.
+- **TEST-001** (`OPEN`): PG16 E2E suites not re-run after the merge.
+
 ## 81. Attendance 3.0 Part 14 — Super Admin & Platform Governance (2026-12-08)
 
 - **ATT-P14-001** (`OPEN` — pre-existing baseline tests outside Part 14): `backend/test/unit/platform-loader-settings.spec.ts` fails on pre-existing `ui.loader.*` key expectations, and `backend/test/e2e/modular-billing.e2e-spec.ts:186` fails (`27/32`) expecting `['TASK_MANAGEMENT', 'ATTENDANCE_MANAGEMENT']` instead of the `3` seeded modules (`+ 'HRMS'`). Left untouched per Part 14 scope containment.
@@ -285,8 +292,6 @@
 - **LI-008** Battery level is not reported by the app (no battery API without a native module); fields exist and the UI shows "Not reported".
 - **LI-009** Super Admin page not walked through in the browser (needs a platform admin grant); its API is exercised only for "normal users are refused".
 - **LI-010** Part 01's saved-location search calls the public `nominatim.openstreetmap.org` directly from the browser (pre-existing); the platform geocoding setting here does not cover it yet.
-
-
 
 ## 50. HRMS Part 02 Workforce Management (2026-12-05)
 - **Live HTTP/PG E2E & Interactive Walkthrough Deferred**: Part 02 workforce unit tests (25/25 backend, 198/198 web, 3/3 mobile), typechecks, OpenAPI export, and mobile drift checks are verified; live authenticated browser/mobile walkthroughs and HTTP-level PG integration tests for the new workforce endpoints have not yet been executed against running servers.

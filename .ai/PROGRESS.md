@@ -1,5 +1,10 @@
 # Project Milestone Progress & Verification Record
 
+## Release: all branches merged and deployed @ `8e79f16` (2026-12-08)
+
+- **Status**: `DEPLOYED` — backend (VPS, 8 new migrations, healthy) and web (Vercel production from `main`).
+- **Verification**: backend unit 78/78 suites (830 tests), `tsc` + `nest build` OK; web 229/229 + `next build` OK; mobile 64 suites / 1094 tests + drift checks OK; migration order rehearsed on a scratch DB. PG16 E2E not re-run post-merge.
+
 ## Attendance 3.0 Part 14 — Super Admin & Platform Governance (2026-12-08)
 
 - **Status**: `COMPLETE` (`backend/` SaaS Core, `/platform/attendance/*` APIs, HR/HRMS enforcement + `contracts/api/openapi.json` + `web-frontend/` Super Admin Governance console & customer settings/command center + `mobile-frontend/` governance parity + full verification + `ATTENDANCE_V3_PART_14_REPORT.md`).

@@ -1,3 +1,14 @@
+# AI Agent Handoff Brief — 2026-12-08 (All branches merged into `main`; backend + web deployed @ `8e79f16`)
+
+- **Branches**: every feature branch is now in one line. `main` = `feat/mobile-app` = `8e79f16` on GitHub (merged: Attendance 3.0 Parts 04–07, 09, 10, 13, 14 + HRMS payroll integration `b16f2d8`; origin's Quick Rules / Automation Part 2 / Multi-DB Phase 1; `feat/ai-phase` `69a0ce3`; `feat/notifications-5a` `a44c063`; `feat/automation-studio-redesign` docs). Old worktree branches are fully merged and can be removed.
+- **Merge decisions**: the old Automation Studio stays removed (owner decision, `7dc362d`), so the Attendance/HRMS capability registrations into the deleted registry were dropped; all attendance logic kept. Prisma schema = origin models + 9 new Attendance/field models. 5A's duplicate `markUnknownOutcome` dropped in favour of main's (wallet hold + admin resolve). Restored the `ui.loader.*` validation the Attendance edit had deleted. DEC renumbering: 5A → `DEC-314`–`318`, Attendance P14's duplicate `DEC-310` → `DEC-319` (`DEC-320` records this merge).
+- **Verified before push**: `prisma validate`; migrations rehearsed in VPS order (origin set, then 20270104–20270110) on a scratch DB; backend `tsc` 0 errors, unit **78/78 suites, 830 tests**, `nest build` OK; web `tsc` 0 errors, **229/229** tests, `next build` OK; mobile `tsc` 0 errors, api-drift + permissions-drift (306) OK, jest **64 passed / 12 skipped suites, 1094 tests**. PG16 E2E suites were not re-run after the merge.
+- **Deployed**: VPS backend `feat/mobile-app@8e79f16` (backup `pre-deploy-20261208T163117Z.sql.gz`; migrations 20270104–20270110 + 20270113 applied; healthy). Web: Vercel production built `8e79f16` from `main`; `intellixbot-web.vercel.app` serves it (new `/attendance/operations|field|calendar` pages 200; `/api/v1` proxy reaches the new backend).
+- **Owner action**: `DB_REGISTRY_ENCRYPTION_KEYS` is still unset in `/opt/intellixbot/backend.env` (the agent was not permitted to edit server secrets). The app runs; only saving credentials on Super Admin → Infrastructure → Databases is disabled until it is set (`k1:` + `openssl rand -base64 32`, then `docker compose -f compose.prod.yaml up -d backend`).
+- **Mobile**: no hosted build (native projects are specs only); code is merged.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-08 (Attendance 3.0 Part 14 Complete — Parts 08, 11 & 12 Intentionally Deferred)
 
 - **Delivered (`ATTENDANCE_V3_PART_14_REPORT.md`)**: Complete Attendance Super Admin & Platform Governance across `backend/`, `contracts/api/openapi.json`, `web-frontend/`, and `mobile-frontend/`.

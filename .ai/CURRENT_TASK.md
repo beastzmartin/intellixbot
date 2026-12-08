@@ -1,5 +1,10 @@
 # Active Task Specification
 
+## Completed (2026-12-08): Merge all branches, push, deploy backend + web
+
+- **Status**: `COMPLETE` — `main` = `feat/mobile-app` = `8e79f16`; VPS backend and Vercel production both on `8e79f16`. See `.ai/HANDOFF.md` top entry for merge decisions and verification.
+- **Open**: owner to set `DB_REGISTRY_ENCRYPTION_KEYS` on the server (`DEPLOY-MPG-001`).
+
 ## Completed (2026-12-08): Attendance 3.0 Part 14 — Super Admin & Platform Governance (`backend/` + `web-frontend/` + `mobile-frontend/`)
 
 - **Status**: `COMPLETE` (`ATTENDANCE_V3_PART_14_REPORT.md`).

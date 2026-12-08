@@ -6,6 +6,12 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Changed — Release: all branches merged into `main`, backend + web deployed (2026-12-08)
+
+- Merged Attendance 3.0 Parts 04–07, 09, 10, 13, 14, HRMS payroll integration, Quick Rules / Automation Part 2, Multi-PostgreSQL Phase 1, AI feature switches (`feat/ai-phase`) and Notifications Part 5A into `main` (`8e79f16`).
+- Restored platform loading-screen setting validation; regenerated OpenAPI contract and mobile API types.
+- Deployed backend to the VPS (migrations 20270104–20270110, 20270113) and web to Vercel production.
+
 ### Added — Attendance 3.0 Part 14: Super Admin & Platform Governance (2026-12-08)
 
 - Extended SaaS `catalog.ts`, `platform-settings.service.ts` (`11` `attendance.platform.*` keys), `saas-seed.service.ts`, and `entitlements.service.ts` with granular Attendance sub-features (`attendance_policies`, `attendance_shifts`, `attendance_calendar`, `attendance_manual`, `attendance_bulk_import`, `attendance_field`), capacity caps (`policies`, `shifts`, `locations`, `trustedDevicesPerEmployee`, `bulkRecords`, `importRows`, `selfieSizeKb`), `WEB`/`MOBILE` channel controls, suspension enforcement, and non-overridable security/privacy floors without creating duplicate billing or admin engines (`DEC-308`, `DEC-309`).

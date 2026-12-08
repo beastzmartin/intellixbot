@@ -1,5 +1,11 @@
 # Prioritized Next Steps Queue
 
+## After the 2026-12-08 release (`8e79f16`)
+
+1. **P0 — Owner**: set `DB_REGISTRY_ENCRYPTION_KEYS` in `/opt/intellixbot/backend.env` and recreate the backend (Databases page credential storage is disabled until then).
+2. **P1** — Re-run the PG16 E2E suites (attendance-v3 parts, notifications, approvals) on the merged tree.
+3. **P2** — Remove the fully merged worktrees/branches (`tms-*` folders) once the owner agrees.
+
 ## Attendance 3.0 Follow-Ups (2026-12-08)
 
 1. **P1 — Pre-Existing Modular Billing E2E Alignment**: Update `backend/test/e2e/modular-billing.e2e-spec.ts:186` (expects 2 modules instead of 3 seeded modules including `HRMS`) and confirm `platform-loader-settings.spec.ts` status in a dedicated cleanup commit outside Part 14.
