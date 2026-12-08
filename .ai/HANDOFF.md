@@ -1,3 +1,15 @@
+# AI Agent Handoff Brief — 2026-12-09 (Backend in PRODUCTION mode @ `fefbc7c`)
+
+- **Live**: VPS backend `feat/mobile-app@fefbc7c`, `NODE_ENV=production`, `DEFAULT_TEST_OTP` removed, `PLATFORM_ADMIN_MFA_OPTIONAL=false`, `OTP_HASH_SECRET` rotated, OTP limits 5/h + 15/day per phone and 200/h per IP (web traffic arrives via a few Vercel egress IPs with `TRUST_PROXY=1`, so a lower per-IP cap would block real users), `localhost` removed from CORS. Env backup: `/opt/intellixbot/backend.env.bak-preprod-*`.
+- **OTP**: owner configured WhatsApp (IntellixAPI accepts sends) and Hostinger SMTP (email-otp/send 200 after fixing the From address; earlier 553 "Sender address rejected"). Both login channels + Google + password show on `/auth/providers`.
+- **Platform settings** (audited): OTP resend 60 s (was 15 s), passwords min 10 with uppercase + number, max 10 sessions per account.
+- **Owner action**: the platform owner has **no MFA** — Super Admin now shows "Set up two-factor authentication" (`/account?tab=mfa`) until an authenticator app is added. Logins to workspaces are unaffected.
+- **Bug fixed**: Attendance governance/entitlements selected a non-existent `LocationWorkspaceConfig.trackingEnabled` (now `enabled`).
+- **E2E (targeted, `tms_merge_e2e_test`)**: Attendance Parts 01–07, 09, 10, 14, HRMS deep integrations, HRMS ecosystem, auth, multi-login, workforce v2, platform ecosystem all PASS. Remaining: `saas-platform` 1 test (GRANDFATHERED workspaces now get the 3-free-member allowance from 5358e83 — business decision, no live workspace on that plan), `modular-billing` (beforeAll TRUNCATE times out on this machine), `cross-tenant-security` (hand-built module list outdated since earlier AI/integrations commits; needs rewrite onto AppModule).
+- **Still pending**: Voroa move (`.private/VOROA.env` empty); seller details + payment method in Super Admin → Billing.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-09 (Admin "log in as", billing catalog live @ `3ca105a`)
 
 - **Deployed** backend `feat/mobile-app@3ca105a` (backup `pre-deploy-20261208T185601Z.sql.gz`, migration `20270114000000_platform_impersonation`) and web (Vercel from `main`). `DB_REGISTRY_ENCRYPTION_KEYS` is now set on the server (backup `backend.env.bak-dbregistry`).

@@ -1,4 +1,15 @@
+## 83. Go-live follow-ups (2026-12-09)
+
+- **PROD-001** (`OPEN` — owner): platform owner has no MFA; production requires it for Super Admin. Set up an authenticator app at `/account?tab=mfa`.
+- **PROD-002** (`OPEN`): per-IP OTP limit raised to 200/h because web requests reach the API from shared Vercel egress IPs (`TRUST_PROXY=1`). Proper fix: forward the real client IP from the Next.js proxy and trust exactly that hop.
+- **BILL-001** (`OPEN` — decision): GRANDFATHERED plans have no member cap, so the platform free-member allowance (3) applies; `saas-platform.e2e-spec.ts:307` expects unlimited. Decide which rule wins.
+- **TEST-002** (`OPEN`): `cross-tenant-security.e2e-spec.ts` builds an outdated module list (missing SaasCore, AI engine, …); rewrite onto `AppModule` like the other PG suites.
+- **TEST-003** (`OPEN`): `modular-billing.e2e-spec.ts` beforeAll TRUNCATE of every table exceeds 180 s on the 8 GB dev machine.
+- **ATT-FIX-001** (`RESOLVED`): `LocationWorkspaceConfig.trackingEnabled` → `enabled` in entitlements and attendance governance.
+
 ## 82. Release merge @ `8e79f16` (2026-12-08)
+
+
 
 - **DEPLOY-MPG-001** (`OPEN` — owner): `DB_REGISTRY_ENCRYPTION_KEYS` not set on the VPS; database registry credential storage disabled until set.
 - **ATT-P14-001** (`RESOLVED`): `platform-loader-settings.spec.ts` failed because the Attendance edit to `operations.service.ts` had deleted the `ui.loader.*` validation; restored in the merge. `multi-workspace-rbac-hr.spec.ts` fixture now carries employee ids (scope is by employee id).

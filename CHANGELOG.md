@@ -6,6 +6,15 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Changed — Production go-live (2026-12-09)
+
+- Backend runs in production mode: no test OTP, mandatory admin MFA, rotated OTP secret, real OTP rate limits, stricter CORS; WhatsApp and email OTP both live.
+- Production password/session policy: 60 s OTP resend, passwords need uppercase + number, max 10 sessions per account.
+
+### Fixed
+
+- Attendance governance and entitlement summaries now read location tracking from the correct field.
+
 ### Added — Admin "log in as user", billing catalog (2026-12-09)
 
 - Super Admin can sign in as a user for 5–120 minutes with a reason; the user is emailed, everything is audited, credentials/payments/admin console stay locked, and a red banner offers Exit back to the admin session.

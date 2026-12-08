@@ -1,5 +1,13 @@
 # Prioritized Next Steps Queue
 
+## After go-live (2026-12-09)
+
+1. **Owner**: add an authenticator app for Super Admin (`/account?tab=mfa`).
+2. **Owner**: Voroa URL in `.private/VOROA.env` → move the live DB.
+3. **Owner**: seller details + payment method in Super Admin → Billing.
+4. Forward the real client IP through the Next.js `/api/v1` proxy, then lower the per-IP OTP limit (PROD-002).
+5. Rewrite `cross-tenant-security` E2E onto `AppModule`; decide BILL-001.
+
 ## Owner inputs pending (2026-12-09)
 
 1. **SMTP** in Super Admin → Integrations → Transactional Email → then email OTP on, WhatsApp off, phone-verification requirement off; later production mode.
