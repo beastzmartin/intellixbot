@@ -69,7 +69,7 @@
 - **STUDIO-UI-008**: creating an automation requires the first definition to pass the server's configure check (missing required fields are shown on the step); there is no server-side empty draft.
 
 ## 72. Release 2026-12-07 (VPS deploy of 20151ae)
-- **DEPLOY-WEB-001** (`DEPLOYMENT`): Public web alias `intellixbot-web.vercel.app` still serves a build from ~2026-12-06 (response `age` ≈ 20 h); the new build exists only on the SSO-protected branch alias. Promote in Vercel (needs owner login). Still open after `3ba0340` (Automation Studio editor) built on 2026-12-07: alias verified serving the old `/automations/new` chunk.
+- ~~**DEPLOY-WEB-001**~~ (`DEPLOYMENT`): **RESOLVED 2026-12-08**: the `a7ae65e` build was promoted to production; `intellixbot-web.vercel.app` serves it and its API address matches the current tunnel.
 - **DEPLOY-5A-001** (`MERGE`): `feat/notifications-5a` (`a44c063`) is not in the release; it edits automation files rewritten by Parts 5–8 and reuses `DEC-246`–`DEC-250`.
 
 ## 71. Attendance 3.0 Part 03 — Advanced Shift, Roster & Workforce Scheduling Engine (2026-12-07)

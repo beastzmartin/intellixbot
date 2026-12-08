@@ -119,6 +119,13 @@
   - **Mobile**: `generate:api` + `check:api-drift` OK; `check:permissions-drift` (`300/300` OK); `tsc --noEmit` 0 errors; targeted ESLint `0` errors (`21` warnings); Jest **64 suites passed, 12 skipped (`1,076` tests passed, `72` skipped)** (`task-3676`).
 - **Next**: Apply `prisma migrate deploy` on `task_management_dev`, run manual signed-in Web/Mobile & hardware QA (`ATT-V3-P4-001`, `ATT-V3-P4-003`), commit & push approved slices, and deploy backend via `infrastructure/deploy/deploy-backend.sh` when requested.
 - **Migration**: `20270113000000_database_registry` (additive; runs after the Automation Studio migrations).
+# AI Agent Handoff Brief — 2026-12-08 (Automation Studio Parts 1–2 deployed)
+
+## State
+- Owner approved deploying Parts 1 and 2. Backend `feat/automation-studio-redesign@a7ae65e` is live on the VPS (health 200). Pre-deploy backup `/opt/intellixbot/backups/pre-deploy-20261208T053058Z.sql.gz`; migrations `20270111000000_automation_quick_rules` and `20270112000000_automation_studio_part2` applied.
+- `origin/feat/mobile-app` was fast-forwarded to `a7ae65e` (it only gained Parts 1–2). The main checkout's local `feat/mobile-app` is behind it and has other sessions' uncommitted work: pull before committing there.
+- Web: the `a7ae65e` build was promoted to production in Vercel (`intellixbot-web.vercel.app`).
+- `API_PUBLIC_URL` is set in the server's `backend.env`, so webhook URLs in the editor are absolute. It follows the quick-tunnel URL, which changes when the tunnel restarts.
 
 ---
 

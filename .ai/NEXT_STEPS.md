@@ -59,8 +59,8 @@
 2. **Interactive Web & Mobile Hardware QA (`ATT-V3-P4-001`, `ATT-V3-P4-003`)**: Verify signed-in webcam `LiveSelfieCapturePanel`, kiosk `QrSvgRenderer` rotation + `QrScannerDialog` / mobile scan fallback, trusted device self-registration & admin approval, and verification review queue/appeals on live Web (light/dark) and real Mobile hardware once native camera bridges (`AtmpCamera`/`AtmpQrScanner`) are attached.
 3. **Commit & Deploy (Owner-Authorized)**: Commit Attendance 3.0 Part 04 changes across `backend/`, `contracts/api/openapi.json`, `web-frontend/`, `mobile-frontend/`, `.ai/`, `CHANGELOG.md`, and `ATTENDANCE_V3_PART_04_REPORT.md` in clean explicit path slices, push to `origin`, deploy backend via `infrastructure/deploy/deploy-backend.sh`, and promote Vercel web build when ready (`DEPLOY-WEB-001`).
 ## Automation Studio
-1. Owner review of Part 1 (Quick Rules) on the branch; deploying needs owner approval (backend migration + web).
-2. Part 2 is done (DEC-302). Next: owner review; deploy (backend migrations 20270111/20270112 + web) needs owner approval; IntellixAPI bridge contract for CRM, WhatsApp inbox and commerce; first live registry contributor; WhatsApp session messages and media.
+1. Parts 1–2 are deployed (2026-12-08, `a7ae65e`). Next: try a real rule on production with a workspace's own email/WhatsApp connection; set plan limits per plan in Super Admin if wanted.
+2. IntellixAPI bridge contract for CRM, WhatsApp inbox and commerce; first live registry contributor; WhatsApp session messages and media.
 
 ## After the Automations removal (DEC-300)
 1. Confirm on production that `/automations` is gone, dashboards load, approvals save, Attendance and HRMS sweeps run.

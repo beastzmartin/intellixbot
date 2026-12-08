@@ -80,11 +80,14 @@
   - **Web**: `src/lib/qr/renderQrSvg.ts`, `src/lib/attendance/deviceIdentity.ts`, `src/lib/api/hr.api.ts`, `src/components/attendance/verification/{QrSvgRenderer,LiveSelfieCapturePanel,QrScannerDialog,VerificationEvidenceDrawer,VerificationReviewQueue,TrustedDevicesManager}.tsx`, `src/components/attendance/policies/{PolicyRuleEditor,AttendancePoliciesHub}.tsx`, `src/components/admin/pages/attendance.tsx`, `src/app/attendance/{page,devices,corrections,settings}/page.tsx`, `tests/unit/attendance-v3-part04.test.ts`.
   - **Mobile**: `src/api/generated/openapi.ts`, `src/infrastructure/camera/attendanceCaptureAdapter.ts`, `src/infrastructure/offline/outboxQueue.ts`, `src/access/capabilities.ts`, `src/config/api.ts`, `src/features/attendance/{api.ts,attendanceOfflineService.ts,useTodayAttendance.ts,components/TodayAttendanceCard.tsx,screens/{AttendanceHomeScreen,AttendanceHistoryScreen,TeamAttendanceScreen}.tsx}`, `tests/unit/part9/{attendance-leave,hooks}.test.ts`.
   - **Docs**: `ATTENDANCE_V3_PART_04_REPORT.md`, `.ai/*`, `CHANGELOG.md`.
+## Completed (2026-12-08): Deploy Automation Studio Parts 1–2
+- **Status**: `COMPLETED`. Owner approved. Backend `a7ae65e` on the VPS (backup taken, 2 additive migrations, health 200); web build of `a7ae65e` promoted to Vercel production.
+
 ## Completed (2026-12-08): Automation Studio Part 2 (`backend/` + `web-frontend/`)
-- **Status**: `COMPLETED` locally on `feat/automation-studio-redesign`, not deployed. Report `docs/architecture/AUTOMATION_STUDIO_PART_02_REPORT.md`; DEC-302.
+- **Status**: `COMPLETED` on `feat/automation-studio-redesign`, deployed 2026-12-08 (`a7ae65e`). Report `docs/architecture/AUTOMATION_STUDIO_PART_02_REPORT.md`; DEC-302.
 
 ## Completed (2026-12-07): Automation Studio Part 1 — Quick Rules (`backend/` + `web-frontend/`)
-- **Status**: `COMPLETED` locally on `feat/automation-studio-redesign`, not deployed. Handoff `docs/architecture/AUTOMATION_STUDIO_PART_01_HANDOFF.md`; DEC-301.
+- **Status**: `COMPLETED` on `feat/automation-studio-redesign`, deployed 2026-12-08 (`a7ae65e`). Handoff `docs/architecture/AUTOMATION_STUDIO_PART_01_HANDOFF.md`; DEC-301.
 
 ## Completed (2026-12-07): Remove the Automations module (`backend/` + `web-frontend/` + `mobile-frontend/` + docs)
 - **Status**: `COMPLETED` on branch `feat/automation-studio-redesign`; see `.ai/PROGRESS.md` for verification and DEC-300 for scope.
