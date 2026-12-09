@@ -1,3 +1,11 @@
+## 84. Demo data generator (2026-12-09)
+
+- **MOB-AUTH-001** (`RESOLVED` 2026-12-09, e9432c1 on `feat/mobile-app`, not pushed): mobile `EmailInputScreen` only stores the e-mail (`actions.setEmail`, "BLOCKED" comment); the coordinator reaches `password-input` only after a failed submit, so e-mail + password sign-in cannot be started from the mobile UI. Web works. **Fix:** the coordinator keeps `emailMethod`; `EmailInputScreen` calls `submitEmail()`, which opens the password screen (password) or requests an e-mail code (OTP). Verified in `npm run web:preview` against a local scratch DB: e-mail + password reached the workspace home.
+- **MOB-ATT-001** (`RESOLVED` 2026-12-09, e9432c1 on `feat/mobile-app`, not pushed): mobile `AttendanceRecordSchema.riskFlags` is `z.array(z.string()).optional()` (not nullable). Records the app creates without a punch (absent, weekly off) keep `riskFlags = null`, so the mobile "Today's attendance" card can fail with "response this version of the app does not understand". Demo data writes `[]`. **Fix:** `RiskFlagsSchema` reads null/missing as `[]` (attendance record and verification timeline).
+- **DEMO-001** (`INFO`): the HRMS leave "Attendance conflicts" tab shows a few "leave on holiday" warnings and "punch during half-day leave" review items in demo workspaces; the half-day window is computed from a shift window that can differ from a person's rotating shift. Expected queue items, not data errors.
+- **DEMO-002** (`INFO`): planning runs every employee-day through `calculateAttendanceOutcomeWithPolicy` (~1.3 ms locally, ~6× slower on the VPS); a full run takes ~10 min locally and ~1 h on the VPS.
+- **DEMO-003** (`OWNER`): demo account has no password and no phone yet — Forgot password, then one-time phone verification at first sign-in.
+
 ## 83. Go-live follow-ups (2026-12-09)
 
 - **PROD-001** (`OPEN` — owner): platform owner has no MFA; production requires it for Super Admin. Set up an authenticator app at `/account?tab=mfa`.

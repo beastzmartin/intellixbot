@@ -6,6 +6,15 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Fixed — Mobile e-mail sign-in and attendance risk flags (2026-12-09, e9432c1)
+- Mobile "Continue with Email" now opens the password screen and signs in with e-mail + password; "Sign in with Email Code" requests an e-mail code (MOB-AUTH-001).
+- Mobile attendance reads `riskFlags = null` (days without a punch) as no flags instead of rejecting the response (MOB-ATT-001).
+
+### Added — Multi-industry demo data generator (2026-12-09)
+
+- `backend/src/scripts/generate-demo-data.ts` (`npm run demo:generate`): 20 fictional industry workspaces with people, shifts, holidays, attendance, leave, projects, tasks and HRMS records; dry run, seed, sizes, resume, demo-only reset, validation report, production guard. Guide: `docs/operations/DEMO_DATA_GENERATOR.md`.
+- Production: demo workspaces generated for `loginpass306@gmail.com` (e-mail only, password set by the owner), outbound channels locked for them, complimentary billing.
+
 ### Changed — Production go-live (2026-12-09)
 
 - Backend runs in production mode: no test OTP, mandatory admin MFA, rotated OTP secret, real OTP rate limits, stricter CORS; WhatsApp and email OTP both live.

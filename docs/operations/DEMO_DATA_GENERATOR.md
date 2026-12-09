@@ -163,4 +163,24 @@ deliveries queued · complimentary subscription with all modules · no payments 
 
 ## 7. Production run (2026-12-09)
 
-To be completed by the run: commit, dry run, backup, results and verification.
+- **Code**: `95e8101` (generator) and `bf46d6a` (`--email-only`) deployed with `deploy-backend.sh`.
+- **Backups before writing**: `pre-deploy-20261209T040132Z.sql.gz`, `pre-deploy-20261209T041455Z.sql.gz`,
+  `pre-demo-data-20261209T041543Z.sql.gz` in `/opt/intellixbot/backups/`.
+- **Dry run**: stopped on the phone conflict (the number belongs to the boot-time System Administrator
+  account); owner chose `--email-only`. Second dry run clean.
+- **Run**: `--size full --email-only --confirm-production`, about 55 minutes; log `/opt/intellixbot/demo-generation.log`,
+  report `/opt/intellixbot/backups/demo-report-20261209.json`.
+- **Result**: 20 workspaces, 1,540 memberships (1,520 synthetic people + owner rows), 1,397 active employees,
+  103 departments, 199 projects, 8,054 tasks, 245,968 attendance days, 6,124 leave requests, 9,534 leave
+  balances, 1,242 expense claims, 271 helpdesk tickets, 1,034 assets, 402 candidates, 1,908 goals,
+  405 notifications. **All 17 checks passed in all 20 workspaces.**
+- **Existing data unchanged**: before and after the run, non-demo data had 6 workspaces, 3 users,
+  5 memberships, 3 tasks, 2 employees, 6 attendance days, 3 subscriptions, 17 notifications; platform-wide
+  0 payments, 0 wallet transactions, 1 AI request. The only non-demo row touched in the window was the
+  owner's own sign-in.
+- **Outbound**: deliveries for demo workspaces were 1,253 in-app only; no e-mail, WhatsApp or push.
+- **Demo account**: `287e4b61-bfa0-4585-9895-a2be854bc8af`, verified e-mail, no phone, no password, member of the
+  20 demo workspaces. Owner steps: Forgot password, then verify a phone once at first sign-in.
+- **Sign-in and switching**: verified on web (e-mail + password, no OTP, chooser lists all 20, sidebar switch
+  without re-login) and on the mobile web preview (workspace switcher) against a full local copy. Production
+  sign-in waits for the owner's password.

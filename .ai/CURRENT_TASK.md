@@ -1,5 +1,11 @@
 # Active Task Specification
 
+## Completed (2026-12-09): Multi-industry demo data generator + production run
+
+- **Status**: `COMPLETE` — generator committed (`95e8101`, `bf46d6a`), deployed, run on production with `--email-only`; validation report in `docs/operations/DEMO_DATA_GENERATOR.md` §7.
+- **Verification**: 18/18 unit tests (`test/unit/demo-data-generator.spec.ts`), lint/format/type check clean; full local run on a scratch DB (20 workspaces, 1,520 people, 199 projects, 8,054 tasks, 245,596 attendance days, all checks passed); web login (e-mail + password, no OTP) and workspace switching verified on web; mobile sign-in + switching verified via the phone path (e-mail + password blocked by `MOB-AUTH-001`).
+- **Open**: owner sets password + one-time phone; mobile follow-ups `MOB-AUTH-001`, `MOB-ATT-001`.
+
 ## In progress (2026-12-09): Production readiness — login-as ✅, billing catalog ✅, email OTP ⏳ (SMTP), Voroa ⏳ (URL)
 
 - See `.ai/HANDOFF.md` top entry.

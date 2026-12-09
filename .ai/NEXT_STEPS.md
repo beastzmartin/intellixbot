@@ -1,5 +1,11 @@
 # Prioritized Next Steps Queue
 
+## Demo data (2026-12-09)
+
+1. **Owner**: set the demo account password (Forgot password on `loginpass306@gmail.com`), then verify a phone once at first sign-in.
+2. Fix mobile e-mail + password sign-in (`MOB-AUTH-001`) and make the mobile attendance schema accept `riskFlags: null` (`MOB-ATT-001`).
+3. Optional later version of the generator: payroll runs through the payroll engine, onboarding/offboarding plans, documents, workforce requests, approval-engine requests (see guide §6).
+
 ## After go-live (2026-12-09)
 
 1. **Owner**: add an authenticator app for Super Admin (`/account?tab=mfa`).

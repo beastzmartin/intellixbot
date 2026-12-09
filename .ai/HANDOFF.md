@@ -1,3 +1,13 @@
+# AI Agent Handoff Brief — 2026-12-09 (Demo data generator, 20 industry workspaces on production @ `bf46d6a`)
+
+- **Delivered**: `backend/src/scripts/generate-demo-data.ts` + `backend/src/scripts/demo-data/*` (guide and coverage: `docs/operations/DEMO_DATA_GENERATOR.md`). 20 fictional Indian companies owned by the demo account, ~1,500 synthetic employees, ~200 projects, ~8,000 tasks, 180 days of attendance through the app's own calculator, leave, HRMS records. Deterministic (seed), idempotent, resumable (workspace marker), dry run, sizes, per-industry, demo-only reset, validation report, `--confirm-production` guard.
+- **Production run** (owner-approved): deployed `95e8101` then `bf46d6a`; backups `pre-deploy-20261209T040132Z`, `pre-deploy-20261209T041455Z`, `pre-demo-data-20261209T041543Z` (all `.sql.gz` in `/opt/intellixbot/backups`). Run log `/opt/intellixbot/demo-generation.log`. Results in the guide §7.
+- **Demo account**: `loginpass306@gmail.com`, created **e-mail only, no password** (owner decision: the number +919876543210 belongs to the boot-time "System Administrator" account on prod, left untouched). **Owner actions**: set the password via Forgot password; at the first sign-in verify one other phone number once (platform requires a verified phone).
+- **Safety**: EMAIL/WHATSAPP/WEB_PUSH/MOBILE_PUSH force-disabled per demo workspace + demo account opted out; synthetic people have no contacts; no payments/wallet/AI/automations/webhooks/integrations generated; complimentary billing only.
+- **Found while verifying (not fixed, follow-ups)**: mobile "Continue with Email" never reaches the password screen (`EmailInputScreen` stub) — `MOB-AUTH-001`; mobile attendance schema rejects `riskFlags: null` (app's own absent/weekly-off rows have null) — `MOB-ATT-001`.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-09 (Backend in PRODUCTION mode @ `fefbc7c`)
 
 - **Live**: VPS backend `feat/mobile-app@fefbc7c`, `NODE_ENV=production`, `DEFAULT_TEST_OTP` removed, `PLATFORM_ADMIN_MFA_OPTIONAL=false`, `OTP_HASH_SECRET` rotated, OTP limits 5/h + 15/day per phone and 200/h per IP (web traffic arrives via a few Vercel egress IPs with `TRUST_PROXY=1`, so a lower per-IP cap would block real users), `localhost` removed from CORS. Env backup: `/opt/intellixbot/backend.env.bak-preprod-*`.

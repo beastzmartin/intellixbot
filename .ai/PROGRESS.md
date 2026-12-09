@@ -1,5 +1,10 @@
 # Project Milestone Progress & Verification Record
 
+## Demo data generator (2026-12-09)
+
+- **Status**: `DEPLOYED & RUN` on production (`bf46d6a`) — 20 demo workspaces for the demo account; see `docs/operations/DEMO_DATA_GENERATOR.md`.
+- **Verification**: 18/18 generator unit tests; 17 read-only validation checks per workspace (all passed locally at full size); web login + switching verified; mobile switching verified.
+
 ## Release: all branches merged and deployed @ `8e79f16` (2026-12-08)
 
 - **Status**: `DEPLOYED` — backend (VPS, 8 new migrations, healthy) and web (Vercel production from `main`).
