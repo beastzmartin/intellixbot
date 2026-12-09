@@ -24,6 +24,7 @@
     "openapi:export": "ts-node src/scripts/export-openapi.ts",
     "demo:seed": "ts-node src/scripts/seed-demo.ts",
     "demo:remove": "ts-node src/scripts/seed-demo.ts --remove",
+    "demo:generate": "ts-node --transpile-only src/scripts/generate-demo-data.ts",
     "platform:grant-owner": "ts-node src/scripts/grant-platform-owner.ts",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
