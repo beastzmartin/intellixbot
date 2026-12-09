@@ -1,5 +1,9 @@
 # Prioritized Next Steps Queue
 
+## Voroa (2026-12-09)
+
+1. **Owner**: create the Voroa database in the VPS's region (or move the backend near Voroa); then re-measure latency and rerun `/opt/intellixbot/voroa-cutover.sh` + switch `DATABASE_URL` (VOROA-001). Rotate the Voroa password.
+
 ## Demo data (2026-12-09)
 
 1. **Owner**: set the demo account password (Forgot password on `loginpass306@gmail.com`), then verify a phone once at first sign-in.

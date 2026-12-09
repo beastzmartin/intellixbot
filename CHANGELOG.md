@@ -6,6 +6,10 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Operations — Voroa move attempted, rolled back (2026-12-09)
+
+- Production data copied to Voroa and verified identical, but the ~215 ms round trip kept the backend from booting; production returned to the VPS database with no data loss.
+
 ### Fixed — Mobile e-mail sign-in and attendance risk flags (2026-12-09, e9432c1)
 - Mobile "Continue with Email" now opens the password screen and signs in with e-mail + password; "Sign in with Email Code" requests an e-mail code (MOB-AUTH-001).
 - Mobile attendance reads `riskFlags = null` (days without a punch) as no flags instead of rejecting the response (MOB-ATT-001).

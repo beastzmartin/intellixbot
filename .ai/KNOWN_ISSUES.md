@@ -1,3 +1,8 @@
+## 85. Voroa database move (2026-12-09)
+
+- **VOROA-001** (`BLOCKED` — owner): VPS→Voroa query round trip ~215 ms; the backend could not finish booting in 19 minutes against Voroa (boot-time seeds run thousands of sequential queries). Move rolled back; needs a Voroa region near the VPS or the backend co-located with Voroa.
+- **VOROA-002** (`INFO`): Voroa holds a stale full copy of production (public schema) from the attempt; delete or refresh before the next cutover (the cutover script drops `public` first).
+
 ## 84. Demo data generator (2026-12-09)
 
 - **MOB-AUTH-001** (`RESOLVED` 2026-12-09, e9432c1 on `feat/mobile-app`, not pushed): mobile `EmailInputScreen` only stores the e-mail (`actions.setEmail`, "BLOCKED" comment); the coordinator reaches `password-input` only after a failed submit, so e-mail + password sign-in cannot be started from the mobile UI. Web works. **Fix:** the coordinator keeps `emailMethod`; `EmailInputScreen` calls `submitEmail()`, which opens the password screen (password) or requests an e-mail code (OTP). Verified in `npm run web:preview` against a local scratch DB: e-mail + password reached the workspace home.

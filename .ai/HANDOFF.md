@@ -1,3 +1,13 @@
+# AI Agent Handoff Brief — 2026-12-09 (Voroa move attempted and rolled back; production on the VPS database)
+
+- **Outcome**: production still uses the VPS PostgreSQL (`backend.env` restored from `backend.env.bak-pre-voroa-20261209T061216Z`, healthy 06:31:38 UTC). No data lost: writes were frozen during the copy and the Voroa-side backend never served a request.
+- **What happened**: owner supplied the Voroa URL (now in git-ignored `.private/VOROA.env` and root-only `/opt/intellixbot/.voroa.env`) and, after being told of the latency, chose "switch anyway". The copy works: Voroa `public` = 389 tables, 380,234 rows, 1,365 indexes, 72 migrations, identical to the VPS (Voroa's own `auth` schema untouched). Copy time ~8 min (`/opt/intellixbot/voroa-cutover.sh`, log `voroa-cutover.log`). But VPS→Voroa round trip is ~215 ms per query (host 13.140.57.95), and the backend's boot-time seeds ran for 19 minutes without opening the HTTP port, so it was rolled back.
+- **Downtime**: 05:53–06:01 (first copy attempt, harmless schema error, aborted automatically) and 06:02–06:31 UTC.
+- **Backups**: `pre-voroa-20261209T055309Z.sql.gz`, `pre-voroa-20261209T060158Z.sql.gz`.
+- **Next**: Voroa database in the same region as the VPS (or the backend moved next to Voroa), re-measure latency (< 5 ms), then rerun the cutover. Voroa currently holds a full copy of production data plus a few system rows from the attempt; it is stale. Suggest rotating the Voroa password (it was pasted in chat).
+
+---
+
 # AI Agent Handoff Brief — 2026-12-09 (Demo data generator, 20 industry workspaces on production @ `bf46d6a`)
 
 - **Delivered**: `backend/src/scripts/generate-demo-data.ts` + `backend/src/scripts/demo-data/*` (guide and coverage: `docs/operations/DEMO_DATA_GENERATOR.md`). 20 fictional Indian companies owned by the demo account, ~1,500 synthetic employees, ~200 projects, ~8,000 tasks, 180 days of attendance through the app's own calculator, leave, HRMS records. Deterministic (seed), idempotent, resumable (workspace marker), dry run, sizes, per-industry, demo-only reset, validation report, `--confirm-production` guard.
