@@ -55,6 +55,7 @@ interface Args {
   confirmReset: boolean;
   confirmProduction: boolean;
   adoptPhoneAccount: boolean;
+  emailOnly: boolean;
   seed: string;
   size: SizeName;
   industries: IndustryDefinition[];
@@ -92,6 +93,7 @@ function parseArgs(argv: string[]): Args {
     confirmReset: has('confirm-reset'),
     confirmProduction: has('confirm-production'),
     adoptPhoneAccount: has('adopt-phone-account'),
+    emailOnly: has('email-only'),
     seed: get('seed') || DEFAULT_SEED,
     size,
     industries,
@@ -176,7 +178,7 @@ async function dryRun(args: Args): Promise<void> {
       select: { id: true, email: true },
     });
     log(
-      `Demo account ${DEMO_ACCOUNT.email} / ${phone}: ${byEmail ? `exists (${byEmail.id}, ${byEmail.status})` : byPhone ? `phone already used by account ${byPhone.id} — generation stops unless --adopt-phone-account` : 'will be created (no password; owner sets it via Forgot password)'}`,
+      `Demo account ${DEMO_ACCOUNT.email} / ${phone}: ${byEmail ? `exists (${byEmail.id}, ${byEmail.status})` : byPhone && !args.emailOnly ? `phone already used by account ${byPhone.id} — generation stops unless --adopt-phone-account or --email-only` : `will be created${args.emailOnly ? ' e-mail only' : ''} (no password; owner sets it via Forgot password)`}`,
     );
     if (byEmail && byPhone && byEmail.id !== byPhone.id)
       log('  !! e-mail and phone belong to different accounts — generation would stop.');
@@ -265,9 +267,12 @@ async function generate(args: Args): Promise<void> {
     log(
       `Generating demo data. Database: ${databaseLabel()}  seed ${args.seed}  size ${args.size}  ${args.industries.length} industr${args.industries.length === 1 ? 'y' : 'ies'}`,
     );
-    const account = await ensureDemoAccount(app, { adoptPhoneAccount: args.adoptPhoneAccount });
+    const account = await ensureDemoAccount(app, {
+      adoptPhoneAccount: args.adoptPhoneAccount,
+      emailOnly: args.emailOnly,
+    });
     log(
-      `Demo account ${DEMO_ACCOUNT.email} (${account.phone}): ${account.created ? 'created without a password' : 'found'} — ${account.userId}`,
+      `Demo account ${DEMO_ACCOUNT.email} (${account.phone ?? 'no phone'}): ${account.created ? 'created without a password' : 'found'} — ${account.userId}`,
     );
     const admin = await platformActor(prisma);
     const missing: string[] = [];

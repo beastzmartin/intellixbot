@@ -23,16 +23,17 @@ Run from `backend/` locally (`npm run demo:generate -- <flags>`), or inside the 
 | Remove demo workspaces | `--reset --industry CODE --confirm-reset` (omit `--industry` for all 20) |
 | Rows per INSERT | `--batch 1000` |
 | Use an account that already has the demo phone but not the demo e-mail | `--adopt-phone-account` (refused for platform admins; by default the run stops) |
+| Create the demo account with the e-mail only (production choice) | `--email-only` |
 | Fix "today" for the dataset | `--anchor 2026-12-09T08:30:00Z` (stored on first run, reused afterwards) |
 
 Production example (owner approved on 2026-12-09):
 
 ```bash
-ssh root@162.35.39.181 'docker exec -e NODE_OPTIONS=--max-old-space-size=1536 intellix-backend node dist/scripts/generate-demo-data.js --dry-run --size full'
+ssh root@162.35.39.181 'docker exec -e NODE_OPTIONS=--max-old-space-size=1536 intellix-backend node dist/scripts/generate-demo-data.js --dry-run --size full --email-only'
 ```
 
 ```bash
-ssh root@162.35.39.181 'docker exec -e NODE_OPTIONS=--max-old-space-size=1536 intellix-backend node dist/scripts/generate-demo-data.js --size full --confirm-production --report /tmp/demo-report.json'
+ssh root@162.35.39.181 'docker exec -e NODE_OPTIONS=--max-old-space-size=1536 intellix-backend node dist/scripts/generate-demo-data.js --size full --email-only --confirm-production --report /tmp/demo-report.json'
 ```
 
 Reset one industry on production (deletes that demo workspace and its synthetic people only):
@@ -45,6 +46,11 @@ ssh root@162.35.39.181 'docker exec intellix-backend node dist/scripts/generate-
 
 - E-mail `loginpass306@gmail.com`, phone `9876543210` normalised by the app's `PhoneService` to `+919876543210`.
   The owner confirmed on 2026-12-09 that they control both.
+- **Production (owner decision 2026-12-09): e-mail only (`--email-only`).** On production the number already
+  belongs to the server's boot-time "System Administrator" account (`ADMIN_PHONE_NUMBER`), which stays
+  untouched. The demo account is created with the verified e-mail and no phone. Because the platform
+  requires a verified phone, the owner verifies another number they own once at the first sign-in; after
+  that the account signs in with e-mail + password and no OTP.
 - The generator creates the account **without a password** (or reuses an existing one). The owner sets the
   password with **Forgot password** on the login page (email OTP). The generator never sees or stores it.
 - With a password set, the account signs in with e-mail + password and no OTP (both contacts are verified,

@@ -120,12 +120,37 @@ export async function platformActor(prisma: PrismaService): Promise<AdminContext
  */
 export async function ensureDemoAccount(
   app: INestApplicationContext,
-  opts: { adoptPhoneAccount?: boolean } = {},
-): Promise<{ userId: string; created: boolean; phone: string }> {
+  opts: { adoptPhoneAccount?: boolean; emailOnly?: boolean } = {},
+): Promise<{ userId: string; created: boolean; phone: string | null }> {
   const prisma = app.get(PrismaService);
-  const phone = app.get(PhoneService).normalizeToE164(DEMO_ACCOUNT.phone, '+91');
   const email = DEMO_ACCOUNT.email.toLowerCase();
   const byEmail = await prisma.user.findFirst({ where: { email } });
+  if (opts.emailOnly) {
+    // Owner's choice on production (2026-12-09): the demo phone stays with the account that already has
+    // it; the demo account is e-mail only and verifies its own phone once at first sign-in.
+    if (byEmail) {
+      if (byEmail.status !== 'ACTIVE')
+        throw new Error(`Demo account ${byEmail.id} is ${byEmail.status}; not using it.`);
+      if (!byEmail.emailVerifiedAt)
+        await prisma.user.update({
+          where: { id: byEmail.id },
+          data: { emailVerifiedAt: new Date() },
+        });
+      return { userId: byEmail.id, created: false, phone: byEmail.phoneNumber };
+    }
+    const now = new Date();
+    const user = await app.get(AuthRepository).createUser({
+      email,
+      emailVerifiedAt: now,
+      displayName: DEMO_ACCOUNT.displayName,
+      termsAcceptedAt: now,
+      onboardingCompletedAt: now,
+      timezone: TIMEZONE,
+      status: 'ACTIVE',
+    });
+    return { userId: user.id, created: true, phone: null };
+  }
+  const phone = app.get(PhoneService).normalizeToE164(DEMO_ACCOUNT.phone, '+91');
   const byPhone = await prisma.user.findFirst({ where: { phoneNumber: phone } });
   if (byEmail && byPhone && byEmail.id !== byPhone.id) {
     throw new Error(
