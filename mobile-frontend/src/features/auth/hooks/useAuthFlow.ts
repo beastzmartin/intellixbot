@@ -20,6 +20,8 @@ export interface AuthFlowActions {
   resendOtp: () => Promise<void>;
   submitOtp: (code: string) => Promise<void>;
   setEmail: (email: string) => void;
+  submitEmail: (email: string) => Promise<void>;
+  goBackToEmailInput: () => void;
   submitEmailPassword: (email: string, password: string) => Promise<void>;
   submitEmailForOtp: (email: string) => Promise<void>;
   submitEmailOtp: (code: string) => Promise<void>;
@@ -59,6 +61,8 @@ export function useAuthFlow(): {
     resendOtp: () => authCoordinator.resendOtp(),
     submitOtp: (code) => authCoordinator.submitOtp(code),
     setEmail: (email) => authCoordinator.setEmail(email),
+    submitEmail: (email) => authCoordinator.submitEmail(email),
+    goBackToEmailInput: () => authCoordinator.goBackToEmailInput(),
     submitEmailPassword: (email, password) =>
       authCoordinator.submitEmailPassword(email, password),
     submitEmailForOtp: (email) => authCoordinator.submitEmailForOtp(email),

@@ -50,6 +50,7 @@ const INITIAL_STATE: AuthCoordinatorState = {
   otpExpiresAt: null,
   resendAvailableAt: null,
   currentEmail: null,
+  emailMethod: null,
   linkChallengeDisplay: null,
   mfaFactors: null,
   error: null,
@@ -128,6 +129,7 @@ class AuthCoordinatorImpl {
       ...this._state,
       phase: 'email-input',
       currentEmail: null,
+      emailMethod: 'password',
       error: null,
       submitting: false,
     });
@@ -138,6 +140,7 @@ class AuthCoordinatorImpl {
       ...this._state,
       phase: 'email-input',
       currentEmail: null,
+      emailMethod: 'otp',
       error: null,
       submitting: false,
     });
@@ -154,6 +157,7 @@ class AuthCoordinatorImpl {
       otpExpiresAt: null,
       resendAvailableAt: null,
       currentEmail: null,
+      emailMethod: null,
       linkChallengeDisplay: null,
       mfaFactors: null,
       error: null,
@@ -209,6 +213,35 @@ class AuthCoordinatorImpl {
 
   setEmail(email: string): void {
     this._emit({...this._state, currentEmail: email});
+  }
+
+  /**
+   * Continue from the e-mail screen with the method picked on the method picker:
+   * password → the password screen (no network call yet); code → request an e-mail OTP.
+   */
+  async submitEmail(email: string): Promise<void> {
+    const trimmed = email.trim();
+    if (this._state.submitting || trimmed === '') {
+      return;
+    }
+    if (this._state.emailMethod === 'otp') {
+      await this.submitEmailForOtp(trimmed);
+      return;
+    }
+    this._emit({
+      ...this._state,
+      phase: 'password-input',
+      currentEmail: trimmed,
+      emailMethod: 'password',
+      error: null,
+      submitting: false,
+    });
+  }
+
+  /** From the password screen back to the e-mail screen, keeping the address typed. */
+  goBackToEmailInput(): void {
+    this._gen++;
+    this._emit({...this._state, phase: 'email-input', error: null, submitting: false});
   }
 
   async submitEmailPassword(identifier: string, password: string): Promise<void> {

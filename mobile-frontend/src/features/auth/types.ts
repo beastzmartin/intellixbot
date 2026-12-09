@@ -16,6 +16,9 @@ export interface AuthProvider {
 
 export type OtpChannel = 'whatsapp' | 'email';
 
+/** Which e-mail sign-in method the user picked on the method picker. */
+export type EmailMethod = 'password' | 'otp';
+
 export type AuthPhase =
   | 'idle'
   | 'loading-providers'
@@ -52,6 +55,8 @@ export interface AuthCoordinatorState {
   readonly otpExpiresAt: number | null;
   readonly resendAvailableAt: number | null;
   readonly currentEmail: string | null;
+  /** Set by selectEmailPassword / selectEmailOtp; decides what submitEmail does. */
+  readonly emailMethod: EmailMethod | null;
   readonly linkChallengeDisplay: LinkChallengeDisplay | null;
   readonly mfaFactors: ReadonlyArray<MfaFactor> | null;
   readonly error: string | null;

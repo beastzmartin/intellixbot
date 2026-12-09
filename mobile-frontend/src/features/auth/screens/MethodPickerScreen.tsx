@@ -110,7 +110,7 @@ export function MethodPickerScreen(): React.JSX.Element {
               />
             )}
 
-            {/* Email + Password — BLOCKED on contract */}
+            {/* Email + Password */}
             {isEnabled('email_password') && (
               <Button
                 variant="secondary"
@@ -122,7 +122,7 @@ export function MethodPickerScreen(): React.JSX.Element {
               />
             )}
 
-            {/* Email OTP — BLOCKED on contract */}
+            {/* Email OTP */}
             {isEnabled('email_otp') && (
               <Button
                 variant="ghost"

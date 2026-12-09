@@ -1,8 +1,7 @@
 /**
- * Password entry screen for email+password sign-in.
- *
- * BLOCKED: exact endpoint schema unknown.
- * DEPENDENCY: contracts/api/openapi.json, docs/security/MULTI_LOGIN_AUTHENTICATION.md
+ * Password entry screen for email+password sign-in (POST /auth/login/password via
+ * actions.submitEmailPassword). Reached from EmailInputScreen through
+ * actions.submitEmail when the user picked "Continue with Email".
  *
  * Security: password is passed directly to actions.submitEmailPassword() and
  * goes out of scope immediately. It is never stored in state.
@@ -64,7 +63,7 @@ export function PasswordScreen(): React.JSX.Element {
           size="sm"
           label="Back"
           icon="arrow-left"
-          onPress={actions.goBack}
+          onPress={actions.goBackToEmailInput}
           style={styles.backButton}
         />
 
@@ -133,7 +132,6 @@ const styles = StyleSheet.create({
   flex: {flex: 1},
   container: {flexGrow: 1, paddingHorizontal: 24},
   backButton: {alignSelf: 'flex-start', marginBottom: 8},
-  blockedTag: {alignSelf: 'flex-start', marginBottom: 12},
   title: {marginBottom: 8},
   email: {marginBottom: 16, fontStyle: 'italic'},
   input: {

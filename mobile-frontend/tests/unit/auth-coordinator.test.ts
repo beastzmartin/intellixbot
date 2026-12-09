@@ -162,4 +162,62 @@ describe('AuthCoordinator', () => {
     await pending;
     expect(authCoordinator.getState().phase).toBe('method-picker');
   });
+
+  // MOB-AUTH-001: "Continue with Email" must reach the password screen.
+  it('email + password: e-mail screen advances to the password screen, then signs in', async () => {
+    authCoordinator.selectEmailPassword();
+    expect(authCoordinator.getState()).toMatchObject({phase: 'email-input', emailMethod: 'password'});
+
+    await authCoordinator.submitEmail('  demo@example.com ');
+    expect(authCoordinator.getState()).toMatchObject({phase: 'password-input', currentEmail: 'demo@example.com', error: null});
+    expect(m.loginWithPassword).not.toHaveBeenCalled();
+    expect(m.requestEmailOtp).not.toHaveBeenCalled();
+
+    m.loginWithPassword.mockResolvedValueOnce(ok(SESSION));
+    await authCoordinator.submitEmailPassword('demo@example.com', 'pw');
+    expect(m.loginWithPassword).toHaveBeenCalledWith('demo@example.com', 'pw');
+    expect(accept).toHaveBeenCalledWith(expect.objectContaining({sessionId: 's1'}));
+    expect(authCoordinator.getState().phase).toBe('idle');
+  });
+
+  it('email + password: a wrong password stays on the password screen with the error', async () => {
+    authCoordinator.selectEmailPassword();
+    await authCoordinator.submitEmail('demo@example.com');
+    m.loginWithPassword.mockResolvedValueOnce(fail(401, 'INVALID_CREDENTIALS', 'Wrong e-mail or password.'));
+    await authCoordinator.submitEmailPassword('demo@example.com', 'bad');
+    expect(authCoordinator.getState()).toMatchObject({
+      phase: 'password-input',
+      currentEmail: 'demo@example.com',
+      error: 'Wrong e-mail or password.',
+      submitting: false,
+    });
+    expect(accept).not.toHaveBeenCalled();
+  });
+
+  it('email + password: back from the password screen keeps the typed address', async () => {
+    authCoordinator.selectEmailPassword();
+    await authCoordinator.submitEmail('demo@example.com');
+    authCoordinator.goBackToEmailInput();
+    expect(authCoordinator.getState()).toMatchObject({phase: 'email-input', currentEmail: 'demo@example.com', emailMethod: 'password'});
+  });
+
+  it('email code: the e-mail screen requests an e-mail OTP and verifies it', async () => {
+    authCoordinator.selectEmailOtp();
+    expect(authCoordinator.getState().emailMethod).toBe('otp');
+    m.requestEmailOtp.mockResolvedValueOnce(ok({...CHALLENGE, challengeId: 'e1', maskedIdentifier: 'd***@example.com'}));
+    await authCoordinator.submitEmail('demo@example.com');
+    expect(m.requestEmailOtp).toHaveBeenCalledWith('demo@example.com');
+    expect(authCoordinator.getState()).toMatchObject({phase: 'email-otp-verify', otpChannel: 'email', maskedDestination: 'd***@example.com'});
+
+    m.verifyOtp.mockResolvedValueOnce(ok(SESSION));
+    await authCoordinator.submitEmailOtp('333333');
+    expect(m.verifyOtp).toHaveBeenCalledWith('e1', '333333');
+    expect(accept).toHaveBeenCalled();
+  });
+
+  it('submitEmail ignores a blank address', async () => {
+    authCoordinator.selectEmailPassword();
+    await authCoordinator.submitEmail('   ');
+    expect(authCoordinator.getState().phase).toBe('email-input');
+  });
 });

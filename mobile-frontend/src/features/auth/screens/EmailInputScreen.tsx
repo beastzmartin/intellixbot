@@ -2,11 +2,9 @@
  * Email address entry screen.
  *
  * Used as the entry point for both email+password and email OTP flows.
- * The coordinator's phase after the method selection determines which
- * subsequent screen is shown.
- *
- * BLOCKED: exact email login/OTP endpoint schemas are unknown.
- * DEPENDENCY: contracts/api/openapi.json, docs/security/MULTI_LOGIN_AUTHENTICATION.md
+ * The coordinator remembers the method picked on the method picker
+ * (state.emailMethod): submitEmail() advances to the password screen or
+ * requests an e-mail code (POST /auth/email-otp/send).
  */
 
 import React, {useState} from 'react';
@@ -28,20 +26,14 @@ export function EmailInputScreen(): React.JSX.Element {
   const tokens = useTheme();
   const insets = useSafeAreaInsets();
   const {state, actions} = useAuthFlow();
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(state.currentEmail ?? '');
 
-  const isOtpFlow = state.phase === 'email-otp-sending';
+  const isOtpFlow = state.emailMethod === 'otp';
   const isSending = state.submitting;
 
   const handleSubmit = () => {
-    if (email.trim() !== '') {
-      if (isOtpFlow) {
-        void actions.submitEmailForOtp(email.trim());
-      } else {
-        actions.setEmail(email.trim());
-        // Transition to password screen via coordinator
-        // BLOCKED: coordinator will advance phase to 'password-input'
-      }
+    if (email.trim() !== '' && !isSending) {
+      void actions.submitEmail(email);
     }
   };
 
@@ -74,9 +66,10 @@ export function EmailInputScreen(): React.JSX.Element {
           Enter your email
         </Text>
 
-        <Text variant="caption" color="muted" style={styles.blockedNote}>
-          Email login is blocked on contracts/api/openapi.json.
-          UI scaffolding shown; requests will fail until backend schema is supplied.
+        <Text variant="caption" color="muted" style={styles.subtitle}>
+          {isOtpFlow
+            ? 'We will e-mail you a sign-in code.'
+            : 'Next, you will enter your password.'}
         </Text>
 
         <TextInput
@@ -135,9 +128,8 @@ const styles = StyleSheet.create({
   flex: {flex: 1},
   container: {flexGrow: 1, paddingHorizontal: 24},
   backButton: {alignSelf: 'flex-start', marginBottom: 8},
-  blockedTag: {alignSelf: 'flex-start', marginBottom: 12},
   title: {marginBottom: 8},
-  blockedNote: {marginBottom: 16},
+  subtitle: {marginBottom: 16},
   input: {
     height: 52,
     paddingHorizontal: 16,

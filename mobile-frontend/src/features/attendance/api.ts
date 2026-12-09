@@ -31,6 +31,17 @@ export const AttendanceSessionSchema = z.object({
 });
 export type AttendanceSession = z.infer<typeof AttendanceSessionSchema>;
 
+/**
+ * Attendance records the server creates without a punch (absent, weekly off,
+ * leave) keep `riskFlags = null`; read null or a missing field as no flags.
+ * Parsing always yields an array; the output type keeps `undefined` so the
+ * field stays optional for records built in code (fixtures, offline queue).
+ */
+export const RiskFlagsSchema = z
+  .array(z.string())
+  .nullish()
+  .transform((flags): string[] | undefined => flags ?? []);
+
 export const AttendanceRecordSchema = z.object({
   id: z.string(),
   userId: nstr,
@@ -61,7 +72,7 @@ export const AttendanceRecordSchema = z.object({
   offlineSynced: z.boolean().optional(),
   riskLevel: nstr,
   riskScore: z.number().nullable().optional(),
-  riskFlags: z.array(z.string()).optional(),
+  riskFlags: RiskFlagsSchema,
   deviceTrustStatus: nstr,
   networkStatus: nstr,
   verificationSummary: z.any().optional(),
@@ -667,7 +678,7 @@ export const VerificationTimelineSchema = z.object({
   verificationStatus: nstr,
   riskLevel: nstr,
   riskScore: z.number().nullable().optional(),
-  riskFlags: z.array(z.string()).optional(),
+  riskFlags: RiskFlagsSchema,
   deviceTrustStatus: nstr,
   networkStatus: nstr,
   timeline: z.array(
