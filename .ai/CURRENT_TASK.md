@@ -1,5 +1,10 @@
 # Active Task Specification
 
+## In progress (2026-12-10): Business Ops upgrade Phase 1 — part 1 done, part 2 open
+
+- **Done**: evidence rules v2 (backend + web), AI formats/workload/date hints. See `.ai/PROGRESS.md` top entry.
+- **Open in Phase 1**: evidence rules on task templates and in AI drafts (G2), voice comments + transcription metering (G4), mobile evidence capture UI (needs owner OK for signature/camera libraries), signed-in browser check.
+
 ## In progress (2026-12-10): Department dashboard fix ✅ · Business Ops upgrade audit ✅ · Phase 1 ⏳ (owner go-ahead)
 
 - **Deliverables**: `web-frontend/src/lib/api/departments.normalize.ts`, `web-frontend/src/app/departments/[departmentId]/page.tsx`, `web-frontend/src/lib/api/workspaces.api.ts`, `web-frontend/src/types/department.ts`, `web-frontend/tests/unit/departments-normalize.test.ts`, `backend/src/modules/departments/services/departments.service.ts`, `docs/audits/BUSINESS_OPS_UPGRADE_AUDIT.md`.

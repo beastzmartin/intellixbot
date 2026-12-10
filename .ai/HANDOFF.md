@@ -1,3 +1,11 @@
+# AI Agent Handoff Brief — 2026-12-10 (Phase 1 part 1: evidence rules v2 + AI hints)
+
+- **Committed**: evidence rules engine (`backend/src/modules/tasks/domain/evidence-rules.ts`), additive migration `20270115000000_task_evidence_rules_v2`, enforcement in `task-completion-engine.service.ts`, web editor/capture components, AI `format`/workload/date warnings. Tests listed in `.ai/PROGRESS.md`.
+- **Not deployed**. Deploy = push, then `deploy-backend.sh` (runs `prisma migrate deploy` after a backup; migration only adds two nullable columns).
+- **Next**: G2, G4, mobile capture (see `.ai/NEXT_STEPS.md`). Working tree still holds other sessions' uncommitted files; `contracts/api/openapi.json` in the tree also contains their changes — only the evidence/format hunks were committed.
+
+---
+
 # AI Agent Handoff Brief — 2026-12-10 (Department dashboard real data + Business Ops upgrade audit)
 
 - **Fixed (uncommitted)**: department pages showed zeros because web and API field names differed; adapter `web-frontend/src/lib/api/departments.normalize.ts`. Backend `departments.service.ts`: counts skip deleted tasks, member workload scoped to the workspace (was cross-workspace), manager e-mail. Typecheck + unit tests pass; no browser check; not deployed.

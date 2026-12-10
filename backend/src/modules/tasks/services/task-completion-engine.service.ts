@@ -27,6 +27,7 @@ import { TasksService } from './tasks.service';
 import { TaskLocationService } from '../location/task-location.service';
 import { computeProgress, decideReading, haversineMeters, readPolicy, requiresCompletion, isEnforced } from '../location/location-policy';
 import { assertTaskReadable } from './task-read-policy.helper';
+import { evaluateEvidence, readEvidenceRules, sanitizeEvidence } from '../domain/evidence-rules';
 
 export interface CompletionBlocker {
   code: string;
@@ -514,6 +515,57 @@ export class TaskCompletionEngineService {
               metadata: { missingTypes: missing, requiredTypes },
             });
           }
+        }
+      }
+    }
+
+    // 6b. Evidence rules v2 (GPS/geofence, photo slots, signature, form fields, capture age, approval)
+    const evidenceRules = readEvidenceRules(task.completionEvidenceRules);
+    if (evidenceRules) {
+      const latestProof = (task.proofSubmissions || [])[0];
+      const latestStatus = latestProof?.status || 'NONE';
+      if (!latestProof) {
+        if (!task.requiresCompletionProof) {
+          proofSatisfied = false;
+          blockers.push({
+            code: 'COMPLETION_PROOF_REQUIRED',
+            category: 'COMPLETION_PROOF',
+            title: 'Completion Evidence Required',
+            message: task.completionProofPrompt || 'Submit the required completion evidence before completing this task.',
+            nextAction: 'SUBMIT_PROOF',
+            metadata: { evidenceRules },
+          });
+        }
+      } else if (latestStatus !== 'REJECTED' && latestStatus !== 'CHANGES_REQUESTED') {
+        const issues = evaluateEvidence(
+          evidenceRules,
+          {
+            attachments: this.parseJsonSafe<any[]>(latestProof.attachmentsJson, latestProof.attachments || []),
+            evidence: this.parseJsonSafe<any>(latestProof.evidenceJson, latestProof.evidence || null),
+            submittedAt: latestProof.submittedAt ? new Date(latestProof.submittedAt) : null,
+          },
+          new Date(),
+        );
+        if (issues.length > 0) {
+          proofSatisfied = false;
+          blockers.push({
+            code: 'COMPLETION_EVIDENCE_INCOMPLETE',
+            category: 'COMPLETION_PROOF',
+            title: 'Completion Evidence Incomplete',
+            message: issues.map((i) => i.message).join(' '),
+            nextAction: 'RESUBMIT_PROOF',
+            metadata: { issues },
+          });
+        } else if (evidenceRules.requireApproval && latestStatus !== 'APPROVED') {
+          proofSatisfied = false;
+          blockers.push({
+            code: 'COMPLETION_PROOF_AWAITING_REVIEW',
+            category: 'COMPLETION_PROOF',
+            title: 'Evidence Awaiting Review',
+            message: 'A supervisor must approve the submitted evidence before this task can be completed.',
+            nextAction: 'AWAIT_PROOF_REVIEW',
+            metadata: { proofId: latestProof.id, version: latestProof.version },
+          });
         }
       }
     }
@@ -1244,7 +1296,11 @@ export class TaskCompletionEngineService {
         sizeBytes: number;
         storageKey?: string;
         mediaType?: string;
+        slot?: string;
+        captureSource?: string;
+        capturedAt?: string;
       }>;
+      evidence?: Record<string, unknown>;
     },
   ) {
     const { task, isDev } = await this.loadTaskGraph(taskId);
@@ -1267,7 +1323,10 @@ export class TaskCompletionEngineService {
     const hasNotes = Boolean(dto.notes?.trim());
     const hasUrl = Boolean(dto.externalUrl?.trim());
 
-    if (!hasNotes && !hasUrl && atts.length === 0 && !dto.proofData) {
+    const evidence = sanitizeEvidence(dto.evidence);
+    const evidenceRules = readEvidenceRules(task.completionEvidenceRules);
+
+    if (!hasNotes && !hasUrl && atts.length === 0 && !dto.proofData && !evidence) {
       throw new BadRequestException({
         code: 'COMPLETION_PROOF_EMPTY',
         message: 'Provide notes, an external link, or at least one uploaded file/media item as completion proof.',
@@ -1313,6 +1372,17 @@ export class TaskCompletionEngineService {
     }
 
     const now = new Date();
+    if (evidenceRules) {
+      const issues = evaluateEvidence(evidenceRules, { attachments: atts, evidence, submittedAt: now }, now);
+      if (issues.length > 0) {
+        throw new BadRequestException({
+          code: 'COMPLETION_EVIDENCE_INCOMPLETE',
+          message: issues.map((i) => i.message).join(' '),
+          issues,
+        });
+      }
+    }
+    const evidenceJson = evidence ? JSON.stringify(evidence) : null;
     const resolvedType = dto.proofType || (allowedTypes.length > 1 ? 'MULTI' : allowedTypes[0]) || 'COMMENT';
     const attachmentsJson = JSON.stringify(atts);
     const proofPayloadJson = JSON.stringify({
@@ -1320,6 +1390,7 @@ export class TaskCompletionEngineService {
       externalUrl: dto.externalUrl?.trim() || null,
       attachments: atts,
       extra: dto.proofData || null,
+      evidence,
     });
 
     if (isDev) {
@@ -1338,6 +1409,8 @@ export class TaskCompletionEngineService {
         externalUrl: dto.externalUrl?.trim() || null,
         attachmentsJson,
         attachments: atts,
+        evidenceJson,
+        evidence,
         submittedById: userId,
         submittedAt: now,
         status: 'SUBMITTED',
@@ -1402,6 +1475,7 @@ export class TaskCompletionEngineService {
         notes: dto.notes?.trim() || null,
         externalUrl: dto.externalUrl?.trim() || null,
         attachmentsJson,
+        evidenceJson,
         submittedById: userId,
         submittedAt: now,
         status: 'SUBMITTED',
@@ -1443,7 +1517,7 @@ export class TaskCompletionEngineService {
       data: { taskId, proofId: created.id, action: 'proof.submitted' },
     });
 
-    return { ...created, attachments: atts };
+    return { ...created, attachments: atts, evidence };
   }
 
   /**
@@ -1457,8 +1531,21 @@ export class TaskCompletionEngineService {
       task,
     );
 
+    // Evidence can hold GPS coordinates and signatures: full detail for the submitter and for people who
+    // can edit the task (reviewers); others see that it exists, not the values.
+    const canSeeAllEvidence = await this.authz.can(userId, PermissionKey.TASK_UPDATE, { workspaceId: task.workspaceId });
+    const shapeEvidence = (row: any) => {
+      const ev = row.evidence ?? this.parseJsonSafe<any>(row.evidenceJson, null);
+      if (!ev || canSeeAllEvidence || row.submittedById === userId) return ev;
+      return {
+        location: ev.location ? { provided: true } : null,
+        signature: ev.signature ? { provided: true, signedName: ev.signature.signedName ?? null } : null,
+        formValues: ev.formValues ?? null,
+      };
+    };
+
     if (isDev) {
-      return this.devStore!.taskCompletionProofs.get(taskId) || [];
+      return (this.devStore!.taskCompletionProofs.get(taskId) || []).map((r: any) => ({ ...r, evidence: shapeEvidence(r) }));
     }
 
     const rows = await (this.prisma as any).taskCompletionProof.findMany({
@@ -1472,6 +1559,8 @@ export class TaskCompletionEngineService {
     return rows.map((r: any) => ({
       ...r,
       attachments: this.parseJsonSafe<any[]>(r.attachmentsJson, []),
+      evidenceJson: undefined,
+      evidence: shapeEvidence(r),
     }));
   }
 

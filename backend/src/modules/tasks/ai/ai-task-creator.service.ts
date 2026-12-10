@@ -16,6 +16,9 @@ import {
   ASSIST_LIST_TEMPLATE,
   CatalogField,
   DRAFT_TEMPLATE,
+  ambiguousDateWarnings,
+  formatInstruction,
+  type DraftFormat,
   DraftCatalog,
   DraftSection,
   DraftWarning,
@@ -55,6 +58,7 @@ interface RawMember {
   displayName?: string;
   email?: string;
   designation?: string;
+  activeTaskCount?: number;
   department?: { name?: string } | null;
   employee?: { designation?: string } | null;
   user?: {
@@ -186,6 +190,7 @@ export class AiTaskCreatorService {
         id: String(m.userId),
         name: memberName(m),
         detail: [title, dept].filter(Boolean).join(', ') || null,
+        openTasks: typeof m.activeTaskCount === 'number' ? m.activeTaskCount : null,
       };
     });
     const items = (rows: RawNamed[] | undefined, prefix: string) =>
@@ -334,6 +339,7 @@ export class AiTaskCreatorService {
       departmentId?: string | null;
       maxTasks?: number;
       outputLanguage?: string | null;
+      format?: DraftFormat | null;
     },
   ) {
     const { catalog } = await this.catalog(actor, input.instruction);
@@ -348,8 +354,10 @@ export class AiTaskCreatorService {
       '',
       input.outputLanguage,
       0.2,
+      input.format,
     );
     const resolved = resolveModelOutput(data, catalog);
+    ambiguousDateWarnings(input.instruction, resolved.drafts).forEach((w, i) => resolved.drafts[i].warnings.push(...w));
     // A project or department chosen by the person applies where the model left it empty
     for (const d of resolved.drafts) {
       if (!d.projectId && context.projectId) d.projectId = context.projectId;
@@ -411,6 +419,7 @@ export class AiTaskCreatorService {
     regenerate: string,
     outputLanguage: string | null | undefined,
     temperature: number,
+    format?: DraftFormat | null,
   ) {
     return this.ai.structured<ModelOutput>({
       actor,
@@ -428,6 +437,7 @@ export class AiTaskCreatorService {
         catalog: renderCatalog(catalog),
         context: context.note,
         regenerate,
+        format: formatInstruction(format),
         languageInstruction: `Write titles, descriptions and list items: ${languageInstruction(detectLanguage(instruction), outputLanguage || null)}`,
       },
       // A regeneration asks for one task but tolerates a longer answer instead of failing on it

@@ -6,6 +6,12 @@ All notable changes, architectural decisions, and project milestones are recorde
 
 ## [Unreleased]
 
+### Added — Completion evidence rules v2 and AI drafting hints (2026-12-10)
+
+- Tasks can require GPS within a geofence, before/after or selfie photos (camera-only optional), a signature, answers to questions, a maximum capture age and supervisor approval; enforced by the server on submit and on completion. Migration `20270115000000_task_evidence_rules_v2` adds two nullable columns.
+- Web task form "More evidence rules" editor; proof modal captures location, live camera photos, signature and answers; proof history shows them.
+- AI task creator: Quick / Detailed / Step-by-step (SOP) formats, busy-assignee hints with less busy colleagues, warnings for day/month-ambiguous dates.
+
 ### Fixed — Department dashboard shows real data (2026-12-10)
 
 - Web department list and detail pages now read the API's `taskStats`, `totalMembers`, report `summary`/`memberWorkload` and member `activeTasks` through `web-frontend/src/lib/api/departments.normalize.ts` instead of falling back to zeros.

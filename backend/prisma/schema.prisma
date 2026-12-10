@@ -1380,6 +1380,8 @@ model Task {
   completionProofReviewedById   String?   @map("completion_proof_reviewed_by_id")
   completionProofReviewedAt     DateTime? @map("completion_proof_reviewed_at")
   completionProofReviewComment  String?   @map("completion_proof_review_comment")
+  /// Evidence rules v2 (JSON, see tasks/domain/evidence-rules.ts): GPS/geofence, photo slots, signature, form fields.
+  completionEvidenceRules       String?   @map("completion_evidence_rules")
   requiresLocationVerification  Boolean   @default(false) @map("requires_location_verification")
   locationVerificationConfig    String?   @map("location_verification_config") // JSON config { locationName, address, latitude, longitude, radiusMeters, instructions }
   locationVerificationStatus    String    @default("NOT_REQUIRED") @map("location_verification_status") // NOT_REQUIRED, PENDING, VERIFIED, FAILED, EXCEPTION_REQUESTED, EXCEPTION_APPROVED, EXCEPTION_REJECTED
@@ -4849,6 +4851,7 @@ model TaskCompletionProof {
   notes           String?
   externalUrl     String?   @map("external_url")
   attachmentsJson String?   @map("attachments_json") // JSON array of { attachmentId?, originalFileName, mimeType, sizeBytes, storageKey, mediaType? }
+  evidenceJson    String?   @map("evidence_json") // structured evidence v2: { location, signature, formValues }
   submittedById   String    @map("submitted_by_id")
   submittedAt     DateTime  @default(now()) @map("submitted_at")
   status          String    @default("SUBMITTED") // SUBMITTED, APPROVED, CHANGES_REQUESTED, REJECTED, SUPERSEDED

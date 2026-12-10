@@ -1,5 +1,12 @@
 # Project Milestone Progress & Verification Record
 
+## Business Ops upgrade — Phase 1 part 1: evidence rules v2 + AI formats/workload/date hints (2026-12-10)
+
+- **Status**: `PARTIAL` — G1 (backend + web) and G3 done; G2 (rules on templates/AI drafts), G4 (voice comments) and the mobile capture UI open.
+- **Backend**: `tasks/domain/evidence-rules.ts` (validate/read/evaluate/sanitize: GPS + geofence + accuracy, photo slots incl. before/after order and camera-only, selfie, signature, form fields, capture age, supervisor approval, retention days). Columns `tasks.completion_evidence_rules`, `task_completion_proofs.evidence_json` (migration `20270115000000_task_evidence_rules_v2`, rollback in `prisma/rollbacks/`). Enforced on proof submit (400 `COMPLETION_EVIDENCE_INCOMPLETE` with issues) and at completion (`COMPLETION_EVIDENCE_INCOMPLETE`, `COMPLETION_PROOF_AWAITING_REVIEW`). GPS/signature detail hidden from viewers without `task.update` (except the submitter). Rules copied on duplicate and recurrence. AI drafting: `format` quick/detailed/SOP (template v2), open-task counts in catalogue + `ASSIGNEE_BUSY` hint, `AMBIGUOUS_DATE` warning, prompt rules for ambiguous dates/names.
+- **Web**: `EvidenceRulesEditor` (task form, collapsed), `EvidenceCapture` (proof modal: GPS, live camera via getUserMedia, signature pad, questions), evidence summary in proof history, AI dialog "Detail" picker.
+- **Verification**: backend `tsc` 0 errors; unit `evidence-rules.spec.ts` 11/11, `ai-task-formats-workload.spec.ts` 6/6, task/AI/department suites 13 files 99/99 (incl. new engine test in `part08b-…spec.ts`); migration + rollback + re-apply on a scratch PostgreSQL DB; web `tsc` 0 errors, `npm test` 240/240 (incl. `evidence-rules.test.ts` 3/3). Not checked in a signed-in browser; mobile UI not started.
+
 ## Department dashboard real data + Business Ops upgrade audit (2026-12-10)
 
 - **Status**: department fix `COMPLETE (code + unit tests)`, not yet deployed; upgrade `PLANNED` (Phase 1 not started).

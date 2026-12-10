@@ -269,6 +269,7 @@ export function buildUnifiedTaskPayload(params: {
   completionProofTypes?: string[];
   completionProofMinAttachments?: number;
   completionProofPrompt?: string;
+  completionEvidenceRules?: Record<string, unknown> | null;
   confirmOverload: boolean;
   idempotencyKey?: string;
   draftId?: string;
@@ -463,6 +464,8 @@ export function buildUnifiedTaskPayload(params: {
       ? params.completionProofMinAttachments ?? 1
       : undefined,
     completionProofPrompt: params.requiresCompletionProof ? params.completionProofPrompt?.trim() || undefined : undefined,
+    completionEvidenceRules:
+      params.requiresCompletionProof && params.completionEvidenceRules ? params.completionEvidenceRules : undefined,
     overrideOverloadWarning: params.confirmOverload,
     idempotencyKey: params.idempotencyKey,
     draftId: params.draftId,
@@ -558,6 +561,7 @@ export function buildTaskUpdatePayload(params: {
   completionProofTypes?: string[];
   completionProofMinAttachments?: number;
   completionProofPrompt?: string;
+  completionEvidenceRules?: Record<string, unknown> | null;
   expectedVersion?: number;
 }): Record<string, any> {
   const startDateIso = params.startDate
@@ -744,6 +748,9 @@ export function buildTaskUpdatePayload(params: {
       ? params.completionProofMinAttachments ?? 1
       : 0,
     completionProofPrompt: params.requiresCompletionProof ? params.completionProofPrompt?.trim() || null : null,
+    ...(params.completionEvidenceRules !== undefined
+      ? { completionEvidenceRules: params.requiresCompletionProof ? params.completionEvidenceRules : null }
+      : {}),
     ...(params.expectedVersion !== undefined ? { expectedVersion: params.expectedVersion } : {}),
   };
 }

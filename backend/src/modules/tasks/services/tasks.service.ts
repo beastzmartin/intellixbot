@@ -1,6 +1,7 @@
 import { EntitlementsService } from '../../saas/core/entitlements.service';
 import { TaskLocationService } from '../location/task-location.service';
 import { PlatformStorageService } from '../../integrations/platform-storage.service';
+import { readEvidenceRules, validateEvidenceRules } from '../domain/evidence-rules';
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, Optional, forwardRef } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -82,6 +83,27 @@ import {
   PermissionScope,
 } from '../../rbac/constants/permissions.constant';
 import { Prisma } from '@prisma/client';
+
+/** Validates client evidence rules; returns JSON text, null to clear, or throws a 400 listing the problems. */
+function serializeEvidenceRules(input: unknown): string | null {
+  if (input === null) return null;
+  const { rules, issues } = validateEvidenceRules(input);
+  if (issues.length) {
+    throw new BadRequestException({
+      code: 'EVIDENCE_RULES_INVALID',
+      message: issues.map((x) => x.message).join(' '),
+      issues,
+    });
+  }
+  const stored = readEvidenceRules(rules);
+  return stored ? JSON.stringify(stored) : null;
+}
+
+/** Copies stored rules (JSON text or an already-parsed object) onto another task. */
+function copyEvidenceRules(value: unknown): string | null {
+  const rules = readEvidenceRules(value);
+  return rules ? JSON.stringify(rules) : null;
+}
 
 @Injectable()
 export class TasksService implements OnModuleInit, OnModuleDestroy {
@@ -839,6 +861,8 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
           completionProofMode: dto.completionProofMode || 'ANY_ONE',
           completionProofTypes: dto.completionProofTypes?.length ? JSON.stringify(dto.completionProofTypes) : null,
           completionProofMinAttachments: dto.completionProofMinAttachments ?? 1,
+          completionEvidenceRules:
+            dto.completionEvidenceRules !== undefined ? serializeEvidenceRules(dto.completionEvidenceRules) : null,
           completionProofStatus: 'NONE',
           locationVerificationStatus: 'NONE',
           isAllDay: dto.isAllDay ?? false,
@@ -1419,6 +1443,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       completionProofMode: task.completionProofMode || 'ANY_ONE',
       completionProofTypes: parsedProofTypes,
       completionProofMinAttachments: task.completionProofMinAttachments ?? 1,
+      completionEvidenceRules: readEvidenceRules(task.completionEvidenceRules),
       completionProofStatus:
         task.completionProofStatus ||
         (task.completionProofSubmittedAt ? 'SUBMITTED' : 'NONE'),
@@ -1721,6 +1746,8 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
       completionProofMode: dto.completionProofMode || 'ANY_ONE',
       completionProofTypes: dto.completionProofTypes?.length ? JSON.stringify(dto.completionProofTypes) : null,
       completionProofMinAttachments: dto.completionProofMinAttachments ?? 1,
+      completionEvidenceRules:
+        dto.completionEvidenceRules !== undefined ? serializeEvidenceRules(dto.completionEvidenceRules) : null,
       completionProofPrompt: dto.completionProofPrompt || null,
       completionProofStatus: 'NONE',
       completionProofSubmittedAt: null,
@@ -2441,6 +2468,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
             completionProofTypes: opts.taskSnapshot.completionProofTypes || null,
             completionProofPrompt: opts.taskSnapshot.completionProofPrompt || null,
             completionProofMinAttachments: opts.taskSnapshot.completionProofMinAttachments ?? 1,
+            completionEvidenceRules: copyEvidenceRules(opts.taskSnapshot.completionEvidenceRules),
             requiresLocationVerification: Boolean(opts.taskSnapshot.requiresLocationVerification),
             locationVerificationConfig: opts.taskSnapshot.locationVerificationConfig || null,
           }),
@@ -3023,6 +3051,9 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         ...(dto.completionProofMinAttachments !== undefined
           ? { completionProofMinAttachments: dto.completionProofMinAttachments ?? 1 }
           : {}),
+        ...(dto.completionEvidenceRules !== undefined
+          ? { completionEvidenceRules: serializeEvidenceRules(dto.completionEvidenceRules) }
+          : {}),
         ...(dto.completionProofPrompt !== undefined ? { completionProofPrompt: dto.completionProofPrompt || null } : {}),
         ...(dto.instructions !== undefined ? { instructions: dto.instructions ?? null } : {}),
         ...(dto.links !== undefined ? { links: this.serializeJsonOrNull(dto.links) } : {}),
@@ -3546,6 +3577,9 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
             : {}),
           ...(dto.completionProofMinAttachments !== undefined
             ? { completionProofMinAttachments: dto.completionProofMinAttachments ?? 1 }
+            : {}),
+          ...(dto.completionEvidenceRules !== undefined
+            ? { completionEvidenceRules: serializeEvidenceRules(dto.completionEvidenceRules) }
             : {}),
           ...(dto.completionProofPrompt !== undefined ? { completionProofPrompt: dto.completionProofPrompt || null } : {}),
           ...(dto.requiresLocationVerification !== undefined
@@ -5425,6 +5459,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
         requiresCompletionProof: original.requiresCompletionProof,
         completionProofType: original.completionProofType || undefined,
         completionProofPrompt: original.completionProofPrompt || undefined,
+        completionEvidenceRules: readEvidenceRules(original.completionEvidenceRules) as Record<string, unknown> | null,
         requiresLocationVerification: original.requiresLocationVerification,
         locationVerificationConfig: original.locationVerificationConfig
           ? (() => {
@@ -5650,6 +5685,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
           completionProofTypes: updatedTask.completionProofTypes || null,
           completionProofPrompt: updatedTask.completionProofPrompt || null,
           completionProofMinAttachments: updatedTask.completionProofMinAttachments ?? 1,
+          completionEvidenceRules: copyEvidenceRules(updatedTask.completionEvidenceRules),
           requiresLocationVerification: Boolean(updatedTask.requiresLocationVerification),
           locationVerificationConfig: updatedTask.locationVerificationConfig || null,
         });
@@ -6169,6 +6205,7 @@ export class TasksService implements OnModuleInit, OnModuleDestroy {
               ? JSON.stringify(source.completionProofTypes)
               : null,
         completionProofMinAttachments: source.completionProofMinAttachments ?? 1,
+        completionEvidenceRules: copyEvidenceRules(source.completionEvidenceRules),
         completionProofPrompt: source.completionProofPrompt,
         completionProofStatus: 'NONE',
         requiresLocationVerification: Boolean(source.requiresLocationVerification),

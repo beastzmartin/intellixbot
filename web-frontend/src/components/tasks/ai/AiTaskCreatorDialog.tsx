@@ -62,6 +62,7 @@ export function AiTaskCreatorDialog({ isOpen, onClose, workspaceId, defaultProje
   const [instruction, setInstruction] = useState('');
   const [usedInstruction, setUsedInstruction] = useState('');
   const [outputLanguage, setOutputLanguage] = useState('');
+  const [format, setFormat] = useState<'quick' | 'detailed' | 'sop'>('detailed');
   const [projectId, setProjectId] = useState('');
   const [generating, setGenerating] = useState(false);
   const [genError, setGenError] = useState<string | null>(null);
@@ -122,6 +123,7 @@ export function AiTaskCreatorDialog({ isOpen, onClose, workspaceId, defaultProje
         ...(projectId ? { projectId } : {}),
         ...(defaultDepartmentId ? { departmentId: defaultDepartmentId } : {}),
         ...(outputLanguage ? { outputLanguage } : {}),
+        format,
       });
       setDrafts(r.drafts.map(withLocal));
       setGlobalWarnings(r.warnings);
@@ -348,6 +350,25 @@ export function AiTaskCreatorDialog({ isOpen, onClose, workspaceId, defaultProje
                 </select>
               </div>
             </div>
+
+            <fieldset className="flex flex-wrap items-center gap-2">
+              <legend className="mb-1 block text-xs font-medium text-muted-foreground">Detail</legend>
+              {([
+                ['quick', 'Quick'],
+                ['detailed', 'Detailed'],
+                ['sop', 'Step-by-step (SOP)'],
+              ] as const).map(([v, text]) => (
+                <button
+                  key={v}
+                  type="button"
+                  aria-pressed={format === v}
+                  onClick={() => setFormat(v)}
+                  className={`rounded-lg border px-3 py-1.5 text-xs ${format === v ? 'border-primary bg-primary/10 text-primary' : 'border-border text-muted-foreground hover:text-foreground'}`}
+                >
+                  {text}
+                </button>
+              ))}
+            </fieldset>
 
             {!instruction.trim() && (
               <div>

@@ -101,7 +101,7 @@ export const aiTasksApi = {
     if (language) form.append('language', language);
     return apiClient<{ text: string; language: string | null; durationSeconds: number | null }>(`${base(ws)}/transcribe/upload`, { method: 'POST', body: form, timeoutMs: 400_000 });
   },
-  drafts: (ws: string, body: { instruction: string; projectId?: string; departmentId?: string; maxTasks?: number; outputLanguage?: string }) =>
+  drafts: (ws: string, body: { instruction: string; projectId?: string; departmentId?: string; maxTasks?: number; outputLanguage?: string; format?: 'quick' | 'detailed' | 'sop' }) =>
     post<{ drafts: TaskDraft[]; warnings: DraftWarning[]; meta: AiMeta }>(`${base(ws)}/drafts`, body),
   regenerate: (ws: string, body: { instruction: string; draft: TaskDraft; sections: DraftSection[]; outputLanguage?: string; feedback?: string }) =>
     post<{ draft: TaskDraft; warnings: DraftWarning[]; meta: AiMeta }>(`${base(ws)}/drafts/regenerate`, body),

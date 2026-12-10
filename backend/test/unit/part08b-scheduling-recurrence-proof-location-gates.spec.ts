@@ -634,6 +634,69 @@ describe('Part 08B: Scheduling, Recurrence, WhatsApp Reminders, Location Verific
     fs.rmSync(path.resolve(process.cwd(), 'uploads/tasks', taskId), { recursive: true, force: true });
   });
 
+  it('enforces evidence rules v2: rejects bad config, blocks incomplete evidence, waits for approval, returns stored evidence', async () => {
+    await expect(
+      taskUnifiedService.createUnifiedTasks(DEV_ADMIN_USER_ID, DEV_WORKSPACE_ID, {
+        title: 'Bad evidence config',
+        completionEvidenceRules: { location: { geofence: { latitude: 999, longitude: 0, radiusMeters: 50 } } },
+      } as any),
+    ).rejects.toThrow(BadRequestException);
+
+    const created = await taskUnifiedService.createUnifiedTasks(DEV_ADMIN_USER_ID, DEV_WORKSPACE_ID, {
+      title: 'AC service visit',
+      requiresCompletionProof: true,
+      completionProofTypes: ['PHOTO'],
+      completionProofMinAttachments: 1,
+      completionEvidenceRules: {
+        location: { geofence: { latitude: 25.204849, longitude: 55.270783, radiusMeters: 100 } },
+        photoSlots: [{ key: 'after', label: 'After photo', liveCaptureOnly: true }],
+        formFields: [{ key: 'outcome', label: 'Outcome', type: 'select', required: true, options: ['Fixed', 'Parts needed'] }],
+        requireApproval: true,
+      },
+    } as any);
+    const taskId = created.primaryTask.id;
+    const photo = (source: string) => ({
+      originalFileName: 'after.jpg',
+      mimeType: 'image/jpeg',
+      sizeBytes: 900,
+      mediaType: 'PHOTO',
+      slot: 'after',
+      captureSource: source,
+      capturedAt: new Date().toISOString(),
+    });
+
+    // Gallery photo, outside the site, no outcome: refused at submission.
+    await expect(
+      completionEngine.submitCompletionProof(DEV_ADMIN_USER_ID, taskId, {
+        proofType: 'PHOTO',
+        attachments: [photo('GALLERY')],
+        evidence: { location: { latitude: 25.214849, longitude: 55.270783, capturedAt: new Date().toISOString() } },
+      }),
+    ).rejects.toMatchObject({
+      response: { code: 'COMPLETION_EVIDENCE_INCOMPLETE' },
+    });
+
+    await completionEngine.submitCompletionProof(DEV_ADMIN_USER_ID, taskId, {
+      proofType: 'PHOTO',
+      attachments: [photo('CAMERA')],
+      evidence: {
+        location: { latitude: 25.20488, longitude: 55.27079, accuracyMeters: 10, capturedAt: new Date().toISOString() },
+        formValues: { outcome: 'Fixed' },
+      },
+    });
+
+    const waiting = await completionEngine.evaluateCompletionReadiness(DEV_ADMIN_USER_ID, taskId);
+    expect(waiting.canComplete).toBe(false);
+    expect(waiting.blockers.map((b) => b.code)).toContain('COMPLETION_PROOF_AWAITING_REVIEW');
+
+    const proofs = (await completionEngine.listCompletionProofs(DEV_ADMIN_USER_ID, taskId)) as any[];
+    expect(proofs[0].evidence).toMatchObject({ formValues: { outcome: 'Fixed' }, location: { latitude: 25.20488 } });
+
+    await completionEngine.reviewCompletionProof(bobId, taskId, { decision: 'APPROVE' });
+    const ready = await completionEngine.evaluateCompletionReadiness(DEV_ADMIN_USER_ID, taskId);
+    expect(ready.blockers.filter((b) => b.category === 'COMPLETION_PROOF')).toEqual([]);
+  });
+
   it('blocks successor task while predecessor BLOCKS open, allows RELATED_TO, unblocks on completion, reblocks on reopen & enforces project boundary', async () => {
     const predRes = await taskUnifiedService.createUnifiedTasks(DEV_ADMIN_USER_ID, DEV_WORKSPACE_ID, {
       title: 'Prerequisite Permit',

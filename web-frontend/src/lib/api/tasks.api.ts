@@ -393,6 +393,7 @@ export interface CreateUnifiedTaskPayload {
   completionProofTypes?: string[];
   completionProofMinAttachments?: number;
   completionProofPrompt?: string;
+  completionEvidenceRules?: Record<string, unknown> | null;
   idempotencyKey?: string;
   draftId?: string;
   contextKey?: string;
@@ -728,7 +729,11 @@ export const tasksApi = {
         sizeBytes: number;
         storageKey?: string;
         mediaType?: string;
+        slot?: string;
+        captureSource?: string;
+        capturedAt?: string;
       }>;
+      evidence?: Record<string, unknown>;
     },
   ): Promise<any> => {
     return apiClient(`/tasks/${taskId}/completion-proof`, {

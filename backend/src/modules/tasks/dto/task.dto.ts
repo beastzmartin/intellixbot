@@ -16,6 +16,7 @@ import {
   Min,
   Max,
   ValidateNested,
+  IsISO8601,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import {
@@ -849,6 +850,16 @@ export class CreateTaskDto {
   @MaxLength(500)
   completionProofPrompt?: string;
 
+  @ApiPropertyOptional({
+    description:
+      'Evidence rules v2 (validated server-side): { location: { required, geofence: { latitude, longitude, radiusMeters }, maxAccuracyMeters }, photoSlots: [{ key, label, required, minCount, liveCaptureOnly, selfie }], signature: { required, label }, formFields: [{ key, label, type, required, options, min, max }], maxCaptureAgeMinutes, requireApproval, retentionDays }. null clears.',
+    type: Object,
+    nullable: true,
+  })
+  @IsOptional()
+  @Allow()
+  completionEvidenceRules?: Record<string, unknown> | null;
+
   @ApiPropertyOptional({ description: 'Client-generated idempotency key to prevent duplicate submissions' })
   @IsOptional()
   @IsString()
@@ -1098,6 +1109,16 @@ export class UpdateTaskDto {
   @Min(0)
   @Max(20)
   completionProofMinAttachments?: number | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Evidence rules v2 (validated server-side): { location: { required, geofence: { latitude, longitude, radiusMeters }, maxAccuracyMeters }, photoSlots: [{ key, label, required, minCount, liveCaptureOnly, selfie }], signature: { required, label }, formFields: [{ key, label, type, required, options, min, max }], maxCaptureAgeMinutes, requireApproval, retentionDays }. null clears.',
+    type: Object,
+    nullable: true,
+  })
+  @IsOptional()
+  @Allow()
+  completionEvidenceRules?: Record<string, unknown> | null;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -2011,6 +2032,22 @@ export class ProofAttachmentItemDto {
   @IsString()
   @MaxLength(40)
   mediaType?: string;
+
+  @ApiPropertyOptional({ description: 'Evidence photo slot key, e.g. "before", "after", "selfie"' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  slot?: string;
+
+  @ApiPropertyOptional({ enum: ['CAMERA', 'GALLERY', 'FILE'], description: 'Where the device took the file from (device-reported)' })
+  @IsOptional()
+  @IsIn(['CAMERA', 'GALLERY', 'FILE'])
+  captureSource?: string;
+
+  @ApiPropertyOptional({ description: 'Device capture time, ISO 8601' })
+  @IsOptional()
+  @IsISO8601()
+  capturedAt?: string;
 }
 
 export class SubmitTaskCompletionProofDto {
@@ -2045,6 +2082,14 @@ export class SubmitTaskCompletionProofDto {
   @ValidateNested({ each: true })
   @Type(() => ProofAttachmentItemDto)
   attachments?: ProofAttachmentItemDto[];
+
+  @ApiPropertyOptional({
+    description: 'Structured evidence v2: { location: { latitude, longitude, accuracyMeters, capturedAt }, signature: { attachmentId | storageKey, signedName, capturedAt }, formValues: { key: value } }',
+    type: Object,
+  })
+  @IsOptional()
+  @Allow()
+  evidence?: Record<string, unknown>;
 }
 
 export class ReviewTaskCompletionProofDto {

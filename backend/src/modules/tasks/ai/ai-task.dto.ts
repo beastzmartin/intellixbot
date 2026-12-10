@@ -17,7 +17,9 @@ import {
   ValidateNested,
 } from 'class-validator';
 import {
+  DRAFT_FORMATS,
   DRAFT_SECTIONS,
+  type DraftFormat,
   MAX_TASKS,
   PRIORITIES,
   RECURRENCE_TYPES,
@@ -49,6 +51,14 @@ export class AiTaskDraftRequestDto {
   @IsString()
   @MaxLength(40)
   outputLanguage?: string;
+
+  @ApiPropertyOptional({
+    enum: DRAFT_FORMATS,
+    description: 'quick: short tasks; detailed (default): objectives, deliverables, criteria; sop: step-by-step procedure.',
+  })
+  @IsOptional()
+  @IsIn(DRAFT_FORMATS)
+  format?: DraftFormat;
 }
 
 export class AiTaskTranscribeDto {

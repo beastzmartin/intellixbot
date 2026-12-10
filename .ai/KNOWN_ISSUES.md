@@ -1,3 +1,10 @@
+## 89. Evidence rules v2 (2026-12-10)
+
+- **EVD-001 (`INFO` — trust model)**: GPS, camera source and capture time are device-reported; the server checks range, geofence, age and order but cannot detect spoofing. Supervisor approval (`requireApproval`) is the control.
+- **EVD-002 (`OPEN`)**: `retentionDays` is stored and validated but no job deletes evidence files yet.
+- **EVD-003 (`OPEN`)**: proof attachments are client-supplied descriptors (pre-existing behaviour); the server does not yet check that each `attachmentId` belongs to the same task.
+- **EVD-004 (`OPEN`)**: web live camera needs `getUserMedia` (HTTPS + camera permission); desktops without a camera cannot satisfy camera-only slots — use the mobile app once its capture UI exists.
+
 ## 88. Department dashboard data + Business Ops audit (2026-12-10)
 
 - **DEPT-001 (`FIXED`, not deployed)**: department list/detail showed 0 members, 0 tasks, 0 % and 0 overdue — web/API field-name mismatch. Fixed by `departments.normalize.ts`.

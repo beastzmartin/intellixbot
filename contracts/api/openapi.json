@@ -76867,6 +76867,15 @@
           "outputLanguage": {
             "type": "string",
             "description": "Language of the drafts, e.g. \"English\", \"Hindi\", \"Hinglish\". Empty: same as the instruction."
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "quick",
+              "detailed",
+              "sop"
+            ],
+            "description": "quick: short tasks; detailed (default): objectives, deliverables, criteria; sop: step-by-step procedure."
           }
         }
       },
@@ -77797,6 +77806,11 @@
             "type": "string",
             "description": "Instructions / prompt shown to assignee when submitting proof"
           },
+          "completionEvidenceRules": {
+            "type": "object",
+            "description": "Evidence rules v2 (validated server-side): { location: { required, geofence: { latitude, longitude, radiusMeters }, maxAccuracyMeters }, photoSlots: [{ key, label, required, minCount, liveCaptureOnly, selfie }], signature: { required, label }, formFields: [{ key, label, type, required, options, min, max }], maxCaptureAgeMinutes, requireApproval, retentionDays }. null clears.",
+            "nullable": true
+          },
           "idempotencyKey": {
             "type": "string",
             "description": "Client-generated idempotency key to prevent duplicate submissions"
@@ -77940,6 +77954,23 @@
           "mediaType": {
             "type": "string",
             "description": "Logical media category (IMAGE, VIDEO, AUDIO, FILE)"
+          },
+          "slot": {
+            "type": "string",
+            "description": "Evidence photo slot key, e.g. \"before\", \"after\", \"selfie\""
+          },
+          "captureSource": {
+            "type": "string",
+            "enum": [
+              "CAMERA",
+              "GALLERY",
+              "FILE"
+            ],
+            "description": "Where the device took the file from (device-reported)"
+          },
+          "capturedAt": {
+            "type": "string",
+            "description": "Device capture time, ISO 8601"
           }
         },
         "required": [
@@ -77985,6 +78016,10 @@
             "items": {
               "$ref": "#/components/schemas/ProofAttachmentItemDto"
             }
+          },
+          "evidence": {
+            "type": "object",
+            "description": "Structured evidence v2: { location: { latitude, longitude, accuracyMeters, capturedAt }, signature: { attachmentId | storageKey, signedName, capturedAt }, formValues: { key: value } }"
           }
         }
       },
@@ -78455,6 +78490,11 @@
             "type": "string",
             "description": "Instructions / prompt shown to assignee when submitting proof"
           },
+          "completionEvidenceRules": {
+            "type": "object",
+            "description": "Evidence rules v2 (validated server-side): { location: { required, geofence: { latitude, longitude, radiusMeters }, maxAccuracyMeters }, photoSlots: [{ key, label, required, minCount, liveCaptureOnly, selfie }], signature: { required, label }, formFields: [{ key, label, type, required, options, min, max }], maxCaptureAgeMinutes, requireApproval, retentionDays }. null clears.",
+            "nullable": true
+          },
           "idempotencyKey": {
             "type": "string",
             "description": "Client-generated idempotency key to prevent duplicate submissions"
@@ -78681,6 +78721,11 @@
           },
           "completionProofMinAttachments": {
             "type": "object"
+          },
+          "completionEvidenceRules": {
+            "type": "object",
+            "description": "Evidence rules v2 (validated server-side): { location: { required, geofence: { latitude, longitude, radiusMeters }, maxAccuracyMeters }, photoSlots: [{ key, label, required, minCount, liveCaptureOnly, selfie }], signature: { required, label }, formFields: [{ key, label, type, required, options, min, max }], maxCaptureAgeMinutes, requireApproval, retentionDays }. null clears.",
+            "nullable": true
           },
           "completionProofPrompt": {
             "type": "object"
@@ -79162,6 +79207,11 @@
           "completionProofPrompt": {
             "type": "string",
             "description": "Instructions / prompt shown to assignee when submitting proof"
+          },
+          "completionEvidenceRules": {
+            "type": "object",
+            "description": "Evidence rules v2 (validated server-side): { location: { required, geofence: { latitude, longitude, radiusMeters }, maxAccuracyMeters }, photoSlots: [{ key, label, required, minCount, liveCaptureOnly, selfie }], signature: { required, label }, formFields: [{ key, label, type, required, options, min, max }], maxCaptureAgeMinutes, requireApproval, retentionDays }. null clears.",
+            "nullable": true
           },
           "idempotencyKey": {
             "type": "string",

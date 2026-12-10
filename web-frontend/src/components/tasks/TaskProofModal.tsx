@@ -21,6 +21,15 @@ import { UploadedVoiceAttachment, VoiceNoteRecorder } from './VoiceNoteRecorder'
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { TaskItem, tasksApi } from '@/lib/api/tasks.api';
+import { EvidenceCapture } from './EvidenceCapture';
+import {
+  emptyEvidenceDraft,
+  missingEvidence,
+  distanceMeters,
+  readRules,
+  toEvidencePayload,
+  type EvidenceDraft,
+} from '@/lib/tasks/evidence-rules';
 
 interface TaskProofModalProps {
   open: boolean;
@@ -37,6 +46,9 @@ interface PendingProofAttachment {
   sizeBytes: number;
   storageKey?: string;
   mediaType?: string;
+  slot?: string;
+  captureSource?: string;
+  capturedAt?: string;
   localPreviewUrl?: string;
   uploading?: boolean;
   progress?: number;
@@ -163,6 +175,9 @@ export function TaskProofModal({
   const [reviewing, setReviewing] = useState(false);
   const [reviewNote, setReviewNote] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const evidenceRules = useMemo(() => readRules((task as any)?.completionEvidenceRules), [task]);
+  const [evidence, setEvidence] = useState<EvidenceDraft>(emptyEvidenceDraft);
+  const [evidenceBusy, setEvidenceBusy] = useState(false);
 
   const requiredTypes = useMemo(() => {
     const rawList = (task as any)?.completionProofTypes;
@@ -191,6 +206,7 @@ export function TaskProofModal({
     setReviewNote('');
     setNotes('');
     setExternalUrl('');
+    setEvidence(emptyEvidenceDraft());
     setPendingAttachments((prev) => {
       prev.forEach((p) => {
         if (p.localPreviewUrl) URL.revokeObjectURL(p.localPreviewUrl);
@@ -293,8 +309,22 @@ export function TaskProofModal({
     ]);
   };
 
-  const uploadedReadyAttachments = pendingAttachments.filter((a) => !a.uploading && !a.error);
-  const anyUploading = pendingAttachments.some((a) => a.uploading);
+  const uploadedReadyAttachments: PendingProofAttachment[] = [
+    ...pendingAttachments.filter((a) => !a.uploading && !a.error),
+    ...evidence.slotAttachments.map((a) => ({
+      attachmentId: a.attachmentId,
+      originalFileName: a.originalFileName,
+      mimeType: a.mimeType,
+      sizeBytes: a.sizeBytes,
+      storageKey: a.storageKey,
+      mediaType: 'IMAGE',
+      slot: a.slot,
+      captureSource: a.captureSource,
+      capturedAt: a.capturedAt,
+    })),
+  ];
+  const anyUploading = pendingAttachments.some((a) => a.uploading) || evidenceBusy;
+  const evidenceMissing = evidenceRules ? missingEvidence(evidenceRules, evidence) : [];
 
   const missingRequirements = useMemo(() => {
     const hasPhoto = uploadedReadyAttachments.some((a) => a.mediaType === 'IMAGE');
@@ -334,6 +364,10 @@ export function TaskProofModal({
       setErrorMessage(`Upload at least ${minAttachments} attachment(s) to satisfy this task policy.`);
       return;
     }
+    if (evidenceMissing.length > 0) {
+      setErrorMessage(`Still needed: ${evidenceMissing.join('; ')}.`);
+      return;
+    }
     if (missingRequirements.length > 0 && proofMode === 'ALL_SELECTED') {
       setErrorMessage(`Missing required proof types: ${missingRequirements.join(', ')}`);
       return;
@@ -353,7 +387,9 @@ export function TaskProofModal({
           sizeBytes: a.sizeBytes,
           storageKey: a.storageKey,
           mediaType: a.mediaType,
+          ...(a.slot ? { slot: a.slot, captureSource: a.captureSource, capturedAt: a.capturedAt } : {}),
         })),
+        evidence: toEvidencePayload(evidence),
       });
       setProofHistory((prev) => [res, ...prev]);
       onSubmittedOrReviewed?.(res);
@@ -496,6 +532,18 @@ export function TaskProofModal({
       ) : null}
 
       <form id={`${baseId}-form`} onSubmit={handleSubmit} className="space-y-4">
+        {evidenceRules && task?.id ? (
+          <EvidenceCapture
+            taskId={task.id}
+            rules={evidenceRules}
+            value={evidence}
+            onChange={setEvidence}
+            onBusyChange={setEvidenceBusy}
+          />
+        ) : null}
+        {evidenceRules?.requireApproval ? (
+          <p className="text-[11px] text-muted-foreground">A supervisor must approve this evidence before the task can be completed.</p>
+        ) : null}
         {/* Quick Media Upload Buttons */}
         <div className="space-y-2">
           <span className="block text-xs font-medium text-foreground">
@@ -790,6 +838,7 @@ export function TaskProofModal({
                       Review: {item.rejectionReason || item.reviewComment}
                     </p>
                   ) : null}
+                  {item.evidence ? <EvidenceSummary evidence={item.evidence} rules={evidenceRules} /> : null}
                   {Array.isArray(atts) && atts.length > 0 ? (
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                       {atts.map((att: any, idx: number) => (
@@ -806,5 +855,42 @@ export function TaskProofModal({
         )}
       </div>
     </NativeModalDialog>
+  );
+}
+
+function EvidenceSummary({ evidence, rules }: { evidence: any; rules: ReturnType<typeof readRules> }) {
+  const loc = evidence?.location;
+  const g = rules?.location?.geofence;
+  const values = evidence?.formValues && typeof evidence.formValues === 'object' ? evidence.formValues : null;
+  const labelOf = (k: string) => rules?.formFields.find((f) => f.key === k)?.label || k;
+  return (
+    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11px]">
+      {loc ? (
+        <>
+          <dt className="text-muted-foreground">Location</dt>
+          <dd>
+            {loc.provided
+              ? 'Captured (details visible to reviewers)'
+              : `${Number(loc.latitude).toFixed(5)}, ${Number(loc.longitude).toFixed(5)} ±${loc.accuracyMeters ?? '?'} m${
+                  g ? ` · ${Math.round(distanceMeters(loc.latitude, loc.longitude, g.latitude, g.longitude))} m from site` : ''
+                }`}
+          </dd>
+        </>
+      ) : null}
+      {evidence?.signature ? (
+        <>
+          <dt className="text-muted-foreground">Signature</dt>
+          <dd>{evidence.signature.signedName || 'Signed'}</dd>
+        </>
+      ) : null}
+      {values
+        ? Object.entries(values).map(([k, v]) => (
+            <React.Fragment key={k}>
+              <dt className="text-muted-foreground">{labelOf(k)}</dt>
+              <dd>{typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v ?? '—')}</dd>
+            </React.Fragment>
+          ))
+        : null}
+    </dl>
   );
 }

@@ -1,5 +1,7 @@
 'use client';
 
+import { EvidenceRulesEditor } from './EvidenceRulesEditor';
+import { readRules as readEvidenceRules, type EvidenceRules } from '@/lib/tasks/evidence-rules';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TaskFormFields } from './fields/TaskFormFields';
 import { ApplicableFields, customFieldsApi, fieldIssues } from '@/lib/api/custom-fields.api';
@@ -537,6 +539,7 @@ export function AdvancedAddTaskModal({
   const [completionProofTypes, setCompletionProofTypes] = useState<string[]>(['COMMENT']);
   const [completionProofMinAttachments, setCompletionProofMinAttachments] = useState<number>(0);
   const [completionProofPrompt, setCompletionProofPrompt] = useState('');
+  const [completionEvidenceRules, setCompletionEvidenceRules] = useState<EvidenceRules | null>(null);
   const [locationPolicy, setLocationPolicy] = useState<LocationPolicyInput>(emptyPolicy);
   const requiresLocationVerification = isEnforcedMode(locationPolicy.mode);
   const [visibility, setVisibility] = useState<'INTERNAL_ONLY' | 'CLIENT_VISIBLE' | 'SELECTED_CLIENTS'>('INTERNAL_ONLY');
@@ -629,6 +632,7 @@ export function AdvancedAddTaskModal({
     setCompletionProofTypes(['COMMENT']);
     setCompletionProofMinAttachments(0);
     setCompletionProofPrompt('');
+    setCompletionEvidenceRules(null);
     setVisibility(defaultClientId ? 'SELECTED_CLIENTS' : 'INTERNAL_ONLY');
     setVisibleClientIds(defaultClientId ? [defaultClientId] : []);
     setRequiresClientApproval(false);
@@ -912,6 +916,7 @@ export function AdvancedAddTaskModal({
     }
     setCompletionProofMinAttachments(Number((t as any).completionProofMinAttachments || 0));
     setCompletionProofPrompt(t.completionProofPrompt || '');
+    setCompletionEvidenceRules(readEvidenceRules((t as any).completionEvidenceRules));
 
     setLocationPolicy(policyFromTask(t));
 
@@ -1588,6 +1593,7 @@ export function AdvancedAddTaskModal({
           completionProofTypes: requiresCompletionProof ? completionProofTypes : [],
           completionProofMinAttachments: requiresCompletionProof ? completionProofMinAttachments : 0,
           completionProofPrompt,
+          completionEvidenceRules: completionEvidenceRules as Record<string, unknown> | null,
           expectedVersion,
         });
 
@@ -1683,6 +1689,7 @@ export function AdvancedAddTaskModal({
         completionProofTypes: requiresCompletionProof ? completionProofTypes : [],
         completionProofMinAttachments: requiresCompletionProof ? completionProofMinAttachments : 0,
         completionProofPrompt,
+        completionEvidenceRules: completionEvidenceRules as Record<string, unknown> | null,
         confirmOverload,
         idempotencyKey: idempotencyKeyRef.current,
         draftId,
@@ -3783,6 +3790,7 @@ export function AdvancedAddTaskModal({
                                 placeholder="Proof instructions for assignee (e.g. Upload front/back photo + voice summary)..."
                                 className="w-full h-8 px-2.5 rounded-lg border border-border bg-input text-xs"
                               />
+                              <EvidenceRulesEditor value={completionEvidenceRules} onChange={setCompletionEvidenceRules} />
                             </div>
                           )}
                         </div>
